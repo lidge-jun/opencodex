@@ -96,7 +96,8 @@ On macOS and Linux it also attempts a desktop notification using the existing qu
 notifier. Messages identify the rule by its one-based position in `providerSpendLimits`
 so the lock screen reveals no provider name, request content or dollar amount.
 
-Rules with the same canonical provider, period and limit share a warning record in
+Rules with the same canonical provider, period and limit combine thresholds and share
+a warning record for each request-start window in
 `provider-spend.sqlite`. Restarting preserves the highest level reported. The next UTC
 period starts fresh, while `total` never resets. Changing the limit creates a new record.
 Unpriced or incomplete windows suppress percentage notices. Delivery is best effort.

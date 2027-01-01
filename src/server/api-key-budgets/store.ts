@@ -238,13 +238,13 @@ export class ApiKeyBudgetStore {
     });
   }
 
-  buckets(keyId: string, sinceDay: string | null): KeyUsageBucket[] {
-    return this.read(() => this.db.query<Omit<KeyUsageBucket, "ambiguous"> & { ambiguous: number }, [string, string]>(`
+  buckets(keyId: string, sinceDay: string | null, beforeDay: string | null = null): KeyUsageBucket[] {
+    return this.read(() => this.db.query<Omit<KeyUsageBucket, "ambiguous"> & { ambiguous: number }, [string, string, string | null]>(`
       SELECT provider, model, ambiguous, SUM(requests) AS requests, SUM(tokens) AS tokens,
              SUM(cost_micro_usd) AS costMicroUsd, SUM(unpriced_requests) AS unpricedRequests
-      FROM usage_days WHERE key_id = ? AND day >= ?
+      FROM usage_days WHERE key_id = ?1 AND day >= ?2 AND (?3 IS NULL OR day < ?3)
       GROUP BY provider, model, ambiguous`)
-      .all(keyId, sinceDay ?? ""))
+      .all(keyId, sinceDay ?? "", beforeDay))
       .map(bucket => ({ ...bucket, ambiguous: bucket.ambiguous === 1 }));
   }
 

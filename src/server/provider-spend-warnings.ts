@@ -18,28 +18,35 @@ export function warnProviderSpend(
   store: Pick<ApiKeyBudgetStore, "getMeta" | "setMeta" | "buckets">,
   limits: Limits,
   increments: readonly Pick<KeyUsageIncrement, "keyId" | "costMicroUsd">[],
-  now = Date.now(),
+  chargedAt: number,
   emit = notify,
 ): void {
   try {
     if (store.getMeta("incomplete")) return;
     const paid = new Set(increments.filter(row => row.costMicroUsd > 0).map(row => row.keyId));
+    const groups = new Map<string, { key: string; rule: Limits[number]; thresholds: Map<number, number> }>();
     for (const [index, rule] of limits.entries()) {
       if (!rule.warnAtPercent?.length) continue;
       const key = budgetProviderKey(rule.provider).toLowerCase();
       if (!paid.has(key)) continue;
-      const { start } = budgetPeriodBounds(rule.period, now);
-      const rows = store.buckets(key, start === null ? null : utcDayKey(start));
+      const id = JSON.stringify([key, rule.period, rule.limitUsd]);
+      const group = groups.get(id) ?? { key, rule, thresholds: new Map<number, number>() };
+      for (const percent of rule.warnAtPercent) {
+        if (!group.thresholds.has(percent)) group.thresholds.set(percent, index + 1);
+      }
+      groups.set(id, group);
+    }
+    for (const [id, { key, rule, thresholds }] of groups) {
+      const { start, resetsAt } = budgetPeriodBounds(rule.period, chargedAt);
+      const rows = store.buckets(key, start === null ? null : utcDayKey(start), resetsAt === null ? null : utcDayKey(resetsAt));
       if (rows.some(row => row.unpricedRequests > 0)) continue;
       const micros = rows.reduce((sum, row) => sum + row.costMicroUsd, 0);
-      const highest = Math.max(0, ...rule.warnAtPercent.filter(percent => micros / (percent * 10_000) >= rule.limitUsd));
+      const highest = Math.max(0, ...[...thresholds.keys()].filter(percent => micros / (percent * 10_000) >= rule.limitUsd));
       if (!highest) continue;
-      const marker = "warning:" + JSON.stringify([key, rule.period, rule.limitUsd]);
-      const window = String(start) + "/";
-      const previous = store.getMeta(marker);
-      if (previous?.startsWith(window) && Number(previous.slice(window.length)) >= highest) continue;
-      store.setMeta({ [marker]: window + highest });
-      emit(`Provider budget #${index + 1} (${rule.period}) reached ${highest}% of its estimated USD limit.`);
+      const marker = "warning:" + id + ":" + start;
+      if (Number(store.getMeta(marker)) >= highest) continue;
+      store.setMeta({ [marker]: String(highest) });
+      emit(`Provider budget #${thresholds.get(highest)} (${rule.period}) reached ${highest}% of its estimated USD limit.`);
     }
   } catch {
     // Notification errors must never flag a successful usage write as incomplete.

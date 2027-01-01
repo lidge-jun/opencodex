@@ -81,7 +81,7 @@ export function recordProviderSpend(entry: PersistedUsageEntry, routedProvider?:
       increments.push({ ...increments[0], keyId, provider: keyId, requests: 0, tokens: 0, costMicroUsd: 0, unpricedRequests: 1 });
     }
     active.store.add(increments);
-    if (active.warnings && !active.failed) warnProviderSpend(active.store, active.warnings, increments);
+    if (active.warnings && !active.failed) warnProviderSpend(active.store, active.warnings, increments, entry.timestamp);
   } catch {
     active.failed = true;
     try {

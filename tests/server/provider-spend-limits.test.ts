@@ -84,6 +84,35 @@ test("a warning persistence failure cannot turn a successful charge into a stora
   }
 });
 
+test("late settlements use the charged UTC day without displacing the current warning", () => {
+  const cost = Math.round(computeEntryCost(row("price")).estimate!.cost.total * 1e6) / 1e6;
+  const rules = [{ ...limits[0], period: "day" as const, limitUsd: 2 * cost, warnAtPercent: [50, 100] }];
+  const midnight = Date.UTC(2026, 0, 1);
+  const log = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    providerSpendExclusions(rules);
+    for (const [id, timestamp] of [["new", midnight], ["new2", midnight], ["late", midnight - 1]] as const) {
+      recordProviderSpend({ ...row(id), timestamp });
+    }
+    closeProviderSpend();
+    providerSpendExclusions(rules);
+    recordProviderSpend({ ...row("new3"), timestamp: midnight });
+    expect(log.mock.calls.map(([message]) => String(message).match(/\d+%/)?.[0])).toEqual(["50%", "100%", "50%"]);
+  } finally { log.mockRestore(); }
+});
+
+test.each([[50, 80], [80, 50]])("duplicate warning rules coalesce regardless of order (%i, %i)", (a, b) => {
+  const rules = [a, b].map(percent => ({ ...limits[0], limitUsd: 0.000001, warnAtPercent: [percent] }));
+  const log = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    providerSpendExclusions(rules);
+    recordProviderSpend(row("crossed"));
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][0]).toContain("reached 80%");
+    expect(log.mock.calls[0][0]).toContain(a === 80 ? "budget #1 " : "budget #2 ");
+  } finally { log.mockRestore(); }
+});
+
 test("warnings reset with the UTC period and skip unrelated or unpriced usage", () => {
   const meta = new Map<string, string>();
   const messages: string[] = [];
@@ -266,7 +295,8 @@ test("a paid HTTP call exhausts the shared limit across proxy restarts", async (
       choices: [{ index: 0, message: { role: "assistant", content: "OK" }, finish_reason: "stop" }],
       usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } });
   } });
-  const rules = [{ ...limits[0], provider: "demo", limitUsd: 0.000001 }];
+  const rules = [50, 80].map(percent => ({ ...limits[0], provider: "demo", limitUsd: 0.000001, warnAtPercent: [percent] }));
+  const log = spyOn(console, "warn").mockImplementation(() => {});
   let server: ReturnType<typeof startServer> | undefined;
   try {
     saveConfig({ port: 0, hostname: "127.0.0.1", defaultProvider: "demo", providerSpendLimits: rules, providers: {
@@ -287,7 +317,11 @@ test("a paid HTTP call exhausts the shared limit across proxy restarts", async (
     expect(second.status).toBe(403);
     expect(await second.json()).toMatchObject({ error: { code: "key_budget_exceeded" } });
     expect(hits).toBe(1);
+    const notices = log.mock.calls.filter(([message]) => String(message).includes("Provider budget #"));
+    expect(notices).toHaveLength(1);
+    expect(notices[0][0]).toContain("reached 80%");
   } finally {
+    log.mockRestore();
     await server?.stop(true);
     await upstream.stop(true);
   }

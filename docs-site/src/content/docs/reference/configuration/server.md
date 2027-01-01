@@ -1441,13 +1441,18 @@ Use the routed provider ID. Each key's own restrictions still apply.
 ```json
 {
   "providerSpendLimits": [
-    { "provider": "openai", "period": "month", "limitUsd": 50 },
+    { "provider": "openai", "period": "month", "limitUsd": 50, "warnAtPercent": [50, 80, 100] },
     { "provider": "anthropic", "period": "week", "limitUsd": 10 }
   ]
 }
 ```
 
 Choose `day`, `week` (Monday start), `month` or `total` (no reset). Periods use UTC.
+Optional `warnAtPercent` accepts unique whole percentages from 1 to 100. Omit it or use
+an empty list to leave warnings off. When a request settles, OpenCodex logs the highest
+newly crossed threshold and requests a desktop notification on supported hosts.
+Rules with the same provider, period and limit share thresholds. Late charges count
+toward the period in which the request started. Warnings never change admission.
 Collection starts on the first admission with a rule enabled. Earlier logs are not imported.
 Omitting the setting or using an empty list pauses collection and keeps the recorded totals.
 
