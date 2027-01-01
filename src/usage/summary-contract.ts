@@ -351,7 +351,8 @@ export function localDateKey(ts: number): string {
 
 export function dayCountForAllRange(oldest: number | null, now: number): number {
   if (oldest === null) return 1;
-  return Math.min(MAX_USAGE_DAY_BUCKETS, Math.max(1, Math.ceil((now - oldest) / DAY_MS) + 1));
+  const days = Math.round((startOfLocalDay(now) - startOfLocalDay(oldest)) / DAY_MS) + 1;
+  return Math.min(MAX_USAGE_DAY_BUCKETS, Math.max(1, days));
 }
 
 export function customWindowDates(window: UsageTimeWindow): string[] {

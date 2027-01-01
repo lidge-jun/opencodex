@@ -313,3 +313,15 @@ test.each(["no output first", "no duration first"] as const)("attempts without a
   expect(speeds(row)).toEqual(speeds(entry));
   expect(speeds(row)[0]).toEqual([0, 0, 0]);
 });
+
+test("all-range history has one bucket per local calendar day, including daylight saving changes", () => {
+  const dates = (oldest: Date, now: Date) => {
+    const entry = { requestId: "r", timestamp: oldest.getTime(), provider: "openai", model: "gpt-5.5", status: 200, durationMs: 1, usageStatus: "reported", totalTokens: 2 } satisfies PersistedUsageEntry;
+    return summarizeUsage([entry], "all", now.getTime()).days.map(row => row.date);
+  };
+  expect(dates(new Date(2027, 0, 1, 12), new Date(2027, 0, 1, 13))).toEqual(["2027-01-01"]);
+  expect(dates(new Date(2027, 0, 1, 23, 59), new Date(2027, 0, 2, 0, 1))).toEqual(["2027-01-01", "2027-01-02"]);
+  for (const [month, day] of [[2, 7], [3, 4], [8, 26], [9, 31]] as const) {
+    expect(dates(new Date(2026, month, day, 23, 59), new Date(2026, month, day + 2, 0, 1))).toHaveLength(3);
+  }
+});
