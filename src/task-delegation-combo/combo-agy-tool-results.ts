@@ -112,7 +112,8 @@ function confirmedOutput(item: Record<string, unknown>, shell: boolean, stripEnv
     const streams = [rec.stdout, rec.stderr].filter(nonempty);
     const aliases = shell ? [...new Set(fields.filter(nonempty))] : [];
     const values = shell ? [...aliases, ...streams] : [[...fields, rec.stdout].find(value => typeof value === "string")].filter(nonempty);
-    if (values.some(value => uncertainText(value, hasZeroExit(rec)))) return;
+    if (values.some(value => uncertainText(value, hasZeroExit(rec)))
+      || (!shell && nonempty(rec.stderr) && uncertainText(rec.stderr, hasZeroExit(rec)))) return;
     if (shell && streams.length) {
       const combined = streams.join("\n");
       texts.push(...aliases.filter(value => !streams.includes(value) && value !== combined), combined);

@@ -34,7 +34,62 @@ const userUrl = "https://fixture.invalid/v1";
 const parse = (text: string) => Bun.TOML.parse(text.replace(/^\uFEFF/, ""));
 
 describe("structural root ownership and multiline preservation", () => {
+  function assertJournalReplacementPreservesAgyOwnership() {
+    const fixture = mkdtempSync(join(tmpdir(), "ocx-agy-replacement-"));
+    const codexHome = join(fixture, "codex");
+    const ocxHome = join(fixture, "ocx");
+    mkdirSync(codexHome);
+    mkdirSync(ocxHome);
+    try {
+      const script = `
+        const fs = require("node:fs");
+        const path = require("node:path");
+        const { writeJournal, markJournalInjectedState, journaledAgyTaskMcp } = require("./src/codex/journal");
+        const { transformManagedAgyTaskMcpServer } = require("./src/agy-delegation/subagent-bridge");
+        const { deriveCodexInjectionPlan } = require("./src/codex/inject/plan");
+        const { getDefaultConfig } = require("./src/config/proxy-env");
+        const file = path.join(process.env.CODEX_HOME, "config.toml");
+        const base = 'model = "native"\\n';
+        fs.writeFileSync(file, base);
+        writeJournal();
+        const managed = transformManagedAgyTaskMcpServer(base, true);
+        const markerFree = managed.replace('# Managed by opencodex (agy-task MCP)\\n', '');
+        const unowned = journaledAgyTaskMcp(true);
+        const preserved = transformManagedAgyTaskMcpServer(markerFree, false, unowned);
+        markJournalInjectedState(managed, null, { injectedAgyTaskMcp: true });
+        markJournalInjectedState(base, null, { injectedAgyTaskMcp: false });
+        fs.writeFileSync(file, markerFree);
+        writeJournal({ currentStateIsNative: true, configContent: markerFree });
+        const owned = journaledAgyTaskMcp(true);
+        const plan = source => deriveCodexInjectionPlan(source, {
+          config: { ...getDefaultConfig(), agyDelegation: { enabled: false } },
+          routingTarget: { baseUrl: "http://127.0.0.1:10100/v1", requiresAdmissionToken: false, tokenEnv: "OPENCODEX_API_AUTH_TOKEN" },
+          catalogPathOption: null, journalReadOnly: true,
+        });
+        const removed = plan(markerFree);
+        const custom = plan(markerFree.replace('command = "ocx"', 'command = "my-server"'));
+        console.log(JSON.stringify({ unowned, preserved, markerFree, owned, removed, custom }));
+      `;
+      const child = spawnSync(process.execPath, ["--no-env-file", "--eval", script], {
+        cwd: repoRoot(), env: { ...process.env, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: "", OPENCODEX_HOME: ocxHome },
+        encoding: "utf8", timeout: SPAWN_BUDGET_MS - 5_000,
+      });
+      expect(child.status, child.error?.message ?? child.stderr).toBe(0);
+      const result = JSON.parse(child.stdout);
+      expect(result.unowned).toBe(false);
+      expect(result.preserved).toBe(result.markerFree);
+      expect(result.owned).toBe(true);
+      expect(result.removed.kind).toBe("ok");
+      expect(result.removed.baselineContent).not.toContain("[mcp_servers.opencodex_agy_task]");
+      expect(result.custom.kind).toBe("ok");
+      expect(result.custom.baselineContent).toContain('command = "my-server"');
+    } finally {
+      removeTreeWithRetry(fixture);
+    }
+  }
+
   test("injection preserves user edits and removes only journal-owned AGY settings", () => {
+    assertJournalReplacementPreservesAgyOwnership();
     {
     const plan = (source: string, enabled: boolean) => {
       const result = deriveCodexInjectionPlan(source, {
@@ -134,7 +189,7 @@ describe("structural root ownership and multiline preservation", () => {
       }
     }
   }
-  });
+  }, SPAWN_BUDGET_MS);
 
   test("rewrites and strips the legacy Windows sibling across case and separator differences", () => {
     const owner = { configPath: "C:/fixture/Codex/config.toml" };

@@ -5,6 +5,40 @@ import { quotaPoolAccountRef, quotaPoolIdentityPath } from "../../src/quota-pool
 import { evaluateGptTargetQuota, externalQuotaForDestination, loadExternalGptQuotaSnapshot } from "../../src/task-delegation-combo/gpt-quota";
 import { makeTempDir, makeConfig, restoreFixture } from "./local-codex-fixture";
 
+async function assertScopedProxyQuotaMergesFreshDiskQuota() {
+  try {
+    const config = makeConfig("C:\\workspace");
+    config.providers.custom = { ...config.providers.openai, authMode: "oauth", models: ["gpt-5", "gpt-6"] };
+    const now = Date.now();
+    const observedAt = new Date(now).toISOString();
+    const window = (usedPercent: number, time: string, scopeModel?: string) => ({
+      id: "weekly", kind: "weekly" as const, label: "weekly", usedPercent, source: "measured" as const, observedAt: time, scopeModel,
+    });
+    const load = (accountTime: string) => loadExternalGptQuotaSnapshot(config, { configDir: "C:\\config", now }, {
+      fetchProxyQuotaPool: async () => ({
+        schema: "ocx.quota-pool/1", generatedAt: observedAt,
+        producer: { version: "test", role: "standalone", homeId: `home_${"a".repeat(32)}` },
+        providers: [{ provider: "custom", accounts: [{ provider: "custom", accountRef: "account", state: "available", windows: [window(10, accountTime)] }],
+          pooled: { windows: [window(80, observedAt, "gpt-5")] } }],
+      }),
+      readDiskFile: path => path.endsWith("provider-account-quota-cache.json")
+        ? JSON.stringify({ version: 1, rows: { "custom\0account": { updatedAt: now, weeklyPercent: 100 } } })
+        : path.endsWith("auth.json") ? JSON.stringify({ custom: { accounts: [{ id: "account" }] } }) : null,
+    });
+    const stale = await load(new Date(now - 24 * 60 * 60_000).toISOString());
+    expect(stale?.custom).toMatchObject({ source: "disk_cache", usedPercent: 100, exhausted: true, scoped: { "gpt-5": { usedPercent: 80 } } });
+    expect(evaluateGptTargetQuota(config, { provider: "custom", model: "gpt-6" }, now, undefined, {
+      isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "unknown" }), externalSnapshot: stale ?? undefined,
+    })).toMatchObject({ available: false });
+    const fresh = await load(observedAt);
+    expect(fresh?.custom).toMatchObject({ source: "proxy_api", usedPercent: 10, exhausted: false, scoped: { "gpt-5": { usedPercent: 80 } } });
+    expect(externalQuotaForDestination(fresh!, "custom", config.providers.custom!, undefined, "custom", "gpt-5"))
+      .toMatchObject({ usedPercent: 80, exhausted: false });
+  } finally {
+    restoreFixture();
+  }
+}
+
 function assertDoesNotApplyProviderLevelProxyExhaustionWithoutAFixed() {
   try {
     const config = makeConfig("C:\\workspace");
@@ -483,6 +517,7 @@ async function assertNormalizesSecondsBasedProviderResetTimestampsBeforeComparin
 }
 
 export async function assertGptQuotaSources() {
+  await assertScopedProxyQuotaMergesFreshDiskQuota();
   const config = makeConfig("C:\\workspace");
   const cancel = new AbortController();
   const pending = loadExternalGptQuotaSnapshot(config, { signal: cancel.signal }, {

@@ -224,6 +224,14 @@ function assertProviderPATCHCannotRedirectAnExistingDecisionModelToACP() {
   const cfg = config({ auto: { strategy: "jev", targets, decisionModel: "b/m2" } });
   const candidate = { ...cfg.providers.b!, adapter: "agy-acp" as const, baseUrl: "https://antigravity.example/acp" };
   expect(decisionModelProviderPatchError(cfg, "b", candidate)).toContain("must not route to an agy-acp provider");
+  cfg.providers.b!.modelAdapters = { m2: "agy-acp" };
+  expect(decisionModelRouteError(cfg, "auto", "b/m2")).toContain("agy-acp");
+  const indirect = config({
+    ordinary: { strategy: "failover", targets: [{ provider: "a", model: "m1" }, { provider: "bee", model: "m2" }] },
+    auto: { strategy: "jev", targets, decisionModel: "combo/ordinary" },
+  });
+  indirect.providers.b!.alias = "bee";
+  expect(decisionModelProviderPatchError(indirect, "b", { ...candidate, alias: "bee" })).toContain("agy-acp");
 }
 
 function assertProviderPATCHValidatesANewlyAddedBareDecisionModelCandidate() {

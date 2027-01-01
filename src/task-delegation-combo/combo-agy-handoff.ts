@@ -454,7 +454,8 @@ export function buildStructuredAgyHandoffPrompt(
   const priorInput = Array.isArray(raw?.input) ? raw.input.slice(0, currentTaskStart(raw.input, false)) : [];
   const priorRequest = priorInput.map(item => userInstruction(asRecord(item))).filter(Boolean).at(-1);
   const priorProposal = getLastCompletedAssistantText({ input: priorInput });
-  const referentialContext = /^(?:go ahead|yes|sure|proceed|approved|do it|make that change|please do|sounds good|okay|ok)\b/i.test(latestUser)
+  const referentialContext = (/^(?:go ahead|yes|sure|proceed|approved|do it|make that change|please do|sounds good|okay|ok)\b/i.test(latestUser)
+    || /^(?:please\s+)?(?:implement|apply|execute|proceed with|do|make|use|try)\s+(?:that|this|those|them|it)\b/i.test(latestUser))
     && !NEW_TASK_PREFIX_RE.test(latestUser) && priorRequest && priorProposal
     ? `Prior request: ${clipText(priorRequest, MAX_SNIPPET_CHARS)}\nAssistant proposal: ${priorProposal}` : undefined;
   return {

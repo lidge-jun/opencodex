@@ -277,6 +277,18 @@ function assertRequiresEveryShellOutcomeToBeSuccessfulAndPreservesEarlier() {
   }
 }
 
+function assertNonShellStderrCanBlockAnOtherwiseSuccessfulResult() {
+  try {
+    const body = (output: object) => ({ input: [call, { ...result, output: [output] }] });
+    expect(boundary(body({ stdout: "Updated a.ts", stderr: "connection reset" }))).toMatchObject(blocked);
+    expect(boundary(body({ text: "Updated a.ts", stderr: "write failed" }))).toMatchObject(blocked);
+    expect(boundary(body({ stdout: "Updated a.ts", stderr: "" }))).toEqual(confirmed);
+    expect(boundary(body({ stdout: "Updated a.ts", stderr: "notice" }))).toEqual(confirmed);
+  } finally {
+    restoreFixture();
+  }
+}
+
 function assertRefusesACompletedMutatingCallWithoutItsActionPayload() {
   try {
     expect(boundary({ input: [{ ...call, arguments: undefined }, result] })).toMatchObject(blocked);
@@ -400,6 +412,7 @@ export async function assertAcpBatchReplay() {
   assertKeepsSystemAndDeveloperConstraintsWithoutReplayingMetadataForEvery();
   assertPreservesTheFullCurrentInstructionInNewAndRetainedTasks();
   assertRequiresEveryShellOutcomeToBeSuccessfulAndPreservesEarlier();
+  assertNonShellStderrCanBlockAnOtherwiseSuccessfulResult();
   assertRefusesACompletedMutatingCallWithoutItsActionPayload();
   assertRefusesHandoffWhenActionArgumentsExceedTheCompletePayloadLimit();
   assertBlocksEvenOnAnActiveLane();

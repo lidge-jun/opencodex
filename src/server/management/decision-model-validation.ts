@@ -1,7 +1,7 @@
 import { resolveComboId } from "../../combos/identifiers";
 import { comboDependsOnProvider } from "../../combos/types";
 import { previewRouteModel } from "../../router";
-import { resolveProviderSelectorName } from "../../providers/provider-selector";
+import { resolveComboTargetProvider } from "../../combos/target-provider";
 import { selectorCandidateProviders } from "../../config/schema/agy-acp-references";
 import type { OcxComboConfig, OcxConfig, OcxProviderConfig } from "../../types";
 import { parseSyntheticRowId } from "../fast-row";
@@ -61,13 +61,13 @@ export function decisionModelRouteError(config: OcxConfig, comboId: string | und
     if (route.provider.adapter === "jev-decision") {
       return `${subject} must not route to a jev-decision provider`;
     }
-    if (route.provider.adapter === "agy-acp" || route.provider.adapter === "vibe-acp") {
-      return `${subject} must not route to an ${route.provider.adapter} provider`;
+    const effectiveAdapter = route.provider.modelAdapters?.[route.modelId] ?? route.staticPolicy.model.adapter;
+    if (effectiveAdapter === "agy-acp" || effectiveAdapter === "vibe-acp") {
+      return `${subject} must not route to an ${effectiveAdapter} provider`;
     }
     if (route.routeKind !== "explicit-account") {
       for (const providerName of selectorCandidateProviders(config, selector)) {
-        const key = resolveProviderSelectorName(config.providers, providerName);
-        const adapter = key && config.providers[key]?.adapter;
+        const adapter = resolveComboTargetProvider(config, { provider: providerName }).provider?.adapter;
         if (adapter === "agy-acp" || adapter === "vibe-acp") {
           return `${subject} must not route to an ${adapter} provider`;
         }
@@ -98,7 +98,8 @@ export function decisionModelProviderPatchError(config: OcxConfig, name: string,
     // Unrelated unusable routes remain runtime fail-open cases. A qualified dependency
     // still counts when the old row is disabled and preview cannot resolve it.
     if (!explicit) {
-      const possible = selectorCandidateProviders(prospective, selector).has(name);
+      const possible = [...selectorCandidateProviders(prospective, selector)].some(provider =>
+        resolveComboTargetProvider(prospective, { provider }).providerName === name);
       try {
         const route = previewRouteModel(config, selector);
         if (route.providerName !== name && (route.routeKind === "explicit-account" || !possible)) continue;

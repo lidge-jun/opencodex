@@ -20,6 +20,14 @@ function assertValidatesConfigTaskDelegationCombosSeparatelyFromTurnLevelCombos(
     expect(taskDelegationCombosConfigError(cfg)).toBeNull();
     expect(validateConfigCandidate(cfg).ok).toBe(true);
 
+    const collision = structuredClone(cfg);
+    collision.codexAccountNamespaces = { work: "account-a" };
+    collision.providers.agy = { ...collision.providers.openai!, adapter: "agy-acp", alias: "work" };
+    collision.taskDelegationCombos!.default!.gptTargets = [{ provider: "work", model: "gpt-5" }];
+    expect(taskDelegationCombosConfigError(collision)).toBeNull();
+    delete collision.codexAccountNamespaces;
+    expect(taskDelegationCombosConfigError(collision)).toContain("cannot use an Antigravity");
+
     const bad = structuredClone(cfg);
     bad.taskDelegationCombos!.default!.gptTargets = [{ provider: "antigravity-acp", model: "gemini-3.8-flash" }];
     expect(taskDelegationCombosConfigError(bad)).toContain("cannot use an Antigravity");

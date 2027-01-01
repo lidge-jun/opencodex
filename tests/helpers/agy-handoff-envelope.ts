@@ -87,7 +87,7 @@ function assertKeepsACompletedAnswerBoundaryAndDoesNotLabelIt() {
 }
 
 function assertKeepsTheApprovedRequestAndProposalForAReferentialConfirmation() {
-  for (const approval of ["Go ahead.", "Sure.", "Make that change."] as const) {
+  for (const approval of ["Go ahead.", "Sure.", "Make that change.", "Implement that.", "Apply it please."] as const) {
     const handoff = buildStructuredAgyHandoffPrompt({ input: [
       { role: "user", content: "Rename src/parser.ts to src/reader.ts and update imports." },
       { role: "assistant", status: "completed", content: "Shall I make that change?" },
@@ -103,7 +103,7 @@ function assertDoesNotCarryPriorContextAcrossAnExplicitNewTask() {
   const handoff = buildStructuredAgyHandoffPrompt({ input: [
     { role: "user", content: "Prior task" },
     { role: "assistant", status: "completed", content: "Prior proposal" },
-    { role: "user", content: "New task: inspect src/reader.ts" },
+    { role: "user", content: "New task: inspect this file" },
   ] }, "new_task_entry");
   expect(handoff.contextSummary).toBeUndefined();
 }

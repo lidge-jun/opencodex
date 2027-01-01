@@ -279,6 +279,7 @@ export function writeJournal(options: WriteJournalOptions = {}, hooks: AtomicWri
       openai_base_url: previous.injectedOpenaiBaseUrl,
       experimental_realtime_ws_base_url: previous.injectedRealtimeWsBaseUrl,
     }) } : {}),
+    ...(previous?.injectedAgyTaskMcp === true ? { injectedAgyTaskMcp: true } : {}),
     pid: process.pid,
     owner: options.owner?.kind === "client"
       ? { kind: "client", apiKeyId: options.owner.apiKeyId }

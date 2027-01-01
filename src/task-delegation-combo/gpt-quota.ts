@@ -248,13 +248,11 @@ export async function loadExternalGptQuotaSnapshot(
 
   const readDiskFile = deps.readDiskFile ?? defaultReadDiskFile;
   const providerDisk = readProviderDiskQuotaSnapshot(config, configDir, now, readDiskFile);
-  for (const [provider, entry] of Object.entries(providerDisk)) {
-    if (!Object.hasOwn(merged, provider)) merged[provider] = entry;
-  }
-
   const codexDisk = readCodexDiskQuotaSnapshot(config, configDir, now, readDiskFile);
-  for (const [key, entry] of Object.entries(codexDisk)) {
-    if (!Object.hasOwn(merged, key)) merged[key] = entry;
+  for (const [key, entry] of Object.entries({ ...codexDisk, ...providerDisk })) {
+    const proxy = merged[key];
+    if (!proxy) merged[key] = entry;
+    else if (proxy.usedPercent === undefined && !proxy.exhausted) merged[key] = { ...entry, scoped: proxy.scoped };
   }
 
   return Object.keys(merged).length > 0 ? merged : null;

@@ -6,6 +6,7 @@ import * as z from "zod/v4";
 import { redactSecretString } from "../lib/redact";
 import { isAgyAcpProvider } from "../config/schema/agy-acp-references";
 import { effectiveProviderAlias } from "../providers/default-aliases";
+import { codexAccountNamespaceAccountId } from "../codex/account-namespace-match";
 import type { OcxTaskDelegationComboConfig } from "./types";
 
 const GPT_FAMILY_PATTERN = /^(?:gpt-|o1(?:$|[-.])|o3(?:$|[-.])|o4(?:$|[-.])|chatgpt-)/i;
@@ -101,6 +102,7 @@ export function taskDelegationCombosConfigError(rawConfig: unknown): string | nu
   for (const [comboId, combo] of Object.entries(parsed.data)) {
     for (let i = 0; i < combo.gptTargets.length; i++) {
       const target = combo.gptTargets[i]!;
+      if (codexAccountNamespaceAccountId(rawConfig.codexAccountNamespaces, target.provider) !== undefined) continue;
       if (isAgyProvider(providers, target.provider)) {
         return redactSecretString(`taskDelegationCombos.${comboId}.gptTargets.${i}.provider: GPT targets cannot use an Antigravity (agy-acp) provider`);
       }
