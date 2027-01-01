@@ -506,6 +506,9 @@ describe("Responses refusal -> Anthropic Messages", () => {
       .toEqual({ blocks: ["text:No."], stopReason: "refusal" });
     expect(await translate([delta, completed(message(refusal("No."), refusal("No.")))]))
       .toEqual({ blocks: ["text:No.No."], stopReason: "refusal" });
+    const shifted = [delta, { ...delta, output_index: 2, delta: "Sorry." }];
+    expect(await translate([...shifted, completed(message(refusal("No.")), message(refusal("Sorry.")), message(refusal("Bye.")))]))
+      .toEqual({ blocks: ["text:No.Sorry.Bye."], stopReason: "refusal" });
   });
 
   test("stream: a refusal keeps its place before a tool call and tool_use wins", async () => {

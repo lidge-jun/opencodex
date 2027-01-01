@@ -187,16 +187,31 @@ export class ResponsesMessageBlocks {
     const output = Array.isArray(response.output) ? response.output : [];
     const parts = output.flatMap((item, outputIndex) =>
       isRec(item) && item.type === "message" && Array.isArray(item.content)
-        ? item.content.flatMap((part, contentIndex) => isRec(part) && part.type === "refusal"
+        ? item.content.flatMap((part, contentIndex) => isRec(part) && part.type === "refusal" && typeof part.refusal === "string" && part.refusal
           ? [{ outputIndex, contentIndex, key: `${outputIndex}:${contentIndex}`, text: part.refusal }] : [])
         : []);
-    // A terminal response may renumber its output, so each delivered part that has no counterpart
-    // at its own position accounts for one part with the same text elsewhere.
-    const moved = [...this.refusals].filter(([key]) => !parts.some(part => part.key === key)).map(([, { text }]) => text);
-    for (const { outputIndex, contentIndex, key, text } of parts) {
-      const match = this.refusals.has(key) ? -1 : moved.findIndex(delivered => delivered === text);
-      if (match >= 0) moved.splice(match, 1);
-      else this.refusal(outputIndex, contentIndex, text, false);
+    // A terminal response may renumber its output. Each delivered part accounts for one terminal part:
+    // the same text at its own position first, then the same text elsewhere, then a longer text in place.
+    const delivered = new Map(this.refusals);
+    const keysByText = new Map<string, string[]>();
+    for (const [key, { text }] of delivered) {
+      const keys = keysByText.get(text);
+      if (keys) keys.push(key);
+      else keysByText.set(text, [key]);
+    }
+    const missing = parts
+      .filter(({ key, text }) => delivered.get(key)?.text !== text || !delivered.delete(key))
+      .filter(({ text }) => {
+        const keys = keysByText.get(text) ?? [];
+        while (keys.length > 0) if (delivered.delete(keys.pop()!)) return false;
+        return true;
+      });
+    for (const { outputIndex, contentIndex, key, text } of missing) {
+      if (delivered.has(key)) this.refusal(outputIndex, contentIndex, text, false);
+      else {
+        this.sawRefusal = true;
+        this.text(text);
+      }
     }
     this.releaseRefusals();
   }
