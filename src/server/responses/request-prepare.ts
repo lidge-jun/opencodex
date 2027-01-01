@@ -37,7 +37,7 @@ import { clientCancelledResponse } from "./core-errors";
 import { canPassThroughEncryptedV2AgentTask, resolveSubagentFallbackModelEligibility } from "./core-normalize";
 import type { HandleResponsesOptions, ResponsesAdmissionState, ResponsesDispatchers, ResponsesRequestContext } from "./core-options";
 import { hasUnreadableEncryptedAgentTask } from "./encrypted-payload";
-import { acpResumeOwner, httpAcpResumeOwner } from "./replay-owner";
+import { acpResumeOwner, httpAcpClientScope, httpAcpResumeOwner } from "./replay-owner";
 import { annotateParsedRequestConversationAndLog, finalizeResolvedCodexAuth, normalizeAndValidatePreparedRoute } from "./request-prepare-auth";
 import { leaveDirectLaneIfRerouted, restoreDirectRequestConversation } from "./request-prepare-direct-lane";
 import { createInboundRouteResolver, decodeAndApplyIngressOverrides, mapRouteResolutionError, type SubagentFallback } from "./request-prepare-routing";
@@ -74,7 +74,7 @@ function parseAndAnnotateResponsesRequest(args: {
     parsed._admissionPrincipalId = replayPrincipal;
     parsed._acpResumeOwner = options.inboundTransport === "websocket"
       ? acpResumeOwner(replayPrincipal, inboundOwnThreadId, options.acpResumeConnection, config)
-      : httpAcpResumeOwner(replayPrincipal, inboundOwnThreadId, config, originalBody);
+      : httpAcpResumeOwner(replayPrincipal, inboundOwnThreadId, config, originalBody, httpAcpClientScope(req.headers, originalBody, options));
     const catalogBody = options.directRequest && parsed.context.tools?.length
       ? { tools: parsed.context.tools.map(tool => ({ type: "function", name: tool.name })) } : parsed._rawBody;
     const currentCatalog = currentTurnWireToolCatalogBody(catalogBody, parsed._replayPrefixLen);

@@ -22,8 +22,6 @@ precedence over a file ID. tests/providers/claude-cli-client-http.test.ts covers
 
 Mistral's registry entry in `data/providers/registry.v1.json` declares `zai-glm-5-3` native input as text-only, so registry enrichment enrolls that model in the enabled vision sidecar for existing configurations: the catalog advertises image attachments and request preprocessing sends GLM descriptions. Native Mistral vision models and explicit operator modalities retain precedence (tests/vision/mistral-vision-sidecar.test.ts).
 
-A registry entry can also declare `inputModalities` for the whole provider. It covers ids the per-model maps do not list, such as models from live discovery, and a per-model declaration still wins. AI Stupid Level declares text, so an image for one of its pinned models is described or stripped instead of being sent to the router (tests/providers/aistupidlevel-provider.test.ts).
-
 Final image/video client tool output follows the [explicit empty client-catalog boundary](../transports/responses-wire-shapes.md#declared-tool-membership-by-inbound-wire), after internal hosted operations and before client delivery or continuation state. Internal media execution retains its existing behavior.
 
 The configuration-only [plaintext V2 contract](../subagents.md#plaintext-v2-agent-messages)
@@ -394,3 +392,9 @@ Dashboard Fast-row persistence and client refresh follow the [Fast selector rows
 Image-bearing Codex history follows the selected model's existing compaction handling after a
 [compaction routing override](../transports/responses-failover.md#compaction-routing-overrides).
 Image responses relay the image generation request ID only when it is a bounded opaque token.
+
+## Provider-wide input modalities
+
+A registry entry can also declare `inputModalities` for the whole provider. It covers ids the per-model maps do not list, such as models from live discovery, and a per-model declaration still wins. AI Stupid Level declares text, so an image for one of its pinned models is described or stripped instead of being sent to the router (tests/providers/aistupidlevel-provider.test.ts).
+
+The published catalog agrees with that gate. `applyProviderConfigHints` resolves a row in this order: exact `modelCapabilities`, `modelInputModalities`, the operator's provider-wide `inputModalities`, what discovery reported for the model, the registry's provider-wide default, then Azure vendor metadata. `src/codex/catalog/provider-input-modalities.ts` keeps the registry default apart from the captured provider, because merged into it the default would look like an operator declaration and outrank live evidence. A provider-wide `image` never applies to a `noVisionModels` member; only the sidecar rewrite adds it there. A custom row that declares nothing inherits the same answer. Cursor and Antigravity ACP discovery may attach `inputModalities` to a model; a malformed list, or one without `text`, is ignored.

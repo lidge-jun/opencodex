@@ -55,6 +55,10 @@ export interface CursorRunRequest {
    * decoded ConversationStateStructure. Used for tool-result continuations.
    */
   checkpointSuffixStart?: number;
+  /** Checkpoint adopted by principal rather than thread; dropped when the turn fails. */
+  _principalCheckpointRef?: string;
+  /** Fingerprint of the reply this turn emitted, recorded before its checkpoint is saved. */
+  _replyFingerprint?: string;
   /** Internal ingress snapshot for single-turn metadata trace; never serialized on the wire. */
   _clientToolTraceIngress?: CursorClientToolTraceIngress;
   /** Internal handle carrying the active trace turn across retries; never serialized on the wire. */

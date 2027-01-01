@@ -23,12 +23,16 @@ Elija el modo para **Nuevas sesiones**. Las sesiones existentes mantienen la sup
 
 **v2-plaintext** usa las asignaciones V2 del catálogo con la anulación global desactivada y compila mensajes de tareas aptos en texto sin cifrar. Es una opción experimental con consentimiento explícito; consulta [sus condiciones](/es/guides/subagent-v1-default/).
 
-En **v2**, la opción **Mantener ChatGPT en v1** (`keepNativeChatGptOnV1`) conserva Sol/Terra en v1 para que puedan crear subagentes Grok o Claude. Los agentes principales nativos de ChatGPT cifran el cuerpo de las tareas `NEW_TASK` en v2 y los modelos enrutados no pueden leerlo. Los agentes principales enrutados permanecen en v2, donde las tareas de sus subagentes son texto plano. Para este modo híbrido, OpenCodex desactiva la anulación global `multi_agent_v2`, porque Codex la aplica antes que los ajustes por modelo del catálogo. Es una opción de v2 independiente del modo `v2-plaintext`.
+En **v2**, la opción **Mantener ChatGPT en v1** (`keepNativeChatGptOnV1`) conserva Sol/Terra en v1 para que puedan crear subagentes Grok o Claude. Los agentes principales nativos de ChatGPT cifran el cuerpo de las tareas `NEW_TASK` en v2 y los modelos enrutados no pueden leerlo. Los agentes principales enrutados usan v2 de forma predeterminada. Si un proveedor de Responses de terceros genera tareas cifradas que el subagente no puede leer, asigne v1 a ese modelo principal. Para este modo híbrido, OpenCodex desactiva la anulación global `multi_agent_v2`, porque Codex la aplica antes que los ajustes por modelo del catálogo. Es una opción de v2 independiente del modo `v2-plaintext`.
 
-Un modelo concreto también puede tener su propia interfaz, sea cual sea el modo: `ocx v2 model-mode <model> <v1|v2|v2-plaintext>` la establece y `default` la elimina. Los modelos sin entrada siguen el modo. La entrada decide qué herramientas recibe ese modelo al iniciar una sesión y si puede seguir delegando cuando lo crea un agente principal v2: un subagente v1 trabaja sin poder delegar. Una entrada v1 necesita la anulación global desactivada, igual que la opción anterior.
+Use `ocx v2 model-mode <modelo> <v1|v2|v2-plaintext>` para elegir el modo de un modelo por su identificador del catálogo. Para un modelo enrutado, copie el identificador completo de `ocx models live` con el proxy en ejecución. Si omite el prefijo del proveedor, puede seleccionar un modelo nativo del mismo nombre sin recibir un aviso.
+
+Para un modelo nativo vinculado a una cuenta, copie `<selector>/<modelo>` del catálogo sincronizado de Codex. El prefijo es el selector configurado para esa cuenta. Para los modelos nativos estándar, `ocx models live` solo muestra el identificador sin prefijo, que selecciona otra entrada.
+
+La entrada tiene prioridad sobre el modo global y sobre **Mantener ChatGPT en v1**. También se aplica cuando el modelo actúa como subagente. `default` elimina solo esa entrada. Para activar `v2-plaintext` se requiere `--acknowledge-plaintext-agent-messages`. En modo base, si `multi_agent_v2` está activo, revise el efecto sobre los demás modelos antes de ejecutar `ocx v2 off` para poder asignar v1.
 
 :::tip[¿Tienes dudas?]
-Usa **v1**, el modo predeterminado. Elige **base** o **v2** solo si el modelo principal y el subagente están del mismo lado del límite de proveedores: en ambos modos, una tarea enviada desde un modelo nativo de ChatGPT a uno enrutado llega cifrada y falla. La opción híbrida de v2 descrita arriba evita ese cruce conservando los modelos nativos en v1. El dashboard pide confirmación antes de elegir base o v2 y enlaza a [Por qué v1 es el valor predeterminado](/es/guides/subagent-v1-default/).
+Empieza con **v1**, el modo predeterminado de las instalaciones nuevas. En v2, un agente principal nativo de ChatGPT puede enviar una tarea cifrada que el subagente enrutado no pueda leer. Antes de elegir **base** o **v2**, consulta [Por qué v1 es el valor predeterminado](/es/guides/subagent-v1-default/).
 :::
 
 <a id="model-switches-and-side-chat-compaction"></a>
@@ -53,16 +57,16 @@ Los sobres mal formados, vacíos, opacos o incompletos aún fallan en la validac
 
 ## Cómo funciona
 
-El modo seleccionado controla el campo `multi_agent_version` en cada entrada del catálogo que lee Codex:
+El modo seleccionado define `multi_agent_version` en el catálogo para los modelos sin una entrada propia en `multiAgentModeByModel`.
 
-- **v1** marca `multi_agent_version = "v1"` en todos los modelos.
+- **v1** marca `multi_agent_version = "v1"`.
 - **base** restaura los pines de aguas arriba. Las entradas sin pines siguen la bandera de la característica nativa `multi_agent_v2`.
 - **v2-plaintext** asigna V2 en el catálogo y desactiva la anulación global; también activa el compilador experimental para solicitudes aptas.
-- **v2** marca `multi_agent_version = "v2"` en todos los modelos, excepto cuando **Mantener ChatGPT en v1** está habilitado: las filas nativas de ChatGPT permanecen en `"v1"` y las filas enrutadas o de combo permanecen en `"v2"`.
+- **v2** marca `multi_agent_version = "v2"`, excepto cuando **Mantener ChatGPT en v1** está habilitado: las filas nativas de ChatGPT permanecen en `"v1"` y las filas enrutadas o de combo permanecen en `"v2"`.
 
 opencodex aplica esto como el pase final tanto al catálogo en vivo `/v1/models` como al catálogo sincronizado al disco. Es por eso que un cambio de modo afecta a las nuevas sesiones de App, CLI y TUI creadas de manera consistente.
 
-Para una lista v2, la elegibilidad tiene tres estados: es elegible una entrada marcada como `"v2"`, establecida explícitamente en `null` o sin campo `multi_agent_version`. Se excluye un pin genuino `"v1"` porque establece que el modelo pertenece a la otra superficie de colaboración.
+Un agente principal v2 puede delegar en un modelo con `multi_agent_version` igual a `"v1"` o `null`, o sin ese campo. El subagente puede completar la tarea, pero solo puede volver a delegar si tiene el valor `"v2"`. En v2, Codex omite las entradas con `"disabled"`.
 
 <a id="which-models-spawn_agent-advertises"></a>
 
@@ -289,7 +293,7 @@ Una bifurcación v2 con el historial completo hereda el modelo del agente princi
 
 ### ¿Por qué falta un modelo configurado en la lista de v2?
 
-Puede estar oculto por el selector, fuera del límite de visualización de 16 modelos, falta en el catálogo o anclado a v1. Un `"v2"`, `null`, o el valor de superficie ausente es elegible; un verdadero `"v1"` pin no lo es.
+Compruebe que el modelo figure en el catálogo, sea visible en el selector y esté entre las primeras 16 entradas aptas por prioridad. En v2, `"disabled"` excluye el modelo. Con `"v1"` puede trabajar sin volver a delegar.
 
 <a id="why-does-spawn_agent-list-models-i-did-not-feature"></a>
 

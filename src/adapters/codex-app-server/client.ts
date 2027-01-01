@@ -81,6 +81,7 @@ interface CodexAppServerClientOptions {
   hostEnv?: NodeJS.ProcessEnv;
   clientVersion?: string;
   spawn?: CodexAppServerSpawn;
+  beforeSpawn?: () => undefined;
   createWorkspace?: () => Promise<CodexTurnWorkspace>;
   reap?: (child: CodexAppServerChild) => Promise<void>;
 }
@@ -102,6 +103,7 @@ export const CODEX_APP_SERVER_ARGS = [
   "-c", 'model_provider="openai"',
   "-c", 'web_search="disabled"',
   "-c", "features.shell_tool=false",
+  "-c", "features.apply_patch_freeform=false",
   "-c", "features.unified_exec=false",
   "-c", "features.view_image=false",
   "-c", "features.multi_agent=false",
@@ -162,17 +164,11 @@ export class CodexAppServerClient {
     const makeWorkspace = options.createWorkspace
       ?? (() => createCodexAppServerWorkspace(options.configDir ?? getConfigDir()));
     const workspace = await makeWorkspace();
-    let env: Record<string, string>;
-    try {
-      env = buildCodexAppServerEnv(options.profile, workspace, options.provider, options.hostEnv ?? process.env);
-    } catch (error) {
-      await workspace.remove().catch(() => {});
-      throw error;
-    }
-
     const spawnFn = options.spawn ?? defaultAgyAcpSpawn;
     let child: CodexAppServerChild;
     try {
+      const env = buildCodexAppServerEnv(options.profile, workspace, options.provider, options.hostEnv ?? process.env);
+      options.beforeSpawn?.();
       child = spawnFn(options.binary, [...CODEX_APP_SERVER_ARGS], { cwd: workspace.dir, env });
     } catch (error) {
       await workspace.remove().catch(() => {});

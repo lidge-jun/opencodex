@@ -227,7 +227,7 @@ export function captureProviderGather(
   for (const key of [
     "modelContextWindows", "modelInputModalities", "modelMaxInputTokens", "modelMaxOutputTokens",
     "modelReasoningEfforts", "modelSupportsReasoningSummaries",
-    "modelSupportsVerbosity", "modelSupportsServiceTier",
+    "modelSupportsVerbosity", "modelSupportsServiceTier", "noVisionModels",
   ] as const) {
     if (staticProvider[key] !== undefined) enriched[key] = detachedClone(staticProvider[key]) as never;
   }

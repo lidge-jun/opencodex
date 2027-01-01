@@ -1,5 +1,5 @@
 import type { OcxProviderConfig } from "../types";
-import { MODEL_ADAPTER_OVERRIDE_ALLOWED } from "../types";
+import { MODEL_ADAPTER_OVERRIDE_ALLOWED, modelInList } from "../types";
 import type { InboundWire, ModelWireDefault, ProviderRegistryEntry } from "./registry/types";
 
 export type StaticPolicySource =
@@ -120,6 +120,18 @@ export function resolvedBaseUrl(
   return (/\{[^}]*\}/.test(entry.baseUrl) || entry.allowBaseUrlOverride) && configuredIsResolved
     ? [configured, "operator"]
     : [entry.baseUrl, "registry"];
+}
+
+/** A provider-wide modality list as it applies to one model: a `noVisionModels` member reads no images. */
+export function withoutBlindModelImageInput(
+  providerWide: readonly string[] | undefined,
+  noVisionModels: readonly string[] | undefined,
+  modelId: string,
+): readonly string[] | undefined {
+  if (!providerWide || providerWide.length === 0) return undefined;
+  if (!providerWide.includes("image") || !modelInList(noVisionModels as string[] | undefined, modelId)) return providerWide;
+  const remaining = providerWide.filter(modality => modality !== "image");
+  return remaining.length > 0 ? remaining : ["text"];
 }
 
 export function sameStringArray(left: readonly string[] | undefined, right: readonly string[]): boolean {

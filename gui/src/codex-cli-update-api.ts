@@ -4,6 +4,7 @@ type CodexCliJobStatus = "queued" | "running" | "applied" | "not_applied" | "ref
 
 export interface CodexCliUpdatePlanView {
   applicable: boolean;
+  terminalApply: boolean;
   refusal: string | null;
   planId: string | null;
   provenance: CodexCliProvenance;
@@ -60,6 +61,7 @@ export function readPlan(value: unknown): CodexCliUpdatePlanView | null {
   const command = Array.isArray(row.command) && row.command.every(part => typeof part === "string") ? row.command as string[] : null;
   return {
     applicable: row.applicable, refusal: str(row.refusal), planId: str(row.planId),
+    terminalApply: row.terminalApply === true && row.openUpdate !== true,
     provenance: row.provenance as CodexCliProvenance, managed: row.managed,
     installedVersion: str(row.installedVersion), targetVersion: str(row.targetVersion), location: str(row.location),
     session: { state: session.state as CodexCliSessionState, matches: typeof session.matches === "number" ? session.matches : null },

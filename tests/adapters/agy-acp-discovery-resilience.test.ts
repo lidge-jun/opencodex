@@ -14,7 +14,7 @@ function harness(count: number, handler: (req: Req, reply: (body: object) => voi
   const stdin = Object.assign(new EventEmitter(), { write(chunk: string) {
     const req = JSON.parse(chunk) as Req; sent.push(req);
     queueMicrotask(() => {
-      if (req.method === "initialize") emit({ id: req.id, result: { protocolVersion: 1 } });
+      if (req.method === "initialize") emit({ id: req.id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true, audio: true, embeddedContext: true } } } });
       else if (req.method === "session/new") emit({ id: req.id, result: { sessionId: "s", configOptions: options(names[0]!) } });
       else handler(req, body => emit(body));
     });
@@ -35,6 +35,8 @@ test("failed and timed out models are skipped, late replies ignored, and session
   });
   const result = await readAgyCatalog(h.child, "/tmp", timings);
   expect(result.ok && result.models.map(x => x.id)).toEqual(["gemini-model-0", "gemini-model-3"]);
+  expect(result.ok && result.allowsEmbeddedContext).toBe(true);
+  expect(result.ok && result.models.map(x => x.inputModalities)).toEqual([["text", "image", "audio"], ["text", "image", "audio"]]);
   expect(h.sent.at(-1)?.method).toBe("session/delete");
 });
 

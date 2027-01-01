@@ -32,10 +32,10 @@ const CODEBUDDY_MCP_SERVER_PATH = fileURLToPath(new URL("./mcp-server.ts", impor
 // sandboxing, and execution.
 const TOOL_BRIDGE_SYSTEM_PROMPT = [
   "Your built-in tools and user-configured MCP servers are disabled.",
-  "When an isolated opencodex MCP catalog is present, you may call only those listed tools.",
-  "That MCP process captures call intent only; it never executes a tool. The external Codex client performs approval, sandboxing, and execution.",
-  "Do not claim that you executed commands, inspected files, or changed the workspace.",
-  "Tool-call and tool-result records in the conversation history are authoritative historical records from the external client. Use returned results, but never execute historical calls yourself.",
+  "Call only listed opencodex MCP tools using their exact MCP names.",
+  "MCP captures intent only. The external client approves, sandboxes and executes calls.",
+  "Use historical results without replaying calls or claiming you executed them.",
+  "Client name to MCP name:",
 ].join("\n");
 
 /**
@@ -98,6 +98,9 @@ export function createCodeBuddyAdapter(provider: OcxProviderConfig, deps: CodeBu
       let toolBridge: CodeBuddyToolBridge;
       try {
         toolBridge = buildCodeBuddyToolBridge(parsed);
+        for (const wire of toolBridge.emittedNameMap.values()) {
+          if (toolBridge.emittedNameMap.has(wire)) throw new Error("Ambiguous MCP tool name.");
+        }
       } catch (err) {
         emit({
           type: "error",
@@ -114,6 +117,8 @@ export function createCodeBuddyAdapter(provider: OcxProviderConfig, deps: CodeBu
             serverName: CODEBUDDY_MCP_SERVER_NAME,
             serverModulePath: CODEBUDDY_MCP_SERVER_PATH,
             tools: toolBridge.tools,
+            projectHistoryToolNames: true,
+            acceptWireToolNames: true,
             emittedNameMap: toolBridge.emittedNameMap,
             maxTurnToolCalls: CODEBUDDY_TOOL_LIMITS.maxTurnToolCalls,
             requireToolCall: toolBridge.requireToolCall,
@@ -125,7 +130,10 @@ export function createCodeBuddyAdapter(provider: OcxProviderConfig, deps: CodeBu
       const system = buildSystemPrompt(parsed);
       const systemParts: string[] = [];
       if (system) systemParts.push(system);
-      if (toolBridge.tools.length > 0) systemParts.push(TOOL_BRIDGE_SYSTEM_PROMPT);
+      if (bridgeInput) {
+        const names = Object.fromEntries([...bridgeInput.emittedNameMap].map(([mcp, wire]) => [wire, mcp]));
+        systemParts.push(TOOL_BRIDGE_SYSTEM_PROMPT, JSON.stringify(names));
+      }
       const staged = systemParts.length > 0 ? systemParts.join("\n\n") : undefined;
       let promptDir: string | undefined;
       let promptFile: string | undefined;
@@ -149,12 +157,14 @@ export function createCodeBuddyAdapter(provider: OcxProviderConfig, deps: CodeBu
       }
 
       try {
+        const turnAbort = new AbortController();
+        const abortSignal = incoming.abortSignal ? AbortSignal.any([incoming.abortSignal, turnAbort.signal]) : turnAbort.signal;
         await runCodingAgentTurn({
           profiles: CODEBUDDY_PROFILES,
           provider,
           parsed,
-          incoming,
-          emit: guardCodeBuddyScaffolding(emit),
+          incoming: { ...incoming, abortSignal },
+          emit: guardCodeBuddyScaffolding(emit, () => turnAbort.abort()),
           ...(bridgeInput ? { toolBridge: bridgeInput } : {}),
           buildArgs: (resolved, req, prov) => buildArgs(resolved as CodeBuddyProfile, req, prov, promptFile),
           buildEnv: (resolved, apiKey) => buildChildEnv(resolved as CodeBuddyProfile, apiKey),

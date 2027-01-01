@@ -1,4 +1,6 @@
 import type { AdapterEvent } from "../../types";
+import { markProxyError } from "../../lib/client-error-body";
+import { REQUIRED_TOOL_CONTRACT_CODE } from "../../lib/errors";
 import { isTranslatorBudgetExceededError } from "../../lib/translator-budget";
 import { isTruncatedStopReason } from "../../responses/truncated-stop-reason";
 import {
@@ -52,7 +54,7 @@ function selectedToolTurnStop(runtime: ClaudeTurnFrameRuntime): boolean {
 }
 
 function fail(runtime: ClaudeTurnFrameRuntime, message: string, code = "protocol_error"): void {
-  runtime.emitOnce({ type: "error", message, status: 502, errorType: "upstream_error", code, retryable: false });
+  runtime.emitOnce(markProxyError({ type: "error" as const, message, status: 502, errorType: "upstream_error", code, retryable: false }));
   runtime.finishTurn("error");
 }
 
@@ -109,7 +111,7 @@ function emitMappedToolEvent(runtime: ClaudeTurnFrameRuntime, event: AdapterEven
     && event.stopReason !== "tool_use"
     && (runtime.state.completedToolCalls ?? 0) === 0
   ) {
-    fail(runtime, "Coding-agent CLI finished without calling the required tool.", "tool_call_required");
+    fail(runtime, "Coding-agent CLI finished without calling the required tool.", REQUIRED_TOOL_CONTRACT_CODE);
     return false;
   }
   if (

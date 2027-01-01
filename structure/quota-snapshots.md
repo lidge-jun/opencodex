@@ -154,9 +154,12 @@ and disk failures remain best-effort. This uses the same maximum deferral as the
 reset ledger in `src/quota/reset-seen-store.ts` without making producer calls write synchronously.
 
 The timer snapshots the latest accepted state and resolves the configured home when it
-runs. Completion, failure, and cancellation reset the deadline. Clearing all Codex quotas
-cancels its pending snapshot; clearing one account persists the remaining rows with the
-existing deadline. Provider cancellation discards the pending row and verdict callbacks.
+runs. A newer queued snapshot only replaces one for the same home. Each keeps the bytes
+captured when its timer fired, even while an earlier write is blocked. Server shutdown waits for queued and active writes for the startup home before releasing
+its writer lease, even if the configured home has changed. Completion, failure, and cancellation reset the deadline. Clearing all Codex quotas
+cancels pending snapshots. Clearing one account removes its rows, evidence and history from
+each home's captured snapshot. A queued save keeps its place. An active save is replaced
+through the same admission and drain path. An unfired timer keeps its deadline. Provider cancellation discards the pending row and verdict callbacks.
 Atomic replacement and account identity checks stay with the existing writer and producer.
 
 tests/codex-integration/codex-quota-persistence.test.ts and

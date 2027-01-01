@@ -40,6 +40,7 @@ import { isVisionReasoningEffort, keepReasoningLevels, modelRecordValue } from "
 import { routedSlug, slugEquals } from "../../providers/slug-codec";
 import type { OcxConfig } from "../../types";
 import { enrichProviderFromRegistry } from "../../providers/derive";
+import { operatorInputModalities } from "../../codex/catalog/provider-input-modalities";
 import { ensureCodexEntitlementFreshness } from "../../codex/model-entitlements";
 import { fetchAllModels } from "./model-discovery";
 import { CatalogGatherBusyError, gatherRoutedModels, type GatherRoutedModelsOptions } from "../../codex/catalog/routed-gather";
@@ -166,7 +167,7 @@ export function effectiveManagementDisplayName(
 /**
  * The modality declaration an editor writes, resolved the way the runtime resolves it: an exact
  * `modelCapabilities` entry first, then the legacy `modelInputModalities` record, both after the
- * registry has filled in whatever the saved config predates.
+ * registry has filled in whatever the saved config predates, then the operator's provider-wide list.
  */
 export function declaredModelInputModalities(
   config: OcxConfig,
@@ -182,7 +183,8 @@ export function declaredModelInputModalities(
   };
   enrichProviderFromRegistry(providerName, enriched);
   const declared = enriched.modelCapabilities?.[modelId]?.inputModalities
-    ?? modelRecordValue(enriched.modelInputModalities, modelId);
+    ?? modelRecordValue(enriched.modelInputModalities, modelId)
+    ?? operatorInputModalities(providerName, provider, modelId);
   return Array.isArray(declared) && declared.length > 0 ? [...declared] : undefined;
 }
 

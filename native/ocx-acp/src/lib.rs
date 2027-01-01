@@ -28,6 +28,7 @@ pub mod policy;
 pub mod pool;
 pub mod process;
 mod program_path;
+pub mod prompt_blocks;
 pub mod protocol;
 mod registry;
 pub mod session;
@@ -96,12 +97,16 @@ pub use process::{
     LaunchSpec, ManagedChild, ReapOptions, StderrFailureReceiver, TurnWorkspace, is_pid_alive,
     is_process_group_alive, resolve_program, spawn_locked,
 };
+pub use prompt_blocks::{
+    AcpPromptBlock, PromptCapabilities, parse_prompt_capabilities, prompt_budget_bytes,
+};
 pub use protocol::{
     ACP_AUTH_REQUIRED, ACP_METHOD_NOT_FOUND, AcpFailureCode, AcpTerminal, AcpUsage,
     ClassifiedFrame, JsonRpcId, MAX_ACP_LINE_BYTES, MAX_ACP_TOTAL_BYTES, NdjsonLineDecoder,
     TurnEvent, acp_terminal, acp_update_to_events, classify_frame, initialize_frame, map_acp_usage,
     map_acp_usage_update, method_not_found_frame, permission_cancelled_frame, session_cancel_frame,
-    session_new_frame, session_prompt_frame, session_resume_frame, set_config_option_frame,
+    session_new_frame, session_prompt_blocks_frame, session_prompt_frame, session_resume_frame,
+    set_config_option_frame,
 };
 pub use session::AcpRuntime;
 pub use stderr::{STDERR_LINE_LIMIT, StderrFailureAction, StderrScanner, StderrStats};

@@ -661,14 +661,14 @@ describe("qoder adapter", () => {
         return child;
       },
     });
-    const request = parsed({ modelId: "unknown-live-id", context: { messages: [{ role: "user", content: [{ type: "image", imageUrl: "data:image/png;base64,AA==" }], timestamp: 0 }] } });
+    const request = parsed({ modelId: "unknown-live-id", context: { messages: [{ role: "user", content: [{ type: "image", imageUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=" }], timestamp: 0 }] } });
     const events: AdapterEvent[] = [];
     await adapter.runTurn!(request, { headers: new Headers(), translatorBudget: createTestTranslatorBudget() }, event => events.push(event));
     expect(spawned).toBe(1);
     const wire = JSON.parse(stdin.trim());
     expect(wire.message.content).toContainEqual({
       type: "image",
-      source: { type: "base64", media_type: "image/png", data: "AA==" },
+      source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=" },
     });
     expect(events.at(-1)).toMatchObject({ type: "done" });
   });
@@ -854,7 +854,7 @@ describe("qoder adapter", () => {
       message: "Coding-agent CLI finished without calling the required tool.",
       status: 502,
       errorType: "upstream_error",
-      code: "tool_call_required",
+      code: "required_tool_contract_unsatisfied",
       retryable: false,
     });
   });
@@ -880,7 +880,7 @@ describe("qoder adapter", () => {
     await adapter.runTurn!(request, { headers: new Headers(), translatorBudget: createTestTranslatorBudget() }, event => events.push(event));
     expect(events.at(-1)).toMatchObject({
       type: "error",
-      code: "tool_call_required",
+      code: "required_tool_contract_unsatisfied",
       message: "Coding-agent CLI finished without calling the required tool.",
     });
   });
@@ -899,7 +899,7 @@ describe("qoder adapter", () => {
     });
     const events: AdapterEvent[] = [];
     await adapter.runTurn!(request, { headers: new Headers(), translatorBudget: createTestTranslatorBudget() }, event => events.push(event));
-    expect(events.at(-1)).toMatchObject({ type: "error", code: "tool_bridge_empty" });
+    expect(events.at(-1)).toMatchObject({ type: "error", status: 400, errorType: "invalid_request_error", code: "tool_catalog_invalid" });
   });
 
   test("replays namespaced tool calls in history with canonical wire identity", async () => {
@@ -1364,7 +1364,7 @@ describe("qoder authoritative tool-turn completion", () => {
     await turnPromise;
 
     expect(clock.scheduled.filter(s => s.delay === 300)).toHaveLength(0);
-    expect(events.at(-1)).toMatchObject({ type: "error", code: "tool_call_required", status: 502 });
+    expect(events.at(-1)).toMatchObject({ type: "error", code: "required_tool_contract_unsatisfied", status: 502 });
   });
 
 });

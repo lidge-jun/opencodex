@@ -5,7 +5,8 @@
  */
 import { getConfigDir } from "../../config/paths";
 import type { SingleUseDispatchPermit } from "../../lib/request-execution-budget";
-import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../types";
+import { markProxyError } from "../../lib/client-error-body";
+import { requiresToolCall, type AdapterEvent, type OcxParsedRequest, type OcxProviderConfig } from "../../types";
 import type { IncomingMeta, ProviderAdapter } from "../base";
 import { selectPoolAccount, type AccountPoolStrategy } from "../../providers/account-pool/selector";
 import { VIBE_ACP_IDENTITY_URL, vibeAcpFailure } from "./acp";
@@ -304,7 +305,11 @@ async function runVibeTurn(
     ...(rt.deps.local !== undefined ? { local: rt.deps.local } : {}),
   });
   if (refusal) {
-    emit({ type: "error", status: refusal.status, errorType: refusal.errorType, code: refusal.code, message: refusal.message, retryable: false });
+    emit(markProxyError<AdapterEvent>({ type: "error", ...refusal, retryable: false }, undefined, refusal.code));
+    return;
+  }
+  if (requiresToolCall(parsed.options.toolChoice)) {
+    emit(vibeAcpFailure("vibe_acp_tool_catalog", "Forced tool_choice is unsupported. Use auto or none."));
     return;
   }
   const binary = rt.resolveBinary();

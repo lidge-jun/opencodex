@@ -18,6 +18,7 @@ pub const AGY_ACP_CANCEL_GRACE: Duration = Duration::from_millis(1500);
 #[derive(Debug, Clone)]
 pub struct AcpClientConfig {
     pub binary: PathBuf,
+    pub capture_mcp_binary: Option<PathBuf>,
     pub opencodex_home: PathBuf,
     pub temp_root: Option<PathBuf>,
     pub client_version: String,
@@ -34,12 +35,14 @@ pub struct AcpClientConfig {
     pub kill_grace: Duration,
     pub reap_timeout: Duration,
     pub pool_limits: PoolLimits,
+    pub model_context_windows: BTreeMap<String, usize>,
 }
 
 impl AcpClientConfig {
     pub fn new(binary: impl Into<PathBuf>, opencodex_home: impl Into<PathBuf>) -> Self {
         Self {
             binary: binary.into(),
+            capture_mcp_binary: None,
             opencodex_home: opencodex_home.into(),
             temp_root: None,
             client_version: "0.0.0".to_string(),
@@ -52,7 +55,29 @@ impl AcpClientConfig {
             kill_grace: Duration::from_secs(2),
             reap_timeout: Duration::from_secs(5),
             pool_limits: PoolLimits::default(),
+            model_context_windows: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn context_window(&self, model: &str) -> Option<usize> {
+        self.model_context_windows
+            .get(model)
+            .copied()
+            .or_else(|| match model {
+                "gemini-3.8-flash"
+                | "gemini-4-neon"
+                | "gemini-4-carbon"
+                | "gemini-4-argon"
+                | "gemini-4-hydrogen"
+                | "gemini-helium"
+                | "gemini-3.7-flash"
+                | "gemini-pro-orchestrator-neon"
+                | "gemini-pro-orchestrator"
+                | "gemini-pro-orchestrator-argon" => Some(1_048_576),
+                "claude-opus-5-5" | "claude-sonnet-5-5" => Some(1_000_000),
+                id if id.ends_with("[1m]") => Some(1_000_000),
+                _ => None,
+            })
     }
 
     pub fn reap_options(&self) -> ReapOptions {
@@ -76,6 +101,7 @@ pub struct TurnRequest {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnStopReason {
+    ToolUse,
     EndTurn,
     MaxTokens,
     Refusal,
@@ -124,6 +150,7 @@ pub enum AcpError {
         status: u16,
         code: AcpFailureCode,
         message: String,
+        replay_unsafe: bool,
     },
     Cancelled {
         child_pid: Option<u32>,
@@ -149,10 +176,18 @@ impl AcpError {
         }
     }
 
+    pub(crate) fn after_output(mut self, produced: bool) -> Self {
+        if let Self::Failure { replay_unsafe, .. } = &mut self {
+            *replay_unsafe |= produced;
+        }
+        self
+    }
+
     pub(crate) fn failure(code: AcpFailureCode, detail: Option<&str>) -> Self {
         let status = match code {
             AcpFailureCode::LoginRequired => 401,
-            AcpFailureCode::Unavailable => 503,
+            AcpFailureCode::QuotaExhausted => 429,
+            AcpFailureCode::Overloaded | AcpFailureCode::Unavailable => 503,
             _ => 502,
         };
         let message = match detail {
@@ -160,6 +195,7 @@ impl AcpError {
             None => code.fixed_message().to_string(),
         };
         Self::Failure {
+            replay_unsafe: false,
             status,
             code,
             message,
@@ -180,6 +216,7 @@ impl fmt::Display for AcpError {
                 status,
                 code,
                 message,
+                ..
             } => write!(f, "{status} ({}): {message}", code.as_str()),
             Self::Cancelled { .. } => f.write_str("Antigravity ACP turn cancelled"),
         }

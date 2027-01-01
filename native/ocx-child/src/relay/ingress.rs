@@ -469,7 +469,15 @@ fn relay_data_request(
             if creds.requirement_refused() {
                 return write_required_refusal(client_writer);
             }
-            if crate::acp_fallback::try_err(&err, client_writer, req, &req_body, &shared.paths)? {
+            let owner = crate::acp_fallback::verified_owner(req, &validated.sanitized, &creds);
+            if crate::acp_fallback::try_err(
+                &err,
+                client_writer,
+                req,
+                &req_body,
+                &shared.paths,
+                owner,
+            )? {
                 return Ok(());
             }
             return write_home_unreachable(client_writer, &req_id);

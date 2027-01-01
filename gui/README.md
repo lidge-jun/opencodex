@@ -34,7 +34,7 @@ the package layout used by `ocx gui`.
 ```bash
 cd gui
 bun run lint         # ESLint — hard local/CI gate (`GUI lint` in CI)
-bun run doctor       # React Doctor vs origin/main (changed-scope, gates on findings)
+bun run doctor       # React Doctor vs origin/dev (changed-scope, gates on findings)
 bun run doctor:full  # Full-tree React Doctor (gates on findings)
 ```
 

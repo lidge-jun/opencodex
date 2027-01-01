@@ -655,8 +655,9 @@ ocx account pool anthropic --json
 
 These are live management reads. The response includes `provider`, `kind`,
 `supported`, nullable stored policy, `enabledEffective` and optional `inert`.
-A numeric `upstreamFailoverThreshold` advertises Codex failover support. For other writes, check `supported`. A null value differs from false, and an inert
-policy is not active pooling. Threshold zero and `enabled:false` are independent.
+A numeric `upstreamFailoverThreshold` advertises Codex failover support. For other writes, check `supported`.
+For generic OAuth, `enabledEffective` reports the preference after inheritance, without checking
+account availability. `inert` reports whether the kernel is off. A zero threshold and `enabled: false` are independent.
 Use `--enabled on|off`, `--threshold 0..100`, `--strategy`, `--sticky 1..100`, and
 `--quota-window` only where supported. OpenAI does not support pool enabled/window
 writes; `reset-first` is for OpenAI and generic OAuth pools (never Anthropic), `reset-near-weighted` is for Codex and Anthropic only, `preserve-long-quota` is Codex-only, `least-loaded` Kiro-only, and Anthropic windows
@@ -1465,16 +1466,31 @@ sync can pick up the refreshed list. Providers without live discovery report tha
 
 ### `ocx account auto-switch <provider> <on|off|status|threshold <0-100>> [--json]`
 
-Controls the `openai` Codex pool threshold, or stores a threshold for a generic OAuth pool. `on` stores 80%, `off` stores 0%, and `threshold <n>` accepts 0–100. A generic pool threshold steers selection only while `pool.kernel` is on with `strategy: "fill-first"`; with the flag off, saving one does not enable threshold-based switching. It never changes the provider enablement override or disables reactive 429 rotation. `status` and mutation output for generic pools use the confirmed server response. For generic pools, `poolEnabled` is the stored provider override (`null` means unspecified), not inherited effective state; `inert: true` means the threshold is stored but not applied, `inert: false` means the pool is applying it, and an absent `inert` is an unknown capability, which never reports `enabled: true`. API-key providers and invalid values are rejected.
+Controls the `openai` Codex pool threshold or stores a threshold for a generic OAuth pool. `on` stores 80%, `off` stores 0%, and `threshold <n>` accepts integers from 0 to 100. API-key providers and invalid values are rejected.
 
-### `ocx account auto-switch anthropic … --account <id>`
+For generic OAuth, saving a threshold leaves the proactive selection setting and recovery after a 429 unchanged.
+Only `fill-first` uses the threshold. It requires `pool.kernel` (on by default), proactive selection
+and at least two unpaused accounts that need no reauthentication. The provider’s
+`oauthAccountFailover.enabled` overrides the global setting. If both are absent, proactive selection is off.
 
-For Anthropic OAuth, use `ocx account auto-switch anthropic threshold 90 --account <id>` (integer 0–100), `off --account <id>` (0), `on --account <id>` (80), `inherit --account <id>` (reset), or `status --account <id>` (read-only); append `--json` for structured output. The account card offers the same custom-threshold toggle. Missing/null inherits `anthropicAccountPool.autoSwitchThreshold` (default 80); 0 disables usage-driven switching for that account, not pause or reactive 429 recovery. Overrides survive restart and re-login and are removed with the account. With pooling enabled, quota, fill-first, and unbound round-robin placements compare each candidate against its own threshold in the selected quota window (round-robin first prefers candidates passing both the weekly 5-hour and model-exhaustion filters, falls back to window-available candidates if the model filter leaves none, and widens to all eligible accounts only if the window filter also leaves none, then skips accounts at or over their effective threshold within that set while any has headroom — treating effective 0 and unknown usage as headroom — and falls back to that set when none does; in weekly mode an effective 0 also skips the 5-hour exhaustion exclusion, while model-exhaustion filtering still applies). Manual/affinity precedence, identity-less round-robin/fill-first behavior, 429 failover ring order, `reset-near-weighted` fixed cutoffs, unknown-quota fallback and all-drained fallback remain unchanged; disabled pools ignore these thresholds. Model-route allowlists still constrain every candidate.
+When measured usage reaches the threshold, the pool may choose another eligible account.
+The default is 80%. Explicit `0` disables usage-based switching. Unknown usage alone never triggers a switch.
+
+Generic OAuth `status` and updates report the server’s confirmed values. In `--json` output,
+`poolEnabled` is the stored provider override (`null` means inherit). `inert: false` means the kernel
+is on, `true` means off, and `null` means its state is unknown. `enabled` is true only for a positive
+stored `autoSwitchThreshold` with `inert: false`. An unset threshold (`null`) therefore reports
+`enabled: false` even when `fill-first` can use 80%. These fields do not show whether the current
+request used the threshold.
 
 ```text
 openai: { provider, autoSwitchThreshold: number, enabled: boolean }
 generic OAuth: { provider, autoSwitchThreshold: number | null, enabled: boolean, poolEnabled: boolean | null, inert: boolean | null }
 ```
+
+### `ocx account auto-switch anthropic … --account <id>`
+
+For Anthropic OAuth, use `ocx account auto-switch anthropic threshold 90 --account <id>` (integer 0–100), `off --account <id>` (0), `on --account <id>` (80), `inherit --account <id>` (reset), or `status --account <id>` (read-only); append `--json` for structured output. The account card offers the same custom-threshold toggle. Missing/null inherits `anthropicAccountPool.autoSwitchThreshold` (default 80); 0 disables usage-driven switching for that account, not pause or reactive 429 recovery. Overrides survive restart and re-login and are removed with the account. With pooling enabled, quota, fill-first, and unbound round-robin placements compare each candidate against its own threshold in the selected quota window (round-robin first prefers candidates passing both the weekly 5-hour and model-exhaustion filters, falls back to window-available candidates if the model filter leaves none, and widens to all eligible accounts only if the window filter also leaves none, then skips accounts at or over their effective threshold within that set while any has headroom — treating effective 0 and unknown usage as headroom — and falls back to that set when none does; in weekly mode an effective 0 also skips the 5-hour exhaustion exclusion, while model-exhaustion filtering still applies). Manual/affinity precedence, identity-less round-robin/fill-first behavior, 429 failover ring order, `reset-near-weighted` fixed cutoffs, unknown-quota fallback and all-drained fallback remain unchanged; disabled pools ignore these thresholds. Model-route allowlists still constrain every candidate.
 
 ### `ocx account preserve-signed-in openai [on|off|status] [--apply-to-bound] [--json]`
 

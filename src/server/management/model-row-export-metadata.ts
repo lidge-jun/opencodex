@@ -3,10 +3,11 @@ import { getProviderRegistryEntry } from "../../providers/registry";
 import { registryOwnsRoutedTransport } from "../../providers/registry/transport";
 import { enrichProviderFromRegistry } from "../../providers/derive";
 import { reasoningCapabilitiesFromConfig } from "../../providers/reasoning-capabilities";
+import { operatorInputModalities, registryInputModalities } from "../../codex/catalog/provider-input-modalities";
 import { modelRecordValue } from "../../reasoning-effort";
 import { configuredReasoningSummarySupport } from "../../codex/catalog/model-hints";
 import type { CatalogModel } from "../../codex/catalog";
-import type { OcxConfig } from "../../types";
+import type { OcxConfig, OcxProviderConfig } from "../../types";
 import {
   knownReasoningSupport,
   knownToolsSupport,
@@ -30,6 +31,14 @@ interface CustomRowOverrideSource {
   /** Explicit ladder; `[]` is a declaration ("no rungs"), not an absence. */
   reasoningEfforts?: string[];
   defaultReasoningEffort?: string;
+}
+
+/** The chain `declaredModelInputModalities` reads, then the registry default, for a row no gather describes. */
+function declaredOrDefaultModalities(row: { provider: string; id: string }, enriched: OcxProviderConfig): readonly string[] | undefined {
+  return enriched.modelCapabilities?.[row.id]?.inputModalities
+    ?? modelRecordValue(enriched.modelInputModalities, row.id)
+    ?? operatorInputModalities(row.provider, enriched, row.id)
+    ?? registryInputModalities(row.provider, enriched, row.id);
 }
 
 export function customRowExportMetadata(
@@ -58,12 +67,7 @@ export function customRowExportMetadata(
     ?? catalogRow?.contextWindow
     ?? modelRecordValue(enriched?.modelContextWindows, source.id)
     ?? enriched?.contextWindow;
-  // Same declaration chain `declaredModelInputModalities` reads, as the fallback when neither
-  // the override nor the gathered row says anything.
-  const declaredModalities = enriched === undefined ? undefined : (
-    enriched.modelCapabilities?.[source.id]?.inputModalities
-      ?? modelRecordValue(enriched.modelInputModalities, source.id)
-  );
+  const declaredModalities = enriched && declaredOrDefaultModalities(source, enriched);
   const inputModalities = source.inputModalities ?? catalogRow?.inputModalities ?? declaredModalities;
   // The gathered row carries what the materializer already resolved; for a rosterless row the
   // same reader the materializer uses answers from the provider config, so both paths agree.

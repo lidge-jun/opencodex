@@ -208,6 +208,7 @@ export const api: Record<keyof typeof source, string> = {
   "api.clientConfig.clineDownloaded": "Đã tải xuống {filename}. Chưa có gì thay đổi; cài đặt và catalog thuộc hai tệp Cline riêng biệt.",
   "api.clientConfig.copilotReferenceWarning": "JSON chỉ để tham khảo. Không bao giờ hợp nhất JSON vào cơ sở dữ liệu SQLite (data.db) hoặc dùng tệp này để thay thế cơ sở dữ liệu. Hãy dùng tích hợp được quản lý.",
   "api.clientConfig.copilotDownloaded": "Đã tải xuống {filename}. {warning}",
+  "api.clientConfig.dshTuiWarning": "Xuất settings.yaml để nhập một lần. Với hồ sơ hiện có, hãy dùng tích hợp DSH TUI.",
   "api.clientConfig.copy": "Sao chép cấu hình",
   "api.clientConfig.download": "Tải xuống",
   "api.clientConfig.loading": "Đang xây dựng cấu hình client…",

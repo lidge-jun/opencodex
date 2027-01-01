@@ -110,15 +110,15 @@ Administre el indicador de características Codex `multi_agent_v2` y el modo de 
 | Subcomando | Medidas adoptadas |
 | --- | --- |
 | `status` (por defecto) | Reportar el indicador v2 actual, el modo multiagente y la concurrencia de subprocesos. |
-| `on` | Habilite la función global `multi_agent_v2`; los cambios locales vuelven a sincronizar el catálogo. Rechazado mientras el pin híbrido v2 está activo porque la anulación global lo derrotaría. |
+| `on` | Activa la anulación global `multi_agent_v2` y vuelve a sincronizar el catálogo local. Se rechaza en v2 híbrido, en modo `v2-plaintext` o si existe alguna entrada `v1` por modelo. |
 | `off` | Desactive la función `multi_agent_v2` y vuelva a sincronizar el catálogo. |
 | `mode v1` | Forzar a v1 todos los modelos sin una entrada propia de `model-mode`, deshabilitar v2 nativo y preservar el límite de subproceso activo. |
 | `mode default` | Respete los pines de superficie del modelo aguas arriba en los modelos sin una entrada propia de `model-mode`. |
-| `mode v2` | Forzar a v2 los modelos sin una entrada propia de `model-mode` y preservar el límite de rosca activa. Con `keep-native-v1` desactivado, habilite la v2 nativa global; con ella, deshabilite la anulación global y use pines de catálogo. |
+| `mode v2` | Usa v2 como modo predeterminado y conserva el límite de hilos. Solo activa V2 global si `keep-native-v1` está desactivado y ningún modelo tiene una entrada `v1`. En los demás casos desactiva la anulación y usa las asignaciones del catálogo. |
 | `mode v2-plaintext` | Asigna V2 mediante el catálogo a los modelos sin una entrada propia de `model-mode`, con la anulación global desactivada, y activa la entrega experimental de tareas en texto sin cifrar. Requiere `--acknowledge-plaintext-agent-messages`. |
-| `model-mode <model> v1\|v2\|v2-plaintext` | Asigne a un modelo del catálogo su propia superficie; los demás modelos siguen `mode`. `v1` también desactiva la anulación global de V2 (se rechaza bajo `mode default` mientras esa anulación esté activa). `v2-plaintext` requiere `--acknowledge-plaintext-agent-messages`. |
+| `model-mode <model> v1\|v2\|v2-plaintext` | Asigna el modo de un modelo del catálogo y conserva las demás entradas. `v1` también desactiva la anulación global de V2 (se rechaza bajo `mode default` mientras esa anulación esté activa). `v2-plaintext` requiere `--acknowledge-plaintext-agent-messages`. |
 | `model-mode <model> default` | Elimine la entrada del modelo para que vuelva a seguir `mode`. |
-| `keep-native-v1 on\|off` | Bajo `mode v2`, mantenga los modelos nativos ChatGPT en v1 y los modelos enrutados en v2. Habilitarlo desactiva la anulación global de V2 antes de la sincronización del catálogo. |
+| `keep-native-v1 on\|off` | En modo v2, asigna v1 a los modelos nativos de ChatGPT y v2 a los enrutados de forma predeterminada. Al activarlo se desactiva la anulación global. Las entradas por modelo conservan la prioridad. |
 | `threads <n>` | Establezca el límite de hilo v1/v2 activo en un número entero de al menos 1. |
 | `mode-hint <text>` | Establezca la sugerencia de delegación proactiva (modo Ultra) para cada modelo y esfuerzo. |
 | `mode-hint --clear` | Elimine la sugerencia para que se reanude la política derivada del esfuerzo (ultra + proactiva). |
@@ -137,7 +137,7 @@ ocx v2 mode-hint --clear
 
 El subcomando `mode` escribe `multiAgentMode` a la configuración opencodex y vuelve a sincronizar el catálogo Codex. Las transiciones de modo y bandera mueven el límite de subproceso numérico actual entre las teclas v1/v2 Codex válidas; una transición fallida restaura el `config.toml` original. Los cambios se aplican a las nuevas Codex sesiones, mientras que las sesiones en ejecución mantienen su superficie fija.
 
-Codex resuelve una anulación global habilitada de `multi_agent_v2` antes del pin de catálogo del modelo seleccionado. Por lo tanto, el contrato híbrido `keep-native-v1` mantiene esa anulación global apagada; de lo contrario, una fila nativa estampada `v1` aún comenzaría en V2 y produciría tareas secundarias cifradas en el backend. Una entrada `model-mode` con valor `v1` es el mismo tipo de pin y sigue la misma regla: `on` se rechaza mientras exista una y `status` muestra todas las entradas. Los identificadores de modelo son los del catálogo y coinciden exactamente o, para un identificador enrutado, en su forma original o codificada; un identificador que no coincide con ningún modelo del catálogo se guarda y se notifica, porque no cambia nada hasta que ese modelo aparezca.
+Codex resuelve una anulación global habilitada de `multi_agent_v2` antes del pin de catálogo del modelo seleccionado. Por lo tanto, el contrato híbrido `keep-native-v1` mantiene esa anulación global apagada; de lo contrario, una fila nativa estampada `v1` aún comenzaría en V2 y produciría tareas secundarias cifradas en el backend. Una entrada `model-mode` con valor `v1` es el mismo tipo de pin y sigue la misma regla: `on` se rechaza mientras exista una y `status` muestra todas las entradas. Los identificadores de modelo son los del catálogo y coinciden exactamente o, para un identificador enrutado, en su forma original o codificada; si el identificador no coincide, se guarda y se notifica. La asignación se aplica cuando aparece el modelo. Una entrada `v1` ya impide ejecutar `ocx v2 on` aunque aún no haya coincidencia.
 
 `mode-hint` escribe `features.multi_agent_v2.multi_agent_mode_hint_text` en el `$CODEX_HOME/config.toml` de Codex incluso cuando `multi_agent_v2` está actualmente deshabilitado. El comando solo persiste la anulación; no habilita ni deshabilita la función, por lo que la sugerencia tiene efecto cuando una superficie coincidente Codex está activa. La sugerencia anula la política multiagente derivada de esfuerzo de codex-rs, por lo que cualquier modelo y cualquier esfuerzo de razonamiento recibe el mensaje de delegación proactiva. **no** cambia el esfuerzo de razonamiento en sí. Se rechaza un argumento faltante o un valor de solo espacio en blanco; solo `--clear` elimina la sugerencia. El modo Ultra **on** del panel de Subagents tiene una puerta más estricta: requiere la función nativa habilitada con una superficie v2 explícita (`ocx v2 mode v2`) o `v2-plaintext`, que usa asignaciones del catálogo con la anulación global desactivada; `ocx v2 on` por sí solo no satisface esa puerta del tablero.
 
@@ -793,7 +793,7 @@ Cambiar un alias durante Aplicar o una actualización puede causar un conflicto 
 reintenta con el catálogo actual. Los alias eliminados o renombrados migran en la siguiente actualización
 correcta, que sigue rechazando ediciones ajenas. Consulta [la guía de integraciones](/es/guides/integrations/#opt-in-alias-model-names).
 
-### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
+### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|dsh-tui|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
 
 Imprima una configuración de cliente conectada al proxy en ejecución. El comando serializa el bloque del proveedor `opencodex` (URL base, lista de modelos y el marcador de posición de referencia de credenciales o loopback del cliente) en el formato nativo del cliente seleccionado.
 
@@ -804,7 +804,7 @@ Las exportaciones de OpenCode y Kilo preservan los límites efectivos del modelo
 
 | Bandera | Medidas adoptadas |
 | --- | --- |
-| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` | Requerido. Selecciona el dialecto de configuración del cliente. |
+| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|dsh-tui\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` | Requerido. Selecciona el dialecto de configuración del cliente. |
 | `--json` | Imprima el documento generado como JSON en stdout para scripts. Esto es JSON incluso cuando el formato nativo del cliente seleccionado es YAML, TOML o JSON5. |
 | `--out <path>` | Escriba el formato de configuración nativo del cliente en `<path>`. Se niega a reemplazar un archivo existente. |
 | `--force` | Permite que `--out` reemplace un archivo existente. |
@@ -828,6 +828,7 @@ Sin `--json`, la configuración generada conduce, luego la ruta de destino canó
 | `kimi` | `~/.kimi-code/config.toml` | `kimi-config.toml` | Ninguno - Loopback placeholder |
 | `gajae` | `~/.gjc/agent/models.yml` | `gajae-models.yaml` | marcador de posición de bucle de retroceso no secreto |
 | `dsh` | `$DSH_HOME/settings.yaml` (por defecto `~/.dsh/settings.yaml` ) | `settings.yaml` | ninguno - marcador de posición de portador de bucle de retorno no secreto |
+| `dsh-tui` | `$DSH_HOME/settings.yaml` (por defecto `~/.dsh/settings.yaml` ) | `settings.yaml` | ninguno - marcador de posición de portador de bucle de retorno no secreto |
 | `mcode` | `~/.minimax/config.yaml` (`MINIMAX_DATA_DIR`, luego el legado `MAVIS_DATA_DIR`, gana cuando se establece; se rechaza un valor relativo) | `mcode-config.yaml` | Ninguno - Loopback placeholder |
 | `zcode` | `~/.zcode/v2/config.json` (`dataBaseDir` en la página de inicio predeterminada `setting.json` reubica la raíz; `ZCODE_DATA_DIR` gana cuando se establece; se rechazan los valores relativos) | `config.json` | Ninguno - Loopback placeholder |
 | `prime` | `~/.prime/agent/models.json` (`PRIME_AGENT_CODING_AGENT_DIR` gana cuando se establece; se rechaza un valor relativo) | `prime-models.json` | Ninguno - Loopback placeholder |
@@ -841,7 +842,7 @@ Sin `--json`, la configuración generada conduce, luego la ruta de destino canó
 
 La exportación de Gemini CLI no incluye lista de modelos e indica 0 modelos. Elige el modelo al iniciarlo con `gemini -m <provider>/<model>`. Si `~/.gemini/.env` ya tiene una `GEMINI_API_KEY`, consérvala y añade solo la otra línea. Si ese archivo no existe y `~/.env` contiene variables, copia al archivo nuevo las que Gemini CLI necesita, porque solo lee el primero que encuentra. Consulta la [sección de Gemini CLI en inglés](/guides/integrations/#gemini-cli).
 
-La exportación DSH administrada requiere DSH 0.1.0-rc.6 o más reciente y solo posee `llm-pi-ai.providers.opencodex`. DSH recarga ese proveedor; el modelo predeterminado del usuario y `deepseek-official` permanecen intactos. Esta exportación es solo loopback y no tiene credenciales reales. La importación de DSH 0.1.7 y más reciente `settings.yaml` una vez en el primer perfil que arranca y luego lo cambia el nombre, por lo que la integración del panel escribe el mismo proveedor en la fila `llm-pi-ai` del perfil de escritorio `$DSH_HOME/profiles/desktop/cordis.patch.yml` una vez que existe ese perfil.
+Tanto `ocx export --client dsh` como `ocx export --client dsh-tui` generan la configuración heredada de `settings.yaml` para `llm-pi-ai.providers.opencodex`. Requieren DSH 0.1.0-rc.6 o posterior, solo usan loopback y no incluyen credenciales reales. DSH 0.1.7+ importa `settings.yaml` una vez en el primer perfil que se inicia y luego cambia el nombre del archivo. Para un perfil existente, use la [integración administrada](/es/guides/integrations/) para actualizar `profiles/desktop/cordis.patch.yml` (`dsh`) o `profiles/dsh-tui/cordis.patch.yml` (`dsh-tui`) en `$DSH_HOME`. El modelo predeterminado y `deepseek-official` permanecen intactos.
 
 OpenCode interpola `{env:OPENCODEX_OPENCODE_API_KEY}`. Las exportaciones de Pi y OMP generadas no requieren una variable de entorno: cada una lleva el marcador de posición literal `opencodex-loopback`. Esto es soportante porque ambos clientes resuelven `apiKey` mientras construyen sus listas de modelos y ocultan a todo el proveedor cuando una configuración existente contiene una referencia env no establecida. El proxy nunca comprueba el marcador de posición generado en loopback. OMP admite encabezados a nivel de proveedor, pero esta integración inicial permanece deliberadamente solo en bucle; se aplaza el cableado remoto `x-opencodex-api-key`.
 

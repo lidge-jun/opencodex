@@ -124,7 +124,7 @@ Use plain function tools with automatic tool choice. The installed CLI must conf
 up to 128 letters, digits, underscores or hyphens. Built-in names and names starting with `mcp`
 are reserved. OpenCodex forwards the calls to your client for execution.
 
-For HTTP, send an OpenCodex API key and a stable `thread-id` header. Omit `previous_response_id`,
+For HTTP, follow [session reuse over HTTP](#session-reuse-over-http). Omit `previous_response_id`,
 `conversation` and `stream_id`. For WebSocket requests, stay on the same connection and thread.
 Keep the same manually selected profile, model, instructions and tool definitions.
 
@@ -683,8 +683,8 @@ Use `liveModels: false` for a static catalog; Settings can switch between the tw
   `functionDeclarations`. Data-URL images → `inline_data`. WAV and MP3 audio in user messages →
   `inline_data` (`audio/wav`, `audio/mp3`), except for Claude models on Antigravity, where it is
   refused. Audio in a tool result is refused. A Chat Completions request carries user audio here only
-  with a directly selected model: a routing policy, or a combo without `capabilityPolicy: "union"`,
-  refuses it first, and a union combo skips its Google targets for any audio request. A tool result
+  with a directly selected model or from a [union combo](/guides/combos/) whose Google target declares
+  audio input: a routing policy, or a combo without `capabilityPolicy: "union"`, refuses it first. A tool result
   flagged as an error is sent as `functionResponse.response.error`, Google's documented key for a failed call; other results use
   `response.result`.
 - Vertex project endpoints use `aiplatform.googleapis.com` for `global`,
@@ -1088,6 +1088,11 @@ compatibility pair: `agent.v1.AgentService/RunSSE` for server output and
 - A unified diff sent to `apply_patch` is converted to a Codex patch when its file lines have the Git
   form `--- a/name` and `+++ b/name`, with `/dev/null` for an added or deleted file. A date after such
   a name, as `diff -u` writes it, is ignored, and file mode changes in such a diff are left out.
+  - A name in double quotes can contain the octal bytes that Git writes for non-ASCII characters. They
+    are read as the real name. The diff is not converted if a name cannot be read reliably, for example
+    because it has another escape, or octal bytes that are not valid UTF-8 or stand for U+FFFD. It is
+    also not converted if path cleanup in OpenCodex or Codex would remove white space at the start or
+    end of a file name. Spaces at the end of a file line count only when Git's tab follows them.
   - Cursor leaves the entire diff unchanged if a file name appears on the wrong side or the file
     lines disagree with `diff --git`, a rename, or a new or deleted file mode. Codex can then reject
     the patch before changing any files.
@@ -1293,9 +1298,8 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   either reuses the live child (when the effective client tool catalog, including tool choice, and CLI binary are unchanged)
   or resumes via `session/resume` with only the new messages; otherwise, or if resume fails, names another session ID, or
   its reply carries no usable model selector, the turn falls back to `session/new` with full replay. A tool-result follow-up whose earlier history changed (for example
-  after client-side compaction) retires the kept session and starts fresh. An HTTP Chat Completions or Responses request that carries a
-  current OpenCodex API key also needs a nonblank `thread-id` header for reuse. Without it the turn starts fresh. Revoking the key retires
-  its sessions. Keyless HTTP requests, reconnects, explicit branches, and frames whose metadata names another thread or forks away
+  after client-side compaction) retires the kept session and starts fresh. HTTP requests follow
+  [session reuse over HTTP](#session-reuse-over-http). Revoking an API key retires its sessions. Reconnects, explicit branches, and frames whose metadata names another thread or forks away
   from the socket's thread start fresh. A frame that starts a new history (`history_initialization: "new"`) also starts fresh. Codex Desktop repeats that marker on every tool round of the turn, so a repeat that immediately follows it on the same socket, for the socket's thread, the same `turn_id` and `request_kind: "turn"` with no fork parent, keeps the socket's retention scope; the kept session is still matched against the model, system text and history as above.
 - The context in use reported to the client never falls below the size of the client's own transcript. A resumed
   session receives only the new messages and a full replay is clipped to the 180,000-byte budget, so the CLI's own count
@@ -1353,6 +1357,23 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   proxy in `dashboardTrustedProxy` or keep this port out of the relay. `OCX_AGY_ACP_DELEGATION=1` allows requests even on a
   restricted row, and a `1` in a project `.env` file is ignored.
   See the [API-key catalog](/guides/api-key-catalog/#antigravity-cli-acp-local).
+
+## Session reuse over HTTP
+
+Local CLI and app-server providers (`antigravity-acp`, `cursor-acp`, `grok-acp`, `claude-cli`, `codex-app-server`)
+can continue a kept session on the next Chat Completions or Responses request. Two conditions apply:
+
+- **The caller is known.** Send a current OpenCodex API key, or call without one from a client on the same machine.
+  A request without a key that a tunnel or reverse proxy marks with forwarding headers starts fresh. A raw TCP
+  forward such as `ssh -R` adds none, so its clients count as local. Callers with
+  different keys, or with a key and without one, never share a session.
+- **The request names its conversation.** OpenCodex reads the `thread-id` header first. Without it, the first of
+  `session-id`, `session_id`, `x-session-id`, `x-session-affinity`, `x-opencode-session`, `x-conversation-id` and the
+  body field `prompt_cache_key` applies. Values longer than 256 characters are ignored.
+
+Use one value per conversation. The history, model and system prompt must still match, so a reused name alone never
+continues another conversation. A request with `previous_response_id` or `conversation` starts fresh, and Messages
+requests need a `thread-id`. Aside sends `session_id` once its profile is exported again.
 
 ## `azure-openai` (alias: `azure`)
 

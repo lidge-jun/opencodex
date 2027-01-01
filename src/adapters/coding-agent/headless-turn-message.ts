@@ -1,4 +1,6 @@
 import type { AdapterEvent } from "../../types";
+import { markProxyError } from "../../lib/client-error-body";
+import { REQUIRED_TOOL_CONTRACT_CODE } from "../../lib/errors";
 import { isTranslatorBudgetExceededError } from "../../lib/translator-budget";
 import {
   MAX_TOOL_BLOCK_STARTS,
@@ -28,7 +30,7 @@ export interface HeadlessMessageRuntime {
 }
 
 function fail(runtime: HeadlessMessageRuntime, message: string, code = "protocol_error"): false {
-  runtime.emitOnce({ type: "error", message, status: 502, errorType: "upstream_error", code, retryable: false });
+  runtime.emitOnce(markProxyError({ type: "error" as const, message, status: 502, errorType: "upstream_error", code, retryable: false }));
   runtime.kill();
   return false;
 }
@@ -71,7 +73,7 @@ function emitMappedEvent(runtime: HeadlessMessageRuntime, message: StreamMessage
     return true;
   }
   if (bridge?.requireToolCall === true && !runtime.isTerminalEmitted() && event.type === "done" && event.stopReason !== "tool_use" && (runtime.state.completedToolCalls ?? 0) === 0) {
-    return fail(runtime, "Coding-agent CLI finished without calling the required tool.", "tool_call_required");
+    return fail(runtime, "Coding-agent CLI finished without calling the required tool.", REQUIRED_TOOL_CONTRACT_CODE);
   }
   if (bridge && !runtime.isTerminalEmitted() && event.type === "done" && (runtime.state.toolBlockStarts ?? 0) > 0 && (runtime.state.completedToolCalls ?? 0) !== (runtime.state.toolBlockStarts ?? 0)) {
     return fail(runtime, "Coding-agent CLI ended with an incomplete tool call.");

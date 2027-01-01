@@ -145,6 +145,11 @@ export const EXPORT_CLIENT_METADATA: Readonly<Record<string, ExportClientMetadat
     protocolFields: [{ path: "llm-pi-ai.providers.opencodex.api", values: { "openai-responses": "responses" } }],
     test: { file: "tests/config/client-config-export.test.ts", title: "owns only llm-pi-ai.providers.opencodex with a loopback Responses profile", mentions: ["dsh"] },
   },
+  "dsh-tui": {
+    label: "DSH TUI",
+    protocolFields: [{ path: "llm-pi-ai.providers.opencodex.api", values: { "openai-responses": "responses" } }],
+    test: { file: "tests/clients/integrations-dsh-profile-patch.test.ts", title: "dsh-tui writes the TUI profile patch and leaves the Desktop profile alone", mentions: ["dsh-tui"] },
+  },
   mcode: {
     label: "MCode",
     protocolFields: [{ path: "custom_provider.opencodex.api", values: { "anthropic-messages": "anthropic-messages" } }],

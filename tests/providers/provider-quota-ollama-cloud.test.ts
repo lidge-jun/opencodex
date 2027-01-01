@@ -7,10 +7,9 @@ import {
   QUOTA_RESPONSE_MAX_BYTES,
   clearProviderQuotaCache,
   fetchProviderQuotaReports,
-  parseOllamaCloudBalance,
-  parseOllamaCloudQuota,
   setProviderQuotaBeforePublishForTests,
 } from "../../src/providers/quota";
+import { parseOllamaCloudBalance, parseOllamaCloudQuota } from "../../src/providers/quota/vendor-probes-ollama";
 import type { OcxConfig } from "../../src/types";
 import { clearComboTargetCooldowns, pickComboTarget } from "../../src/combos";
 

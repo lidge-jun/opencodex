@@ -560,4 +560,113 @@ describe("one catalog read serves the cached chat path", () => {
     expect(events).toContainEqual({ type: "error", message: "client closed request", status: 499, retryable: false });
     expect(urls).toHaveLength(0);
   });
+
+  function sentCascades(): string[] {
+    return requests.map(request => (fields(request).get(16)!.value as Buffer).toString("utf8"));
+  }
+
+  function sentToolNames(request: Buffer): string[] {
+    return [...iterFields(request)]
+      .filter(field => field.num === 10)
+      .map(field => ([...iterFields(field.value as Buffer)].find(sf => sf.num === 1)!.value as Buffer).toString("utf8"));
+  }
+
+  test("honors tool_choice none, allowed_tools, and named tool selection on the wire", async () => {
+    seed([{ uid: "swe-2-high", window: 262_000 }]);
+    const tools = [
+      { name: "alpha", description: "Alpha tool", parameters: { type: "object", properties: {} } },
+      { name: "beta", description: "Beta tool", parameters: { type: "object", properties: {} } },
+      { name: "gamma", description: "Gamma tool", parameters: { type: "object", properties: {} } },
+    ];
+    const adapter = createDevinAdapter({ adapter: "devin", apiKey, baseUrl: host });
+    const runChoice = async (toolChoice: OcxParsedRequest["options"]["toolChoice"]) => {
+      const events: AdapterEvent[] = [];
+      await adapter.runTurn!({
+        modelId: "swe-2-high",
+        stream: true,
+        context: { messages: [{ role: "user", content: "pick tool", timestamp: 1 }], tools },
+        options: { maxOutputTokens: 64, toolChoice },
+      }, { headers: new Headers(), translatorBudget: createTranslatorBudget(), abortSignal: AbortSignal.timeout(3_000) },
+      event => { events.push(event); });
+      expect(events.at(-1)?.type).toBe("done");
+    };
+
+    await runChoice("none");
+    await runChoice({ mode: "required", allowedTools: ["alpha", "gamma"] });
+    await runChoice({ name: "beta" });
+
+    expect(sentToolNames(requests[0]!)).toEqual([]);
+    expect(sentToolNames(requests[1]!)).toEqual(["alpha", "gamma"]);
+    expect(sentToolNames(requests[2]!)).toEqual(["beta"]);
+    const systemForAllowed = (fields(requests[1]!).get(2)!.value as Buffer).toString("utf8");
+    const systemForNamed = (fields(requests[2]!).get(2)!.value as Buffer).toString("utf8");
+    expect(systemForAllowed).toContain("Tool choice is required");
+    expect(systemForNamed).toContain("beta");
+  });
+
+  test("never collides on a shared default cascadeId across separate sessions or principals", async () => {
+    seed([{ uid: "swe-2-high", window: 262_000 }]);
+    const adapter = createDevinAdapter({ adapter: "devin", apiKey, baseUrl: host });
+    const sendTurn = async (opts: {
+      messages: OcxParsedRequest["context"]["messages"];
+      headers?: Headers;
+      principal?: string;
+      scope?: OcxParsedRequest["_reasoningReplayScope"];
+    }) => {
+      const events: AdapterEvent[] = [];
+      await adapter.runTurn!({
+        modelId: "swe-2-high",
+        stream: true,
+        context: { messages: opts.messages },
+        options: { maxOutputTokens: 64 },
+        ...(opts.principal ? { _admissionPrincipalId: opts.principal } : {}),
+        ...(opts.scope ? { _reasoningReplayScope: opts.scope } : {}),
+      }, { headers: opts.headers ?? new Headers(), translatorBudget: createTranslatorBudget(), abortSignal: AbortSignal.timeout(3_000) },
+      event => { events.push(event); });
+      expect(events.at(-1)?.type).toBe("done");
+    };
+
+    await sendTurn({ messages: [{ role: "user", content: "session alpha", timestamp: 1 }], headers: new Headers({ "x-session-affinity": "aff-a" }), principal: "principal-a" });
+    await sendTurn({ messages: [{ role: "user", content: "session beta", timestamp: 1 }], headers: new Headers({ "x-session-affinity": "aff-b" }), principal: "principal-a" });
+    await sendTurn({ messages: [{ role: "user", content: "hello principal", timestamp: 1 }], principal: "principal-a" });
+    await sendTurn({
+      messages: [
+        { role: "user", content: "hello principal", timestamp: 1 },
+        { role: "assistant", content: [{ type: "text", text: "ok" }], timestamp: 2 },
+        { role: "user", content: "follow up", timestamp: 3 },
+      ],
+      principal: "principal-a",
+    });
+    await sendTurn({ messages: [{ role: "user", content: "hello principal", timestamp: 1 }], principal: "principal-b" });
+    await sendTurn({ messages: [{ role: "user", content: "anonymous 1", timestamp: 1 }], headers: conversation("anon-shared"), scope: { clientThreadId: "" } });
+    await sendTurn({ messages: [{ role: "user", content: "anonymous 2", timestamp: 1 }], headers: conversation("anon-shared"), scope: { clientThreadId: "" } });
+    for (const principal of ["principal-a", "principal-b"]) {
+      await sendTurn({ messages: [{ role: "user", content: "shared", timestamp: 1 }], headers: conversation("one-name"), principal });
+    }
+    const acpSignal = new AbortController().signal;
+    for (const key of ["http-owner-a", "http-owner-a", "http-owner-b"]) {
+      const events: AdapterEvent[] = [];
+      await adapter.runTurn!({
+        modelId: "swe-2-high", stream: true, options: { maxOutputTokens: 64 },
+        _acpResumeOwner: { key, signal: acpSignal },
+        context: { messages: [{ role: "user", content: "keyless http", timestamp: 1 }] },
+      }, { headers: new Headers(), translatorBudget: createTranslatorBudget(), abortSignal: AbortSignal.timeout(3_000) },
+      event => { events.push(event); });
+      expect(events.at(-1)?.type).toBe("done");
+    }
+
+    const [affA, affB, pA1, pA2, pB, anon1, anon2, namedA, namedB, acpA1, acpA2, acpB] = sentCascades();
+    const [tAffA, tAffB, tPA1, tPA2, tPB] = sentTrajectories();
+
+    expect(affA).not.toBe(affB);
+    expect(pA2).toBe(pA1);
+    expect(tPA2).toBe(tPA1);
+    expect(pB).not.toBe(pA1);
+    expect(tPB).not.toBe(tPA1);
+    expect(anon1).not.toBe(anon2);
+    expect(acpA2).toBe(acpA1);
+    expect(acpB).not.toBe(acpA1);
+    expect(new Set([affA, affB, pA1, pB, anon1, anon2, namedA, namedB, acpA1, acpB]).size).toBe(10);
+    expect(tAffA).not.toBe(tAffB);
+  });
 });

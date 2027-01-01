@@ -3,15 +3,9 @@ import { isProxyError, hasProxyErrorMessage } from "../../lib/client-error-body"
 import type { FailureVerdictSink } from "../../chat/failure-verdict";
 import { ownedChatErrorResponse } from "../../chat/outbound";
 /**
- * AdapterEvent -> OpenAI Chat Completions, without the internal Responses SSE (PF-09).
- *
- * The writer reproduces `responsesSseToChatCompletionsSse` (src/chat/outbound.ts) for the frames
- * the bridge produced: one role frame first, content and `reasoning_content` deltas, each
- * function call as ONE complete tool_call chunk at its completion (Chat tool-call fields are
- * append-only, so the converter never streamed partial arguments), a finish chunk carrying the
- * usage, then `[DONE]`; failures end with one `{error}` frame and no `[DONE]`. Wire-silence
- * heartbeats become `: opencodex heartbeat` SSE comments, as the converter relays them. Ids, the finish
- * and error mapping and the usage shape are the converter's own exported helpers.
+ * AdapterEvent -> OpenAI Chat Completions, without the internal Responses SSE (PF-09). Frames match
+ * `responsesSseToChatCompletionsSse`: role first, each function call as one complete chunk, a finish
+ * chunk with usage, then `[DONE]`. A failure ends with one `{error}` frame and no `[DONE]`.
  */
 import type { AdapterEvent } from "../../types";
 import type { TranslatorBudget } from "../../lib/translator-budget";
@@ -37,6 +31,7 @@ import {
   type ClientWireWriter,
 } from "./adapter-events";
 import type { RelayedEventObservation } from "../../usage/attempt-delivery";
+import { ChatIdleKeepalive } from "../../chat/idle-keepalive";
 import { reasoningDetailEntries } from "../../chat/reasoning-details";
 
 type Rec = Record<string, unknown>;
@@ -54,6 +49,7 @@ function createChatCompletionWriter(sink: ClientFrameSink, model: string, failur
   includeUsage = false): ClientWireWriter {
   const id = completionId();
   const created = Math.floor(Date.now() / 1000);
+  const keepalive = new ChatIdleKeepalive(id, model, created);
   let started = false;
   let sawToolUse = false;
   let terminated = false;
@@ -104,6 +100,7 @@ function createChatCompletionWriter(sink: ClientFrameSink, model: string, failur
   const emit = (payload: Rec | "[DONE]", observation?: RelayedEventObservation) => {
     if (failed) return;
     const text = dataFrame(payload);
+    keepalive.noteChunk();
     if (staged) staged.push({ text, ...(observation ? { observation } : {}) });
     else sink.emit(text, observation);
   };
@@ -180,11 +177,7 @@ function createChatCompletionWriter(sink: ClientFrameSink, model: string, failur
   return {
     start: ensureRole,
     heartbeat() {
-      // The converter answers each typed heartbeat with the role frame (once) and then an SSE
-      // comment (#5805): transport liveness without a chunk a parser could count as output.
-      if (terminated) return;
-      ensureRole();
-      sink.emitKeepalive(": opencodex heartbeat\n\n");
+      if (!terminated) sink.emitKeepalive(keepalive.beat());
     },
     text(delta) {
       if (!delta) return;
@@ -231,7 +224,7 @@ function createChatCompletionWriter(sink: ClientFrameSink, model: string, failur
       toolIndexByItemId.set(call.itemId, toolIndex);
       if (call.name) toolNameByIndex.set(toolIndex, call.name);
     },
-    toolArgsDelta() { /* arguments are delivered once, complete, at toolDone */ },
+    toolArgsDelta() { if (!terminated) keepalive.relayIdleChunk(chunk => sink.emitKeepalive(chunk)); },
     toolArgsDone() { /* likewise */ },
     toolDone(call) {
       if (call.kind !== "function") return;

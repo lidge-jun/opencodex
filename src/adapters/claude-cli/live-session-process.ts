@@ -32,6 +32,10 @@ type PendingControl = {
   reject: (error: Error) => void;
   timer?: ReturnType<typeof setTimeout>;
 };
+
+/** Claude went away or stayed silent, as opposed to answering a control request with a refusal. */
+export class ClaudeControlUnansweredError extends Error {}
+
 export class LiveClaudeProcess implements LiveClaudeHandle {
   private readonly child: ChildProcess;
   private readonly detached: boolean;
@@ -131,7 +135,7 @@ export class LiveClaudeProcess implements LiveClaudeHandle {
           this.killTimer = undefined;
         }
         this.untrackChild();
-        this.rejectPendingControls(new Error("Claude exited before answering"));
+        this.rejectPendingControls(new ClaudeControlUnansweredError("Claude exited before answering"));
         resolve();
       };
       this.child.once("error", err => {
@@ -266,7 +270,7 @@ export class LiveClaudeProcess implements LiveClaudeHandle {
       return Promise.reject(new Error("Claude control request aborted"));
     }
     if (!this.isAlive()) {
-      return Promise.reject(new Error("Claude is not running"));
+      return Promise.reject(new ClaudeControlUnansweredError("Claude is not running"));
     }
     const requestId = makeControlRequestId(++this.nextControlOrdinal);
     const subtype = typeof request.subtype === "string" ? request.subtype : "control";
@@ -295,7 +299,7 @@ export class LiveClaudeProcess implements LiveClaudeHandle {
         if (!this.pendingControls.delete(requestId)) return;
         cleanup();
         this.writeFrame(buildControlCancel(requestId));
-        reject(new Error(`Control request timeout: ${subtype}`));
+        reject(new ClaudeControlUnansweredError(`Control request timeout: ${subtype}`));
       }, timeoutMs);
       (entry.timer as { unref?: () => void }).unref?.();
       abortSignal?.addEventListener("abort", onAbort, { once: true });
@@ -304,7 +308,7 @@ export class LiveClaudeProcess implements LiveClaudeHandle {
         this.pendingControls.delete(requestId);
         if (entry.timer) this.clearTimeoutFn(entry.timer);
         cleanup();
-        reject(new Error("Claude is not running"));
+        reject(new ClaudeControlUnansweredError("Claude is not running"));
       }
     });
   }
@@ -439,7 +443,7 @@ export class LiveClaudeProcess implements LiveClaudeHandle {
       return;
     }
     this.stdoutEnded = true;
-    this.rejectPendingControls(new Error("Claude exited before answering"));
+    this.rejectPendingControls(new ClaudeControlUnansweredError("Claude exited before answering"));
     const handler = this.activeTurnEofHandler;
     if (handler) handler();
   }

@@ -3,8 +3,9 @@ import type { AdapterEvent } from "../../types";
 import type { IncomingMeta } from "../base";
 import { retainedEventCodeUnits } from "../run-turn-queue";
 import type { CodexAppServerClient } from "./client";
-import { admitToolCall, externalCallId, type DynamicTools, type PendingRpcCall } from "./dynamic-tools";
-import { modelModalityRefusal } from "./media";
+import { admitToolCall, completedBatchReceipt, externalCallId, type DynamicTools, type PendingRpcCall } from "./dynamic-tools";
+import { CodexAppServerInputError, modelModalityRefusal } from "./media";
+import type { CodexAppServerProfile } from "./profiles";
 import { buildServerRequestDeclineFrame, MAX_APP_SERVER_FRAME_BYTES, type RpcId } from "./protocol";
 import {
   codexAppServerFailure, invalidRequest, MAX_HELD_OUTPUT_CODE_UNITS, MAX_HELD_OUTPUT_EVENTS, type createTurnOutput,
@@ -13,11 +14,10 @@ import {
 const PARK_TTL_MS = 150_000;
 const MAX_PARKED = 16;
 const MAX_QUEUED = 32;
-const INTERRUPT_GRACE_MS = 250;
 const protocolFailure = () => codexAppServerFailure("codex_app_server_protocol");
 const mismatch = () => invalidRequest("unsupported_capability", "No matching Codex tool batch. Return every outstanding call exactly once on the original route.");
 
-type State = "streaming" | "parked" | "claiming" | "resuming" | "closed";
+type State = "streaming" | "checking" | "parked" | "claiming" | "resuming" | "closed";
 type Emit = (event: AdapterEvent) => void;
 type Terminal = Extract<AdapterEvent, { type: "done" | "error" }>;
 type Sink = {
@@ -33,8 +33,12 @@ type ResumeAttempt = {
   tools: DynamicTools;
   key: string;
   response: Sink;
-  imageCheck?: "supported" | "failed" | "aborted" | { unsupported: string };
+  imageCheck?: "supported" | "failed" | { unsupported: string };
 };
+export type EarlyFrame =
+  | { type: "Notification"; method: string; params: unknown }
+  | { type: "StdoutToolCall"; rpcId: RpcId; params: unknown };
+
 type TurnEvent =
   | { type: "StdoutToolCall"; rpcId: RpcId; params: unknown }
   | { type: "StdoutTerminal"; payload: Terminal }
@@ -44,8 +48,8 @@ type TurnEvent =
   | { type: "TransportFailed" | "WriteFailed" | "WritesComplete" | "OwnerAborted" | "ServerShutdown" }
   | { type: "ParkTimeout"; generation: number };
 
-function binding(tools: DynamicTools, profileName: string): string {
-  return JSON.stringify([tools.owner.key, profileName, tools.model, tools.systemHash, tools.toolsHash]);
+function binding(tools: DynamicTools, profile: CodexAppServerProfile): string {
+  return JSON.stringify([tools.owner.key, profile.name, profile.authKind, tools.model, tools.systemHash, tools.toolsHash]);
 }
 
 function responseSink(incoming: IncomingMeta, emit: Emit) {
@@ -74,8 +78,8 @@ class CodexParkedTurnStore {
     return false;
   }
 
-  async resume(tools: DynamicTools, profileName: string, incoming: IncomingMeta, emit: Emit): Promise<void> {
-    const key = binding(tools, profileName);
+  async resume(tools: DynamicTools, profile: CodexAppServerProfile, incoming: IncomingMeta, emit: Emit): Promise<void> {
+    const key = binding(tools, profile);
     const first = tools.results.keys().next().value;
     for (const turn of this.turns) {
       if (first && turn.hasCall(first, key)) {
@@ -108,6 +112,7 @@ export class CodexTurn {
   private active?: Sink;
   private timer?: ReturnType<typeof setTimeout>;
   private generation = 0;
+  private recordCompletion?: () => void;
   private readonly closed = Promise.withResolvers<void>();
   private readonly ownerAborted = () => this.dispatch({ type: "OwnerAborted" });
 
@@ -116,20 +121,16 @@ export class CodexTurn {
     private readonly threadId: string,
     private readonly turnId: string,
     tools: DynamicTools,
-    profileName: string,
+    profile: CodexAppServerProfile,
     private readonly timeoutMs: number,
-    readOutput: ReturnType<typeof createTurnOutput>,
+    private readonly readOutput: ReturnType<typeof createTurnOutput>,
   ) {
-    this.key = binding(tools, profileName);
+    this.key = binding(tools, profile);
     this.ownerSignal = tools.owner.signal;
     this.conversationHash = tools.conversationHash;
     this.declaredToolNames = new Set(tools.specs.map(tool => tool.name));
     client.onToolCall((rpcId, params) => this.dispatch({ type: "StdoutToolCall", rpcId, params }));
-    client.onNotification((method, params) => {
-      const event = readOutput(method, params, threadId, turnId);
-      if (event?.type === "done" || event?.type === "error") this.dispatch({ type: "StdoutTerminal", payload: event });
-      else if (event) this.dispatch({ type: "Output", event });
-    });
+    client.onNotification((method, params) => this.notify(method, params));
     client.onDisconnect(() => this.dispatch({ type: "TransportFailed" }));
     client.onShutdown(() => {
       this.dispatch({ type: "ServerShutdown" });
@@ -138,10 +139,21 @@ export class CodexTurn {
     this.ownerSignal.addEventListener("abort", this.ownerAborted, { once: true });
   }
 
-  start(incoming: IncomingMeta, emit: Emit): Promise<void> {
+  private notify(method: string, params: unknown): void {
+    const event = this.readOutput(method, params, this.threadId, this.turnId);
+    if (event?.type === "done" || event?.type === "error") this.dispatch({ type: "StdoutTerminal", payload: event });
+    else if (event) this.dispatch({ type: "Output", event });
+  }
+
+  start(incoming: IncomingMeta, emit: Emit, early: EarlyFrame[]): Promise<void> {
     const { promise, response } = responseSink(incoming, emit);
     this.bind(response);
     if (this.ownerSignal.aborted) this.ownerAborted();
+    for (const frame of early) {
+      if (frame.type === "StdoutToolCall") this.dispatch(frame);
+      else this.notify(frame.method, frame.params);
+    }
+    early.length = 0;
     return promise;
   }
 
@@ -155,7 +167,7 @@ export class CodexTurn {
     const abort = () => this.dispatch({ type, response });
     response.signal?.addEventListener("abort", abort, { once: true });
     response.detach = () => response.signal?.removeEventListener("abort", abort);
-    this.timer = setTimeout(() => this.dispatch({ type: "Timeout", response }), this.timeoutMs);
+    if (this.state !== "checking") this.timer = setTimeout(() => this.dispatch({ type: "Timeout", response }), this.timeoutMs);
     if (response.signal?.aborted) abort();
   }
 
@@ -200,7 +212,10 @@ export class CodexTurn {
       case "OwnerAborted":
       case "ServerShutdown": return this.close(true);
       case "ParkTimeout":
-        if (this.state === "parked" && event.generation === this.generation) this.close(true);
+        if (event.generation === this.generation) {
+          if (this.state === "parked") this.close(true);
+          if (this.state === "checking") this.close(true, codexAppServerFailure("codex_app_server_timeout"));
+        }
         return;
       case "Timeout": return this.close(true, codexAppServerFailure("codex_app_server_timeout"));
       case "TransportFailed":
@@ -215,7 +230,7 @@ export class CodexTurn {
         }
         return this.close(false, event.payload);
       case "Output":
-        if (this.state === "claiming" || this.state === "parked" || this.active?.sealed) {
+        if (this.state === "claiming" || this.state === "parked" || this.state === "checking" || this.active?.sealed) {
           // No writable sink between the producer's EOF and confirmation of all result writes.
           // Keep deltas in arrival order, subject to the same bounds as pre-acceptance output.
           this.pendingOutputUnits += retainedEventCodeUnits(event.event);
@@ -239,7 +254,7 @@ export class CodexTurn {
     this.pendingRpcIds.add(rpcId);
     this.pendingCallIds.add(call.callId);
     const id = externalCallId();
-    if (this.state === "parked" || this.state === "claiming" || this.active?.sealed) {
+    if (this.state === "parked" || this.state === "claiming" || this.state === "checking" || this.active?.sealed) {
       if (this.queuedCalls.size >= MAX_QUEUED) return this.close(true, protocolFailure());
       this.queuedCalls.set(id, call);
       return;
@@ -274,47 +289,49 @@ export class CodexTurn {
   /** Keep the park and its deadline live while the child answers. */
   private async checkImageSupport(attempt: ResumeAttempt): Promise<void> {
     const signal = attempt.response.signal;
-    const abort = () => this.dispatch({ ...attempt, imageCheck: "aborted" });
-    signal?.addEventListener("abort", abort, { once: true });
     let imageCheck: ResumeAttempt["imageCheck"];
     try {
       const modalities = await this.client.readModelInputModalities(attempt.tools.model, {
         timeoutMs: Math.min(30_000, this.timeoutMs), signal,
       });
       const reason = modelModalityRefusal("image", modalities);
+      if (!reason && this.active === attempt.response && attempt.tools.resultMedia) {
+        await attempt.tools.resultMedia.fit(signal);
+      }
       imageCheck = reason ? { unsupported: reason } : "supported";
-    } catch {
-      imageCheck = "failed";
-    } finally {
-      signal?.removeEventListener("abort", abort);
+    } catch (error) {
+      imageCheck = error instanceof CodexAppServerInputError ? { unsupported: error.message } : "failed";
     }
-    // The abort listener already dispatched cancellation, including when it rejected the RPC.
-    if (!signal?.aborted) this.dispatch({ ...attempt, imageCheck });
+    this.dispatch({ ...attempt, imageCheck });
   }
 
   private claim(attempt: ResumeAttempt): void {
     const { key, tools, response, imageCheck } = attempt;
     const results = tools.results;
+    if (imageCheck) {
+      if (this.state !== "checking" || this.active !== response) return;
+      if (imageCheck === "failed") return this.close(true, protocolFailure());
+      if (response.signal?.aborted || tools.owner.signal.aborted || this.ownerSignal.aborted) return this.close(true);
+      response.detach?.();
+      this.active = undefined;
+      this.state = "parked";
+      if (typeof imageCheck === "object") {
+        response.emit(invalidRequest("unsupported_input_modality", imageCheck.unsupported));
+        response.resolve();
+        return;
+      }
+    }
     if (this.state !== "parked" || key !== this.key || this.ownerSignal.aborted || tools.owner.signal.aborted
       || (tools.conversationHash !== undefined && tools.conversationHash !== this.conversationHash)
-      || (response.signal?.aborted && imageCheck !== "aborted")
+      || response.signal?.aborted
       || results.size !== this.surfacedCalls.size || [...this.surfacedCalls.keys()].some(id => !results.has(id))) {
       if (!response.signal?.aborted) response.emit(mismatch());
       response.resolve();
       return;
     }
-    if (imageCheck === "failed" || imageCheck === "aborted") {
-      // Only the still-current batch can be retired. Give close() the waiting response
-      // so it settles after the child and workspace have been reaped.
-      this.active = response;
-      return this.close(true, imageCheck === "failed" ? protocolFailure() : undefined);
-    }
-    if (typeof imageCheck === "object") {
-      response.emit(invalidRequest("unsupported_input_modality", imageCheck.unsupported));
-      response.resolve();
-      return;
-    }
     if (!imageCheck && [...results.values()].some(result => result.contentItems.some(item => item.type === "inputImage"))) {
+      this.state = "checking";
+      this.bind(response);
       void this.checkImageSupport(attempt);
       return;
     }
@@ -324,6 +341,7 @@ export class CodexTurn {
       response.resolve();
       return;
     }
+    this.recordCompletion = completedBatchReceipt(tools);
     this.state = "claiming";
     clearTimeout(this.timer);
     for (const call of this.surfacedCalls.values()) {
@@ -373,6 +391,7 @@ export class CodexTurn {
 
   private close(interrupt: boolean, terminal?: Terminal): void {
     if (this.state === "closed") return;
+    if (!interrupt && terminal?.type === "done") this.recordCompletion?.();
     this.state = "closed";
     parkedTurns.remove(this);
     clearTimeout(this.timer);
@@ -392,7 +411,7 @@ export class CodexTurn {
 
   private async teardown(interrupt: boolean): Promise<void> {
     if (interrupt) {
-      await this.client.interruptTurn(this.threadId, this.turnId, { timeoutMs: INTERRUPT_GRACE_MS }).catch(() => {});
+      await this.client.interruptTurn(this.threadId, this.turnId).catch(() => {});
     }
     try {
       await this.client.close();

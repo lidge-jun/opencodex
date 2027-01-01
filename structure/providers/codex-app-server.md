@@ -28,7 +28,9 @@ never reads, mutates, or falls back into `~/.codex` or OpenCodex's `openai-codex
 
 - `src/adapters/codex-app-server/policy.ts` enforces the D8 no-account-rotation rule on SIWC
   accounts (and fails closed on `"unknown"` or `"none"` auth kinds): only `selectionMode: "manual"`
-  with a single explicit named profile is permitted.
+  with a single explicit named profile is permitted. Automated preflight checks the selected profile's auth kind.
+  Dispatch repeats the policy check against the pinned home immediately before spawn.
+  An unreadable selection stays protected. A combo cannot fall back to the OAuth pool even with API-key auth.
 - Automatic cycling (`auto_rotate`, `pool_failover`, `round_robin`, `least_used`), multi-candidate
   profile lists, quota/rate-limit/error failover triggers, and fallback into the separate
   `openai-codex` OAuth pool are refused before process spawn with a non-retryable `403`
@@ -57,14 +59,15 @@ refusal uses fixed wording that names no path, URL or payload.
 
 | Input | Sent as | Limit |
 | --- | --- | --- |
-| Text from every role | `{ type: "text" }`, adjacent text joined, role labels kept for a conversation | 180,000 UTF-8 bytes |
-| Image in a user message | `{ type: "image", url }` with an inline `data:` URL and an `auto`, `high` or `original` `detail` | PNG, JPEG, WebP or GIF by magic bytes matching the declared type, 3 MiB decoded each, 16 per turn |
+| Text from every role | `{ type: "text" }`, adjacent text joined, role labels kept for a conversation | [Model-dependent replay budget](grok-acp.md#shared-acp-core-srcadaptersacp-core) |
+| Image in a user message or matched tool result | `{ type: "image", url }` with an inline `data:` URL and an `auto`, `high` or `original` `detail` | PNG, JPEG, WebP or GIF by magic bytes matching the declared type, 3 MiB decoded each, 16 per turn |
 | Audio in a user message | `{ type: "audio", url }` with an inline `data:` URL | WAV or MP3, 4 MiB decoded each |
 | All media of the turn | | 5 MiB decoded |
 
-- The text budget is spent on the latest user message first, then on messages after it, then on older
-  history from the newest back. History leaves as whole messages. An oversized current message is cut
-  on a character boundary and keeps its media. History that is left out is still validated.
+- The adapter prioritizes the latest request, recent tool batch and early skill or playbook reads.
+  It keeps tool calls and their results together. An oversized current text message is cut on a character
+  boundary. Media in discarded history consumes no budget. The shared image codec fits oversized retained
+  screenshots before the adapter enforces the decoded byte limits.
 - Refused with 400 `unsupported_input_modality`: SVG and mismatched image types, remote or
   file-backed images, media outside user messages or Codex function results, tool-output audio, local paths, skills,
   mentions, video and documents. `src/adapters/codex-app-server/raw-media.ts` reads the original Chat
@@ -94,14 +97,14 @@ refusal uses fixed wording that names no path, URL or payload.
   502 naming the exit code. Output that arrives before the `turn/start` result is held until the turn is
   accepted, up to 1,024 events or 1,048,576 characters, and more is a 502. None of these is retried,
   and the turn is never resent without the input or option.
-- `src/server/responses/codex-app-server-refusal.ts` gives three error codes an HTTP status:
-  `unsupported_input_modality` and `unsupported_capability` (400) and `codex_app_server_protocol` (502).
-  Input is checked before dispatch, so its 400 is always the response status. For one of these codes
+- `src/server/responses/codex-app-server-refusal.ts` preserves the status of proxy-authored input,
+  profile, authentication, rate limit, availability and protocol failures. Context overflow returns 400
+  and a missing model returns 404. The adapter prefers cumulative token usage across tool steps.
+  For an error
   after dispatch, it depends on whether the response is already committed. A streaming response is
   committed with 200 when the turn is accepted, or after 30 seconds without acceptance. Before that
   point the code's status is the response status, and later the error arrives in-stream. A buffered
-  request answers with the status whenever no output came before the error. Every other adapter error,
-  such as sign-in, quota, timeout or a CLI that cannot start, keeps the shared adapter error delivery.
+  request answers with the status whenever no output came before the error.
 - The registry declares `text` and `image` input, so images skip the vision description step. Audio
   depends on the model, so it is accepted and not advertised.
 
@@ -109,11 +112,11 @@ refusal uses fixed wording that names no path, URL or payload.
 
 `src/adapters/codex-app-server/dynamic-tools.ts` admits plain client functions with automatic choice
 and a live `_acpResumeOwner` from `src/server/responses/replay-owner.ts`. The binding includes its key,
-the manually selected profile (D8), model, system prompt digest and tool catalog digest. The owner
+the selected profile and its launch auth kind (D8), model, system prompt digest and tool catalog digest. The owner
 signal cancels the turn on revocation or connection close. Missing ownership, unsupported declarations
 and absent or false isolation confirmation produce 400 `unsupported_capability`. The experimental
 `thread/start` carries `dynamicTools`, `isolatedDynamicTools: true`, both instruction fields and
-`environments: []`. All 13 launch overrides and the thread lockdown config remain in effect.
+`environments: []`. The launch overrides disable freeform patching and retain thread lockdown. The adapter emits a heartbeat every 15 seconds during a long turn.
 
 `src/adapters/codex-app-server/parked-turn.ts` serializes events for each accepted turn. A request
 must match the thread and turn, carry a nonempty call id, name a declared non-reserved function and
@@ -123,17 +126,21 @@ that slot through delivery. Aborting, closing or continuing without another batc
 `src/server/responses/codex-tool-delivery.ts` checks the translated call ids and confirms normal body
 EOF before the batch becomes claimable and the 150-second park begins. Cancellation before delivery interrupts the turn.
 
-Only the exact set of outstanding results can claim a parked turn once. A continuation can omit
+Early tool requests wait for the accepted turn identity. Only the exact set of outstanding results can
+claim a parked turn once. Text-only developer reminders can accompany the results. A continuation can omit
 history or replay the original user and developer messages. Mixing new messages with current
 results returns 400 without claiming the batch or starting another child. An ordinary terminal
 waits for outstanding calls even if it shares their stdout chunk. A transport failure immediately
 retires the turn and releases its slot. Declined calls return empty `contentItems` and `success: false`.
 
-A consumed result can precede a new user message without an intervening assistant reply. The store
+A consumed result can precede a new user message without an intervening assistant reply. For a new
+developer-only turn, a complete echoed batch and a changed note must match a successful completion
+under the same owner. The process keeps digests of up to 1,024 completed batches per owner lifetime.
+The store
 identifies outstanding results by call ID. A fresh turn validates replayed Codex function images
 as native image input under the usual type, size, count and model limits. A resume sends only
 the current results to the child. For an image result the parked child reads `model/list`
-before claim, using the same modality rules as initial input. The park deadline stays active and the
+while the response holds exclusive custody, using the same modality rules as initial input. The park deadline stays active and the
 dispatcher checks ownership and the batch again after lookup or cancellation. An unsupported image
 returns 400 `unsupported_input_modality` without consuming the batch. A lookup timeout, protocol
 failure or client disconnect interrupts the matching turn and releases its slot. The request settles

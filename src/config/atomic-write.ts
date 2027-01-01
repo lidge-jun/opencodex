@@ -67,7 +67,7 @@ function admitAtomicAclWork(target: string, temp: string, enabled: boolean): (()
  */
 let windowsHardeningOverride: boolean | null = null;
 
-function windowsHardeningApplies(): boolean {
+export function windowsHardeningApplies(): boolean {
   return windowsHardeningOverride ?? process.platform === "win32";
 }
 

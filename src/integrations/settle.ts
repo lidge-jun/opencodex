@@ -12,7 +12,8 @@ import type { IntegrationPlanOperation } from "./mutation-plan";
 import type { IntegrationClientId } from "./registry";
 import { readIntegrationState } from "./state";
 import { createIntegrationStateStore, type IntegrationStateStore } from "./store";
-import { lockKey, recoverIntegrationCoordinated, type CoordinatedIntegrationOptions, type IntegrationWriteInput, type WriteRefused } from "./writer";
+import { lockKey } from "./writer-lock";
+import { recoverIntegrationCoordinated, type CoordinatedIntegrationOptions, type IntegrationWriteInput, type WriteRefused } from "./writer";
 
 /** An operation the person asked for that did not take effect. It still needs their confirmation. */
 interface ResumableOperation {

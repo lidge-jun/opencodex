@@ -205,7 +205,7 @@ their existing visibility rules.
 
 ## Owned catalog convergence
 
-Visibility, selected-model and preset writes refresh owned catalogs after persistence. Explicit sync also refreshes OpenCode, Kilo, Command Code and default-profile Hermes. Catalog changes, explicit sync and unattended refresh include DeepSeek Harness (`dsh`). Pi and Aside stay server-owned. The shared file refresh loads the filtered roster once on demand, skips unowned clients and reports refusals independently. Background refreshes wait for one another and for requested refreshes. Requested refreshes wait only for background work.
+Visibility, selected-model and preset writes refresh owned catalogs after persistence. Explicit sync also refreshes OpenCode, Kilo, Command Code and default-profile Hermes. Catalog changes, explicit sync and unattended refresh include DeepSeek Harness Desktop (`dsh`) and TUI (`dsh-tui`). Pi and Aside stay server-owned. The shared file refresh loads the filtered roster once on demand, skips unowned clients and reports refusals independently. Background refreshes wait for one another and for requested refreshes. Requested refreshes wait only for background work.
 Management requests capture the client registration before dispatch. Saves that converge the Codex catalog schedule delivery 500 ms after convergence, even with an unchanged catalog or scheduled refresh disabled. A configuration mismatch allows one retry after 500 ms with fresh settings while the same owner and revision remain current. A new delivery supersedes pending and in-flight saves. Replacing the registration invalidates them and prevents late convergence from scheduling work on the next server.
 Both save delivery and a scheduled change to the served set call `syncEnabledClientIntegrations` unattended from `src/server/background-lifecycle.ts`. They skip Cline and Gentle Shell, respect hub and sibling restrictions, and refresh only existing Grok fences, selected Desktop gateway profiles matching the last applied bytes (preserving static, hybrid or discovery mode), and owned file and Aside blocks. Hermes updates its managed `providers.opencodex` range byte-wise. Hand edits and never-connected blocks remain untouched.
 The coordinated writer's synchronous `guard` rejects stale deliveries and revoked or released owners. A later delivery may select a surviving owner. The projection's configuration snapshot must remain current except for Desktop's applied fingerprint and timestamp. Grok rechecks its complete fence and refuses symlinked config or backup paths inside the synchronous injector, then revalidates admission and unchanged regular-file bytes in the no-follow writer's pre-rename hook without copying a backup.
@@ -411,15 +411,15 @@ notice appears only when the client reads some other file than the one the state
 Deleting the client's store to re-trigger its own import is not implemented and must not be. It
 discards every provider the client keeps there.
 
-DSH is the second instance: from 0.1.7 it imports `$DSH_HOME/settings.yaml` once into the first
-booted profile and hot reloads routes from the `llm-pi-ai` row of the store, the Desktop profile's
-`profiles/desktop/cordis.patch.yml` (a home patch row would replace that row's whole `config`). The
-file is a top-level list of loader rows, so the managed path starts with `[id=llm-pi-ai]`: `merge.ts`
-keeps a sequence root, the source patcher rewrites that entry with its `- ` and indent restored byte
-for byte, `[]` is the only flow form adopted or written back, and a created row pruned to its selector
-is removed. `IntegrationTarget` carries its own `sourcePreservingYaml`. Writes hold `settings.yaml.lock`,
-then the profile's `package.json.lock`, re-probing the profile after each revalidation await; refresh
-keeps the selected row in place, and restore refuses to recreate a missing profile directory unlocked. A profile with `package.json` but no patch is refused: DSH renames `settings.yaml` to `settings.yaml.imported` on startup, which would orphan the ownership record.
+DSH 0.1.7+ imports `$DSH_HOME/settings.yaml` into the first profile it starts and renames it to `settings.yaml.imported`.
+Desktop (`dsh`) and TUI (`dsh-tui`) independently manage the hot-reloaded provider in `profiles/desktop/cordis.patch.yml` and
+`profiles/dsh-tui/cordis.patch.yml` respectively. A home patch would replace the whole `llm-pi-ai` config.
+For a missing patch, `registry.ts` and `target.ts` refuse Apply if the profile has `package.json`. TUI also checks Desktop’s
+manifest and patch. TUI falls back only when both patches and both manifests are confirmed missing. A failed check, non-file or dangling link blocks fallback. Disable can leave an empty `providers: {}` map in the legacy file. Only one client may own `llm-pi-ai.providers.opencodex` in `settings.yaml`. A missing block keeps its owner until Disable succeeds. A pending peer write reserves its target, or blocks the peer if its target cannot be identified.
+`merge.ts` keeps a sequence root. `IntegrationTarget.sourcePreservingYaml` targets `[id=llm-pi-ai].config.providers.opencodex`.
+The patcher preserves the row’s position, dash and indentation, supports only `[]` in flow style and removes created selector-only rows.
+Writes lock `settings.yaml.lock` and then the profile’s `package.json.lock` when its directory exists. After revalidation, the writer checks for newly available locks before mutation.
+Restore refuses to recreate a missing profile directory unlocked or to replace current profile ownership with a legacy snapshot. Disable and recovery require the original `DSH_HOME` spelling. A missing sibling profile directory does not block an existing, distinct profile under the same home. Shared legacy targets, ambiguous aliases and pending writes remain guarded. A conflict with a shared owner exposes `sharedOwner` so the dashboard can direct the user to finish recovery and run `ocx client off <owner>`.
 
 ## Verification
 
@@ -464,7 +464,7 @@ capability-bearing POST, even if the listener keeps sending partial bytes.
 
 Aside discovery projects only registered numeric account IDs, labels and current status. Catalog
 paths derive from the configured root/u/id, never from browser profilePath. Guarded filesystem
-identity and IO apply to status and writes; internal resolved path pairs survive async freezing.
+identity and IO apply to status and writes; internal resolved path pairs survive async freezing. The block carries Pi's two `compat` keys: `sendSessionAffinityHeaders` makes Aside send its session ID as `session_id`, `x-client-request-id` and `x-session-affinity`. Prime omits that key because its support is unverified.
 
 `asideProfileSync` owns desired all-profile defaults and per-profile overrides. The legacy
 connection defaults all profiles on; explicit per-profile changes materialize that default and

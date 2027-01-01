@@ -26,20 +26,21 @@ Codex 側の書き込み（`--json` では `codexWebSearch`、それ以外では
 `Codex config:` 行）を報告し、書き込みできなかった場合は `ocx sync` を案内します。
 このフラグは `vision` でも機能します。
 
-### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
+### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|model-mode <model> <v1|v2|v2-plaintext|default>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
 
 Codex `multi_agent_v2` 機能フラグと4 状態のマルチエージェント サーフェス モードを管理します。
 
 |サブコマンド |アクション |
 | --- | --- |
 | `status` (デフォルト) |現在の v2 フラグ、マルチエージェント モード、およびスレッドの同時実行性をレポートします。 |
-| `on` | グローバル `multi_agent_v2` を有効にし、ローカル変更ではカタログを再同期します。v2 ハイブリッドのピンが有効な間は拒否されます。 |
+| `on` | `multi_agent_v2` を有効にし、カタログを再同期します。ハイブリッド v2、`v2-plaintext` モード、または個別に `v1` を指定したモデルがある場合は拒否されます。 |
 | `off` | `multi_agent_v2` 機能を無効にし、カタログを再同期します。 |
-| `mode v1` |すべてのモデルを強制的に v1 にし、ネイティブ v2 を無効にして、アクティブなスレッド制限を保持します。 |
+| `mode v1` | 既定を v1 にしてグローバル V2 強制を無効にし、スレッド上限を維持します。 |
 | `mode default` |上流のモデル サーフェス ピンを尊重します。 |
-| `mode v2` |モデルを v2 にし、スレッド制限を維持します。`keep-native-v1` がオフならグローバル V2 を有効にし、オンならグローバル強制を無効にしてカタログのピンを使います。 |
+| `mode v2` | スレッド上限を維持し、既定を v2 にします。`keep-native-v1` がオフで、個別の `v1` 設定もない場合だけグローバル V2 強制を有効にします。それ以外は無効にしてカタログの設定を使います。 |
 | `mode v2-plaintext --acknowledge-plaintext-agent-messages` | 新しいセッションで V2 を選び、グローバル強制を無効にしたまま対象タスクを平文で送信します。開始には `--acknowledge-plaintext-agent-messages` が必要です。 |
-| `keep-native-v1 on\|off` | `mode v2` で ChatGPT ネイティブを v1、ルーティング済みモデルを v2 に保ち、グローバル V2 強制を無効にします。 |
+| `model-mode <model> v1\|v2\|v2-plaintext\|default` | カタログ ID ごとにモードを指定します。`default` はその設定を削除します。base で `v1` を指定する前に `ocx v2 off` でグローバル強制を解除します。`v2-plaintext` の有効化には `--acknowledge-plaintext-agent-messages` が必要です。 |
+| `keep-native-v1 on\|off` | v2 モードで ChatGPT ネイティブモデルの既定を v1、ルーティングされたモデルの既定を v2 にします。個別設定が優先されます。 |
 | `threads <n>` |アクティブな v1/v2 スレッド制限を少なくとも 1 の整数に設定します。 |
 | `mode-hint <text>` | すべてのモデルと effort のプロアクティブ委任ヒントを設定します。 |
 | `mode-hint --clear` | ヒントを削除し、effort に基づく方針に戻します。 |
@@ -180,7 +181,7 @@ Grok Build モデル フェンスを管理および適用します。
 
 ## クライアント設定のエクスポート
 
-### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
+### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|dsh-tui|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
 
 実行中のプロキシに接続するクライアント設定を出力します。このコマンドは、ベース URL、モデル一覧、およびクライアントに応じた認証情報参照または `opencodex-loopback` プレースホルダーを含む `opencodex` プロバイダーブロックを、選択したクライアントのネイティブ形式でシリアル化します。
 
@@ -188,7 +189,7 @@ Grok Build モデル フェンスを管理および適用します。
 
 |旗 |アクション |
 | --- | --- |
-| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` |必須。クライアントの設定形式を選択します。 |
+| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|dsh-tui\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` |必須。クライアントの設定形式を選択します。 |
 | `--json` |構成 JSON のみを標準出力に出力するため、リダイレクトはバイト正確な出力をキャプチャします。 `--out` 書き込みメモを含むすべての診断は stderr に送られます。 |
 | `--out <path>` |設定を `<path>` に書き込みます。既存のファイルの置き換えを拒否します。 |
 | `--force` | `--out` が既存のファイルを置き換えることを許可します。 |
@@ -212,6 +213,7 @@ ocx export --client opencode --out ~/opencodex-opencode.json
 | `kimi` | `~/.kimi-code/config.toml` | `kimi-config.toml` | なし - loopback placeholder |
 | `gajae` | `~/.gjc/agent/models.yml` | `gajae-models.yaml` | 秘密ではないループバック用プレースホルダー |
 | `dsh` | `$DSH_HOME/settings.yaml`（既定 `~/.dsh/settings.yaml`） | `settings.yaml` | なし — 秘密ではないループバック bearer プレースホルダー |
+| `dsh-tui` | `$DSH_HOME/settings.yaml`（既定 `~/.dsh/settings.yaml`） | `settings.yaml` | なし — 秘密ではないループバック bearer プレースホルダー |
 | `mcode` | `~/.minimax/config.yaml` (`MINIMAX_DATA_DIR`、次に旧 `MAVIS_DATA_DIR` が設定時に優先。相対値は拒否されます) | `mcode-config.yaml` | なし — loopback placeholder |
 | `zcode` | `~/.zcode/v2/config.json` (既定ホームの `setting.json` にある `dataBaseDir` がルートを移動。`ZCODE_DATA_DIR` が設定時に優先。相対値は拒否されます) | `config.json` | なし — loopback placeholder |
 | `prime` | `~/.prime/agent/models.json` (`PRIME_AGENT_CODING_AGENT_DIR` が設定時に優先。相対値は拒否されます) | `prime-models.json` | なし — loopback placeholder |
@@ -222,6 +224,8 @@ ocx export --client opencode --out ~/opencodex-opencode.json
 | `commandcode` | `~/.commandcode/providers.json` (Windows の既定ホームを使用する場合: `HOME ?? USERPROFILE` が空文字列や空白のみではなく Windows の絶対パスの場合に限り使用し、それ以外は `homedir()`。別途指定されたホームは保持。その配下の `.commandcode\providers.json`) | `providers.json` | ループバックのみ・`apiKey: false`・環境変数不要 |
 | `droid` | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` on Windows) | `factory-settings.json` | ループバックのみ・環境変数不要 |
 | `gemini-cli` | `~/.gemini/.env` に追加する 2 行（`GEMINI_CLI_HOME` で移動）。`settings.json` に `security.auth.selectedType: gemini-api-key` も必要 | `gemini-cli.env` | なし — ループバック用プレースホルダー |
+
+`dsh` と `dsh-tui` のエクスポートは従来の `settings.yaml` 形式です。`profiles/dsh-tui/cordis.patch.yml` に書き込むには、管理対象の DSH TUI 統合を使ってください。
 
 Gemini CLI のエクスポートにはモデル一覧がなく、モデル数は 0 と表示されます。起動時に `gemini -m <provider>/<model>` でモデルを選びます。`~/.gemini/.env` にすでに `GEMINI_API_KEY` がある場合はそのまま残し、もう 1 行だけを追加してください。このファイルがなく `~/.env` に変数がある場合は、Gemini CLI に必要な変数を新しいファイルにコピーしてください。Gemini CLI は最初に見つけた 1 つだけを読み込みます。[英語版の Gemini CLI の説明](/guides/integrations/#gemini-cli)を参照してください。
 
