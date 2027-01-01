@@ -21,6 +21,11 @@ const job = (over: Partial<CodexCliUpdateJobView> = {}): CodexCliUpdateJobView =
 
 test("the plan DTO is read field by field and a malformed one is refused", async () => {
   expect(readPlan(PLAN)).toMatchObject({ applicable: true, planId: PLAN.planId, provenance: "npm-global", targetVersion: "0.163.0" });
+  for (const terminalApply of [undefined, false, "true", 1]) {
+    expect(readPlan({ ...PLAN, terminalApply })?.terminalApply).toBe(false);
+  }
+  expect(readPlan({ ...PLAN, terminalApply: true })?.terminalApply).toBe(true);
+  expect(readPlan({ ...PLAN, terminalApply: true, openUpdate: true })?.terminalApply).toBe(false);
   expect(readPlan({ ...PLAN, provenance: "brew" })).toBeNull();
   globalThis.fetch = (async () => Response.json({ applicable: true })) as unknown as typeof fetch;
   await expect(fetchCodexCliUpdatePlan("http://x", signal())).rejects.toMatchObject({ code: "plan_unavailable" });
