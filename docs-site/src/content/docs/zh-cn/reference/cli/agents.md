@@ -7,9 +7,11 @@ description: 多代理、combo、可观测性、访问、集成、系统和配�
 
 ## Agent policy
 
-### `ocx agent <status|injection|effort|subagents|fallback|sidecar> ...`
+### `ocx agent <status|injection|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...`
 
-管理无头多代理列表、effort 上限、提示注入、回退和 sidecar 设置。使用 `status` 查看当前策略。有关 surface 模式、委派、effort 和回退行为如何协同工作，请参见 [子代理 surface](/guides/sub-agent-surface/)。
+管理无头多代理列表、提示注入、回退和 sidecar 设置。使用 `status` 查看当前策略。有关 surface 模式、委派、effort 和回退行为如何协同工作，请参见 [子代理 surface](/guides/sub-agent-surface/)。
+
+使用 `ocx effort` 查看或设置推理强度上限。
 
 ```bash
 ocx agent subagents set ark/model-a,openai/gpt-5.5
@@ -22,20 +24,21 @@ Codex 集成会把 `web_search = "disabled"` 写入 `~/.codex/config.toml`，这
 命令会报告由此触发的 Codex 侧写入（`--json` 中的 `codexWebSearch`，否则为末尾的
 `Codex config:` 行），并在无法写入时提示 `ocx sync`。该标志对 `vision` 同样有效。
 
-### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
+### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|model-mode <model> <v1|v2|v2-plaintext|default>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
 
 管理 Codex 的 `multi_agent_v2` 功能标志和四态多代理 surface 模式。
 
 | 子命令 | 动作 |
 | --- | --- |
 | `status`（默认） | 报告当前的 v2 标志、多代理模式和线程并发数。 |
-| `on` | 启用 `multi_agent_v2` 功能并重新同步目录。 |
+| `on` | 启用 `multi_agent_v2` 并重新同步目录。混合 v2 模式、`v2-plaintext` 模式或存在任意 `v1` 单独设置时，命令会被拒绝。 |
 | `off` | 禁用 `multi_agent_v2` 功能并重新同步目录。 |
-| `mode v1` | 强制所有模型使用 v1，禁用原生 v2，并保留当前线程上限。 |
+| `mode v1` | 默认使用 v1，关闭全局 V2 强制并保留线程上限。 |
 | `mode default` | 遵循上游模型的 surface 固定配置。 |
-| `mode v2` | 强制模型使用 v2 并保留线程上限。关闭 `keep-native-v1` 时启用全局原生 v2；开启时关闭全局强制并使用目录固定值。 |
+| `mode v2` | 默认使用 v2 并保留线程上限。仅当 `keep-native-v1` 关闭且没有任何模型单独指定 `v1` 时，才启用全局 V2 强制。否则关闭全局强制并使用目录设置。 |
 | `mode v2-plaintext --acknowledge-plaintext-agent-messages` | 为新会话选择 V2，关闭全局强制，并以明文传递符合条件的任务。进入需要 `--acknowledge-plaintext-agent-messages`。 |
-| `keep-native-v1 on\|off` | 在 `mode v2` 下让 ChatGPT 原生模型保持 v1、路由模型使用 v2；开启时先关闭全局 V2 强制，再同步目录。 |
+| `model-mode <model> v1\|v2\|v2-plaintext\|default` | 按目录 ID 指定模式。`default` 删除该项设置。在 base 模式下，先用 `ocx v2 off` 关闭全局强制，再指定 `v1`。启用 `v2-plaintext` 时需要 `--acknowledge-plaintext-agent-messages`。 |
+| `keep-native-v1 on\|off` | 在 v2 模式下，ChatGPT 原生模型默认使用 v1，路由模型默认使用 v2。单独设置优先。 |
 | `threads <n>` | 将当前 v1/v2 线程上限设为一个至少为 1 的整数。 |
 | `mode-hint <text>` | 为所有模型和 effort 设置主动委派提示（Ultra mode）。 |
 | `mode-hint --clear` | 移除提示，恢复由 effort 决定的策略（ultra 为主动委派）。 |
@@ -52,7 +55,7 @@ ocx v2 threads 16
 
 ## Combo routing
 
-### `ocx combo <list|show|set|remove> ...` · `ocx route combo ...`
+### `ocx combo <list|show|set|remove|test|discover|stats> ...` · `ocx route combo ...`
 
 管理 combo 的故障转移和轮询虚拟模型。`ocx route combo` 是层级别名；combo 目前是受支持的路由资源。目标使用 `provider/model[:weight],provider/model[:weight]`。
 
@@ -182,7 +185,7 @@ ocx claude desktop import <path> [--apply]         Validate and import JSON
 
 ## Client config export
 
-### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid>`
+### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|dsh-tui|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
 
 输出连接到正在运行代理的客户端配置。此命令会以所选客户端的原生格式序列化 `opencodex` provider 块，其中包含基础 URL、模型列表，以及该客户端适用的凭据引用或 `opencodex-loopback` 占位值。
 
@@ -190,7 +193,7 @@ ocx claude desktop import <path> [--apply]         Validate and import JSON
 
 | 标志 | 动作 |
 | --- | --- |
-| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid>` | 必需。选择客户端配置格式。 |
+| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|dsh-tui\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` | 必需。选择客户端配置格式。 |
 | `--json` | 仅在 stdout 打印配置 JSON，这样重定向即可捕获字节级精确输出。包括 `--out` 写入提示在内的所有诊断信息都会输出到 stderr。 |
 | `--out <path>` | 将配置写入 `<path>`。拒绝替换已存在的文件。 |
 | `--force` | 允许 `--out` 替换已存在的文件。 |
@@ -214,6 +217,7 @@ ocx export --client opencode --out ~/opencodex-opencode.json
 | `kimi` | `~/.kimi-code/config.toml` | `kimi-config.toml` | 无 - loopback placeholder |
 | `gajae` | `~/.gjc/agent/models.yml` | `gajae-models.yaml` | 非机密的环回占位值 |
 | `dsh` | `$DSH_HOME/settings.yaml`（默认 `~/.dsh/settings.yaml`） | `settings.yaml` | 无 — 非秘密环回 bearer 占位值 |
+| `dsh-tui` | `$DSH_HOME/settings.yaml`（默认 `~/.dsh/settings.yaml`） | `settings.yaml` | 无 — 非秘密环回 bearer 占位值 |
 | `mcode` | `~/.minimax/config.yaml` (设置后 `MINIMAX_DATA_DIR` 优先，其次是旧的 `MAVIS_DATA_DIR`；相对路径会被拒绝) | `mcode-config.yaml` | 无 — loopback placeholder |
 | `zcode` | `~/.zcode/v2/config.json` (设置后 `ZCODE_DATA_DIR` 优先；相对路径会被拒绝) | `config.json` | 无 — loopback placeholder |
 | `prime` | `~/.prime/agent/models.json` (设置后 `PRIME_AGENT_CODING_AGENT_DIR` 优先；相对路径会被拒绝) | `prime-models.json` | 无 — loopback placeholder |
@@ -223,6 +227,11 @@ ocx export --client opencode --out ~/opencodex-opencode.json
 | `kilo` | `~/.config/kilo` 下最先存在的 `kilo.jsonc`、`kilo.json`、`opencode.jsonc`、`opencode.json` 或 `config.json`（`XDG_CONFIG_HOME` 可更改该目录）；均不存在时使用 `kilo.jsonc` | `kilo.jsonc` | `OPENCODEX_KILO_API_KEY` |
 | `commandcode` | `~/.commandcode/providers.json` (Windows 使用默认主目录时：仅当 `HOME ?? USERPROFILE` 的值非空、非纯空白且为 Windows 绝对路径时使用，否则使用 `homedir()`；单独传入的主目录保持不变；文件位于其下的 `.commandcode\providers.json`) | `providers.json` | 仅限回环；`apiKey: false`；无需环境变量 |
 | `droid` | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` on Windows) | `factory-settings.json` | 仅限回环；无需环境变量 |
+| `gemini-cli` | 添加到 `~/.gemini/.env` 的两行（`GEMINI_CLI_HOME` 可更改位置）；`settings.json` 中还需要 `security.auth.selectedType: gemini-api-key` | `gemini-cli.env` | 无 — 回环占位符 |
+
+`dsh` 和 `dsh-tui` 都以旧版 `settings.yaml` 格式导出。要写入 `profiles/dsh-tui/cordis.patch.yml`，请使用托管的 DSH TUI 集成。
+
+Gemini CLI 的导出不含模型列表，模型数显示为 0。启动时用 `gemini -m <provider>/<model>` 选择模型。如果 `~/.gemini/.env` 中已有 `GEMINI_API_KEY`，请保留它，只添加另一行。如果该文件不存在，而 `~/.env` 中有变量，请把 Gemini CLI 需要的变量复制到新文件，因为它只读取最先找到的一个文件。参见[英文版 Gemini CLI 说明](/guides/integrations/#gemini-cli)。
 
 以上路径为默认值。在默认主目录的 `~/.zcode/v2/setting.json` 中设置绝对路径 `dataBaseDir` 后，存储路径变为 `<dataBaseDir>/.zcode/v2/provider_config.json`。`ZCODE_DATA_DIR` 直接指定 `.zcode` 根目录并优先于设置；`ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` 优先指定提供商文件。设置格式错误、不可读或使用相对路径时，新应用和刷新会被拒绝。已有所有权和恢复记录保留。参见[路径与恢复规则的英文原文](https://opencodex.me/guides/integrations/#zcode-314-and-later)。
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { readJsonOrThrow } from "../fetch-json";
-import type { ProvidersConfig } from "./providers-shared";
+import type { ProvidersConfig } from "./provider-auth";
 import UsageCompanionPanel from "./usage-companion-panel";
 
 /** Provider names from the report are preferred; config covers an empty or unavailable report. */

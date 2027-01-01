@@ -23,6 +23,8 @@ import {
 } from "../../lib/spend-ledger-owner";
 import { assertNotRealHomeUnderTest } from "../../lib/test-home-guard";
 import { hardenSecretPath } from "../../lib/windows-secret-acl";
+import { assertStoreFormatSupported, StateStoreForwardFormatError } from "../../state/format-guard";
+import { closeWithoutCheckpoint, readSqliteUserVersion } from "../../state/sqlite-version-probe";
 import { readCodexAccountRecord } from "../account-store";
 import { isRequestOwnedAffinityKey } from "../request-owned-affinity-key";
 import { setCodexConversationAnchorObserver } from "../lineage";
@@ -70,6 +72,8 @@ type Scope = {
   file?: FileIdentity;
   secret?: Uint8Array;
   disabled: boolean;
+  /** Why the store is disabled, when a newer build wrote the database. */
+  refusal?: StateStoreForwardFormatError;
   poisoned: boolean;
   failures: number;
   log: Op[];
@@ -99,14 +103,8 @@ let current: Scope | undefined;
 let observedHome: string | undefined;
 /** The home whose database the most recent scope in this process actually opened. */
 let persistedHome: string | undefined;
-/**
- * A persistable change to pins or issuers happened while that home's database was not writable
- * (between leases, or while a scope could not open it). The database may still hold the row the
- * change replaced or deleted, so the next scope that opens it clears it first. Live memory keeps
- * routing as before; a later restart then restores nothing rather than something stale. Only a
- * process that releases and reacquires its lease reaches this: a serving proxy holds one lease for
- * its whole life.
- */
+// A persistable change to pins or issuers happened while that home's database was not writable
+// (between leases, or while a scope could not open it).
 let needsClear = false;
 /** Anchors of the last retired scope, handed to the next scope of the same home. */
 let carried: { home: string; anchors: Scope["anchors"]; threadKeys: Scope["threadKeys"]; issuerKeys: Scope["issuerKeys"] } | undefined;
@@ -165,6 +163,8 @@ function open(s: Scope): void {
     // Windows creates a new file through a link at its name.
     preparePrivateSqliteDatabase(path);
     const before = checkFile(path);
+    // A newer build's database is refused here, while nothing has opened it for writing yet.
+    assertStoreFormatSupported("codex-affinity", readSqliteUserVersion(path));
     if (before.size > 8n * 1024n * 1024n) throw new Error("oversized");
     if (process.platform !== "win32") chmodSync(path, 0o600);
     if (!hardenSecretPath(path, { required: true }).ok) throw new Error("acl");
@@ -178,6 +178,7 @@ function open(s: Scope): void {
     const version = (
       db.query("PRAGMA user_version").get() as { user_version: number }
     ).user_version;
+    assertStoreFormatSupported("codex-affinity", version);
     const objects = db
       .query("SELECT type, name FROM sqlite_master ORDER BY name")
       .all() as { type: string; name: string }[];
@@ -267,20 +268,42 @@ function open(s: Scope): void {
       }
     }, 60 * 60_000);
     s.pruneTimer.unref();
-  } catch {
+  } catch (error) {
     try {
       db?.exec("ROLLBACK");
     } catch {
       /* no transaction */
     }
-    try {
+    if (db && error instanceof StateStoreForwardFormatError) closeWithoutCheckpoint(db, path);
+    else try {
       db?.close();
     } catch {
       /* preserve open failure */
     }
     s.disabled = true;
-    warning();
+    if (error instanceof StateStoreForwardFormatError) refuse(s, error);
+    else warning();
   }
+}
+/** Leave a newer build's database alone for the rest of this lease. */
+function refuse(s: Scope, error: StateStoreForwardFormatError): void {
+  s.disabled = true;
+  s.refusal = error;
+  s.log = [];
+  if (s.db) closeWithoutCheckpoint(s.db, spendLedgerStoragePath(s.token));
+  s.db = undefined;
+  console.warn(`[codex-affinity] ${error.message} Affinity continues in memory.`);
+}
+function assertOpenFormat(db: Database): void {
+  assertStoreFormatSupported("codex-affinity", (db.query("PRAGMA user_version").get() as { user_version: number }).user_version);
+}
+function readSupported<T>(s: Scope, query: (db: Database) => T): T {
+  const db = s.db!;
+  return db.transaction(() => { assertOpenFormat(db); return query(db); })();
+}
+function noteReadFailure(s: Scope, error: unknown): void {
+  if (error instanceof StateStoreForwardFormatError) refuse(s, error);
+  else warning();
 }
 /**
  * Refuse a write unless the database is still the single-link private file this handle opened and
@@ -490,14 +513,16 @@ function pruneOnly(s: Scope): boolean {
     assertStorageOwned(s.token);
     assertWritable(s);
     s.db.exec("BEGIN IMMEDIATE");
+    assertOpenFormat(s.db);
     // Pending touches first, so a pin used since its last persisted timestamp is not evicted as idle.
     if (!s.poisoned) applyTouches(s, s.db);
     prune(s.db, Date.now());
     s.db.exec("COMMIT");
     return true;
-  } catch {
+  } catch (error) {
     try { s.db.exec("ROLLBACK"); } catch { /* no transaction */ }
-    warning();
+    if (error instanceof StateStoreForwardFormatError) refuse(s, error);
+    else warning();
     return false;
   }
 }
@@ -524,10 +549,6 @@ function applyTouches(s: Scope, db: Database): void {
       ).run(row.lastUsedAt, t.rowKey, row.accountId, row.fence ?? null);
   }
 }
-/**
- * Commit the ordered log and touches. The final release flush (clean=true) commits work that was
- * logged outside any passive read, so it runs even if the release happens inside one.
- */
 function flush(s: Scope, clean: boolean): boolean {
   if (!s.db || s.disabled || s.poisoned || (!clean && isPassiveRead())) return false;
   const db = s.db;
@@ -535,6 +556,7 @@ function flush(s: Scope, clean: boolean): boolean {
     assertStorageOwned(s.token);
     assertWritable(s);
     db.exec("BEGIN IMMEDIATE");
+    assertOpenFormat(db);
     // Touches go before the log as well as after it, so the pruning between chunks sees the live
     // last-used times and cannot evict a pin that is in use but persisted with an old timestamp.
     applyTouches(s, db);
@@ -564,6 +586,7 @@ function flush(s: Scope, clean: boolean): boolean {
     } catch {
       /* preserve failure */
     }
+    if (error instanceof StateStoreForwardFormatError) { refuse(s, error); return false; }
     if (attempt === 0 && error instanceof Error && "code" in error && error.code === "SQLITE_FULL" && pruneOnly(s)) continue;
     if (++s.failures >= 3) poison(s);
     else warning();
@@ -627,13 +650,13 @@ export function adoptStoredThreadRows(
   try {
     // Enumerating every scope matters: routing decides account-wide release from this view. The
     // table itself is trimmed to 2048 rows at open and on every flush, which bounds the read.
-    const rows = s
-      .db!.query(
+    const rows = readSupported(s, (db) => db
+      .query(
         scopeName === undefined
           ? "SELECT scope, account_id, fence, created_at, last_used_at FROM threads WHERE row_key=? ORDER BY last_used_at DESC, scope LIMIT 2048"
           : "SELECT scope, account_id, fence, created_at, last_used_at FROM threads WHERE row_key=? AND scope=? LIMIT 1",
       )
-      .all(...(scopeName === undefined ? [rk] : [rk, scopeName])) as {
+      .all(...(scopeName === undefined ? [rk] : [rk, scopeName]))) as {
       scope: string;
       account_id: string;
       fence: string;
@@ -686,8 +709,8 @@ export function adoptStoredThreadRows(
     if (scopeName !== undefined) consulted(s, `t:${rk}:${scopeName}`);
     else consulted(s, `t:${rk}:*`);
     return result;
-  } catch {
-    warning();
+  } catch (error) {
+    noteReadFailure(s, error);
     return [];
   }
 }
@@ -700,11 +723,11 @@ export function adoptStoredIssuer(
   const rk = rowKey(s, key, "issuer");
   if (!rk || pending(s, rk, true) || s.consulted.has(`i:${rk}`)) return;
   try {
-    const r = s
-      .db!.query(
+    const r = readSupported(s, (db) => db
+      .query(
         "SELECT account_id, fence, last_used_at FROM issuers WHERE row_key=?",
       )
-      .get(rk) as {
+      .get(rk)) as {
       account_id: string;
       fence: string | null;
       last_used_at: number;
@@ -734,8 +757,8 @@ export function adoptStoredIssuer(
     if (s.poisoned) return;
     consulted(s, `i:${rk}`);
     return { issuer: result, storedAccountId: r.account_id, storedFence: r.fence };
-  } catch {
-    warning();
+  } catch (error) {
+    noteReadFailure(s, error);
     return;
   }
 }
@@ -903,6 +926,10 @@ export function recordIssuersCleared(): void {
 }
 export function flushCodexAffinityStoreForTests(): void {
   if (current && !isPassiveRead()) flush(current, false);
+}
+/** Test seam: why this lease's database is left alone, if a newer build wrote it. */
+export function codexAffinityFormatRefusalForTests(): StateStoreForwardFormatError | undefined {
+  return current?.refusal;
 }
 export function resetCodexAffinityStoreForTests(): void {
   if (current) {

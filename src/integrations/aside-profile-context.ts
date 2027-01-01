@@ -1,3 +1,4 @@
+import { isConfigWriteRefusal } from "../config/write-refusal";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { ClientPathError, type ExportModel } from "../clients/config-export";
@@ -6,7 +7,7 @@ import { detachedConfigSnapshot } from "../config/admitted-identity";
 import { copyPlainData } from "../lib/plain-data";
 import type { OcxConfig } from "../types";
 import { type IntegrationIO } from "./config-io";
-import type { JournalEntry } from "./journal";
+import { pendingOperationKey, type JournalEntry } from "./journal";
 import { IntegrationMutationBusyError, runIntegrationMutationFlight } from "./mutation-flight";
 import { fingerprint } from "./ownership";
 import { createIntegrationStateStore, type IntegrationStateStore } from "./store";
@@ -32,7 +33,7 @@ export class AsideProfileError extends Error {
   }
 }
 
-export type AsideProfilePolicy = NonNullable<OcxConfig["asideProfileSync"]>;
+type AsideProfilePolicy = NonNullable<OcxConfig["asideProfileSync"]>;
 export type AsideProfileWriteOutcome = WriteOutcome & { profileId: number };
 export interface AsideProfileScope {
   profile: AsideProfile;
@@ -94,7 +95,8 @@ function storeGuard(anchor: string, target: string): () => void {
       path = join(path, part);
       if (!inspect(path, true)) return;
     }
-    for (const name of ["records.json", "journal.jsonl", "maintenance.json"]) inspect(join(root, name), false);
+    const pending = readdirSync(root).filter(name => name.startsWith("pending-aside-") && name.endsWith(".json"));
+    for (const name of ["records.json", "journal.jsonl", "maintenance.json", ...pending]) inspect(join(root, name), false);
     const snapshots = join(root, "snapshots");
     if (!inspect(snapshots, true)) return;
     const aside = join(snapshots, "aside");
@@ -131,8 +133,15 @@ export function asideRootStore(input: AsideProfilesInput): IntegrationStateStore
   return guardedStore(raw, raw.root);
 }
 
+interface AsideProfileStore { profileId: number; store: IntegrationStateStore }
+
 /** Enumerate persisted owners, not desired/current profiles: uninstall must retain orphaned proof. */
-export function listAsideProfileStores(rootStore: IntegrationStateStore): Array<{ profileId: number; store: IntegrationStateStore }> {
+export function listAsideProfileStores(rootStore: IntegrationStateStore): AsideProfileStore[] {
+  return asideProfileStoreOpeners(rootStore).map(open => open());
+}
+
+/** The same stores one by one, for a reader that one it cannot use must not keep from the others. */
+export function asideProfileStoreOpeners(rootStore: IntegrationStateStore): Array<() => AsideProfileStore> {
   const directory = join(rootStore.root, "aside-profiles");
   storeGuard(rootStore.root, directory)();
   let names: string[];
@@ -141,7 +150,7 @@ export function listAsideProfileStores(rootStore: IntegrationStateStore): Array<
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     return storeUnsafe();
   }
-  return names.sort().map(name => {
+  return names.sort().map(name => () => {
     const profileId = Number(name);
     if (!Number.isSafeInteger(profileId) || profileId < 0 || String(profileId) !== name) storeUnsafe();
     return { profileId, store: guardedStore(createIntegrationStateStore(join(directory, name)), rootStore.root) };
@@ -168,9 +177,13 @@ export function createAsideProfileContext(input: AsideProfilesInput): AsideProfi
   const matched = record?.clientId === "aside" ? profiles.find(profile => profile.configPath === record.configPath) : undefined;
   const pinned = input.config.asideProfileSync?.legacyProfileId;
   const newest = !record && pinned === undefined ? rootStore.listOperations("aside", 1)[0] : undefined;
+  // A first apply that was interrupted has neither a record nor history yet. Its pending file still tells whose store this is.
+  const interrupted = !record && pinned === undefined
+    ? new Set(rootStore.listPendingOperations().filter(file => file.clientId === "aside").map(file => file.key)) : undefined;
   const legacyProfileId = pinned !== undefined ? pinned : record
     ? matched?.id ?? null
-    : profiles.find(profile => profile.configPath === newest?.configPath)?.id ?? null;
+    : (profiles.find(profile => interrupted?.has(pendingOperationKey(profile.configPath)))
+      ?? profiles.find(profile => profile.configPath === newest?.configPath))?.id ?? null;
   let loaded: Promise<readonly ExportModel[]> | undefined;
   const boundConfig = detachedConfigSnapshot(input.config);
   if (boundConfig === null) {
@@ -245,8 +258,8 @@ function resolveScope(ctx: AsideProfileContext, profile: AsideProfile): AsidePro
   }, ctx.profiles);
   const io: IntegrationIO = {
     ...guarded,
-    writeText: (path, text) => { assertBoundary(); guarded.writeText(path, text); },
-    removeFile: path => { assertBoundary(); guarded.removeFile(path); },
+    writeText: (path, text, expected) => { assertBoundary(); guarded.writeText(path, text, expected); },
+    removeFile: (path, expected) => { assertBoundary(); guarded.removeFile(path, expected); },
     mkdirp: path => { assertBoundary(); guarded.mkdirp(path); },
   };
   const scope = { profile, store, io, assertBoundary };
@@ -279,9 +292,10 @@ export async function persistAsidePolicy(ctx: AsideProfileContext, change?: { en
   } else if (change) policy.profiles![String(change.profileId)] = change.enabled;
   config.asideProfileSync = policy;
   try { await persistConfig(config); }
-  catch {
+  catch (error) {
     if (previous === undefined) delete config.asideProfileSync;
     else config.asideProfileSync = previous;
+    if (isConfigWriteRefusal(error)) throw new AsideProfileError(error.code, 409, error.message);
     throw new AsideProfileError("aside_profile_persist_failed", 500, "Aside profile preferences could not be saved; no profile files were changed");
   }
   ctx.defaultEnabled = policy.allProfiles!;

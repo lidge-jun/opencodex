@@ -240,7 +240,16 @@ const snapshot = (result: unknown) => ({
   grokBefore, grokAfter: readFileSync(grokPath, "utf8"),
   fileOwnedBytes, fileAfter: Object.fromEntries(Object.entries(filePaths).map(([id, path]) => [id, readFileSync(path, "utf8")])), fileRefusal, fileLateResult,
   teardownOutstanding: pendingTeardownOutstanding(), codexDiscovery: existsSync(codexProbe),
+  writerEpoch: homeWriterEpoch(),
 });
+/** How often this home was claimed for writing; null when no CLI command or server took the home lease. */
+function homeWriterEpoch(): number | null {
+  const path = join(home, "home-lease.sqlite");
+  if (!existsSync(path)) return null;
+  const lease = new Database(path, { readonly: true });
+  try { return (lease.query("SELECT writer_epoch FROM home_lease").get() as { writer_epoch: number } | null)?.writer_epoch ?? null; }
+  finally { lease.close(); }
+}
 const report = (result: unknown) => writeFileSync(join(home, "result.json"), JSON.stringify(snapshot(result)));
 process.on("exit", () => writeFileSync(join(home, "exit.json"), JSON.stringify(snapshot(null))));
 function holdConfigLock() {
@@ -564,6 +573,7 @@ if (options.mode === "retry") {
       ...(options.finishStopBeforeRollback ? { retainedStop: after.clientStopRequested === false } : {}), sync, admission });
     process.exit(0);
   }
+  if (options.newerFile) writeFileSync(join(home, "config.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(home, "config.json"), "utf8")), openaiProviderTierVersion: 3 }));
   if (options.lateFileSync) {
     const { clientSyncRuntimeGuard } = await import("../../src/client/sync-runtime");
     const { withConfigMutationLockSync } = await import("../../src/config");

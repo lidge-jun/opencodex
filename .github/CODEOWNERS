@@ -14,10 +14,27 @@
 /bunfig.toml @lidge-jun @Ingwannu
 /scripts/release.ts @lidge-jun @Ingwannu
 /scripts/release-notes.ts @lidge-jun @Ingwannu
+/scripts/release-promotion-check.ts @lidge-jun @Ingwannu
 /scripts/release-version-sources.ts @lidge-jun @Ingwannu
 /scripts/prepare-package.ts @lidge-jun @Ingwannu
 /package.json @lidge-jun @Ingwannu
 /bun.lock @lidge-jun @Ingwannu
+
+# Parity oracles and the checks that protect them
+/native/ocx-e2e/vectors/ @lidge-jun @Ingwannu
+/native/ocx-e2e/verifier/ @lidge-jun @Ingwannu
+/native/ocx-e2e/compare/ @lidge-jun @Ingwannu
+/native/ocx-e2e/cases/ @lidge-jun @Ingwannu
+/native/ocx-e2e/schema/ @lidge-jun @Ingwannu
+/native/ocx-e2e/ledger/ @lidge-jun @Ingwannu
+/native/ocx-e2e/mutate/ @lidge-jun @Ingwannu
+/native/ocx-e2e/rules.json @lidge-jun @Ingwannu
+/native/ocx-e2e/ledger.json @lidge-jun @Ingwannu
+/native/ocx-e2e/known-differences.json @lidge-jun @Ingwannu
+/native/ocx-e2e/coverage/ @lidge-jun @Ingwannu
+/native/ocx-e2e/frozen-areas.json @lidge-jun @Ingwannu
+/scripts/ci/check-oracle-protection.ts @lidge-jun @Ingwannu
+/scripts/ci/check-parity-moving-target.ts @lidge-jun @Ingwannu
 
 # Authentication, credentials, and management API
 /src/oauth/ @lidge-jun @Ingwannu

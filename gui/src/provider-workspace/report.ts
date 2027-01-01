@@ -1,10 +1,7 @@
-/**
- * provider-workspace/report.ts — pure derivations for the workspace detail
- * panels (WP090): quota-report → AccountQuota adaptation, quota source labels,
- * and the models-tab filter. No React, no fetch.
- */
+import { normalizeKiroCreditPools } from "../../../src/providers/quota-types";
+import { OPENAI_PREPAID_PROVIDER_ID, parseOpenAiPrepaidBalance, type OpenAiPrepaidBalance } from "../../../src/providers/quota-unified/openai-prepaid-balance";
 import { normalizeWorkBuddyCredits } from "../../../src/providers/workbuddy-credit-balance";
-import type { AccountQuota } from "../codex-quota-utils";
+import type { AccountQuota } from "../codex-quota-scoring";
 
 /** Wire shape of one /api/provider-quotas report row as the workspace consumes it. */
 export interface ProviderQuotaReportView {
@@ -12,32 +9,13 @@ export interface ProviderQuotaReportView {
   source?: string;
   updatedAt?: number;
   quota?: unknown;
-  /**
-   * Server-set: the row was observed in-band on a streaming turn, never probed.
-   * Exempt from the freshness bound below, and rendered with its observation age.
-   */
   observed?: boolean;
   aggregation?: unknown;
+  openaiPrepaidBalance?: OpenAiPrepaidBalance;
 }
 
-/**
- * How old a PROBED report may be before it stops being shown.
- *
- * A probed provider re-reads on its own TTL, so a row past this bound means the probe
- * is failing, and rendering it would present a dead number as live.
- */
 export const QUOTA_REPORT_MAX_AGE_MS = 30 * 60_000;
 
-/**
- * Narrow one wire row, dropping a probed report that has gone stale.
- *
- * Observed rows (passive providers such as `meta-muse`, whose usage arrives only inside
- * a streaming response) are exempt: their age is expected and is surfaced to the reader
- * instead of being used to delete the only measurement that exists. This lives here, in
- * the pure-derivation module, rather than inside the shell component so it can be tested
- * directly — the shell exports only its component, so a predicate defined there is
- * reachable only through a full DOM render.
- */
 export function freshQuotaReport(value: unknown, now: number): ProviderQuotaReportView | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
@@ -59,6 +37,24 @@ export function freshQuotaReport(value: unknown, now: number): ProviderQuotaRepo
     ...(observed ? { observed: true } : {}),
     ...(row.aggregation !== undefined ? { aggregation: row.aggregation } : {}),
   };
+}
+
+export function withOpenAiPrepaidBalance(
+  reports: Record<string, ProviderQuotaReportView>,
+  raw: unknown,
+): Record<string, ProviderQuotaReportView> {
+  const balance = parseOpenAiPrepaidBalance(raw);
+  if (!balance) return reports;
+  return { ...reports, [OPENAI_PREPAID_PROVIDER_ID]: { ...reports[OPENAI_PREPAID_PROVIDER_ID], openaiPrepaidBalance: balance } };
+}
+
+/** Drop the balance after a failed read and keep the quota rows, which have their own age bound. */
+export function withoutOpenAiPrepaidBalance(reports: Record<string, ProviderQuotaReportView>): Record<string, ProviderQuotaReportView> {
+  const row = reports[OPENAI_PREPAID_PROVIDER_ID];
+  if (!row?.openaiPrepaidBalance) return reports;
+  const { [OPENAI_PREPAID_PROVIDER_ID]: _row, ...others } = reports;
+  const { openaiPrepaidBalance: _balance, ...report } = row;
+  return Object.keys(report).length > 0 ? { ...others, [OPENAI_PREPAID_PROVIDER_ID]: report } : others;
 }
 
 /** Re-validate a cached provider→report map, dropping rows that are no longer showable. */
@@ -104,7 +100,7 @@ export interface CapacityWindowView {
   nextRecoveryPercent?: number;
 }
 
-export interface ProviderCapacityAggregationView {
+interface ProviderCapacityAggregationView {
   presentation: "aggregate" | "effective-account-fallback" | "coverage-only";
   incomplete: boolean;
   excludedAccounts: number;
@@ -121,15 +117,8 @@ const finite = (value: unknown): number | undefined => (
   typeof value === "number" && Number.isFinite(value) ? value : undefined
 );
 
-/**
- * A finite number is not necessarily a representable date.
- *
- * Reports are also read from persisted cache, so a bogus expiry recorded before the wire-side
- * guard existed still reaches the GUI. `Intl.DateTimeFormat.format()` throws a RangeError on an
- * out-of-range time value rather than rendering it, which turns one bad provider field into a
- * render fault for the whole capacity panel. Drop the field instead: the rest of the credit
- * figures stay useful without it.
- */
+// `Intl.DateTimeFormat.format()` throws a RangeError on an out-of-range time value rather than rendering it,
+// which turns one bad provider field into a render fault for the whole capacity panel.
 const dateTimestamp = (value: unknown): number | undefined => {
   const timestamp = finite(value);
   if (timestamp === undefined) return undefined;
@@ -144,18 +133,24 @@ const weeklyAllowance = (value: unknown): number | undefined => {
   return allowance !== undefined && allowance > 0 && allowance <= 100 ? allowance : undefined;
 };
 
+const MAX_QUOTA_MODEL_ID_LENGTH = 128;
+
 function windowsFromUnknown(value: unknown): QuotaWindowView[] {
   return Array.isArray(value)
     ? (value as unknown[]).flatMap(w => {
         if (!w || typeof w !== "object") return [];
         const row = w as Record<string, unknown>;
         if (typeof row.label !== "string" || finite(row.percent) === undefined) return [];
+        // Keep the scope even when an oversized ID cannot be retained for display.
+        const modelId = typeof row.modelId === "string" ? row.modelId : undefined;
+        const modelScoped = row.scope === "model" || (modelId !== undefined && modelId.length > MAX_QUOTA_MODEL_ID_LENGTH);
         return [{
           label: row.label,
           ...(typeof row.displayLabel === "string" && row.displayLabel.trim() ? { displayLabel: row.displayLabel } : {}),
           percent: row.percent as number,
           ...(finite(row.resetAt) !== undefined ? { resetAt: row.resetAt as number } : {}),
-          ...(typeof row.modelId === "string" && row.modelId.length <= 128 ? { modelId: row.modelId } : {}),
+          ...(modelScoped ? { scope: "model" as const } : {}),
+          ...(modelId !== undefined && modelId.length <= MAX_QUOTA_MODEL_ID_LENGTH ? { modelId } : {}),
           ...(weeklyAllowance(row.weeklyAllowancePercent) !== undefined
             ? { weeklyAllowancePercent: weeklyAllowance(row.weeklyAllowancePercent) } : {}),
         }];
@@ -167,11 +162,10 @@ function quotaFromUnknown(quota: unknown, fallbackUpdatedAt?: number): AccountQu
   if (!quota || typeof quota !== "object" || Array.isArray(quota)) return null;
   const q = quota as Record<string, unknown>;
   const windows = windowsFromUnknown(q.customWindows);
-  // Display-only rows (an inactive Anthropic model limit) stay in their own field, so only the
-  // quota bars draw them. A routed row with the same label can only come from a later rate-limit
-  // header observation, so it wins.
-  const routedLabels = new Set(windows.map(w => w.label));
-  const displayWindows = windowsFromUnknown(q.displayWindows).filter(w => !routedLabels.has(w.label));
+  // A newer routed reading supersedes an inactive allowance only for the same limit.
+  const identity = (w: QuotaWindowView) => JSON.stringify([w.label, w.scope, w.modelId]);
+  const routed = new Set(windows.map(identity));
+  const displayWindows = windowsFromUnknown(q.displayWindows).filter(w => !routed.has(identity(w)));
   const unknownBudgetWindows = Array.isArray(q.unknownBudgetWindows)
     ? q.unknownBudgetWindows.flatMap((value: unknown) => {
       if (!value || typeof value !== "object" || Array.isArray(value)) return [];
@@ -202,7 +196,9 @@ function quotaFromUnknown(quota: unknown, fallbackUpdatedAt?: number): AccountQu
       }
     : undefined;
   const workbuddyCredits = normalizeWorkBuddyCredits(q.workbuddyCredits);
+  const pools = normalizeKiroCreditPools(q.kiroCreditPools);
   const out: AccountQuota = {
+    ...(pools ? { kiroCreditPools: pools } : {}),
     ...(workbuddyCredits ? { workbuddyCredits } : {}),
     ...(finite(q.fiveHourPercent) !== undefined ? { fiveHourPercent: q.fiveHourPercent as number } : {}),
     ...(finite(q.fiveHourResetAt) !== undefined ? { fiveHourResetAt: q.fiveHourResetAt as number } : {}),
@@ -312,22 +308,12 @@ export function formatQuotaSourceLabel(source: string | undefined): string {
   return `${provider} · ${path.replace(/-/g, " ")}`;
 }
 
-/**
- * Models-tab list derivation: live models, else configured static ids, else
- * the default model as a single-row fallback; filtered by substring query.
- */
 export function filterModels(
   base: string[],
   defaultModel: string | undefined,
   query: string,
   configuredModels: string[] | undefined,
   customModels: string[],
-  /**
-   * Whether the last successful discovery returned any rows, taken from the server. Required:
-   * inferring it by subtracting custom ids from `base` misreads a live catalog as custom-only
-   * whenever a custom id also appears upstream, which wrongly keeps the configured fallback
-   * authoritative.
-   */
   hasLiveModels: boolean,
 ): string[] {
   const fallback = configuredModels && configuredModels.length > 0

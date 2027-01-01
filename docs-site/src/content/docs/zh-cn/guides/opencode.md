@@ -100,7 +100,7 @@ loopback 绑定（`127.0.0.1`，默认值）不要求数据面 key。但 OpenCod
 
 只有当目录报告了权威的 context window 时，才会写入 `limit.context`；如果没有报告，整个 `limit` block 会被省略，opencode 则继续使用自己的默认值。
 
-输出上限使用目录或生成元数据中已知的模型上限，仅在未知时回退到 `32000`。输出上限始终不超过 context window；已知低于 `32000` 的上限也会保留。
+输出上限使用目录或生成元数据中已知的模型上限。若上限未知，先将 `defaultMaxOutputTokens` 限制在上下文窗口的一半以内（向下取整），再取该值与 `32000` 中的较大值。输出上限始终不超过 context window；已知低于 `32000` 的上限也会保留。
 
 `opencodex` provider block 会在每次启动时重新生成，所以在其中做的逐模型调整不会保留。若要自定义条目，请把它们放到你自己的 provider key 下。
 

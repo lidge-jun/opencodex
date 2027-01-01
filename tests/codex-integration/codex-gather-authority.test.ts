@@ -18,6 +18,7 @@ import { PROVIDER_REGISTRY, type ProviderModelDiscoverySpec } from "../../src/pr
 import type { OcxConfig } from "../../src/types";
 import { withStubbedProviderFetch } from "../helpers/catalog-provider-fetch";
 import { withRegistryDiscovery } from "../helpers/provider-registry-discovery";
+import { forgetLiveModelRows } from "../helpers/forget-live-model-rows";
 
 const originalFetch = globalThis.fetch;
 
@@ -54,6 +55,7 @@ const strictDiscovery: ProviderModelDiscoverySpec = {
 afterEach(() => {
   globalThis.fetch = originalFetch;
   clearModelCache();
+  forgetLiveModelRows();
   clearGatherRoutedModelsInflight();
 });
 

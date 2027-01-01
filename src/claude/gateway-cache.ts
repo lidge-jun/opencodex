@@ -1,32 +1,19 @@
-/**
- * Claude Code gateway-model cache writer (devlog 260712 030).
- *
- * Claude Code 2.1.207 refreshes ~/.claude/cache/gateway-models.json ONLY when it
- * holds a credential (q5l(): `if(!ANTHROPIC_AUTH_TOKEN && !apiKey) return`). Our
- * subscription-preserving launch deliberately sets no token, so the CLI can never
- * refresh its picker list itself — it reads whatever cache exists. We therefore
- * pre-write the cache in the exact on-disk schema the CLI uses:
- *   { baseUrl, fetchedAt, models: [{ id, display_name?, description? }] }  (mode 0600)
- * mirroring the picker rule that the id must contain `claude` or `anthropic`.
- * Current aliases are `ocx-claude-*`, so an anchored `^(claude|anthropic)` filter
- * would drop every newly minted routed model. The picker validates
- * only `baseUrl === ANTHROPIC_BASE_URL`, so a foreign base URL is simply ignored.
- * `description` replaces the picker's generic "From gateway" line (Claude Code >= 2.1.257).
- */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { localAdmissionToken, localInferenceDestination } from "../lib/local-destinations";
+import { directIfLoopback } from "../lib/loopback-request";
 import { assertNotRealClaudeConfigUnderTest } from "../lib/test-home-guard";
 import type { OcxConfig } from "../types";
+import { clientWriteRefusal } from "../features/kill-switches";
 
-export interface GatewayModelRow {
+interface GatewayModelRow {
   id: string;
   display_name?: string;
   description?: string;
 }
 
-export interface GatewayModelCacheRefreshOptions {
+interface GatewayModelCacheRefreshOptions {
   timeoutMs?: number;
   configDir?: string;
   /**
@@ -39,7 +26,7 @@ export interface GatewayModelCacheRefreshOptions {
   fetchImpl?: typeof fetch;
 }
 
-export interface GatewayModelTarget {
+interface GatewayModelTarget {
   baseUrl: string;
   admissionToken: string;
 }
@@ -68,6 +55,7 @@ export function writeGatewayModelCache(baseUrl: string, models: readonly Gateway
   // fail loudly rather than degrade to "returned null".
   // The file itself too: writeFileSync follows a link at gateway-models.json.
   assertNotRealClaudeConfigUnderTest(configDir, join(configDir, "cache"), join(configDir, "cache", "gateway-models.json"));
+  if (clientWriteRefusal() !== null) return null;
   try {
     // Mirror the CLI's usable-id filter so our file matches what it would cache.
     const usable = models.filter(m => /(claude|anthropic)/i.test(m.id));
@@ -90,7 +78,7 @@ export function writeGatewayModelCache(baseUrl: string, models: readonly Gateway
   }
 }
 
-export interface GatewayModelSnapshot { baseUrl: string; models: GatewayModelRow[] }
+interface GatewayModelSnapshot { baseUrl: string; models: GatewayModelRow[] }
 
 /** Acquire fresh exposure independently of whether the local cache is writable. */
 export async function fetchGatewayModels(
@@ -118,7 +106,7 @@ export async function fetchGatewayModels(
     // ?ids=cli pins the readable claude-ocx id family deterministically (audit 051
     // #5): the cache prewrite must not depend on UA sniffing.
     const res = await (options.fetchImpl ?? fetch)(`${baseUrl}/v1/models?limit=1000&ids=cli`, {
-      headers,
+      headers, ...(typeof portOrTarget === "number" ? { proxy: false } : directIfLoopback(baseUrl)),
       signal: AbortSignal.timeout(options.timeoutMs ?? 3_000),
     });
     if (!res.ok) return null;

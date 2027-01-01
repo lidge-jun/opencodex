@@ -1,7 +1,17 @@
+import { REPROBE_DEFAULT_MS, tierValues } from "../combo-policies";
 import type { ComboItem, ComboTarget } from "../combo-workspace-data";
 
 function comparable(value: unknown, key: string): string | undefined {
-  if (["allowMeteredTargets", "quotaOnlyFallback", "preserveFallbackModel", "metered"].includes(key)) return JSON.stringify(Boolean(value));
+  if (key === "decisionProvider" || key === "decisionModel" || key === "decisionTimeoutMs" || key === "costTier") return JSON.stringify(value ?? null);
+  if (key === "decisionQuotaTiers") return JSON.stringify(tierValues(value as ComboItem["decisionQuotaTiers"]));
+  if (key === "cooldownReprobe") {
+    const probe = value as ComboItem["cooldownReprobe"];
+    return probe?.enabled ? String(probe.intervalMs ?? REPROBE_DEFAULT_MS) : undefined;
+  }
+  if (key === "contextWindowPolicy") return String(value ?? "min");
+  if (key === "capabilityPolicy") return String(value ?? "intersection");
+  if (key === "jevEffortMode") return String(value ?? "decide");
+  if (["decisionQuotaSignals", "jevSubscriptionFallback", "allowMeteredTargets", "quotaOnlyFallback", "preserveFallbackModel", "metered", "lastResort"].includes(key)) return JSON.stringify(Boolean(value));
   if (key === "speedTiers" && Array.isArray(value)) return JSON.stringify(value.toSorted());
   return JSON.stringify(value);
 }
@@ -10,8 +20,8 @@ const identity = (target: ComboTarget) => !target.provider.trim() || !target.mod
   ? JSON.stringify(["draft", target.clientKey, null])
   : JSON.stringify([target.provider.trim(), target.model.trim()]);
 const targetValue = (target: ComboTarget) => {
-  const { clientKey: _clientKey, speedTiers, ...rest } = target;
-  return JSON.stringify({ ...rest, metered: Boolean(target.metered), speedTiers: speedTiers?.toSorted() });
+  const { clientKey: _clientKey, speedTiers, metered, lastResort, costTier, ...rest } = target;
+  return JSON.stringify({ ...rest, metered: Boolean(metered), lastResort: Boolean(lastResort), costTier: costTier ?? null, speedTiers: speedTiers?.toSorted() });
 };
 
 function mergeTargets(previous: ComboTarget[], draft: ComboTarget[], remote: ComboTarget[]) {
@@ -39,7 +49,7 @@ function mergeTargets(previous: ComboTarget[], draft: ComboTarget[], remote: Com
       continue;
     }
     const target = { ...theirs, clientKey: mine.clientKey ?? theirs.clientKey };
-    for (const field of ["weight", "reasoningEfforts", "speedTiers", "modelProfile", "metered"] as const) {
+    for (const field of ["weight", "reasoningEfforts", "speedTiers", "modelProfile", "metered", "lastResort", "costTier"] as const) {
       const prior = comparable(before[field], field);
       const myValue = comparable(mine[field], field);
       const theirValue = comparable(theirs[field], field);
@@ -74,11 +84,6 @@ function mergeTargets(previous: ComboTarget[], draft: ComboTarget[], remote: Com
   return { targets, conflict, orderConflict };
 }
 
-/**
- * Resolve only a target-order conflict in favor of the saved order: targets that also exist on
- * the server take its order, while draft-only targets keep their slots and every target keeps
- * its merged fields.
- */
 export function applySavedTargetOrder(current: ComboTarget[], saved: ComboTarget[]): ComboTarget[] {
   const rank = new Map<string, number>();
   for (const key of saved.map(identity)) if (!rank.has(key)) rank.set(key, rank.size);
@@ -91,9 +96,49 @@ export function applySavedTargetOrder(current: ComboTarget[], saved: ComboTarget
   return result;
 }
 
+const recipientFields = ["decisionProvider", "decisionModel"] as const;
+const jevFields = [
+  ...recipientFields, "decisionTimeoutMs", "sessionPin",
+  "decisionQuotaSignals", "decisionQuotaTiers", "jevSubscriptionFallback", "jevEffortMode",
+  "jevQuotaPacing", "decisionTrustModelProfiles",
+] as const;
+
+// Keep dependent fields together so both conflict actions restore a coherent choice.
+function jevConflicts(previous: ComboItem, draft: ComboItem, remote: ComboItem): Set<keyof ComboItem> {
+  const conflicts = new Set<keyof ComboItem>();
+  const differs = (a: ComboItem, b: ComboItem, key: keyof ComboItem) =>
+    comparable(a[key], key) !== comparable(b[key], key);
+  const localJev = draft.strategy === "jev";
+  const remoteJev = remote.strategy === "jev";
+  if (previous.strategy === "jev" && localJev !== remoteJev) {
+    // Leaving JEV drops its settings. Require a choice if the other side edited them.
+    const active = localJev ? draft : remote;
+    if (!jevFields.some(key => differs(previous, active, key))) return conflicts;
+    conflicts.add("strategy");
+    for (const key of jevFields) {
+      if (differs(previous, active, key) || differs(draft, remote, key)) conflicts.add(key);
+    }
+  } else if (localJev && remoteJev) {
+    // Provider and model are mutually exclusive selectors for one recipient.
+    const different = recipientFields.filter(key => differs(draft, remote, key));
+    if (!different.length) return conflicts;
+    const localChanged = recipientFields.some(key => differs(previous, draft, key));
+    const remoteChanged = recipientFields.some(key => differs(previous, remote, key));
+    // A new opt-in on either side belongs to the recipient chosen on that side.
+    const consentConflict = !previous.decisionQuotaSignals
+      && ((draft.decisionQuotaSignals && remoteChanged) || (remote.decisionQuotaSignals && localChanged));
+    if (consentConflict || (localChanged && remoteChanged)) {
+      if (consentConflict) conflicts.add("decisionQuotaSignals");
+      for (const key of different) conflicts.add(key);
+    }
+  }
+  return conflicts;
+}
+
 export function mergeComboDraft(previous: ComboItem, draft: ComboItem, remote: ComboItem) {
   const merged = { ...remote };
-  const conflicts: string[] = [];
+  const keepLocal = jevConflicts(previous, draft, remote);
+  const conflicts: string[] = [...keepLocal];
   const targets = mergeTargets(previous.targets, draft.targets, remote.targets);
   merged.targets = targets.targets;
   if (targets.conflict) conflicts.push("targets");
@@ -103,9 +148,9 @@ export function mergeComboDraft(previous: ComboItem, draft: ComboItem, remote: C
     const oldValue = comparable(previous[key], key);
     const localValue = comparable(draft[key], key);
     const remoteValue = comparable(remote[key], key);
-    if (localValue !== oldValue) {
+    if (keepLocal.has(key) || localValue !== oldValue) {
       Object.assign(merged, { [key]: draft[key] });
-      if (remoteValue !== oldValue && remoteValue !== localValue) {
+      if (!keepLocal.has(key) && remoteValue !== oldValue && remoteValue !== localValue) {
         conflicts.push(key);
         if (key === "allowMeteredTargets") merged.allowMeteredTargets = Boolean(draft.allowMeteredTargets && remote.allowMeteredTargets);
       }

@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { navigateHash } from "../hash-routing";
-import { canonicalHashPath } from "../app-routing";
-import { useT } from "../i18n/shared";
+import { canonicalHashPath, type Page } from "../app-routing";
+import { useT } from "../i18n/translation-context";
 import ClientMark from "../components/ClientMark";
 import { INTEGRATION_MARKS } from "../components/integration-marks";
 import ApiKeys from "./ApiKeys";
@@ -11,6 +11,7 @@ import Grok from "./Grok";
 import CursorIntegrationPage from "./integrations/CursorIntegrationPage";
 import GatewayClientsPage from "./integrations/GatewayClientsPage";
 import IntegrationsOverview from "./integrations/IntegrationsOverview";
+import OrcaRoute from "./integrations/OrcaRoute";
 import AsideProfilesPage from "./integrations/AsideProfilesPage";
 import HermesProfilesPage from "./integrations/HermesProfilesPage";
 import LazyCodexRoleModels from "./integrations/LazyCodexRoleModels";
@@ -18,6 +19,8 @@ import FileIntegrationPage, {
   type FileIntegrationClientId,
 } from "./integrations/FileIntegrationPage";
 import { FILE_CLIENTS, TABS, type IntegrationTab } from "./integrations/integration-tabs";
+
+const ORCA_ACTIVITY_PAGES = ["usage", "logs"] as const satisfies readonly Page[];
 
 function readIntegrationTab(hash = window.location.hash): IntegrationTab {
   // Read the destination, not a legacy spelling the route hook is about to replace.
@@ -38,13 +41,8 @@ function panelDomId(tab: IntegrationTab): string {
   return `integrations-panel-${tab}`;
 }
 
-/*
- * The strip carries 18 tabs on one row, which is precisely where a mark earns
- * its place: the eye finds a logo faster than it reads the tenth label. Two
- * tabs have no client behind them -- `overview` is the page itself and `keys`
- * is a credential surface, not an integration -- so they stay text-only rather
- * than borrowing a mark that would imply a client.
- */
+// Two tabs have no client behind them -- `overview` is the page itself and `keys` is a credential surface, not
+// an integration -- so they stay text-only rather than borrowing a mark that would imply a client.
 function tabMark(tab: IntegrationTab): string | null {
   if (tab === "overview" || tab === "keys") return null;
   return INTEGRATION_MARKS[tab] ?? null;
@@ -53,11 +51,6 @@ function tabMark(tab: IntegrationTab): string | null {
 export default function Integrations({ apiBase, machineApiBase = apiBase, connected = false }: { apiBase: string; machineApiBase?: string; connected?: boolean }) {
   const t = useT();
   const [tab, setTab] = useState<IntegrationTab>(readIntegrationTab);
-  /*
-   * Panels mount lazily and then STAY mounted, hidden, so a half-typed key or
-   * an unsaved Grok selection survives a tab hop. Each mounted panel is gated
-   * by `active`, which is what stops a hidden one from polling.
-   */
   const [mounted, setMounted] = useState<ReadonlySet<IntegrationTab>>(
     () => new Set([readIntegrationTab()]),
   );
@@ -90,12 +83,6 @@ export default function Integrations({ apiBase, machineApiBase = apiBase, connec
     } finally { setMachineSyncing(false); }
   };
 
-  /*
-   * Every tab change goes through here, whether it came from a click or from
-   * the browser's own history. Accumulating the mounted set in an effect
-   * instead would run a second render pass after every switch for a value
-   * both callers already know.
-   */
   const activateTab = (next: IntegrationTab) => {
     setTab(next);
     setMounted(current => (current.has(next) ? current : new Set([...current, next])));
@@ -121,6 +108,12 @@ export default function Integrations({ apiBase, machineApiBase = apiBase, connec
         tabRefs.current!.get(next)?.focus({ preventScroll: true });
       });
     }
+  };
+
+  const openOverviewLink = (hash: string) => {
+    const target = TABS.find(candidate => candidate.hash === hash);
+    if (target) selectTab(target.id, true);
+    else navigateHash(hash);
   };
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -190,7 +183,7 @@ export default function Integrations({ apiBase, machineApiBase = apiBase, connec
             hidden={!active}
           >
             {definition.id === "overview" && (
-              <IntegrationsOverview apiBase={apiBase} active={active} />
+              <IntegrationsOverview apiBase={apiBase} active={active} onOpen={openOverviewLink} />
             )}
             {definition.id === "keys" && <ApiKeys apiBase={apiBase} active={active} />}
             {definition.id === "codex" && (
@@ -204,6 +197,20 @@ export default function Integrations({ apiBase, machineApiBase = apiBase, connec
                 >
                   {t("integrations.codex.openService")}
                 </button>
+              </section>
+            )}
+            {definition.id === "orca" && (
+              <section className="integration-native-page" aria-labelledby="orca-integration-title">
+                <h3 id="orca-integration-title">{t("integrations.tab.orca")}</h3>
+                <OrcaRoute apiBase={apiBase} active={active} />
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="btn btn-ghost" onClick={() => selectTab("codex", true)}>
+                    {t("integrations.tab.codex")}
+                  </button>
+                  {ORCA_ACTIVITY_PAGES.map(page => (
+                    <a key={page} className="btn btn-ghost" href={`#${page}`}>{t(`nav.${page}`)}</a>
+                  ))}
+                </div>
               </section>
             )}
             {definition.id === "grok" && <Grok apiBase={apiBase} active={active} />}

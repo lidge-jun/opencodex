@@ -60,7 +60,6 @@ let asyncParentOwner: { buffer: SharedArrayBuffer; owner: number } | null = null
 // across an await, so unrelated parent requests cannot borrow its admission.
 let parentCommitScope: { buffer: SharedArrayBuffer; owner: number; configDir: string } | null = null;
 
-/** One process-wide holder and monotonic generation counter shared across realms. */
 export function codexCliUpdateSelectionGate(): SharedArrayBuffer {
   selectionGate ??= new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT * 2);
   return selectionGate;
@@ -193,7 +192,6 @@ export async function beginCodexCliSelectionParentWriteAsync(options: ParentAdmi
   });
 }
 
-/** The callback is synchronous: config critical sections retain their original no-await contract. */
 export async function withCodexCliSelectionParentWriteAsync<T>(run: SynchronousParentCommit<T>, options: ParentAdmissionOptions = {}): Promise<T> {
   const admission = await beginCodexCliSelectionParentWriteAsync(options);
   if (!admission.entered) throw new CodexCliSelectionMutationBusyError();
@@ -279,8 +277,6 @@ export function createWorkerCommitWindow(options: {
       if (Atomics.compareExchange(fence, 0, CODEX_CLI_UPDATE_FENCE_COMMITTED, CODEX_CLI_UPDATE_FENCE_COMMITTED)
         !== CODEX_CLI_UPDATE_FENCE_COMMITTED) throw new Error("cli_update_owner_recovering");
       const proof = options.recovery?.arm(jobName);
-      // Close may seal RECOVERING while durable arming is in progress. No native
-      // successor may start after that seal, even if arming observed a marker.
       if (Atomics.load(fence, 0) !== CODEX_CLI_UPDATE_FENCE_COMMITTED || Atomics.load(gate, 0) !== owner) {
         throw new Error("cli_update_owner_recovering");
       }

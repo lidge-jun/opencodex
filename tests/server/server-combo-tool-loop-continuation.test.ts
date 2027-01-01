@@ -1,12 +1,3 @@
-/**
- * #7298: a combo that re-picks its target in the middle of a tool loop handed DeepSeek a bare
- * `function_call` (issued by a GPT turn that left no reasoning item), and DeepSeek's thinking mode
- * refused every such request with HTTP 400. Two layers now cover it:
- *  - a tool-output continuation stays on the lane's previous target while it is selectable;
- *  - when a switch is unavoidable (failover), each strict serializer makes the foreign history
- *    acceptable: a plaintext reasoning placeholder on the DeepSeek Responses and Chat wires,
- *    an intact tool_use/tool_result pair with no fabricated thinking for Anthropic.
- */
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -44,6 +35,7 @@ import { handleManagementAPI } from "../../src/server/management-api";
 import { setLiveStateStoreConfig } from "../../src/lib/state-store-registrations";
 import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
 import { ManagementRequest } from "../helpers/management-auth";
+import { setTransientRetryBaseDelayMsForTests } from "../../src/lib/upstream-retry";
 
 type Item = Record<string, unknown>;
 
@@ -65,6 +57,7 @@ function resetState(): void {
 }
 
 beforeEach(() => {
+  setTransientRetryBaseDelayMsForTests(10); // retry counts and order are the subject, not the backoff length
   previousHome = process.env.OPENCODEX_HOME;
   isolatedCodexHome = installIsolatedCodexHome("ocx-combo-tool-loop-codex-");
   testDir = mkdtempSync(join(tmpdir(), "ocx-combo-tool-loop-"));
@@ -75,6 +68,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  setTransientRetryBaseDelayMsForTests(null);
   releaseHeldPacing?.();
   releaseHeldPacing = undefined;
   mock.restore();
@@ -118,7 +112,6 @@ const strictResponses = (url: string): OcxProviderConfig => provider("openai-res
 
 const DEEPSEEK_REFUSAL = "The `reasoning_text` in the thinking mode must be passed back to the API.";
 
-/** DeepSeek's thinking-mode rule: every assistant tool-call turn carries readable reasoning. */
 function deepSeekRefusal(input: Item[]): Response | undefined {
   let turnHasReasoning = false;
   for (const item of input) {
@@ -156,7 +149,6 @@ const busy = () => Response.json({ error: { type: "server_error", code: "upstrea
 
 const tools = [{ type: "function", name: "get_weather", description: "Get weather", parameters: { type: "object", properties: {} } }];
 const userMessage = (text: string): Item => ({ type: "message", role: "user", content: [{ type: "input_text", text }] });
-/** The #7298 continuation: a GPT turn's bare call (no reasoning item) and its result. */
 const bareContinuation: Item[] = [
   userMessage("weather in Seoul?"),
   { type: "function_call", call_id: "call_1", name: "get_weather", arguments: "{}" },
@@ -180,12 +172,6 @@ async function post(config: OcxConfig, input: unknown, headers: Record<string, s
   }), config, logCtx, { admission: { kind: "loopback", source: "loopback" } });
 }
 
-/**
- * A subagent whose own model failed falls back to a quota-only Combo alias, which the router collapses
- * to one target. Its first turn runs while the primary target's quota is spent, so the backup target
- * issues the tool call. `firstModel` is the subagent model of that first turn, and `beforeFirstTurn`
- * runs once the config exists. Later calls to `subagent` request `home/m0` unless they name a model.
- */
 async function collapsedSubagentTurn(lane: string, setup: {
   alias?: string;
   firstModel?: string;
@@ -222,7 +208,6 @@ async function collapsedSubagentTurn(lane: string, setup: {
   return { cfg, sent, subagent };
 }
 
-/** A quota-only Combo whose only target, backup/m2, issues a tool call and answers its result. */
 function singleTargetQuotaOnlyCombo() {
   const sent: string[] = [];
   const backup = serve(async request => {
@@ -355,8 +340,6 @@ describe("combo tool-loop continuation safety (#7298)", () => {
       return deepSeekRefusal(body.input as Item[])
         ?? Response.json(responsesBody("deepseek-flash", [answer("You're welcome.")]));
     });
-    // Round-robin with stickyLimit 1 moves to the other target after every success, which is
-    // exactly the re-pick that broke #7298.
     const config = combo({
       primary: provider("openai-responses", baseUrl(sol)),
       strict: strictResponses(baseUrl(deepseek)),
@@ -604,7 +587,6 @@ describe("combo tool-loop continuation safety (#7298)", () => {
     redirectWhileChildPrepares(cfg, "elsewhere/m2");
     expect(await (await post(cfg, [userMessage("weather?")], lane)).text()).toContain("get_weather");
     mock.restore();
-    // backup/m2 resolves to the target that did not issue the call.
     const refused = await post(cfg, bareContinuation, lane);
     expect(refused.status).toBe(409);
     expect(await refused.json()).toMatchObject({ error: { code: "combo_tool_target_unavailable" } });
@@ -857,7 +839,6 @@ describe("combo tool-loop continuation safety (#7298)", () => {
   });
 
   test("a pinned subagent continuation reaches its Combo when the Combo alias is the requested model's bare name", async () => {
-    // The turn fell back from another subagent model, then its continuation requests home/m0.
     const { sent, subagent } = await collapsedSubagentTurn("pinned-alias", { alias: "m0", firstModel: "home/m9" });
     const resumed = await subagent(bareContinuation);
     expect(await resumed.text()).toContain("Rain today.");
@@ -1029,7 +1010,6 @@ describe("combo tool-loop continuation safety (#7298)", () => {
       expect(await (await post(combo(providers, targets), [userMessage("weather?")], lane)).text()).toContain("get_weather");
       primaryDown = false;
       secondDown = true;
-      // With no target left on the serving model, the recovered first target is the next hop.
       if (!withThird) clearComboTargetCooldowns("auto");
       const firstTurnSends = sent.length;
       const resumed = await post(combo(providers, targets, { preserveFallbackModel: true }), bareContinuation, lane);

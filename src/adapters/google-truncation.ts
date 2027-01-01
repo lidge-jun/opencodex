@@ -18,7 +18,7 @@ export function googleModeLabel(mode: string | undefined): string {
   return mode === "vertex" ? "Vertex AI" : mode === "cloud-code-assist" ? "Antigravity" : "Gemini API";
 }
 
-export function googleTruncationErrorMessage(label: string, reason?: string): string {
+function googleTruncationErrorMessage(label: string, reason?: string): string {
   const suffix = reason ? ` (${redactSecretString(reason).slice(0, 160)})` : "";
   return `${label} response truncated upstream before the turn completed${suffix}`;
 }
@@ -28,8 +28,7 @@ const DROPPED_OUTPUT_REASONS = new Set(["UNEXPECTED_TOOL_CALL", "MALFORMED_RESPO
 
 /**
  * Whether a finished Google turn must fail closed, on every Google mode. MAX_TOKENS after a started
- * call and MALFORMED_FUNCTION_CALL keep their rule (below). UNEXPECTED_TOOL_CALL and MALFORMED_RESPONSE
- * fail only when no text or call reached the client, as CPA's zero-output guard decides.
+ * call and MALFORMED_FUNCTION_CALL keep their rule (below).
  */
 export function isGoogleTruncatedTurn(finishReason: string | undefined, toolCallsStarted: number, sawVisibleOutput = false): boolean {
   if (finishReason === undefined) return false;
@@ -54,24 +53,15 @@ export function googlePromptBlockedEvent(label: string, blockReason: string, usa
   return { type: "error", message: `${label} blocked the prompt (${reason})`, status: 400, errorType: "invalid_request_error", code: "invalid_prompt", retryable: false, ...(usage ? { usage } : {}) };
 }
 
-/**
- * Whether a finished turn must fail closed. A truncation reason arriving mid tool call always
- * does. MALFORMED_FUNCTION_CALL fails closed even with zero started calls: the malformed call
- * is dropped upstream and usually never materializes as a part, so the turn is incomplete
- * despite looking empty. MAX_TOKENS with no started call stays a plain token-limit stop.
- */
+/** Whether a finished turn must fail closed. A truncation reason arriving mid tool call always does. */
 export function isVertexTruncatedTurn(finishReason: string | undefined, toolCallsStarted: number): boolean {
   if (!isVertexTruncationReason(finishReason)) return false;
   return toolCallsStarted > 0 || finishReason === "MALFORMED_FUNCTION_CALL";
 }
 
 /**
- * The fail-closed terminal for a truncated Vertex turn. MALFORMED_FUNCTION_CALL with zero started
- * calls means the model's only tool call was dropped upstream and nothing actionable was emitted,
- * so the turn is marked replay-safe for the opt-in empty-completion guard (#6876). A truncation
- * after a started call is never replay-safe: the client may already hold part of it.
- *
- * The reported usage rides on the error so a replayed turn meters both billable attempts.
+ * The fail-closed terminal for a truncated Vertex turn. A truncation after a started call is never
+ * replay-safe: the client may already hold part of it.
  */
 export function vertexTruncationErrorEvent(
   finishReason: string | undefined,
@@ -79,7 +69,7 @@ export function vertexTruncationErrorEvent(
   usage?: OcxUsage,
   label = "Vertex AI",
 ): Extract<AdapterEvent, { type: "error" }> {
-  // The request log keeps the closed finish reason that ended the turn (#8446); the wire event is unchanged.
+  // The request log keeps the closed finish reason that ended the turn; the wire event is unchanged.
   return withProviderFailureFacts({
     type: "error",
     message: googleTruncationErrorMessage(label, finishReason),

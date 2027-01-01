@@ -11,7 +11,6 @@ const provider: OcxProviderConfig = {
   adapter: "openai-chat", baseUrl: "https://api.z.ai/api/coding/paas/v4",
   reasoningEfforts: ["low", "medium", "high", "max"],
 };
-// Aside's emergency checkpoint: a summary instruction plus the transcript it summarizes (#5465).
 const transcript = `<conversation>${"User: implement the feature and keep the tests green.\n".repeat(60)}</conversation>`;
 const messages = [
   { role: "system", content: "You are a context-summarization assistant. Produce a checkpoint." },

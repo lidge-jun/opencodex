@@ -51,9 +51,9 @@ that is expired (or the one upstream rejected) is discarded before use, and the 
 selected refresh owner decides exactly as for an unavailable file. The guarded writer cannot refresh
 a file mid-rewrite and reports no credential; Codex mode asks the RPC. Write guards (the pre-rename
 snapshot check and native device reauth) read the physical file and never retain.
-`tests/codex-integration/native-main-credentials-retention.test.ts` pins each fixture and each
+tests/codex-integration/native-main-credentials-retention.test.ts pins each fixture and each
 invalidation hook, except the traffic-blocked branch, which has no test seam.
-`tests/codex-integration/native-main-refresh-mode.test.ts` remains the refresh-owner parity check.
+tests/codex-integration/native-main-refresh-mode.test.ts remains the refresh-owner parity check.
 
 `observedMainAccountPlan` in `src/codex/main-account.ts` is outside this retention. The function
 itself does not read the login file. It returns the plan already cached in this process, and

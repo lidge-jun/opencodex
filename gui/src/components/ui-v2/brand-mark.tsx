@@ -1,4 +1,4 @@
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
 interface BrandMarkProps {
   className?: string;
@@ -6,12 +6,6 @@ interface BrandMarkProps {
   label?: string;
 }
 
-/*
- * The opencodex mark (cloud with a terminal prompt, framed by braces and
- * orbit arcs), drawn from the brand SVG. The cloud and frame take the text
- * colour and the prompt takes the page background, so the two-tone mark reads
- * correctly in light and dark without a second asset.
- */
 export function BrandMark({ className, label }: BrandMarkProps) {
   return (
     <svg

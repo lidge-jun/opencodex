@@ -56,7 +56,7 @@ Ejecuta `bun run test` por defecto. Si la suite completa resulta desproporcionad
 
 Si se agota el plazo de una ejecución de pruebas, el runner muestra stdout y stderr ya capturados y termina con código 124. Tras finalizar un proceso, permite un segundo para vaciar sus tuberías, evitando que un descendiente las mantenga abiertas indefinidamente. La captura incompleta se informa y no cuenta como éxito, aunque el hijo directo haya terminado con código 0.
 
-Las pruebas de Bun se organizan por dominios que reflejan `src/`: `tests/server/`, `tests/providers/`, `tests/adapters/openai/`, `tests/cli/`, etc. El mapa es `scripts/test-layout/layout.json` y lo comprueba `tests/test-layout.test.ts`. Cada prueba nueva debe ir en su dominio y registrarse en el mapa; la prueba de herramientas indica qué entrada falta. `tests/helpers/` contiene fixtures compartidos y `tests/helpers/repo-root.ts` permite acceder a archivos del repositorio. `tests/e2e-style/` reúne escenarios más amplios de paridad nativa. Añade las regresiones junto a las pruebas del subsistema modificado; `bun test tests/<domain>` ejecuta un subsistema.
+Las pruebas de Bun se organizan por dominios que reflejan `src/`: `tests/server/`, `tests/providers/`, `tests/adapters/openai/`, `tests/cli/`, etc. `tests/test-layout.test.ts` contiene la lista de directorios de dominio. Cada prueba nueva solo tiene que ir en su dominio, con un nombre de archivo que ningún otro dominio use. `tests/helpers/` contiene fixtures compartidos y `tests/helpers/repo-root.ts` permite acceder a archivos del repositorio. `tests/e2e-style/` reúne escenarios más amplios de paridad nativa. Añade las regresiones junto a las pruebas del subsistema modificado; `bun test tests/<domain>` ejecuta un subsistema.
 
 Este sitio vive en `docs-site/` y usa Astro + Starlight:
 
@@ -133,20 +133,39 @@ Los PR de contribuyentes normalmente necesitan aprobación de un mantenedor. Un 
 
 ## Añadir un proveedor al catálogo
 
-Los selectores y valores iniciales de proveedores se derivan del registro canónico (`src/providers/registry/entries-extended.ts`):
+Añade el perfil al final de `providers` en `data/providers/registry.v1.json`. Si varias entradas comparten destino, prevalece la primera coincidencia. Para cada campo, incluye en `requires` la capacidad indicada en `data/providers/capability-map.json`. Registra las fuentes primarias en `evidence`. Ejecuta `bun test tests/providers/provider-registry-data.test.ts` y revisa los cambios de orden y contenido antes de actualizar los hashes esperados.
 
-```ts
+```json
 {
-  id: "my-provider",
-  label: "My Provider",
-  baseUrl: "https://api.example.com/v1",
-  adapter: "openai-chat",
-  authKind: "key",
-  dashboardUrl: "https://example.com/keys",
-  models: ["model-a", "model-b"],
-  defaultModel: "model-a",
-  noVisionModels: ["model-a"],   // text-only models → vision sidecar describes images
-},
+  "id": "my-provider",
+  "label": "My Provider",
+  "baseUrl": "https://api.example.com/v1",
+  "adapter": "openai-chat",
+  "authKind": "key",
+  "dashboardUrl": "https://example.com/keys",
+  "models": [
+    "model-a",
+    "model-b"
+  ],
+  "defaultModel": "model-a",
+  "noVisionModels": [
+    "model-a"
+  ],
+  "requires": [
+    "provider.id",
+    "provider.label",
+    "provider.baseUrl",
+    "provider.adapter",
+    "provider.authKind",
+    "provider.dashboardUrl",
+    "provider.models",
+    "provider.defaultModel",
+    "provider.noVisionModels"
+  ],
+  "evidence": [
+    "https://example.com/docs/chat"
+  ]
+}
 ```
 
 `src/providers/derive.ts` utiliza esa entrada en `ocx init`, `ocx provider`, los preajustes del dashboard, el inicio con clave API y la configuración inicial OAuth. `enrichProviderFromCatalog()` copia metadatos y clasificaciones de capacidades a la configuración guardada. La implementación del protocolo OAuth sigue en `src/oauth/`: los metadatos del registro por sí solos no implementan un flujo OAuth.
@@ -161,11 +180,11 @@ El registro determina a qué destino se envía la clave API del usuario. Un prea
 - **Términos de servicio y entidad legal operadora**: una página legal vacía no identifica quién opera el endpoint ni cómo trata el tráfico del usuario.
 - **Autorización de reventa o enrutamiento para agregadores**: una pasarela que vende acceso a Claude, GPT, Gemini u otros modelos debe demostrar su autorización. Un preajuste integrado se presenta como una ruta mantenida.
 - **Responsable de mantenimiento identificado**: quién actualiza el preajuste ante cambios de URL, autenticación o catálogo, y cómo se informan las incidencias.
-- **Fecha de verificación citable**: registra la fuente primaria y la fecha comprobada, como hace `lastVerified` en `src/providers/free-directory.ts`. No atribuyas una verificación que no se realizó.
+- **Fecha de verificación citable**: registra la fuente primaria y la fecha comprobada. No atribuyas una verificación que no se realizó.
 
 Puedes proponer tu propio servicio; varios preajustes surgieron así. Declara la afiliación en la descripción para que los revisores la valoren. La afiliación no justifica un rechazo ni reduce la evidencia exigida.
 
-Si la evidencia está incompleta, añade una referencia en `src/providers/free-directory.ts`, en lugar de promoverla al registro canónico. Las filas indican su grado de `verification` (`official`, `primary`, `unverified`) y son referencias inertes: el usuario puede configurar el servicio mediante el flujo personalizado compatible con OpenAI, sin que opencodex lo presente como proveedor mantenido o recomendado. Promueve la fila solo cuando exista toda la evidencia anterior.
+Si la evidencia está incompleta, mantén el proveedor fuera del registro canónico hasta contar con toda la evidencia anterior: el usuario puede configurar el servicio mediante el flujo personalizado compatible con OpenAI, sin que opencodex lo presente como proveedor mantenido o recomendado.
 
 <a id="adding-an-adapter"></a>
 

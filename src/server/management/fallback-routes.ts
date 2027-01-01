@@ -1,10 +1,5 @@
-/**
- * `GET|PUT /api/fallback`: the OCX-11 fallback state (`ocx.fallback/1`) and its one scoped write.
- *
- * GET is a passive read. A Remote Link Child reaches it through the read-only link relay
- * (`LINK_MANAGEMENT_READ_PATHS`); there it drops link aliases (`buildFallbackState` passive). PUT
- * runs on the Home only: a Child's relay and CLI refuse writes before sending.
- */
+import { rebaseAdoptedKeys } from "../../config/live-reconcile";
+import { throwNewerVersionRefusal } from "../../config/persisted-mutation";
 import type { ManagementContext } from "./context";
 import { jsonResponse } from "../auth-cors";
 import { mutatePersistedConfig } from "../../config";
@@ -66,10 +61,12 @@ async function writeFallback(ctx: ManagementContext): Promise<Response> {
     for (const write of parsed.writes) changed = applyFallbackWrite(persisted, write) || changed;
     return { changed, value: persisted.fallback === undefined ? undefined : structuredClone(persisted.fallback) };
   });
+  throwNewerVersionRefusal(outcome);
   if (outcome.status === "unavailable") {
     return jsonResponse({ error: "config.json is " + outcome.reason + "; fallback settings were not saved", code: "config_unavailable" }, 409, req, config);
   }
   if (outcome.value === undefined) delete config.fallback;
   else config.fallback = outcome.value;
+  rebaseAdoptedKeys(config, ["fallback"]);
   return view(ctx);
 }

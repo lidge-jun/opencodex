@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import { readJsonIfOk } from "../fetch-json";
 import { openBrowserRequestField } from "../oauth-open-browser-pref";
 import { oauthRiskAcknowledgementBody } from "../oauth-tos-risk";
@@ -7,8 +7,8 @@ import { afterOAuthCancellation, cancelOAuthLogin, oauthLoginStatusUrl, readOAut
 import { parseBrowserLaunch, type BrowserLaunch } from "../oauth-browser-launch";
 import { BROWSER_LOGIN_POLL_ATTEMPTS, loginPollAttempts } from "../oauth-login-budget";
 import { isServerOwnedLogin, serverOwnedLoginAttempts } from "../oauth-server-owned-login";
-import type { OAuthAccount, OAuthStatus } from "./providers-shared";
-import { oauthLabel } from "./providers-shared";
+import type { OAuthAccount, OAuthStatus } from "./provider-auth";
+import { oauthLabel } from "./provider-auth";
 import { isApiTargetCaptureCurrent, targetFetch, type ApiTargetCapture } from "../api";
 import { errorMessageFrom } from "../api-error";
 import { useRenderTargetCapture } from "../use-render-target-capture";
@@ -96,10 +96,6 @@ export function useProvidersOAuth({
     return gen;
   }, []);
 
-  /**
-   * Cancel a login on the target it started against. A missing capture fails closed:
-   * falling back to the live target would send an old login's cancel to the new server.
-   */
   const cancelServerLogin = useCallback((capture: OAuthLoginAttempt, provider: string) =>
     cancelOAuthLogin(capture, provider), []);
 

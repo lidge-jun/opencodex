@@ -3,6 +3,7 @@ import { classifyUpstreamCondition, upstreamConditionMessage, type UpstreamCondi
 import { REPLAY_REFUSAL_MESSAGE } from "./upstream-retry";
 import { isDeveloperRoleRejection } from "./developer-role-rejection";
 import { AGY_FORCED_TOOL_CHOICE_MESSAGE } from "../adapters/agy-acp/messages";
+import { DISABLED_PROVIDER_MESSAGES } from "../features/provider-kill-switch";
 import { COMMAND_CODE_DECISION_MODEL_MESSAGE } from "../providers/command-code-decision-models";
 
 const openaiTypes = ["invalid_request_error", "authentication_error", "permission_error", "not_found_error", "rate_limit_error", "server_error", "upstream_error", "insufficient_quota", "client_cancelled", "cyber_policy", "model_not_allowed_for_key", "api_error", "overloaded_error"] as const;
@@ -14,7 +15,7 @@ const openaiCodes = [
   "usage_limit_reached", "slow_down", "misalignment_policy_violation", "invalid_prompt", "bio_policy", "model_not_in_plan",
   "upstream_reset_replay_refused", "upstream_response_refused", "upstream_no_response", "upstream_closed_before_response", "claude_subscription_cooldown",
   "model_not_found", "model_not_allowed_for_key", "undeclared_tool_call", "required_tool_contract_unsatisfied",
-  "structured_output_not_conforming", "structured_output_schema_invalid",
+  "structured_output_not_conforming", "structured_output_schema_invalid", "compaction_loop_detected", "empty_reasoning_loop_detected",
   "translation_buffer_limit", "invalid_refusal", "unsupported_feature", "agent_assertion_unsupported", "upstream_error",
   "upstream_sse_truncated", "upstream_sse_error", "upstream_sse_unterminated", "upstream_sse_invalid", "upstream_stream_incomplete", "upstream_stream_error", "upstream_stall_timeout",
   "upstream_incomplete", "server_busy", "outbound_body_too_large", "codex_no_account", "memory_model_target_unavailable", "intercept_target_unavailable",
@@ -32,7 +33,9 @@ export const ANTHROPIC_ERROR_TYPES = literalMap(["invalid_request_error", "authe
 export const ANTHROPIC_ERROR_CODES = literalMap([...ANTHROPIC_ERROR_TYPES.values(), ...openaiCodes, "desktop_model_mapping_unavailable", "thread_unsupported_request"] as const);
 export const CLAUDE_CONTEXT_OVERFLOW_MESSAGE = "prompt is too long: The request exceeds the model's context window.";
 export const CLIENT_ERROR_CONTRACTS = {
+  compaction_loop_detected: "Automatic compaction stopped after repeated rapid attempts for this task. The original session is unchanged. Review the history budget, then send a new instruction in this conversation or run one manual /compact; retrying this automatic request unchanged will not succeed.",
   context_overflow: "The request exceeds the model's context window.",
+  empty_reasoning_loop_detected: "OpenCodex stopped this turn because the provider kept sending hidden reasoning without any text or tool call. Send a new message to continue. If it happens again, switch to another model with /model.",
   cyber_policy: CYBER_POLICY_FALLBACK_MESSAGE,
   invalid_prompt: "The provider refused this request.",
   misalignment_policy_violation: "The provider refused this request under its policy.",
@@ -69,21 +72,15 @@ export function carryProxyIncompleteContext<T extends object>(source: object, ta
   proxyIncompletes.set(target, reasons);
   return target;
 }
-/**
- * A translated `done` whose adapter stop reason was Anthropic's `pause_turn`.
- *
- * The bridge still reports that turn to the client as `incomplete/max_output_tokens`, the reason the
- * wire has always carried there, so the wire cannot distinguish a paused long-running turn the client
- * is expected to continue from an exhausted output budget. This request-scoped fact carries the
- * difference without adding or changing a client-visible field: combo stream preflight reads it so a
- * paused turn is neither replayed on another target nor read as a zero-output token limit.
- */
+/** A translated `done` whose adapter stop reason was Anthropic's `pause_turn`. */
 const pausedTurns = new WeakSet<object>();
 export function rememberPausedTurn(context: object): void { pausedTurns.add(context); }
 export function isPausedTurn(context: object | undefined): boolean {
   return context !== undefined && pausedTurns.has(context);
 }
 const CODE_MESSAGES: ReadonlyMap<string, string> = new Map([
+  ["compaction_loop_detected", CLIENT_ERROR_CONTRACTS.compaction_loop_detected],
+  ["empty_reasoning_loop_detected", CLIENT_ERROR_CONTRACTS.empty_reasoning_loop_detected],
   ["context_length_exceeded", CLIENT_ERROR_CONTRACTS.context_overflow],
   ["upstream_incomplete", CLIENT_ERROR_CONTRACTS.stream_incomplete],
   ["upstream_stream_incomplete", CLIENT_ERROR_CONTRACTS.stream_incomplete],
@@ -110,26 +107,33 @@ export const LOCAL_CHAT_ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
   ["workflow_pool_history_unresolved", "Provider pool spending history must be resolved before sending."],
   ["workflow_spend_undurable", "The proxy cannot record the token reservation. Restore spend-ledger storage before retrying."],
 ]);
-export interface OwnedChatErrorOptions {
+interface OwnedChatErrorOptions {
   status: number; type?: string; code?: string | null; evidence: UpstreamConditionEvidence;
   contract?: ClientErrorContract; providerId?: string; localReason?: string;
+  /** A repeatable provider failure after the 200 was sent, see STREAM_BROKEN_MESSAGE. */
+  brokeMidStream?: boolean;
 }
+/**
+ * Inside an HTTP 200 stream the 502 is gone, so only the text tells a client that the provider
+ * failed midway and the step may be repeated. Clients match on "provider returned an error".
+ */
+const STREAM_BROKEN_MESSAGE = "The provider returned an error before the response was complete.";
+const TRUNCATED_STREAM_MESSAGE = "upstream stream ended without a terminal signal — possible truncation";
+
 export function ownedChatErrorPayload(options: OwnedChatErrorOptions) {
   const { status, evidence } = options;
   const type = OPENAI_ERROR_TYPES.get(options.type ?? "") ?? (status === 401 ? "authentication_error" : status === 403 ? "permission_error" : status === 429 ? "rate_limit_error" : status >= 500 ? "server_error" : "invalid_request_error");
   const code = OPENAI_ERROR_CODES.get(options.code ?? "") ?? (status === 401 ? "invalid_api_key" : status === 404 ? "model_not_found" : status === 429 ? "rate_limit_exceeded" : null);
   const fixedMessage = options.contract === undefined
     && code !== "cyber_policy" && code !== "context_length_exceeded" ? fixedProxyErrorMessage(evidence.message) : undefined;
+  const condition = classifyUpstreamCondition(evidence) ?? "upstream_failed";
+  const streamMessage = evidence.message === TRUNCATED_STREAM_MESSAGE ? TRUNCATED_STREAM_MESSAGE : STREAM_BROKEN_MESSAGE;
   const message = actionableRefusalMessage(evidence, code, options.contract)
     ?? (options.contract ? CLIENT_ERROR_CONTRACTS[options.contract] : undefined) ?? fixedMessage
     ?? LOCAL_CHAT_ERROR_MESSAGES.get(options.localReason ?? "") ?? CODE_MESSAGES.get(code ?? "")
-    ?? upstreamConditionMessage(classifyUpstreamCondition(evidence) ?? "upstream_failed", options.providerId);
+    ?? (options.brokeMidStream && condition === "upstream_failed" ? streamMessage : upstreamConditionMessage(condition, options.providerId));
   return { error: { message, type, param: null, code } };
 }
-/**
- * Provider refusals the user acts on by changing the request (model or plan). The key is the exact
- * token; the value is the proxy's own message, which carries the proxy's copy of that token.
- */
 const ACTIONABLE_REFUSALS: ReadonlyMap<string, string> = new Map([
   ["MODEL_NOT_IN_PLAN", CLIENT_ERROR_CONTRACTS.model_not_in_plan],
 ]);
@@ -207,7 +211,7 @@ export function carryProxyError<T extends object>(source: object, target: T): T 
   return isProxyError(source) ? carryProxyErrorPresentation(source, markProxyError(target, undefined, code)) : target;
 }
 /** The tool guard records only messages it constructs for this response's request context. */
-export interface ProxyErrorMessageFields { type?: string; code?: string | null; presentation?: ProxyErrorPresentation }
+interface ProxyErrorMessageFields { type?: string; code?: string | null; presentation?: ProxyErrorPresentation }
 const proxyMessages = new WeakMap<object, Map<string, Set<string>>>();
 const proxyMessagePresentations = new WeakMap<object, Map<string, Map<string, ProxyErrorPresentation>>>();
 const errorFields = (fields: ProxyErrorMessageFields) => JSON.stringify([fields.type ?? null, fields.code ?? null]);
@@ -260,7 +264,8 @@ const PROXY_FIXED_MESSAGES: ReadonlyMap<string, string> = literalMap([
   "upstream stream ended before a terminal frame (truncated response)",
   COMMAND_CODE_DECISION_MODEL_MESSAGE,
   AGY_FORCED_TOOL_CHOICE_MESSAGE,
-] as const);
+  ...DISABLED_PROVIDER_MESSAGES,
+]);
 export function fixedProxyErrorMessage(message: unknown): string | undefined {
   return typeof message === "string" ? PROXY_FIXED_MESSAGES.get(message) : undefined;
 }

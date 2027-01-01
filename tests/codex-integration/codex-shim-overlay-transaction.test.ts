@@ -122,6 +122,16 @@ describe.skipIf(process.platform === "win32")("Codex overlay publication transac
     }));
   }
 
+  test("client-writers turned on during the stability wait leaves the launcher as it is", () => fixture(f => {
+    expect(installCodexShim()).toMatchObject({ installed: true });
+    fs.chmodSync(f.wrapper, 0o644);
+    const result = autoRestoreCodexShim({ enabled: () => true, stabilitySleep: () => { process.env.OCX_DISABLE_FEATURES = "client-writers"; } });
+    expect(result).toMatchObject({ status: "deferred", message: expect.stringContaining("client-writers") });
+    expect(fs.lstatSync(f.wrapper).mode & 0o777).toBe(0o644);
+    delete process.env.OCX_DISABLE_FEATURES;
+    expect(autoRestoreCodexShim({ enabled: () => true, stabilitySleep: () => {} }).status).toBe("restored");
+  }));
+
   test("chmod-lost owned wrapper is unhealthy, respects opt-out, and repairs with opt-in", () => fixture(f => {
     expect(installCodexShim()).toMatchObject({ installed: true });
     const native = saved(f.native);

@@ -141,6 +141,10 @@ dedicated-provider history도 포함됩니다. 상태를 백업하고 이 전체
 설정 디렉터리 안에서 상위 디렉터리가 링크(심볼릭 링크 또는 정션)인 기록된 항목은 그대로 두고 남은 경로로 표시하며,
 실행은 부분 제거로 끝납니다. 그 링크를 실제 디렉터리로 바꾸거나 제거한 뒤 `ocx uninstall`을 다시 실행하면 마무리됩니다.
 
+클라이언트 설정 변경이 중단되었고 처리할 수 없으면(예: 클라이언트 디렉터리가 없거나 더 새로운 opencodex 버전이 변경한 경우)
+제거 명령은 설정 디렉터리를 남겨 두고 클라이언트와 이유를 알려 줍니다. 상황별로 안전하게 마무리하는 방법은
+[중단된 변경](/ko/guides/integrations/#interrupted-changes)을 참조하십시오.
+
 ## 상태 및 헬스
 
 ### `ocx status [--json]`
@@ -290,7 +294,7 @@ Remote Link Home에서는 최신 카탈로그가 성공적으로 커밋된 뒤 `
 
 전파는 `--restart-children`(app-server) 또는 `--restart-children=codex --yes`(Codex 데스크톱 앱. 진행 중인 대화가 끝나며 해당 컴퓨터에 로그인된 데스크톱 세션이 필요합니다)를 지정하지 않는 한 Child의 Codex 재시작을 요청하지 않습니다. Home은 선택한 각 Child를 먼저 동기화하고, 그 Child의 활동을 다시 읽은 뒤에야 두 번째 고정 대상 동기화로 재시작을 보냅니다. 그 순간 모델 요청을 중계 중인 Child(`restart-skipped:link-active`), 활동을 읽을 수 없는 Child(`restart-skipped:activity-unknown`), Windows Child(`restart-skipped:windows`), `ocx-child`(`restart-unsupported:ocx-child`)에서는 동기화는 하되 재시작만 건너뛰고 종료 코드 6으로 끝납니다. Child 종류가 기록되지 않은 링크도 두 번째 동기화에서 재시작 플래그를 받으며, Home은 이를 통해 그 Child가 `ocx-child`를 실행한다는 것을 알게 됩니다. `ocx-child`는 이 플래그를 무시합니다. 재시작을 보내지 못했거나 보냈지만 결과를 알 수 없으면 해당 Child 행은 `restart-not-run` 또는 `restart-result-unknown`이 되고 종료 코드도 6입니다. `ocx link restart-codex`와 마찬가지로 이 보호는 최선의 노력이며, 활동을 읽은 뒤 재시작 전에 시작된 요청은 끊길 수 있습니다. `--child <linkId>`(반복 가능)를 지정하면 그 링크에만 전파하고 나머지는 `not-selected`로 보고합니다. `ocx link update` 같은 Child 작업이 진행 중인 Child는 `child-busy`로 건너뜁니다. 다만 Child의 고정 대상 동기화는 변경된 Home 설정을 적용한 뒤 자체 OpenCodex 클라이언트 런타임을 재시작할 수 있습니다. Home이 시간 초과로 로컬 SSH 프로세스를 중지하더라도 이미 시작된 원격 동기화는 Child에서 계속될 수 있습니다.
 
-> **Remote Link Child:** 전체 `ocx` Child에서는 `ocx sync`가 Home의 Codex 설정도 적용하며, 클라이언트 런타임이 그 적용보다 먼저 시작되었으면 재시작 플래그 없이도 재시작하고 실패하더라도 이전 런타임이 계속 서비스한 채 0이 아닌 코드로 끝납니다. 경량 `ocx-child` 호스트에서는 `ocx-child sync`가 릴레이가 없을 때 `ocx-child serve`를 시작하고 `runtimeStartedAt < lastApplyAt`이면 교체하며 `stale`이 아닌 동기화에서 최선을 다해 parity를 보고합니다(교체 실패 시 이전 릴레이가 멈춘 상태로 0이 아닌 코드로 끝나며, Codex 데스크톱 앱과 장기 실행 `app-server` 프로세스는 별도로 재시작해야 합니다). Child의 `ocx status --json`(또는 `ocx-child status --json`)과 Home의 `ocx link status --json` 필드는 [Remote Link apply parity](/reference/cli/lifecycle/#remote-link-apply-parity)(영문)를 참고하세요. Home에서는 `ocx link check (--link-id <id> | --all)`가 SSH로 `ocx update --plan`을 실행해(Child마다 60초, 설치는 바꾸지 않음) Home이 추가한 각 Child의 설치 버전과 업데이트 경로를 읽고, `ocx link status --json`은 각 행에 `child` 블록을 추가합니다. 자세한 내용은 [Child install, catalog and activity](/guides/remote-link/#child-install-catalog-and-activity)(영문)를 참고하세요. `ocx link sync`, `ocx link restart-codex --yes`, `ocx link update --yes`는 이 Child들에서 동기화, Codex 재시작, 업데이트 작업을 실행하고 `ocx.link.child-job/1` 문서를 출력합니다. 자세한 내용은 [Operating Children from the Home](/guides/remote-link/#operating-children-from-the-home)(영문)를 참고하세요. `ocx link policy`는 Home의 Child 정책을 읽거나 바꿉니다. 카탈로그 자동 전파는 기본으로 켜져 있으며 Home 카탈로그가 바뀌면 대상 Child를 SSH로 동기화합니다. 자세한 내용은 [Automatic catalog fan-out and the Child policy](/guides/remote-link/#automatic-catalog-fan-out-and-the-child-policy)(영문)를 참고하세요.
+> **Remote Link Child:** 전체 `ocx` Child에서는 `ocx sync`가 Home의 Codex 설정도 적용하며, 클라이언트 런타임이 그 적용보다 먼저 시작되었으면 재시작 플래그 없이도 재시작하고 실패하더라도 이전 런타임이 계속 서비스한 채 0이 아닌 코드로 끝납니다. 경량 `ocx-child` 호스트에서는 `ocx-child sync`가 릴레이가 없을 때 `ocx-child serve`를 시작하고 `runtimeStartedAt < lastApplyAt`이면 교체하며 `stale`이 아닌 동기화에서 최선을 다해 parity를 보고합니다(교체 실패 시 이전 릴레이가 멈춘 상태로 0이 아닌 코드로 끝나며, Codex 데스크톱 앱과 장기 실행 `app-server` 프로세스는 별도로 재시작해야 합니다). Child의 `ocx status --json`(또는 `ocx-child status --json`)과 Home의 `ocx link status --json` 필드는 [Remote Link apply parity](/reference/cli/lifecycle/#remote-link-apply-parity)(영문)를 참고하세요. Home에서는 `ocx link check (--link-id <id> | --all)`가 SSH로 `ocx update --plan`을 실행해(계획 요청에 60초, 설치는 바꾸지 않음) Home이 추가한 전체 설치형 Child의 설치 버전과 업데이트 경로를 읽습니다. Home이 추가한 macOS 또는 Linux의 `ocx-child`에서는 Home이 SSH로 상태를 읽습니다. 해당 링크의 릴레이가 설치된 정식 릴리스 빌드를 실행 중임이 확인될 때만 버전을 기록합니다. 소스에서 빌드했거나 확인할 수 없으면 버전은 알 수 없는 상태로 남습니다. Windows의 `ocx-child`와 Child가 시작한 링크는 SSH로 확인하지 않습니다. `ocx link status --json`은 각 행에 `child` 블록을 추가합니다. 자세한 내용은 [Child install, catalog and activity](/guides/remote-link/#child-install-catalog-and-activity)(영문)를 참고하세요. `ocx link sync`, `ocx link restart-codex --yes`, `ocx link update --yes`는 지원되는 전체 설치형 Child에서 동기화, Codex 재시작, 업데이트 작업을 실행하고 `ocx.link.child-job/1` 문서를 출력합니다. `ocx-child`는 동기화를 지원하지만 Home에서 Codex를 다시 시작할 수 없습니다. macOS와 Linux에서는 운영자가 명시적으로 요청하면 바이너리를 교체할 수 있습니다. Windows에서는 소유자가 직접 처리해야 합니다. 자세한 내용은 [Operating Children from the Home](/guides/remote-link/#operating-children-from-the-home)(영문)를 참고하세요. `ocx link policy`는 Home의 Child 정책을 읽거나 바꿉니다. 카탈로그 자동 전파는 기본으로 켜져 있으며 Home 카탈로그가 바뀌면 대상 Child를 SSH로 동기화합니다. 자세한 내용은 [Automatic catalog fan-out and the Child policy](/guides/remote-link/#automatic-catalog-fan-out-and-the-child-policy)(영문)를 참고하세요.
 
 재시작 플래그를 명시하면 카탈로그와 캐시 바이트가 같아도 `config.toml` 변경이 성공적으로 커밋된 뒤 재시작합니다. 설정만 다루는 작업이 변경 없음, 거부, 사전 검증 또는 롤백으로 끝나면 재시작하지 않습니다. 재시작 플래그가 없으면 sync는 Codex를 자동으로 재시작하지 않습니다.
 
@@ -441,6 +445,8 @@ PATH 항목이 구체적인 실행 파일 또는 런처를 가리키도록 Codex
 
 Unix 자동 복구는 전용 wrapper만 갱신하며 패키지 관리자 런처를 다시 작성하거나 기존 제자리 shim을 이전하지 않습니다. Windows에서는 완료된 외부 업데이트가 shim을 덮어쓰면 다음 일반 `ocx` 명령이 안정적인 새 런처를 백업하고 shim을 복원합니다. 변경 중인 런처는 건드리지 않고 나중에 재시도합니다. `ocx status`, `ocx doctor`, `ocx codex-shim status`, `ocx system codex-cli-update check`와 해당 예약 namespace의 잘못된 호출은 shim 자동 복구를 실행하지 않습니다. 복구 실패는 요청한 명령의 종료 상태를 바꾸지 않고 경고만 표시합니다. 수동 복구 명령은 `ocx codex-shim install`입니다. `codexShimAutoRestore`를 `false`로 설정하거나 프로세스별로 `OPENCODEX_CODEX_SHIM_AUTO_RESTORE=0`을 설정하면 자동 복구를 끕니다.
 
+Windows 배치 파일에서 `call codex.cmd` 다음 줄이 실행되지 않으면 별도 명령 프롬프트에서 `ocx codex-shim install`을 실행하세요. 문제가 있는 리비전 1 래퍼를 교체하고 기존 런처는 보존합니다. 자동 복구는 해당 래퍼 밖에서 명령이 실행될 때까지 기다립니다.
+
 | 하위 명령 | 동작 |
 | --- | --- |
 | `install` | shim을 설치합니다(오래된 경우 복구도 수행합니다). |
@@ -574,10 +580,14 @@ ocx update
 
 ## Remote Hub 클라이언트 라이프사이클
 
-`ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync`, `ocx connect rotate --pairing-code-stdin`을 사용합니다. `ocx disconnect`는 오프라인에서도 로컬 상태를 복원하지만 허브 키는 폐기하지 않습니다. 연결 중에는 `ocx connect revoke --admin-token-stdin`으로 저장된 `apiKeyId`를 폐기할 수 있고, 연결을 끊은 뒤에는 허브의 **연결 → API 키**를 사용해야 합니다. 비밀값은 stdin으로만 전달하고 argv에 넣지 마세요.
+`ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync`, `ocx connect rotate --pairing-code-stdin`을 사용합니다. `ocx disconnect`는 오프라인에서도 로컬 상태를 복원하지만 허브 키는 폐기하지 않습니다. 연결 중에는 `ocx connect revoke --admin-token-stdin`으로 저장된 `apiKeyId`를 폐기할 수 있고, 연결을 끊은 뒤에는 허브의 **라우트 → API 키**를 사용해야 합니다. 비밀값은 stdin으로만 전달하고 argv에 넣지 마세요.
 
 ## Setup port validation
 
 `ocx init`의 포트는 1–65535 범위의 십진 정수입니다. Enter만 누르면 10100을 사용합니다. `0`, `10100oops`, `1.5` 같은 잘못된 값은 임의로 바꾸거나 자르지 않고, 오류를 알린 뒤 포트를 다시 묻습니다.
 
 Linux의 `ocx service install`은 linger가 이미 켜졌는지 확인하고, 비활성 상태일 때만 활성화 안내를 제공합니다. 확인할 수 없으면 불확실성을 표시합니다. macOS의 유효하고 활성화된 Desktop 로그인 등록은 현재 세션에 로드되지 않아도 다음 로그인용으로 인정합니다. `ocx service status`와 `ocx status`가 이를 구분하며, 잘못된 plist·비활성 등록·불명확한 검사 결과는 보호 근거로 사용하지 않습니다.
+
+## Claude Code 명령 심 (Linux 및 macOS)
+
+이전 버전의 심을 설치했다면 프로세스 ID와 터미널을 Claude에 직접 넘기는 새 방식을 사용하려면 `ocx claude-shim uninstall`을 실행한 다음 `ocx claude-shim install`을 실행하세요. [심 사용 안내(영어)](/reference/cli/lifecycle/#claude-code-command-shim-linux-and-macos)를 참고하세요.

@@ -78,7 +78,6 @@ export class NativeInjectionChannel implements NativeResponseControl {
   private transportMessageLimit?: number;
   /** Codex refuses a frame strictly larger than the socket's advertised ceiling (openai/codex ed7ca22bb6). */
   setTransportMessageLimit(bytes: number | undefined): void { this.transportMessageLimit = bytes; }
-  /** Report that the real dispatch boundary has selected this owner. */
   get attached(): boolean { return this.everAttached; }
   /** A terminal is not final until submitted results have acknowledgements. */
   get ended(): boolean { return this.finished; }
@@ -227,6 +226,10 @@ export class NativeInjectionChannel implements NativeResponseControl {
   private recordTerminal(): void {
     if (this.terminal && !this.terminalRecorded) { this.replay?.observe(this.terminal); this.terminalRecorded = true; }
   }
+  willContinue(frame: Frame): boolean {
+    return Boolean(this.send && !this.finished && this.currentId && this.terminal && frame.previous_response_id === this.currentId);
+  }
+
   /** Recover saved, explicitly rejected results on the same socket only when the client asks. */
   continue(frame: Frame): boolean {
     if (!this.send || this.finished) return false;

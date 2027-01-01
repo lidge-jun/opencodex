@@ -7,7 +7,8 @@
  * read.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useLayoutEffect } from "react";
 import type { Root } from "react-dom/client";
 import { GrokResetCouponModal } from "../src/components/provider-workspace/GrokResetCoupons";
@@ -16,8 +17,7 @@ import { LanguageProvider } from "../src/i18n/provider";
 import { useGrokResetCoupons, type GrokResetCouponController } from "../src/hooks/useGrokResetCoupons";
 import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 
-const domGlobals = ["document", "window", "navigator", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousDomGlobals: Record<(typeof domGlobals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 let mountedRoots: Root[];
 let testApiBase: string;
@@ -162,17 +162,9 @@ const COUPON = (tokenId: string, endDays: number): CouponRow => ({
 });
 
 beforeEach(() => {
-  previousDomGlobals = Object.fromEntries(
-    domGlobals.map((key) => [key, Reflect.get(globalThis, key)]),
-  ) as typeof previousDomGlobals;
   testApiBase = `http://proxy-${++testSequence}`;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-  });
+  dom = installDom({ navigatorLanguage: "en-US", omit: ["localStorage"], saveGlobals: ["fetch"] });
+  testWindow = dom.window;
   harness = {
     coupons: new Map(),
     readStatus: new Map(),
@@ -185,20 +177,13 @@ beforeEach(() => {
     peakInFlight: 0,
   };
   installFetch();
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mountedRoots = [];
 });
 
 afterEach(async () => {
   for (const release of harness.releaseRead) release();
-  for (const root of mountedRoots) {
-    await act(async () => { root.unmount(); });
-  }
+  await dom.teardown(mountedRoots);
   mountedRoots = [];
-  for (const key of domGlobals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousDomGlobals[key] });
-  }
-  await testWindow.happyDOM?.close?.();
 });
 
 test("each signed-in xAI row badges its own coupon count, and a reauth row is never read", async () => {
@@ -532,7 +517,6 @@ test("no more than three coupon reads are in flight at once", async () => {
   expect(badges(host).map(badge => badge.dataset.grokCouponBadge)).toEqual(["1", "1", "1", "1", "1"]);
   expect(harness.peakInFlight).toBeLessThanOrEqual(3);
 });
-
 
 // Direct controllers exercise admission even when the UI hides the redeem button.
 async function mountController(apiBase = testApiBase, accountId = "acct-a") {

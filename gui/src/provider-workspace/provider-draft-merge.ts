@@ -1,14 +1,6 @@
-/**
- * Three-way merge for the raw provider JSON editor.
- *
- * The editor's draft is a whole config document, but the user only owns the fields they
- * changed. Applying that delta to the latest saved document keeps providers and fields
- * added or changed elsewhere, and reports a conflict when both sides changed the same
- * value, deleted a value the other side edited, or added the same name differently.
- */
-export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
-export type JsonMergeResult = { value: JsonValue; conflicts: string[] };
+type JsonMergeResult = { value: JsonValue; conflicts: string[] };
 
 function isJsonObject(value: unknown): value is Record<string, JsonValue> {
   return value !== null && typeof value === "object" && !Array.isArray(value);

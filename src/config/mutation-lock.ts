@@ -5,6 +5,7 @@ import { chmodIfDrifted, getConfigDir } from "./paths";
 import { hardenSecretDir, windowsSecretAclApplies } from "../lib/windows-secret-acl";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
+import { assertWriterEpoch, configTransactionWaitMs, HomeLeaseError, withHomeCheckAuthority, withHomeWriteAuthority } from "../runtime/home-lease";
 import {
   bumpConfigGenerationAtPath,
   bumpCurrentConfigGeneration,
@@ -24,7 +25,7 @@ import type {
 const CONFIG_MUTATION_DB_FILENAME = "config-mutation.sqlite";
 const CONFIG_MUTATION_DB_SIDECARS = ["-journal", "-wal", "-shm"] as const;
 /**
- * How long COMMIT may wait for readers that already hold a SHARED lock. Acquisition stays at
+ * How long COMMIT may wait for readers that already hold a SHARED lock. Acquisition in a server stays at
  * busy_timeout=0 so a competing writer still fails at once. Once this connection holds RESERVED, no
  * other writer can enter, and the PENDING lock COMMIT takes stops new readers, so this bounds a
  * wait for in-flight reads only (an observer, or a loser's BEGIN IMMEDIATE probing the file).
@@ -86,34 +87,35 @@ export class NestedConfigMutationError extends Error {
   }
 }
 
-/**
- * Prepare the shared config-mutation database path for an independent top-level
- * SQLite transaction. Callers must not invoke this while holding
- * {@link withConfigMutationLockSync}; a second `BEGIN IMMEDIATE` deliberately
- * fails busy instead of joining an uncommitted transaction.
- *
- * @throws {NestedConfigMutationError} If a config mutation lock is already held.
- */
+/** Prepare the shared config-mutation database path for an independent top-level SQLite transaction. */
 export function prepareConfigMutationDatabasePathForWrite(): string {
   if (configMutationLockDepth > 0) {
     throw new NestedConfigMutationError();
   }
+  assertWriterEpoch();
   return configMutationDatabasePath();
 }
 
 let configMutationLockDepth = 0;
 let configMutationDatabase: Database | null = null;
+/** The open transaction belongs to a check, which commits nothing. */
+let configMutationIsCheck = false;
 
 /**
  * Serialize synchronous config and Codex credential-generation commits across processes with an
- * OS-backed SQLite write transaction. `busy_timeout=0` is deliberate: runtime request paths must
+ * OS-backed SQLite write transaction. `busy_timeout=0` in a server is deliberate: runtime request paths must
  * fail immediately under contention rather than freeze the Bun event loop. Process exit releases
  * SQLite locks without stale-owner deletion or lease recovery races.
  *
  * Reentrancy is limited to the current synchronous call stack; never return a Promise from `fn`.
+ *
+ * The transaction runs under the home's write authority (src/runtime/home-lease.ts): a server's own
+ * lease, or for a CLI command the lease taken here or the running server's. Its writer epoch is checked
+ * before `fn` and again before COMMIT.
  */
 export function withConfigMutationLockSync<T>(fn: () => T, dir?: string): T {
   if (configMutationLockDepth > 0) {
+    if (configMutationIsCheck) throw new Error("withConfigMutationLockSync must not run inside withConfigMutationCheckSync");
     configMutationLockDepth += 1;
     try {
       return fn();
@@ -122,6 +124,32 @@ export function withConfigMutationLockSync<T>(fn: () => T, dir?: string): T {
     }
   }
   const path = configMutationDatabasePath(dir);
+  const home = dir ?? getConfigDir();
+  return underHomeAuthority(() => withHomeWriteAuthority(home, () => runConfigMutation(path, home, fn)));
+}
+
+// `loadConfig()` is allowed, and can still save its backup of a damaged config, which never takes
+// the lease.
+export function withConfigMutationCheckSync<T>(check: () => T, dir?: string): T {
+  if (configMutationLockDepth > 0) {
+    configMutationLockDepth += 1;
+    try { return check(); } finally { configMutationLockDepth -= 1; }
+  }
+  const path = configMutationDatabasePath(dir);
+  const home = dir ?? getConfigDir();
+  return underHomeAuthority(() => withHomeCheckAuthority(home, ownsEpoch => runConfigCheck(path, home, check, ownsEpoch)));
+}
+
+function underHomeAuthority<T>(run: () => T): T {
+  try {
+    return run();
+  } catch (cause) {
+    if (cause instanceof HomeLeaseError) throw new ConfigMutationLockError(cause.message, { cause });
+    throw cause;
+  }
+}
+
+function beginConfigTransaction(path: string, home: string, prepare?: (database: Database) => void): Database {
   let database: Database | undefined;
   let transactionOpen = false;
   try {
@@ -129,10 +157,10 @@ export function withConfigMutationLockSync<T>(fn: () => T, dir?: string): T {
     if (!windowsSecretAclApplies()) {
       try { chmodSync(path, 0o600); } catch { /* platform may ignore chmod */ }
     }
-    database.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE");
+    database.exec(`PRAGMA busy_timeout = ${configTransactionWaitMs(home)}; BEGIN IMMEDIATE`);
     transactionOpen = true;
-    database.exec(`PRAGMA busy_timeout = ${CONFIG_MUTATION_COMMIT_WAIT_MS}`);
-    initializeConfigGeneration(database);
+    prepare?.(database);
+    return database;
   } catch (cause) {
     if (transactionOpen) {
       try { database?.exec("ROLLBACK"); } catch { /* close below still releases the OS lock */ }
@@ -146,11 +174,39 @@ export function withConfigMutationLockSync<T>(fn: () => T, dir?: string): T {
       { cause },
     );
   }
+}
+
+function runConfigCheck<T>(path: string, home: string, check: () => T, ownsEpoch: boolean): T {
+  const database = beginConfigTransaction(path, home, opened => { opened.exec("PRAGMA query_only = ON"); });
+  configMutationLockDepth = 1;
+  configMutationDatabase = database;
+  configMutationIsCheck = true;
+  try {
+    // The open transaction keeps a takeover from publishing its epoch, so one look is enough.
+    if (ownsEpoch) assertWriterEpoch(home);
+    return check();
+  } finally {
+    configMutationLockDepth = 0;
+    configMutationDatabase = null;
+    configMutationIsCheck = false;
+    try { database.exec("ROLLBACK"); } catch { /* close below still releases the OS lock */ }
+    try { database.close(); } catch { /* the OS lock is released with the handle */ }
+  }
+}
+
+function runConfigMutation<T>(path: string, home: string, fn: () => T): T {
+  const database = beginConfigTransaction(path, home, opened => {
+    opened.exec(`PRAGMA busy_timeout = ${CONFIG_MUTATION_COMMIT_WAIT_MS}`);
+    initializeConfigGeneration(opened);
+  });
+  let transactionOpen = true;
 
   configMutationLockDepth = 1;
   configMutationDatabase = database;
   try {
+    assertWriterEpoch(home, database);
     const value = fn();
+    assertWriterEpoch(home, database);
     database.exec("COMMIT");
     transactionOpen = false;
     return value;
@@ -234,20 +290,8 @@ export function observeConfigGeneration(): ConfigGenerationObservation {
   return observeConfigGenerationAtPath(join(getConfigDir(), CONFIG_MUTATION_DB_FILENAME));
 }
 
-/**
- * Read the generation from the transaction that is open RIGHT NOW.
- *
- * The observer cannot do this job. On the very first acquisition the
- * `BEGIN IMMEDIATE` that creates the table has not committed yet, so a separate
- * read-only connection cannot read a generation from it — measured, not
- * assumed. A caller that compared a pre-lock observation against an observer
- * re-read would therefore refuse every first write as stale.
- *
- * Throwing when no transaction is open is deliberate. Being called outside the
- * lock is broken plumbing, and returning a typed "unavailable" would let that
- * bug arrive disguised as an environmental failure — retried forever, on a
- * machine where nothing is wrong.
- */
+// On the very first acquisition the `BEGIN IMMEDIATE` that creates the table has not committed yet,
+// so a separate read-only connection cannot read a generation from it — measured, not assumed.
 export function readConfigGenerationInCurrentMutationTransaction(): ConfigGeneration {
   if (configMutationLockDepth < 1 || !configMutationDatabase) {
     throw new Error(
@@ -267,6 +311,7 @@ export const bumpConfigGeneration: BumpConfigGeneration = expected => {
 
 export function configGenerationFailureReason(error: unknown): "busy" | "database" {
   const cause = error instanceof ConfigMutationLockError ? error.cause : error;
+  if (cause instanceof HomeLeaseError) return cause.code === "HOME_LEASE_BUSY" ? "busy" : "database";
   const code = cause && typeof cause === "object" && "code" in cause
     ? String((cause as { code?: unknown }).code)
     : "";

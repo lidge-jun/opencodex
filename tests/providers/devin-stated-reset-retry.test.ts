@@ -1,9 +1,3 @@
-/**
- * Devin stated-reset replay: a 429 trailer that names its own recovery delay
- * ("Your limit will reset in 35 seconds") is waited out and the identical
- * request replayed — but only while the stream produced zero events, and only
- * within the replay/wait bounds.
- */
 import { describe, expect, jest, test } from "bun:test";
 import { CloudChatError, type CloudChatEvent, type CloudChatRequest } from "../../src/adapters/devin/cloud-direct";
 import { clearCachedCatalog } from "../../src/adapters/devin/cloud-direct/catalog";

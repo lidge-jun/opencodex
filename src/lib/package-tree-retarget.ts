@@ -28,15 +28,8 @@ export interface PackageTreeRetargetOptions {
   readVersion?: (root: string) => string | undefined;
 }
 
-export interface PackageTreeRetargetWatch {
-  /**
-   * Version of the package the launcher now starts, once that target has held for the full
-   * settle interval and still resolves to the same identity. A fenced `/healthz` reports it
-   * when the running tree itself has gone, so `ocx restart` compares against what the
-   * supervisor will actually start.
-   */
+interface PackageTreeRetargetWatch {
   settledVersion(): string | undefined;
-  /** Stops polling and invalidates any pending restart request. */
   dispose(): void;
 }
 
@@ -47,22 +40,8 @@ function sameTarget(left: LauncherTarget, right: LauncherTarget): boolean {
   return left.root === right.root && sameObservation(left.manifest, right.manifest);
 }
 
-/**
- * Watches a version-manager launcher whose target can move to a different package tree while the
- * running tree stays intact.
- *
- * The package-tree integrity fence only sees its own manifest. A manager that installs every
- * version into its own directory and then repoints a floating link (mise's `latest`) never
- * touches that manifest, so the fence neither restarts onto the new version nor recovers when
- * the old version is later pruned from under it. This watch compares what the launcher resolves
- * to with the running root instead.
- *
- * `onRetargeted` runs once, after one complete target identity (canonical root plus manifest
- * identity) has held for `settleMs`. Any change of either part, an unresolvable launcher, or a
- * return to the running root restarts the wait. A throwing handler is retried after another full
- * interval. After the supervisor restarts through the launcher, the new process's running root
- * is the target, so it never requests a second restart.
- */
+// Watches a version-manager launcher whose target can move to a different package tree while the
+// running tree stays intact.
 export function createPackageTreeRetargetWatch(
   runningRoot: string,
   resolveTarget: ResolveLauncherTarget,

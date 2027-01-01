@@ -79,11 +79,6 @@ describe("grok reset coupons", () => {
   });
 
   it("decodes captured live-shape GetRemainingResetsResponse fixture", () => {
-    // Construct protobuf binary:
-    // Field 10 (tokens):
-    //   Field 10 (tokenId): "token_live_abc123"
-    //   Field 20 (validityStart): Field 1 (seconds): 1726110000
-    //   Field 30 (validityEnd): Field 1 (seconds): 1728788400
     const buildTimestamp = (sec: number) => {
       const secTag = (1 << 3) | 0; // field 1, varint
       const secBytes = encodeVarint(sec);

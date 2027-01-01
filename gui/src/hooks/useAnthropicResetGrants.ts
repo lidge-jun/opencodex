@@ -1,22 +1,9 @@
 import type { AnthropicInstanceId } from "../../../src/providers/anthropic-instance-id";
-/**
- * useAnthropicResetGrants — reads and spends Claude usage-limit reset grants for
- * Anthropic OAuth accounts through `GET /api/anthropic/reset-grants` and
- * `POST /api/anthropic/reset-grants/consume`.
- *
- * Same read discipline as useGrokResetCoupons: one read per account, at most
- * three in flight, a roster epoch plus a per-account token so one row's retry
- * never discards a sibling's read.
- *
- * Spend truth is the settled `code` in a 200 body, never the HTTP status alone.
- * Every answer that leaves the outcome open (transport failure, 502
- * `unknown_outcome`, 500 `journal_write_failed`, 409 `in_flight`) is reported as
- * `unknown` so the dialog keeps the operation id and can only retry that same id.
- */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createBoundedFetch } from "../bounded-fetch";
+import { parseResetSessionPairing, type ResetSessionPairing } from "../reset-session-pairing";
 
-export type AnthropicResetWindow = "five_hour" | "seven_day" | "seven_day_overage_included";
+type AnthropicResetWindow = "five_hour" | "seven_day" | "seven_day_overage_included";
 
 export interface AnthropicResetGrant {
   id: string;
@@ -32,7 +19,7 @@ export interface AnthropicResetGrant {
   percentUsed: Partial<Record<AnthropicResetWindow, number>>;
 }
 
-export interface AnthropicPendingOperation {
+interface AnthropicPendingOperation {
   operationId: string;
   grantId: string;
   retryableUntil: number;
@@ -46,6 +33,8 @@ export interface AnthropicResetGrantSnapshot {
   journalAvailable: boolean;
   /** False only when the proxy says this sign-in cannot spend; older proxies omit it. */
   sessionCanSpend: boolean;
+  /** How to get a sign-in that can; absent on older proxies and when this one already can. */
+  sessionPairing?: ResetSessionPairing;
 }
 
 export type AnthropicGrantEntry =
@@ -105,7 +94,7 @@ function parseGrant(value: unknown): AnthropicResetGrant | null {
 }
 
 /** One malformed grant rejects the snapshot: the dialog spends from this list. */
-export function parseAnthropicGrantSnapshot(value: unknown): AnthropicResetGrantSnapshot | null {
+function parseAnthropicGrantSnapshot(value: unknown): AnthropicResetGrantSnapshot | null {
   if (!isRecord(value) || typeof value.eligible !== "boolean" || !Array.isArray(value.grants)) return null;
   const grants: AnthropicResetGrant[] = [];
   for (const raw of value.grants) {
@@ -126,6 +115,7 @@ export function parseAnthropicGrantSnapshot(value: unknown): AnthropicResetGrant
     pendingOperation,
     journalAvailable: value.journalAvailable !== false,
     sessionCanSpend: value.sessionCanSpend !== false,
+    sessionPairing: parseResetSessionPairing(value),
   };
 }
 
@@ -158,12 +148,6 @@ function expiryRank(grant: AnthropicResetGrant): number {
   return Number.isNaN(parsed) ? Number.POSITIVE_INFINITY : parsed;
 }
 
-/**
- * The grant a spend uses unless the user picks another: of the grants the server's
- * gate would accept now, the one that expires first (ties and undated grants keep
- * upstream order). Every grant spends one reset and an unused grant is lost at its
- * end date, so spending the soonest-expiring one first wastes the fewest.
- */
 export function spendableGrant(snapshot: AnthropicResetGrantSnapshot): AnthropicResetGrant | undefined {
   let best: AnthropicResetGrant | undefined;
   for (const grant of snapshot.grants) {
@@ -189,13 +173,18 @@ export function useAnthropicResetGrants({ apiBase, provider = "anthropic", accou
   const namespace = `${apiBase}\0${provider}`;
   // Entries are stored with the pool namespace that produced them. A render for another
   // namespace treats them as absent, so equal account IDs in A and B never share a row.
-  const [store, setStore] = useState<{ namespace: string; entries: Record<string, AnthropicGrantEntry> }>(
-    () => ({ namespace, entries: {} }),
-  );
+  const identity = enabled ? accountIds.join("\u0000") : "";
+  const eligible = useMemo(() => new Set(identity ? identity.split("\u0000") : []), [identity]);
+  const [store, setStore] = useState(() => ({ namespace, eligible, entries: NO_ENTRIES }));
+  if (store.namespace !== namespace || store.eligible !== eligible) {
+    const entries = store.namespace === namespace
+      ? Object.fromEntries(Object.entries(store.entries).filter(([id]) => eligible.has(id)))
+      : NO_ENTRIES;
+    setStore({ namespace, eligible, entries });
+  }
   const epoch = useRef(0);
-  const tokens = useRef(new Map<string, number>());
+  const tokens = useRef(new Map<string, symbol | null>());
   const gate = useRef<{ active: number; waiting: Array<() => void> }>({ active: 0, waiting: [] });
-  const identity = accountIds.join("\u0000");
   useLayoutEffect(() => {
     epoch.current += 1;
     tokens.current.clear();
@@ -209,21 +198,22 @@ export function useAnthropicResetGrants({ apiBase, provider = "anthropic", accou
   }, [namespace]);
 
   const setEntry = useCallback((accountId: string, entry: AnthropicGrantEntry) => {
-    setStore(current => ({
-      namespace,
-      entries: { ...(current.namespace === namespace ? current.entries : {}), [accountId]: entry },
-    }));
+    setStore(current => current.namespace === namespace && current.eligible.has(accountId)
+      ? { ...current, entries: { ...current.entries, [accountId]: entry } }
+      : current);
   }, [namespace]);
 
   const read = useCallback(async (accountId: string, rosterEpoch: number) => {
-    if (epoch.current !== rosterEpoch) return;
-    const token = (tokens.current.get(accountId) ?? 0) + 1;
+    if (epoch.current !== rosterEpoch || !tokens.current.has(accountId)) return;
+    const token = Symbol();
     tokens.current.set(accountId, token);
     const queue = gate.current;
     if (queue.active >= MAX_READS_IN_FLIGHT) {
       await new Promise<void>(resolve => queue.waiting.push(resolve));
+      if (epoch.current !== rosterEpoch) return;
+    } else {
+      queue.active += 1;
     }
-    queue.active += 1;
     const current = () => epoch.current === rosterEpoch && tokens.current.get(accountId) === token;
     const bounded = createBoundedFetch(READ_TIMEOUT_MS);
     try {
@@ -244,21 +234,39 @@ export function useAnthropicResetGrants({ apiBase, provider = "anthropic", accou
       setEntry(accountId, { status: "error", reason: "upstream" });
     } finally {
       bounded.clear();
-      queue.active -= 1;
-      queue.waiting.shift()?.();
+      const next = queue.waiting.shift();
+      if (next) next();
+      else queue.active -= 1;
     }
   }, [apiBase, provider, setEntry]);
 
-  useEffect(() => {
-    if (!enabled || identity === "") return;
-    const rosterEpoch = ++epoch.current;
+  const activeRead = useRef<typeof read | null>(null);
+  useLayoutEffect(() => {
+    activeRead.current = read;
+    return () => { activeRead.current = null; };
+  }, [read]);
+
+  useLayoutEffect(() => {
+    for (const id of tokens.current.keys()) {
+      if (!eligible.has(id)) tokens.current.delete(id);
+    }
+    // Keep surviving reads. A resumed ID gets a new token even if its old response is still in flight.
+    for (const id of eligible) {
+      if (!tokens.current.has(id)) tokens.current.set(id, null);
+    }
+    const poolEpoch = epoch.current;
     void Promise.resolve().then(() => {
-      for (const accountId of identity.split("\u0000")) void read(accountId, rosterEpoch);
+      if (poolEpoch !== epoch.current) return;
+      for (const [id, token] of tokens.current) {
+        if (token !== null) continue;
+        setEntry(id, { status: "loading" });
+        void read(id, poolEpoch);
+      }
     });
-    return () => { epoch.current += 1; };
-  }, [enabled, identity, read]);
+  }, [eligible, read, setEntry]);
 
   const refresh = useCallback(async (accountId: string, options: { keepSnapshot?: boolean } = {}) => {
+    if (activeRead.current !== read || !tokens.current.has(accountId)) return;
     if (!options.keepSnapshot) setEntry(accountId, { status: "loading" });
     await read(accountId, epoch.current);
   }, [read, setEntry]);

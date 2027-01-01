@@ -181,13 +181,6 @@ function serializedOutboundWithEncryptedAgentMessage(): string {
   return JSON.stringify({ model: "model-a", input: agentMessageReplayInput() });
 }
 
-/**
- * What a routed destination receives: the undecryptable part has been replaced with an omission
- * marker, which leaves the item entirely plaintext, so the adapter converts it into the public
- * user message a routed Responses schema can accept. Since #4454 that repair runs before the
- * first dispatch rather than after an upstream rejection, so this is the FIRST body such a
- * destination sees, not a retry.
- */
 function recoveredAgentMessage(): Record<string, unknown> {
   return {
     type: "message",
@@ -200,7 +193,6 @@ function recoveredAgentMessage(): Record<string, unknown> {
   };
 }
 
-/** The function-output twin: the reactive repair still owns this item type. */
 function recoveredFunctionOutput(): Record<string, unknown> {
   return {
     type: "function_call_output",
@@ -531,7 +523,6 @@ describe("opaque blob recovery trigger", () => {
       ...base,
       errorBody: CALLER_MISMATCH_BLOB_ERROR,
     })).toBe(true);
-    // The same identity without backticks and wrapped in a leading/trailing sentence.
     expect(shouldAttemptOpaqueBlobRecovery({
       ...base,
       errorBody: JSON.stringify({
@@ -542,7 +533,6 @@ describe("opaque blob recovery trigger", () => {
         },
       }),
     })).toBe(true);
-    // The flat stream-error envelope carries the same identity at the top level.
     expect(shouldAttemptOpaqueBlobRecovery({
       ...base,
       errorBody: JSON.stringify({
@@ -607,7 +597,7 @@ describe("opaque blob recovery through /v1/responses", () => {
     seedNativeReplayIdentity(threadId);
     saveCodexAccountCredential("pool-retention", {
       accessToken: "test-native-retention-token", refreshToken: "test-native-retention-refresh",
-      expiresAt: Date.now() + 300_000, chatgptAccountId: "workspace-retention",
+      expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "workspace-retention",
     });
     const settings = nativeConfig();
     settings.providers.openai!.codexAccountMode = "pool";
@@ -898,8 +888,6 @@ describe("opaque blob recovery through /v1/responses", () => {
     await response.text();
 
     expect(outbound).toHaveLength(4);
-    // The blob reaches this destination, which is the point of the exemption, and only the
-    // post-rejection repair takes it back off the wire.
     expect(JSON.stringify(outbound.at(0))).toContain(FUNCTION_OUTPUT_BLOB);
     expect(JSON.stringify(outbound.at(3))).not.toContain(FUNCTION_OUTPUT_BLOB);
     expect(JSON.stringify(outbound.at(3))).toContain("[encrypted content omitted]");
@@ -1277,7 +1265,7 @@ data: ${JSON.stringify(created)}
       saveCodexAccountCredential(account.id, {
         accessToken: account.accessToken,
         refreshToken: `${account.id}-refresh-token`,
-        expiresAt: Date.now() + 300_000,
+        expiresAt: Date.now() + 60 * 60_000,
         chatgptAccountId: account.chatgptAccountId,
       });
     }
@@ -1370,8 +1358,6 @@ data: ${JSON.stringify(created)}
       content: [{ type: "input_text", text: OPAQUE_COMPACTION_NOTE }],
     });
     if (reject) {
-      // The rejected request is rebuilt exactly once. The next turn obeys the successful
-      // recovery memo even though the operator's retention option is still enabled.
       expect(outbound.slice(2).every(entry => !hasBlob(entry.body))).toBe(true);
     }
   });
@@ -1427,7 +1413,6 @@ data: ${JSON.stringify(created)}
     expect(outbound).toHaveLength(2);
     expect(hasBlob(outbound[0]!)).toBe(true);
     const initialInput = outbound[0]!.input as Array<Record<string, unknown>>;
-    // Guard the regression where status made upstream reject before checking the blob, so recovery never ran.
     expect(initialInput[1]).toEqual({
       type: "reasoning",
       content: [],

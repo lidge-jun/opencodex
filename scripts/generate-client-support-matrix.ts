@@ -77,7 +77,6 @@ export interface ExportSpecFacts {
 export interface IntegrationSpecFacts {
   currentStore?: unknown;
   sourcePreservingYaml?: unknown;
-  writerLock?: unknown;
 }
 
 /** Everything the generator reads, injectable so tests can mutate one input at a time. */
@@ -356,7 +355,7 @@ export function collectRows(inputs: MatrixInputs = defaultInputs()): MatrixRow[]
     const notes: NoteKey[] = [spec.loopbackOnly ? "loopbackOnly" : "remoteWithKey"];
     if (integration?.currentStore) notes.push("currentStore");
     if (integration?.sourcePreservingYaml) notes.push("sourcePreservingYaml");
-    if (integration?.writerLock) notes.push("writerLock");
+    if (integration) notes.push("writerLock");
     if (spec.validateApply) notes.push("validateApply");
     if (meta.clientSelected) notes.push("clientSelected");
     rows.push({ id, label: meta.label, native: false, configExport: spec.format.toUpperCase(), managed: integration !== undefined, protocols, curated: meta.clientSelected !== undefined, test: meta.test, notes, guide: meta.guide });

@@ -1,25 +1,3 @@
-/**
- * OpenRouterRoutingPanel — choose which inference providers OpenRouter uses for one model, or for
- * every model without its own rule, from OpenRouter's live endpoint list and its prices.
- *
- * Shown in a canonical OpenRouter provider's Settings tab. One rule is one save through the same
- * PATCH callback as the settings form (onUpdateProvider), outside the form draft. Routing only
- * travels on the Chat Completions wire, so a legacy openai-responses row moves to openai-chat in the
- * same PATCH, and the editor says so next to the button that does it.
- *
- * Interaction model:
- * - The editor opens where its rule lives (in place of the rule row, or at the end of the list for a
- *   new rule) and collapses back along the same path. Focus follows: into the editor on open, back
- *   to the control that opened it (or to the new rule) on close. Escape cancels.
- * - Motion is a critically damped spring that starts from the on-screen value, so a second click
- *   mid-animation redirects it. Reduced motion swaps height and position changes for a short fade.
- * - Selected providers reorder by direct manipulation: the row follows the pointer from where it was
- *   grabbed, neighbours make room on a spring, the list edges resist, and release hands the pointer
- *   velocity to the settle spring. The grip also moves a row with the arrow keys.
- * - A whole table row is the hit target. Selection and emphasis stay in grayscale; colour is kept for
- *   status (saved) and warning (no tool calls).
- * - Removing a rule is immediate and can be undone.
- */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   AnimatePresence,
@@ -33,7 +11,7 @@ import {
 } from "motion/react";
 import { isApiTargetCaptureCurrent, targetFetch } from "../../api";
 import { formatTokens } from "../../format-tokens";
-import { useI18n, useT, type TKey } from "../../i18n/shared";
+import { useI18n, useT, type TKey } from "../../i18n/translation-context";
 import { IconArrowUp, IconCheck, IconGrip, IconPencil, IconPlus, IconTrash, IconX } from "../../icons";
 import {
   cheapestPrices,
@@ -52,13 +30,14 @@ import {
   type OpenRouterProviderRouting,
   type OpenRouterRoutingMode,
 } from "../../provider-workspace/openrouter-routing";
+import { loadChunk } from "../../lib/chunk-recovery";
 import { Notice } from "../../ui";
 import { useRenderTargetCapture } from "../../use-render-target-capture";
 import { OPENROUTER_ENDPOINTS_PATH } from "../../../../src/providers/openrouter-routing-contract";
 import type { ProviderUpdateCallback, ProviderUpdatePatch, WorkspaceItem } from "./types";
 
 /** The same lazily loaded feature bundle the segmented controls use (drag + layout projection). */
-const loadMotionFeatures = () => import("../ui-v2/segment-thumb-features").then(mod => mod.default);
+const loadMotionFeatures = () => loadChunk(() => import("../ui-v2/layout-motion"), { part: "segment-thumb-features" }).then(mod => mod.draggableMotion);
 
 /** Critically damped (no overshoot), ~0.35 s response: the default for anything the UI moves. */
 const SETTLE: Transition = { type: "spring", bounce: 0, duration: 0.35 };
@@ -67,10 +46,6 @@ const FADE: Transition = { duration: 0.15, ease: "easeOut" };
 const DRAG_RELEASE = { bounceStiffness: 450, bounceDamping: 38 } as const;
 const SAVED_FLASH_MS = 2400;
 
-/**
- * Presence for anything that appears in the flow: it grows from where it sits and collapses back along
- * the same path. Reduced motion keeps only a short cross-fade.
- */
 function revealProps(reduce: boolean) {
   return reduce
     ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: FADE }
@@ -316,11 +291,6 @@ export default function OpenRouterRoutingPanel({
     setAnnouncement(t("pws.orRouting.restored"));
   }
 
-  /**
-   * Edits made while a save is in flight would be dropped when that save closes the editor, so the
-   * editor ignores them until the save settles. A changed model also retires the endpoint list of
-   * the previous one, including a load still in flight.
-   */
   function changeEditor(next: EditorState): void {
     if (saving || !editor) return;
     if (next.model.trim() !== editor.model.trim()) {

@@ -1,26 +1,34 @@
 import { isOrchestratedUpdateArgv } from "../update/orchestrated-arguments.mjs";
 
+const INDEPENDENT_SUBCOMMANDS = new Set([
+  // Engine selection is independent of Codex launcher ownership, even for malformed commands.
+  "chatgpt skydive",
+  "integration connections",
+  // Reading the bounded link diagnostics file must not repair, harden or create anything first.
+  "link diagnostics",
+]);
+
 /** Identify command namespaces whose execution must not trigger automatic shim repair. */
 export function skipsCodexShimAutoRestore(command: string | undefined, args: string[]): boolean {
   if (command === "uninstall" || command === "remove") return true;
   // Contract discovery and orchestrated update must validate before any repair.
-  if (command === "capabilities" || command === "batch") return true;
-  // Engine selection is independent of Codex launcher ownership, even for malformed commands.
-  if (command === "chatgpt" && args[1] === "skydive") return true;
-  // Reading the bounded link diagnostics file must not repair, harden or create anything first.
-  if (command === "link" && args[1] === "diagnostics") return true;
+  if (command === "capabilities" || command === "batch" || command === "skills") return true;
+  // Both spellings of the Connections view only read, and a bad --client must be refused first.
+  if (command === "connections" || INDEPENDENT_SUBCOMMANDS.has(`${command} ${args[1]}`)) return true;
   if (command === "update" && isOrchestratedUpdateArgv(args)) return true;
   // The headless Desktop updater validates its installation before anything changes; with or
   // without --json it must not repair a shim first.
   if (command === "update" && args.includes("--desktop")) return true;
   if (command === "sync") return true;
   if (command === "status" || command === "doctor") return true;
+  // Used when something is broken, possibly the shim repair itself.
+  if (command === "safety") return true;
   // Explicit orphan-token recovery must not mutate Codex before its guards run.
   if (command === "disconnect" && args.includes("--orphaned-token")) return true;
   // A Home's link-bound disconnect (--expect-link) must refuse a mismatch with nothing changed, repairs included.
   if (command === "disconnect" && args.some(arg => arg === "--expect-link" || arg.startsWith("--expect-link="))) return true;
   // The launcher owns shim handoff after classifying routing, including native fast paths.
-  if (command === "codex") return true;
+  if (command === "codex" || command === "claude-shim" || (command === "internal" && ["claude-shim-launch", "claude-shim-prepare", "claude-shim-exec"].includes(args[1] ?? ""))) return true;
   // Exec admission only observes the selected target; it must never repair a shim first.
   if (command === "internal" && args[1] === "codex-exec-target") return true;
   // `lab` is read-only inspection; it must not trigger shim side effects.

@@ -6,23 +6,13 @@ import { getConfigDir } from "../config/paths";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
 import { oauthCredentialSlot } from "../oauth/credential-siblings";
 import { peekAuthStore } from "../oauth/store";
+import { resolveProviderModelDiscovery } from "../providers/model-discovery";
+import { discoveryProfileIdentity } from "../providers/model-discovery-config";
 import { routedProviderConfig } from "../providers/routed-config";
 import { encodeRoutedModelId } from "../providers/slug-codec";
 import type { OcxProviderConfig } from "../types";
 
-/**
- * Native ids with a slash from each provider's last live model list, kept across restarts (#10017).
- *
- * Codex sees such an id in an encoded form, and decoding needs the provider's id list. The live list
- * is held in memory only, so after a restart the encoded form went upstream until discovery had run.
- *
- * This is evidence of how an id is spelled and nothing else. It lists no model, claims no alias and
- * grants no availability. The router reads it only when nothing else explains an id. Entries carry a
- * hash of the base URL they came from, so a provider pointed at another destination never uses them.
- * For a sign-in provider the hash also covers the active account, because two accounts can live on
- * different servers behind one configured URL. API keys are not covered: one host spells its ids the
- * same way for every key, and a key rotation must not lose them.
- */
+/** Native ids with a slash from each provider's last live model list, kept across restarts. */
 const FILE_NAME = "live-model-ids.json";
 const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_PROVIDERS = 256;
@@ -45,7 +35,10 @@ export function liveRosterDestination(provider: string, prov: OcxProviderConfig)
     const account = signIn ? peekAuthStore()[oauthCredentialSlot(provider)]?.activeAccountId : null;
     if (account === undefined) return undefined;
     const baseUrl = prov.baseUrl.trim().replace(/\/+$/, "");
-    return createHash("sha256").update(JSON.stringify([baseUrl, account])).digest("hex");
+    const discovery = prov.modelDiscovery?.profile ? resolveProviderModelDiscovery(provider, prov) : prov.modelDiscovery;
+    const identity = discoveryProfileIdentity(discovery);
+    const destination = identity === "standard" ? [baseUrl, account] : [baseUrl, account, identity];
+    return createHash("sha256").update(JSON.stringify(destination)).digest("hex");
   } catch { return undefined; }
 }
 

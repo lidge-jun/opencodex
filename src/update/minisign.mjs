@@ -38,7 +38,8 @@ export function decodePublicKey(text) {
   });
 }
 
-function verifyBox(bytes, signatureBox, key, legacy) {
+/** Parse a signature box and bind it to the key; nothing in it is verified yet. */
+function openBox(signatureBox, key, legacy) {
   // The historical release adapter accepts surrounding transport whitespace.
   const outer = legacy ? signatureBox.trim() : signatureBox;
   if (!legacy && outer.length > 5464) throw new Error("Malformed Tauri signature: box exceeds limit");
@@ -66,20 +67,36 @@ function verifyBox(bytes, signatureBox, key, legacy) {
     throw new Error("Malformed minisign public key");
   }
   const publicKey = createPublicKey({ key: Buffer.from(publicKeyDer), format: "der", type: "spki" });
-  const signature = packet.subarray(10);
-  const digest = createHash("blake2b512").update(bytes).digest();
-  if (!verify(null, digest, publicKey, signature)) throw new Error("Signature verification failed");
   const exactComment = lines[2].slice(TRUSTED_PREFIX.length);
-  const trustedComment = legacy ? exactComment.trim() : exactComment;
-  const message = Buffer.concat([signature, Buffer.from(trustedComment, "utf8")]);
-  if (!verify(null, message, publicKey, commentSignature)) throw new Error("Comment signature verification failed");
   const fingerprint = createHash("sha256").update(publicKeyDer.subarray(-32)).digest("hex");
-  return { keyId, fingerprint, trustedComment };
+  return { publicKey, signature: packet.subarray(10), commentSignature,
+    result: { keyId, fingerprint, trustedComment: legacy ? exactComment.trim() : exactComment } };
+}
+
+function verifyComment({ publicKey, signature, commentSignature, result }) {
+  const message = Buffer.concat([signature, Buffer.from(result.trustedComment, "utf8")]);
+  if (!verify(null, message, publicKey, commentSignature)) throw new Error("Comment signature verification failed");
+  return result;
+}
+
+function verifyBox(bytes, signatureBox, key, legacy) {
+  const box = openBox(signatureBox, key, legacy);
+  const digest = createHash("blake2b512").update(bytes).digest();
+  if (!verify(null, digest, box.publicKey, box.signature)) throw new Error("Signature verification failed");
+  return verifyComment(box);
 }
 
 /** Verify both signatures using the exact trusted-comment bytes. */
 export function verifyMinisignBytes(bytes, signatureBox, key) {
   return verifyBox(bytes, signatureBox, key, false);
+}
+
+/**
+ * Verify only the trusted comment, before the signed file is downloaded. The comment signature covers the payload
+ * signature and the comment, so the comment is authentic; the payload itself still needs verifyMinisignBytes.
+ */
+export function verifyMinisignComment(signatureBox, key) {
+  return verifyComment(openBox(signatureBox, key, false));
 }
 
 /** Compatibility-only adapter for the existing release verifier's trimmed comment. */

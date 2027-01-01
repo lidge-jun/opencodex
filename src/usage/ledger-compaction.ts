@@ -1,19 +1,4 @@
-/**
- * Moves old rows of the usage ledger into compressed parts, and back.
- *
- * One rule holds at every step: a plain file is deleted only after the compressed files that replace it
- * were flushed, published under their final names, read back and compared with it byte for byte.
- * Every step can be cut off by a crash. The next run looks at the files that are there and continues,
- * so nothing has to be remembered between runs.
- *
- * The caller holds the home's spend-ledger lease, which only one OpenCodex process can have. Programs
- * that append without it (`ocx batch`, an older process that is shutting down) are expected: a row that
- * lands in a file after it was renamed is noticed and kept.
- *
- * What remains: a program that opened a file under its old name, was stopped in the middle of its append
- * and writes after that file is deleted loses that one row. When compressing, it has to be stopped for
- * longer than the grace period, when restoring for longer than RESTORE_SETTLE_MS.
- */
+/** Moves old rows of the usage ledger into compressed parts, and back. */
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmdirSync, statfsSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -215,10 +200,8 @@ class Run {
     return maxBytes === undefined ? partBytes : Math.max(1, Math.min(partBytes, Math.floor(maxBytes / PARTS_PER_LIMIT)));
   }
 
-  /**
-   * Clear what an interrupted run left: unfinished files, a restore that never happened, dropped parts.
-   * False when an outgoing file has to stay for now; usage.jsonl must not be renamed until it is gone.
-   */
+  // Clear what an interrupted run left: unfinished files, a restore that never happened, dropped parts.
+  // False when an outgoing file has to stay for now; usage.jsonl must not be renamed until it is gone.
   async sweep(): Promise<boolean> {
     if (!exists(this.dir)) return true;
     const mark = readRestoreMark(this.options.ledgerPath);
@@ -257,11 +240,7 @@ class Run {
     return deleteOutgoingFile(path, { ledgerPath: this.options.ledgerPath, now: this.now, cutOffMs: this.options.cutOffMs ?? CUT_OFF_ROW_PATIENT_MS, step: this.step });
   }
 
-  /**
-   * Deletes the pieces after their rows are back in usage.jsonl. `plain` says how much of each plain file
-   * was copied. The manifest goes last, because it is what says so, and the oldest piece before it, because
-   * readers recognize a restored file by it if the manifest is lost. False when a file has to wait.
-   */
+  /** Deletes the pieces after their rows are back in usage.jsonl. */
   async deletePieces(plain: Record<string, number>, written?: RestoredFile): Promise<boolean> {
     // A run that ended right after the switch may not have made it durable, and this deletes the originals.
     flushDirectoryToDisk(dirname(this.options.ledgerPath));
@@ -600,10 +579,7 @@ function publishAsNew(temporary: string, ledgerPath: string): void {
 
 const WRITTEN_MEANWHILE = "another program wrote to the usage history; run the command again";
 
-/**
- * Put every row back into one plain usage.jsonl and remove the parts. Also the way out when a renamed
- * file grew past its gap, which makes ordinary reads fail.
- */
+/** Put every row back into one plain usage.jsonl and remove the parts. */
 export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledgerPath" | "pause" | "settleMs" | "now" | "onStep">): Promise<RestoreOutcome> {
   const { ledgerPath } = options;
   const run = new Run({ ...options, rotate: false, cutOffMs: CUT_OFF_ROW_MS });
@@ -659,10 +635,7 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
   const endLine = (): void => {
     if (lastByte !== 0x0a) write(Buffer.from("\n"));
   };
-  /**
-   * The only way into the restored file. Whatever is there may end in a cut-off row, so every range starts on
-   * a line of its own. One that goes on in a file therefore begins at `continuedRowStart`.
-   */
+  /** The only way into the restored file. */
   const copy = async (read: LedgerRead, from: number, end: number): Promise<void> => {
     if (from < end) endLine();
     for (let position = from; position < end;) {

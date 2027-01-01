@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tryAcquireTransientProbe, transientProbeDiagnostics, clearPoolRecoveryState } from "../../src/routing/probe-lease";
 import { tryAcquireCodexQuotaProbeLease, releaseCodexQuotaProbeLease } from "../../src/codex/routing/probe-lease";
 import { unspentManualPreference } from "../../src/codex/routing/active-account";
-import { POOL_KEY_CODEX } from "../../src/codex/pool-rotation";
+import { POOL_KEY_CODEX } from "../../src/oauth/pool-kernel";
 import * as authContextModule from "../../src/codex/auth-context";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../src/codex/account-id";
 import { readCodexAccountRecord, saveCodexAccountCredentialIfGeneration, saveCodexAccountCredential } from "../../src/codex/account-store";
@@ -383,7 +383,6 @@ for (const kind of ["pool", "main-pool"] as const) {
       expect(!!getCodexUpstreamHealth(id)?.cooldownUntil).toBe(event === "replacement" || event === "new cooldown");
       expect(getCodexUpstreamHealth(id)?.probeLeaseId).toBeUndefined();
       if (event === "refresh" || event === "default cooldown") {
-        // The recovered refusal must not keep the account looking quota-refused to affinity checks.
         expect(getCodexUpstreamHealth(id)?.lastFailureStatus).toBeUndefined();
         expect(hasUnrecoveredCodexQuotaRefusal(id)).toBe(false);
       }

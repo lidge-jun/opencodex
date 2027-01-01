@@ -289,15 +289,12 @@ fn stop_daemon(
         }
     };
 
-    match send_attested_shutdown_mode(port, &state.shutdown_secret, if_idle) {
-        ShutdownReply::Accepted => {}
+    let accepted = match send_attested_shutdown_mode(port, &state.shutdown_secret, if_idle) {
+        ShutdownReply::Accepted => true,
         ShutdownReply::Busy(n) => return Err(StopError::Busy(n)),
-        ShutdownReply::Failed => {
-            return Err(StopError::Other(
-                "child daemon did not accept the authenticated shutdown".to_owned(),
-            ));
-        }
-    }
+        // The relay stops even when its answer is lost on the way, so what it does next decides.
+        ShutdownReply::Failed => false,
+    };
     let deadline = Instant::now() + Duration::from_secs(3);
     while Instant::now() < deadline {
         let port_down = !is_port_bound(port);
@@ -311,9 +308,11 @@ fn stop_daemon(
         thread::sleep(Duration::from_millis(40));
     }
 
-    Err(StopError::Other(format!(
-        "child daemon on 127.0.0.1:{port} did not stop; refusing unverified termination"
-    )))
+    Err(StopError::Other(if accepted {
+        format!("child daemon on 127.0.0.1:{port} did not stop; refusing unverified termination")
+    } else {
+        "child daemon did not accept the authenticated shutdown".to_owned()
+    }))
 }
 
 fn shutdown_target(
@@ -545,6 +544,10 @@ mod shutdown_target_tests {
             ("exec 0<&-; printf ready", false),
             ("exec 0<&-; printf ready; exec sleep 2", true),
         ] {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "Daemon process test runs a shell child"
+            )]
             let mut child = Command::new("sh")
                 .args(["-c", script])
                 .stdin(Stdio::piped())

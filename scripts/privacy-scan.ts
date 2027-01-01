@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 
 type Finding = {
@@ -7,7 +8,7 @@ type Finding = {
   value: string;
 };
 
-const TEXT_FILE_RE = /\.(?:cjs|css|html|js|json|jsonc|md|mjs|ps1|sh|toml|ts|tsx|txt|yml|yaml)$/;
+const TEXT_FILE_RE = /\.(?:cjs|css|html|js|json|jsonc|md|mjs|patch|ps1|rs|sh|toml|ts|tsx|txt|yml|yaml)$/;
 const EXCLUDED_PREFIXES = [
   "gui/dist/",
   "node_modules/",
@@ -57,6 +58,93 @@ const DEVLOG_PUBLICATION_PROOF_EMAIL = ["stranger", "third-party.example.org"].j
 const SPONSORSHIP_CONTACT_EMAIL = ["jun", "lidgeai.com"].join("@");
 const SPONSORSHIP_CONTACT_FILES = new Set(["SPONSORS.md", "README.md"]);
 
+/** Rust sources, and patches, which carry lines of them for the crates in native/goat2. */
+const hasRustLines = (file: string): boolean => file.endsWith(".rs") || file.endsWith(".patch");
+
+/**
+ * Says for an offset in the text whether it belongs to Rust code: all of a source, and in a patch the hunks
+ * of Rust files. Only a hunk with the headers git writes and as many lines as it announces counts. The headers
+ * themselves and all other text get none of the allowances for Rust.
+ */
+function rustCode(file: string, text: string): (offset: number) => boolean {
+  if (!file.endsWith(".patch")) return () => file.endsWith(".rs");
+  const ranges: [number, number][] = [];
+  /** The Rust file of the current section, and how many of its two name lines were as expected. */
+  let path: string | null = null;
+  let names = 0;
+  // Lines of the hunk that are still to come. Without the count a removed "-- a/x.rs" looks like a header.
+  let before = 0;
+  let after = 0;
+  let from = 0;
+  let start = 0;
+  for (const raw of text.split("\n")) {
+    const line = raw.replace(/\r$/, "");
+    const section = /^diff --git (?:a\/(.+\.rs) b\/\1$)?/.exec(line);
+    const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
+    if ((before > 0 || after > 0) && /^(?:[-+ \\]|$)/.test(line)) {
+      if (!/^[+\\]/.test(line)) before -= 1;
+      if (!/^[-\\]/.test(line)) after -= 1;
+      if (before === 0 && after === 0 && path !== null && names === 2) ranges.push([from, start + raw.length]);
+    } else {
+      before = after = 0;
+      if (section) { path = section[1] ?? null; names = 0; }
+      else if (hunk) { before = Number(hunk[1] ?? 1); after = Number(hunk[2] ?? 1); from = start; }
+      else if (names === 0 && (line === "--- a/" + path || line === "--- /dev/null")) names = 1;
+      else if (names === 1 && (line === "+++ b/" + path || line === "+++ /dev/null")) names = 2;
+      else if (/^(?:---|\+\+\+) /.test(line)) path = null;
+    }
+    start += raw.length + 1;
+  }
+  return offset => ranges.some(([first, end]) => first <= offset && offset < end);
+}
+
+/**
+ * Made-up secrets in the unchanged copies under native/goat2: the fixtures of a redaction library are
+ * strings that look like keys. The file holds the path and the SHA-256 of each value, never the value, and
+ * both have to match. So a new value in the same file is a finding, and so is a known value elsewhere.
+ * scripts/family writes the file when a person passes --accept-privacy-values.
+ */
+export const PRIVACY_ALLOW_FILE = "native/goat2/privacy-allow.json";
+export type PrivacyAllow = ReadonlyMap<string, ReadonlySet<string>>;
+export function parsePrivacyAllow(text: string): PrivacyAllow {
+  const raw = JSON.parse(text) as { format?: unknown; files?: unknown };
+  if (raw.format !== 1 || typeof raw.files !== "object" || raw.files === null) throw new Error(PRIVACY_ALLOW_FILE + " is not a valid list");
+  return new Map(Object.entries(raw.files).map(([path, hashes]) => {
+    if (!path.startsWith("native/goat2/") || path.split("/").includes("..")) throw new Error(PRIVACY_ALLOW_FILE + " names a file outside native/goat2");
+    if (!Array.isArray(hashes) || !hashes.length || !hashes.every(hash => typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash))) {
+      throw new Error(PRIVACY_ALLOW_FILE + " may hold SHA-256 values only");
+    }
+    return [path, new Set(hashes as string[])] as const;
+  }));
+}
+export function privacyAllowText(allow: PrivacyAllow): string {
+  const files = Object.fromEntries([...allow].sort(([a], [b]) => a < b ? -1 : 1).map(([path, hashes]) => [path, [...hashes].sort()]));
+  return JSON.stringify({ format: 1, files }, null, 2) + "\n";
+}
+
+/**
+ * Home directory names Rust sources use in examples. Rust keeps unit tests beside the code, so the
+ * allowance covers every .rs file, and the hunks of a patch that change one. Each entry is a name a human chose as obviously made up, and
+ * adding one is a reviewed change.
+ */
+const RUST_PLACEHOLDER_HOME_USERNAMES = new Set([
+  "alice", "dev", "example", "fixture", "private", "test", "tester", "u",
+]);
+/**
+ * Home directories in Rust sources: macOS, Linux, and Windows with plain or escaped backslashes (four
+ * for JSON inside a string). The path may end at the name. /home and a drive letter count only where a
+ * path starts, because /fixture/home/Library names a folder. A path can start after an escape such as
+ * \n, and /home also after the compiler options -I and -L.
+ */
+const RUST_HOME_PATH = /(?:\/Users\/|(?:(?<![\w.-])|(?<=\\[nrt])|(?<=-[IL]))(?:\/var)?\/home\/|(?:(?<!\w)|(?<=\\[nrt]))[A-Za-z]:(?:\\{1,4}|\/)[Uu]sers(?:\\{1,4}|\/))([\p{L}\p{N}_](?:[\p{L}\p{N}_.-]*[\p{L}\p{N}_-])?)/gu;
+/** Names RFC 2606 reserves for examples, including their subdomains. */
+const RESERVED_EXAMPLE_DOMAIN = /(?:^|\.)(?:example|example\.(?:com|net|org))$/;
+/**
+ * Made-up credentials of a URL in Rust sources, up to the at-sign: https://user:pw or https://a. They
+ * read as an address when a real host follows, as in a test that such a URL is refused.
+ */
+const RUST_PLACEHOLDER_URL_USERINFO = /:\/\/(?:(?:a|u|user):)?(?:a|p|pass|pw|u|user)$/;
+
 function gitLsFiles(): string[] {
   const result = Bun.spawnSync(["git", "ls-files"], { stdout: "pipe", stderr: "pipe" });
   if (!result.success) {
@@ -69,7 +157,7 @@ function gitLsFiles(): string[] {
     .filter(Boolean);
 }
 
-function shouldScan(file: string): boolean {
+export function shouldScan(file: string): boolean {
   if (!TEXT_FILE_RE.test(file)) return false;
   if (EXCLUDED_PREFIXES.some(prefix => file.startsWith(prefix))) return false;
   if (EXCLUDED_SUFFIXES.some(suffix => file.endsWith(suffix))) return false;
@@ -99,6 +187,8 @@ function isAllowedEmail(file: string, email: string): boolean {
   if (domain === "example.test" || domain === "example.com" || domain === "test.com" || domain.endsWith(".test")) {
     return true;
   }
+  // Rust tests write URL credentials such as user, at-sign, reserved host, which read as an address.
+  if (hasRustLines(file) && RESERVED_EXAMPLE_DOMAIN.test(domain)) return true;
   // devlog records public commit authorship: PR absorption notes, cherry-pick
   // provenance, and `Co-authored-by:` trailers. Those addresses are already public in
   // this repository's git history, so redacting them here protects nothing while
@@ -143,8 +233,9 @@ function isGitAttributionContext(line: string): boolean {
     // Requires the 7+ hex SHA, so an arbitrary table of contacts is not covered.
     || (/^\s*\|/.test(line) && /\b[0-9a-f]{7,40}\b/.test(line));
 }
-function isAllowedHomePath(file: string, username: string): boolean {
+function isAllowedHomePath(file: string, username: string, rust: boolean): boolean {
   if (file === DEVLOG_PUBLICATION_PROOF_FILE && username === DEVLOG_PUBLICATION_PROOF_HOME_USERNAME) return true;
+  if (rust && RUST_PLACEHOLDER_HOME_USERNAMES.has(username)) return true;
   if (file.startsWith("tests/") && (username === "example" || username === "test" || username === "x")) {
     return true;
   }
@@ -268,42 +359,60 @@ function addFindingsForPattern(
  * Safe to import: the repo scan runs only under `import.meta.main`, for the
  * reason documented on `runScan`.
  */
-export function scanText(file: string, text: string): Finding[] {
+const HAS_SSH_HOSTNAME_RE = /hostname[ \t]/i;
+const HAS_SSH_PROXY_COMMAND_RE = /proxycommand[ \t=]/i;
+const HAS_RUST_HOME_HINT_RE = /\/(?:Users|home)\/|[Uu]sers(?:\\|\/)/;
+
+export function scanText(file: string, source: string, allow: PrivacyAllow = new Map()): Finding[] {
   const findings: Finding[] = [];
-  addFindingsForPattern(
-    findings,
-    file,
-    text,
-    "home-path",
-    /\/Users\/([A-Za-z0-9_-]+)\//g,
-    match => isAllowedHomePath(file, match[1] ?? ""),
-  );
-  addFindingsForPattern(
-    findings,
-    file,
-    text,
-    "email",
-    /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,
-    match =>
-      isAllowedEmail(file, match[0])
-      || (file.startsWith("devlog/") && isGitAttributionContext(lineAt(text, match.index ?? 0))),
-  );
-  addFindingsForPattern(
-    findings,
-    file,
-    text,
-    "bearer-token",
-    /Bearer\s+([A-Za-z0-9._-]{24,})/g,
-    match => isAllowedBearerToken(file, match[1] ?? ""),
-  );
-  addFindingsForPattern(
-    findings,
-    file,
-    text,
-    "token-looking",
-    /\b(?:sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,})\b/g,
-    match => isAllowedTokenLooking(file, match[0]),
-  );
+  // The + or - in front of a changed line is not part of it, and /home counts only where a path starts.
+  const text = file.endsWith(".patch") ? source.replace(/^[+-]/gm, " ") : source;
+  const rustFile = hasRustLines(file);
+  let isRustCached: ((offset: number) => boolean) | undefined;
+  const isRust = (offset: number): boolean => (isRustCached ??= rustCode(file, source))(offset);
+  if (rustFile ? HAS_RUST_HOME_HINT_RE.test(text) : text.includes("/Users/")) {
+    addFindingsForPattern(
+      findings,
+      file,
+      text,
+      "home-path",
+      rustFile ? RUST_HOME_PATH : /\/Users\/([A-Za-z0-9_-]+)\//g,
+      match => isAllowedHomePath(file, match[1] ?? "", isRust(match.index ?? 0)),
+    );
+  }
+  if (text.includes("@")) {
+    addFindingsForPattern(
+      findings,
+      file,
+      text,
+      "email",
+      /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,
+      match =>
+        isAllowedEmail(file, match[0])
+        || (isRust(match.index ?? 0) && RUST_PLACEHOLDER_URL_USERINFO.test(text.slice(0, (match.index ?? 0) + match[0].indexOf("@")).slice(-40)))
+        || (file.startsWith("devlog/") && isGitAttributionContext(lineAt(text, match.index ?? 0))),
+    );
+  }
+  if (text.includes("Bearer")) {
+    addFindingsForPattern(
+      findings,
+      file,
+      text,
+      "bearer-token",
+      /Bearer\s+([A-Za-z0-9._-]{24,})/g,
+      match => isAllowedBearerToken(file, match[1] ?? ""),
+    );
+  }
+  if (text.includes("sk-") || text.includes("ghp_") || text.includes("eyJ")) {
+    addFindingsForPattern(
+      findings,
+      file,
+      text,
+      "token-looking",
+      /\b(?:sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,})\b/g,
+      match => isAllowedTokenLooking(file, match[0]),
+    );
+  }
   /*
    * SSH config directives naming a real endpoint.
    *
@@ -319,55 +428,58 @@ export function scanText(file: string, text: string): Finding[] {
    * in prose would make this unusable. `HostName`/`ProxyCommand` are distinctive
    * enough on their own but are anchored the same way for consistency.
    */
-  addFindingsForPattern(
-    findings,
-    file,
-    text,
-    "ssh-endpoint",
-    // `HostName` only, and the value must be the whole rest of the line.
-    //
-    // `User` is deliberately NOT matched. It is an ordinary English word, and
-    // anchoring it to the SSH grammar still fires on wrapped prose — "…the\nuser
-    // configuration." and "…the\nuser notice." both matched a line-anchored
-    // single-token form during development. The username alone is also the least
-    // sensitive part of a Host block, and `MAINTAINER_HOME_USERNAME` already
-    // covers the maintainer's account in path form.
-    //
-    // A trailing `# comment` is allowed after the value, because ssh_config permits
-    // one and without it the end-of-line anchor simply failed to match the directive.
-    // The `Keyword=value` form is deliberately NOT accepted here: `hostname = "127.0.0.1",`
-    // is ordinary TypeScript, and three such lines are in `src/server/ports.ts` and
-    // `src/server/port-reclaim.ts` today. `ProxyCommand` below does accept it, because
-    // that word is not an identifier anyone writes in code.
-    /^[ \t]*HostName[ \t]+(\S+)(?:[ \t]+#[^\n]*)?[ \t]*$/gim,
-    match => isAllowedSshEndpoint(match[1] ?? ""),
-  );
-  addFindingsForPattern(
-    findings,
-    file,
-    text,
-    "ssh-proxy-command",
-    /^[ \t]*ProxyCommand[ \t=]+(\S.*)$/gim,
-    match => isAllowedSshEndpoint(match[1] ?? ""),
-  );
+  if (HAS_SSH_HOSTNAME_RE.test(text)) {
+    addFindingsForPattern(
+      findings,
+      file,
+      text,
+      "ssh-endpoint",
+      // `HostName` only, and the value must be the whole rest of the line.
+      //
+      // `User` is deliberately NOT matched. It is an ordinary English word, and
+      // anchoring it to the SSH grammar still fires on wrapped prose — "…the\nuser
+      // configuration." and "…the\nuser notice." both matched a line-anchored
+      // single-token form during development. The username alone is also the least
+      // sensitive part of a Host block, and `MAINTAINER_HOME_USERNAME` already
+      // covers the maintainer's account in path form.
+      //
+      // A trailing `# comment` is allowed after the value, because ssh_config permits
+      // one and without it the end-of-line anchor simply failed to match the directive.
+      // The `Keyword=value` form is deliberately NOT accepted here: `hostname = "127.0.0.1",`
+      // is ordinary TypeScript, and three such lines are in `src/server/ports.ts` and
+      // `src/server/port-reclaim.ts` today. `ProxyCommand` below does accept it, because
+      // that word is not an identifier anyone writes in code.
+      /^[ \t]*HostName[ \t]+(\S+)(?:[ \t]+#[^\n]*)?[ \t]*$/gim,
+      match => isAllowedSshEndpoint(match[1] ?? ""),
+    );
+  }
+  if (HAS_SSH_PROXY_COMMAND_RE.test(text)) {
+    addFindingsForPattern(
+      findings,
+      file,
+      text,
+      "ssh-proxy-command",
+      /^[ \t]*ProxyCommand[ \t=]+(\S.*)$/gim,
+      match => isAllowedSshEndpoint(match[1] ?? ""),
+    );
+  }
   /*
    * Meta Model API keys. The pattern above does not match them: the measured shape is
    * `LLM|<16 digits>|<27 chars>`, verified against a real key's grammar (never its value).
    * The `meta-muse` provider imports one of these, so a leak has to be detectable here.
    */
-  addFindingsForPattern(
-    findings,
-    file,
-    text,
-    "meta-api-key",
-    /\bLLM\|\d+\|[A-Za-z0-9_-]{10,}\b/g,
-    match => isAllowedTokenLooking(file, match[0]),
-  );
-  return findings;
-}
-
-function scanFile(file: string): Finding[] {
-  return scanText(file, readFileSync(file, "utf-8"));
+  if (text.includes("LLM|")) {
+    addFindingsForPattern(
+      findings,
+      file,
+      text,
+      "meta-api-key",
+      /\bLLM\|\d+\|[A-Za-z0-9_-]{10,}\b/g,
+      match => isAllowedTokenLooking(file, match[0]),
+    );
+  }
+  const allowed = allow.get(file);
+  return allowed ? findings.filter(finding => !allowed.has(createHash("sha256").update(finding.value).digest("hex"))) : findings;
 }
 
 /**
@@ -408,10 +520,11 @@ if (import.meta.main) {
  * nothing but import the same seam this file exports for testing.
  */
 function runScan(): void {
+  const allow = existsSync(PRIVACY_ALLOW_FILE) ? parsePrivacyAllow(readFileSync(PRIVACY_ALLOW_FILE, "utf-8")) : undefined;
   const findings = gitLsFiles()
     .filter(existsSync)
     .filter(shouldScan)
-    .flatMap(scanFile);
+    .flatMap(file => scanText(file, readFileSync(file, "utf-8"), allow));
 
   if (findings.length > 0) {
     console.error("Privacy scan failed:");

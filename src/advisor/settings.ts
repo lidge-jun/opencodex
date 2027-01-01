@@ -20,7 +20,7 @@ export function isValidAdvisorContextMode(value: unknown): value is AdvisorConte
 export const ADVISOR_EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"] as const;
 export type AdvisorEffort = (typeof ADVISOR_EFFORTS)[number];
 
-export const ADVISOR_POLICIES = ["manual", "preflight", "adaptive"] as const;
+const ADVISOR_POLICIES = ["manual", "preflight", "adaptive"] as const;
 
 export const ADVISOR_MCP_CLIENT_IDS = [
   "workbuddy",
@@ -31,6 +31,7 @@ export const ADVISOR_MCP_CLIENT_IDS = [
   "cline",
   "opencode",
   "claude",
+  "codex",
 ] as const;
 
 export type AdvisorMcpClientId = (typeof ADVISOR_MCP_CLIENT_IDS)[number];
@@ -85,7 +86,7 @@ export interface AdvisorSettings {
   };
 }
 
-export const DEFAULT_ADVISOR_SETTINGS: Readonly<AdvisorSettings> = Object.freeze({
+const DEFAULT_ADVISOR_SETTINGS: Readonly<AdvisorSettings> = Object.freeze({
   enabled: false,
   model: "",
   fallbackModel: "",
@@ -205,4 +206,4 @@ export function advisorContextSharingBlocked(settings: AdvisorSettings): boolean
 
 // Preserve the settings API while sharing pure selection with the core's native eligibility.
 // Runtime routing takes precedence over the literal fallback, including alias resolution.
-export { advisorModelMatchesWorker, resolveEffectiveAdvisorModel, type AdvisorWorkerRoute } from "../lib/advisor-model";
+export { advisorModelMatchesWorker, resolveEffectiveAdvisorModel } from "../lib/advisor-model";

@@ -1,11 +1,8 @@
-/* Imported by its component, so it sits in the `legacy` cascade layer itself:
-   unlayered CSS would outrank design/bridge.css and every Tailwind utility. */
 @layer legacy {
 .pws-detail-id {
   font-size: var(--text-caption);
   font-weight: 500;
   color: var(--muted);
-  margin-left: var(--space-2);
 }
 .pws-first-response {
   display: grid;

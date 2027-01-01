@@ -23,20 +23,31 @@ Every private path must be user-owned without extended ACLs (macOS/Linux) or car
 user/SYSTEM/Administrators DACL (Windows root; children inherit it), otherwise nothing is written.
 Atomic replacement flushes and closes its write handle before publishing the new file by rename,
 so the published executable is never held open for writing by the replacing thread.
-`desktop/src-tauri/src/process_spawn.rs` owns a production process-wide Unix read/write gate.
+`desktop/src-tauri/src/process_spawn.rs` owns a production process-wide Unix gate.
 Executable atomic writes take it exclusively before opening the temporary file and release it after
-closing and publishing; ordinary record and rc writes do not take it. Process creation takes a shared
+closing and publishing; ordinary record and rc writes do not take it. Process creation takes a
 guard through exec, so no child inherits the writable executable descriptor. Closing only the parent's
 close-on-exec descriptor would leave a forked duplicate writable until that child's exec.
-The same guard covers runtime start (`sidecar.rs`), resolve, claim and stop output futures, macOS
-launchctl/plutil probes (`login_registration.rs`), browser and Login Items launchers, updater install
-helpers and app restart. Shell-plugin output futures take the guard while being polled, including the
-initial synchronous spawn, and release it before yielding; waiting for output never retains a guard.
+On Apple systems creations also exclude each other. Without `pipe2`, std and `os_pipe` open a pipe and
+set `FD_CLOEXEC` afterwards; a process created in between, such as the long-lived runtime, would keep
+the pipe open and its reader would see no EOF. Linux opens pipes atomically and keeps creations shared.
+The creation guard (`with_spawn`) covers runtime start (`sidecar.rs`), resolve, claim and stop output
+futures and macOS launchctl/plutil probes (`login_registration.rs`). It never covers a wait for the child.
+Shell-plugin output futures go through `with_spawn_by`, which takes it for the first poll only. That
+poll must start the child synchronously; later polls read the result and never wait at the gate. While
+the gate is busy the first poll stays pending instead of blocking the async worker, and the caller's
+deadline covers that wait: nothing is created once it has passed.
+Browser and Login Items launchers, updater install helpers and app restart use `with_launcher`. These
+library calls also wait, for their child or for the main thread, so they exclude executable writes only.
+Their children are outside the pipe exclusion: `/usr/bin/open` can briefly hold a probe's pipe, and an app
+restart that falls back to starting the binary directly can keep a stray descriptor.
 The configured LaunchAgent registration and Linux autostart write files without spawning commands.
 Windows uses the same call sites without a lock. Rust fixture writers and spawners use this production
-mechanism too; tests cover exclusion in both directions, spawn errors and async Pending release.
-A queued writer permits further spawns until existing launchers finish, avoiding deadlock when a plugin
-waits for a main-thread callback that launches another process. Only an active writer blocks spawns.
+mechanism too; tests cover exclusion in both directions, pipe inheritance, writer order, spawn errors and
+async Pending release.
+A queued writer goes before later creations, so a stream of them cannot starve it; it still waits for
+running creations and other writers. While a launcher is active creations pass the queue, avoiding
+deadlock when a plugin waits for a main-thread callback that creates another process.
 
 `desktop/src-tauri/src/cli_command_posix.rs` generates a fail-closed shim, shared PATH helper
 and final managed zsh/bash/fish blocks. Reconcile separates desired rc targets from recorded
@@ -69,4 +80,4 @@ The launcher's SIGINT/SIGTERM/SIGHUP forwarders (`src/lib/launcher-signal-forwar
 installed before the Desktop target or the Bun child is spawned. A signal that arrives once the
 child has started, even before `spawn()` returns, therefore reaches that child; it cannot kill the
 launcher by default action and orphan the child while the sync mutex stays held.
-`tests/cli/ocx-launcher-desktop-handoff.test.ts` exercises refusal and restored-target handoff.
+tests/cli/ocx-launcher-desktop-handoff.test.ts exercises refusal and restored-target handoff.

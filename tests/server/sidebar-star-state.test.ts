@@ -153,8 +153,6 @@ describe("getStarStatus caching", () => {
 
 describe("starRepository", () => {
   test("a read in flight during a successful star cannot overwrite the starred result", async () => {
-    // Regression: the probe committed its snapshot unconditionally, so a GET that started
-    // before the POST landed afterwards and wrote back the pre-star "not-starred".
     let releaseRead: (() => void) | null = null;
     const readGate = new Promise<void>(resolve => { releaseRead = resolve; });
     let sawStarWrite = false;

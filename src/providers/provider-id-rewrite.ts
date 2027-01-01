@@ -1,39 +1,15 @@
 import type { OcxConfig } from "../types";
 import { deleteConfigTopLevelKey } from "../config/rebase-provenance";
+import { sameBudgetProvider } from "../server/api-key-budgets/policy";
 
-export interface ProviderRewriteResult {
+interface ProviderRewriteResult {
   /** Number of references re-pointed. */
   changed: number;
-  /**
-   * Sites where the destination key already held a value, left untouched. A
-   * non-empty list means the caller must not treat the rewrite as complete —
-   * merging two settings is not a decision this function can make. The function
-   * is NOT transactional: earlier sites are already rewritten by the time a
-   * collision is found, so a caller that receives collisions must discard the
-   * config it passed in.
-   */
+  /** Sites where the destination key already held a value, left untouched. */
   collisions: string[];
 }
 
-/**
- * Re-point every config reference from one provider id to another.
- *
- * Three shapes exist and the difference matters: routed model strings
- * (`"<provider>/<model>"`, including `combos[*].decisionModel`), bare provider ids (`customModels[].provider`,
- * `combos[*].targets[].provider`, `combos[*].decisionProvider`, `routingProfiles[*].candidates[].provider`),
- * and keys that ARE provider ids or routes (`providerContextCaps`,
- * `claudeCode.desktopProfile.assignments`). A rewrite that handles only the
- * first leaves an orphaned context cap and — worse — a combo target or routing
- * candidate naming a provider that no longer exists, which fails validation in
- * `src/combos/types.ts` / `src/routing/profile.ts` and makes `loadConfig`
- * discard the whole config.
- *
- * `providers[*].selectedModels` is deliberately NOT rewritten: those are
- * per-provider native model ids, and upstream ids may themselves contain a
- * slash, so a prefix rewrite could mangle an unrelated provider's allowlist. A
- * caller that moves a provider row handles its own allowlist, where the
- * destination catalog is known.
- */
+/** Re-point every config reference from one provider id to another. */
 export function rewriteProviderReferences(config: OcxConfig, from: string, to: string): ProviderRewriteResult {
   const prefix = `${from}/`;
   const collisions: string[] = [];
@@ -46,13 +22,7 @@ export function rewriteProviderReferences(config: OcxConfig, from: string, to: s
     return `${to}/${value.slice(prefix.length)}`;
   };
 
-  /**
-   * Rewrite a routed-string list in place. Assigning the result unconditionally
-   * would add an own property with value `undefined` where the field was absent,
-   * which breaks the no-op contract. The key type is an explicit union rather
-   * than `keyof OcxConfig`: the latter also admits `customModels` and friends, so
-   * `map` would infer a union array that is not assignable back.
-   */
+  /** Rewrite a routed-string list in place. */
   type RoutedListKey = "disabledModels" | "subagentModels" | "subagentModelFallback";
   const routeListAt = (key: RoutedListKey): void => {
     const list = config[key];
@@ -103,7 +73,7 @@ export function rewriteProviderReferences(config: OcxConfig, from: string, to: s
   }
   // First-party picker bindings hold routes too; their keys are Anthropic picker ids.
   routeRecordValues(config.claudeCode?.intercept?.modelMap);
-  // Shadow-call follow targets (#9096) are KEYED by provider id and hold routes as values.
+  // Shadow-call follow targets are KEYED by provider id and hold routes as values.
   const follow = config.shadowCallIntercept?.followConversation;
   routeRecordValues(follow);
   if (follow && Object.hasOwn(follow, from)) {
@@ -139,14 +109,30 @@ export function rewriteProviderReferences(config: OcxConfig, from: string, to: s
     }
   }
 
-  // Routing-profile candidates carry a bare provider id next to a bare model
-  // id (OcxRoutingProfileCandidate), and profile validation requires the
-  // provider to be configured — so an unrewritten candidate is the same
-  // load-failing dangling reference a stale combo target is.
+  // Routing-profile candidates carry a bare provider id next to a bare model id
+  // (OcxRoutingProfileCandidate), and profile validation requires the provider to be configured — so an
+  // unrewritten candidate is the same load-failing dangling reference a stale combo target is.
   for (const profile of Object.values(config.routingProfiles ?? {})) {
     for (const candidate of profile.candidates ?? []) {
       if (candidate.provider === from) {
         candidate.provider = to;
+        changed += 1;
+      }
+    }
+  }
+
+  // API-key budgets name a bare provider and a `provider/model`, compared the way the runtime
+  // compares them (`budgetCoversDestination`). A budget left on the old id would cover nothing,
+  // silently lifting its ceiling.
+  for (const keyEntry of config.apiKeys ?? []) {
+    for (const budget of keyEntry.budgets ?? []) {
+      if (budget.provider !== undefined && sameBudgetProvider(budget.provider, from)) {
+        budget.provider = to;
+        changed += 1;
+      }
+      const slash = budget.model?.indexOf("/") ?? -1;
+      if (budget.model !== undefined && slash > 0 && sameBudgetProvider(budget.model.slice(0, slash), from)) {
+        budget.model = `${to}${budget.model.slice(slash)}`;
         changed += 1;
       }
     }
@@ -194,22 +180,7 @@ export function rewriteProviderReferences(config: OcxConfig, from: string, to: s
   return { changed, collisions };
 }
 
-/**
- * Drop the custom-model rows that belonged to a provider being removed.
- *
- * The sibling of the rename pass above. `rewriteProviderReferences` already
- * carries `customModels[].provider` across a rename, so the array tracks the
- * provider lifecycle — but removal used to delete only `config.providers[name]`
- * and leave the rows behind. Those orphans still reach `/api/models` and the
- * generated Codex catalog, which key on the row rather than on provider
- * existence, so they surface as models that resolve to nothing (#1273).
- *
- * Only the rows are touched: the `customModelCatalogMigration` marker records
- * one-time ownership of pre-marker rows and must survive removal unchanged, or
- * an older binary's view of that ownership silently changes.
- *
- * Returns the number of rows dropped so callers can report it.
- */
+/** Drop the custom-model rows that belonged to a provider being removed. */
 export function dropProviderCustomModels(config: OcxConfig, provider: string): number {
   const existing = config.customModels;
   if (!Array.isArray(existing) || existing.length === 0) return 0;
@@ -223,11 +194,7 @@ export function dropProviderCustomModels(config: OcxConfig, provider: string): n
   return existing.length - kept.length;
 }
 
-/**
- * Drop the shadow-call follow entries (#9096) that key on or route to a provider being removed.
- * A dangling entry would only ever fall back to the fixed target at runtime, but the settings API
- * validates the whole map on save, so leaving it would make the next dashboard save fail.
- */
+/** Drop the shadow-call follow entries that key on or route to a provider being removed. */
 export function dropProviderShadowFollowTargets(config: OcxConfig, provider: string): void {
   const follow = config.shadowCallIntercept?.followConversation;
   if (!follow) return;

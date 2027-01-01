@@ -66,7 +66,7 @@ async function withResolutionTimeout<T>(timeoutMs: number, operation: () => Prom
   }
 }
 
-export interface CreateDestinationOptions {
+interface CreateDestinationOptions {
   baseUrl: string;
   allowPrivateNetwork?: boolean;
   labRunApproval?: boolean;

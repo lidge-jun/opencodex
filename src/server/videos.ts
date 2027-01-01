@@ -1,16 +1,5 @@
-/**
- * Public OpenAI Videos API routes (#9110): `POST /v1/videos`, `GET /v1/videos/{id}` and
- * `GET /v1/videos/{id}/content`.
- *
- * A request's `model` selects the destination the way a routed model does: `<provider>/<model>`
- * names a configured row, and a bare model goes to `images.videoProvider`. The row must pass the
- * same validation as the `video_gen` bridge destination (`resolveVideoProviderRow`) and must opt in
- * with `videoApi: "openai"`; nothing else serves these routes, and a refused row never falls back.
- * The returned job `id` is an OCX handle (`video-handle.ts`) that brings poll and content back to
- * that row with that row's key. A configured key's provider/model scope is checked on all three
- * routes before any credential is used. Usage is recorded through the request log the dispatcher
- * writes for each call.
- */
+import { providerCapabilityRefusal } from "./provider-capability-refusal";
+import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { formatErrorResponse } from "../bridge";
 import { sanitizeUpstreamErrorText } from "../adapters/upstream-http-error";
 import {
@@ -42,7 +31,7 @@ export function setVideoOutboundDependenciesForTests(dependencies: VideoOutbound
 }
 
 /** Largest rendered asset relayed from `/content` (matches the bridge's video artifact cap). */
-export const VIDEO_CONTENT_MAX_BYTES = 200 * 1024 * 1024;
+const VIDEO_CONTENT_MAX_BYTES = 200 * 1024 * 1024;
 /** Largest multipart `input_reference` file accepted (OpenAI's documented data URL bound is 20 MiB). */
 const MAX_INPUT_REFERENCE_BYTES = 15 * 1024 * 1024;
 const INPUT_REFERENCE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -54,10 +43,10 @@ function invalid(message: string): Response {
   return formatErrorResponse(400, "invalid_request_error", message);
 }
 
-/** Resolve and validate the row for a provider name; every refusal is final. */
 function videoRow(config: OcxConfig, providerName: string): { auth: VideoProviderAuth } | Response {
   const selection = resolveVideoProviderRow(config, providerName, `video provider "${providerName}"`);
   if (!selection.ok) {
+    if (selection.unsupported) return providerCapabilityRefusal(selection.unsupported);
     return /is paused/.test(selection.error)
       ? formatErrorResponse(403, "permission_error", selection.error)
       : invalid(selection.error);
@@ -163,6 +152,7 @@ async function handleCreate(req: Request, config: OcxConfig, logCtx: RequestLogC
       ? await readMultipartCreateBody(req, limit, bodySignal)
       : await readBoundedJsonRequestBody(req, limit, undefined, { signal: bodySignal });
   } catch (error) {
+    rethrowRequestContainerCapacity(error);
     if (bodyDeadline.signal.aborted && !req.signal.aborted) {
       return formatErrorResponse(408, "invalid_request_error", `video create body was not received within ${Math.ceil(createBodyTimeoutMs / 1000)}s`);
     }

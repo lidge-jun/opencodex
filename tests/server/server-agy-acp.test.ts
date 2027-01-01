@@ -1,6 +1,7 @@
 /**
  * Antigravity ACP provider through the real server (plan 080): a loopback interactive turn reaches the
- * CLI and streams its answer; a subagent turn is refused by the pipeline preflight before any spawn.
+ * CLI and streams its answer. With the operator opt-out, a subagent turn is refused by the pipeline
+ * preflight before any spawn. The default-open cases are in server-agy-acp-delegation.test.ts.
  * The CLI is a fake (tests/fixtures/agy-acp/fake-agy.ts); no real agy runs.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -15,6 +16,9 @@ import { readUsageEntries } from "../../src/usage/log";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { fixturePath } from "../helpers/repo-root";
+import { useAgyDefaultHome } from "../helpers/agy-default-home";
+
+useAgyDefaultHome();
 
 let testDir = "";
 let previousHome: string | undefined;
@@ -63,6 +67,12 @@ function config(): OcxConfig {
       "antigravity-acp": { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", models: ["gemini-3.8-flash", "gemini-4-argon"], liveModels: false },
     },
   } as OcxConfig;
+}
+
+function restrictedConfig(): OcxConfig {
+  const base = config();
+  base.providers["antigravity-acp"]!.restrictToLocalInteractive = true;
+  return base;
 }
 
 const model = "antigravity-acp/gemini-4-argon";
@@ -268,7 +278,7 @@ describe.skipIf(process.platform === "win32")("antigravity-acp through the serve
     const spawned = scenario === "spawned";
     const stale = scenario === "ordinary after spawned handshake";
     const spawnMetadata = JSON.stringify({ subagent_kind: "thread_spawn" });
-    saveConfig({ ...config(), websockets: true } as OcxConfig);
+    saveConfig({ ...restrictedConfig(), websockets: true } as OcxConfig);
     const server = startServer(0);
     try {
       const clientMetadata = spawned
@@ -291,7 +301,7 @@ describe.skipIf(process.platform === "win32")("antigravity-acp through the serve
   }, WEBSOCKET_TEST_TIMEOUT_MS);
 
   test("a subagent turn is refused with a 403 before the CLI starts", async () => {
-    saveConfig(config());
+    saveConfig(restrictedConfig());
     const server = startServer(0);
     try {
       const response = await fetch(new URL("/v1/responses", server.url), {
@@ -319,7 +329,7 @@ describe.skipIf(process.platform === "win32")("antigravity-acp through the serve
       ["automatic-compaction metadata in the body", { metadata: compactionMetadata("auto") }],
     ];
     test.each(cases)(`${path} refuses unattended turns before starting agy (%s)`, async (_name, { headers, metadata }) => {
-      saveConfig(config());
+      saveConfig(restrictedConfig());
       const server = startServer(0);
       try {
         const payload = path === "/v1/chat/completions"
@@ -388,7 +398,7 @@ describe.skipIf(process.platform === "win32")("antigravity-acp through the serve
       });
 
       test.each(cases.map(item => [item.name, item] as const))(`${path} refuses %s before any agy invocation`, async (_name, item) => {
-        saveConfig(config());
+        saveConfig(restrictedConfig());
         const server = startServer(0);
         try {
           const response = await send(server.url, item.body, item.headers);
@@ -462,7 +472,7 @@ describe.skipIf(process.platform === "win32")("antigravity-acp through the serve
   });
 
   test("Responses WebSocket refuses frame-local automatic compaction before starting agy", async () => {
-    saveConfig({ ...config(), websockets: true } as OcxConfig);
+    saveConfig({ ...restrictedConfig(), websockets: true } as OcxConfig);
     const server = startServer(0);
     try {
       const { terminal } = await responsesWebSocketTurn(server.url, {
@@ -479,7 +489,7 @@ describe.skipIf(process.platform === "win32")("antigravity-acp through the serve
   }, WEBSOCKET_TEST_TIMEOUT_MS);
 
   test("an unattended ACP Compact refusal never opens its reasoning archive", async () => {
-    saveConfig({ ...config(), reasoningRetention: { enabled: true, maxTokens: 1 } });
+    saveConfig({ ...restrictedConfig(), reasoningRetention: { enabled: true, maxTokens: 1 } });
     const archive = join(testDir, "home", "reasoning-archive");
     writeFileSync(archive, "fixture blocks archive creation");
     const server = startServer(0);
@@ -502,7 +512,7 @@ describe.skipIf(process.platform === "win32")("antigravity-acp through the serve
   });
 
   test("Chat preserves the ACP locality refusal code for a relayed request", async () => {
-    saveConfig(config());
+    saveConfig(restrictedConfig());
     const server = startServer(0);
     try {
       const response = await fetch(new URL("/v1/chat/completions", server.url), {
@@ -537,7 +547,7 @@ describe.skipIf(process.platform === "win32")("antigravity-acp through the serve
   test("a request through a declared loopback reverse proxy is not local: HTTP and WebSocket are refused before the CLI starts", async () => {
     // The operator declares that loopback connections on the public listener come from a proxy, so the
     // listener path classifies this real request as remote end to end.
-    saveConfig({ ...config(), websockets: true, dashboardTrustedProxy: { origin: "https://dash.example.test", proxyAddresses: ["127.0.0.1"] } } as OcxConfig);
+    saveConfig({ ...restrictedConfig(), websockets: true, dashboardTrustedProxy: { origin: "https://dash.example.test", proxyAddresses: ["127.0.0.1"] } } as OcxConfig);
     const server = startServer(0);
     try {
       const response = await fetch(new URL("/v1/responses", server.url), { method: "POST", headers: { "content-type": "application/json" }, body });
@@ -556,7 +566,7 @@ describe.skipIf(process.platform === "win32")("antigravity-acp through the serve
   }, WEBSOCKET_TEST_TIMEOUT_MS);
 
   test("a same-machine reverse proxy's forwarding headers make a loopback request remote: HTTP and WebSocket", async () => {
-    saveConfig({ ...config(), websockets: true } as OcxConfig);
+    saveConfig({ ...restrictedConfig(), websockets: true } as OcxConfig);
     const server = startServer(0);
     try {
       for (const header of [{ "X-Forwarded-For": "203.0.113.9" }, { "Tailscale-User-Login": "someone@example.test" }]) {

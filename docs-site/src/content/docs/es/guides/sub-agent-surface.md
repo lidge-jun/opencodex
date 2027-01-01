@@ -23,12 +23,16 @@ Elija el modo para **Nuevas sesiones**. Las sesiones existentes mantienen la sup
 
 **v2-plaintext** usa las asignaciones V2 del catálogo con la anulación global desactivada y compila mensajes de tareas aptos en texto sin cifrar. Es una opción experimental con consentimiento explícito; consulta [sus condiciones](/es/guides/subagent-v1-default/).
 
-En **v2**, la opción **Mantener ChatGPT en v1** (`keepNativeChatGptOnV1`) conserva Sol/Terra en v1 para que puedan crear subagentes Grok o Claude. Los agentes principales nativos de ChatGPT cifran el cuerpo de las tareas `NEW_TASK` en v2 y los modelos enrutados no pueden leerlo. Los agentes principales enrutados permanecen en v2, donde las tareas de sus subagentes son texto plano. Para este modo híbrido, OpenCodex desactiva la anulación global `multi_agent_v2`, porque Codex la aplica antes que los ajustes por modelo del catálogo. Es una opción de v2 independiente del modo `v2-plaintext`.
+En **v2**, la opción **Mantener ChatGPT en v1** (`keepNativeChatGptOnV1`) conserva Sol/Terra en v1 para que puedan crear subagentes Grok o Claude. Los agentes principales nativos de ChatGPT cifran el cuerpo de las tareas `NEW_TASK` en v2 y los modelos enrutados no pueden leerlo. Los agentes principales enrutados usan v2 de forma predeterminada. Si un proveedor de Responses de terceros genera tareas cifradas que el subagente no puede leer, asigne v1 a ese modelo principal. Para este modo híbrido, OpenCodex desactiva la anulación global `multi_agent_v2`, porque Codex la aplica antes que los ajustes por modelo del catálogo. Es una opción de v2 independiente del modo `v2-plaintext`.
 
-Un modelo concreto también puede tener su propia interfaz, sea cual sea el modo: `ocx v2 model-mode <model> <v1|v2|v2-plaintext>` la establece y `default` la elimina. Los modelos sin entrada siguen el modo. La entrada decide qué herramientas recibe ese modelo al iniciar una sesión y si puede seguir delegando cuando lo crea un agente principal v2: un subagente v1 trabaja sin poder delegar. Una entrada v1 necesita la anulación global desactivada, igual que la opción anterior.
+Use `ocx v2 model-mode <modelo> <v1|v2|v2-plaintext>` para elegir el modo de un modelo por su identificador del catálogo. Para un modelo enrutado, copie el identificador completo de `ocx models live` con el proxy en ejecución. Si omite el prefijo del proveedor, puede seleccionar un modelo nativo del mismo nombre sin recibir un aviso.
+
+Para un modelo nativo vinculado a una cuenta, copie `<selector>/<modelo>` del catálogo sincronizado de Codex. El prefijo es el selector configurado para esa cuenta. Para los modelos nativos estándar, `ocx models live` solo muestra el identificador sin prefijo, que selecciona otra entrada.
+
+La entrada tiene prioridad sobre el modo global y sobre **Mantener ChatGPT en v1**. También se aplica cuando el modelo actúa como subagente. `default` elimina solo esa entrada. Para activar `v2-plaintext` se requiere `--acknowledge-plaintext-agent-messages`. En modo base, si `multi_agent_v2` está activo, revise el efecto sobre los demás modelos antes de ejecutar `ocx v2 off` para poder asignar v1.
 
 :::tip[¿Tienes dudas?]
-Usa **v1**, el modo predeterminado. Elige **base** o **v2** solo si el modelo principal y el subagente están del mismo lado del límite de proveedores: en ambos modos, una tarea enviada desde un modelo nativo de ChatGPT a uno enrutado llega cifrada y falla. La opción híbrida de v2 descrita arriba evita ese cruce conservando los modelos nativos en v1. El dashboard pide confirmación antes de elegir base o v2 y enlaza a [Por qué v1 es el valor predeterminado](/es/guides/subagent-v1-default/).
+Empieza con **v1**, el modo predeterminado de las instalaciones nuevas. En v2, un agente principal nativo de ChatGPT puede enviar una tarea cifrada que el subagente enrutado no pueda leer. Antes de elegir **base** o **v2**, consulta [Por qué v1 es el valor predeterminado](/es/guides/subagent-v1-default/).
 :::
 
 <a id="model-switches-and-side-chat-compaction"></a>
@@ -53,28 +57,28 @@ Los sobres mal formados, vacíos, opacos o incompletos aún fallan en la validac
 
 ## Cómo funciona
 
-El modo seleccionado controla el campo `multi_agent_version` en cada entrada del catálogo que lee Codex:
+El modo seleccionado define `multi_agent_version` en el catálogo para los modelos sin una entrada propia en `multiAgentModeByModel`.
 
-- **v1** marca `multi_agent_version = "v1"` en todos los modelos.
+- **v1** marca `multi_agent_version = "v1"`.
 - **base** restaura los pines de aguas arriba. Las entradas sin pines siguen la bandera de la característica nativa `multi_agent_v2`.
 - **v2-plaintext** asigna V2 en el catálogo y desactiva la anulación global; también activa el compilador experimental para solicitudes aptas.
-- **v2** marca `multi_agent_version = "v2"` en todos los modelos, excepto cuando **Mantener ChatGPT en v1** está habilitado: las filas nativas de ChatGPT permanecen en `"v1"` y las filas enrutadas o de combo permanecen en `"v2"`.
+- **v2** marca `multi_agent_version = "v2"`, excepto cuando **Mantener ChatGPT en v1** está habilitado: las filas nativas de ChatGPT permanecen en `"v1"` y las filas enrutadas o de combo permanecen en `"v2"`.
 
 opencodex aplica esto como el pase final tanto al catálogo en vivo `/v1/models` como al catálogo sincronizado al disco. Es por eso que un cambio de modo afecta a las nuevas sesiones de App, CLI y TUI creadas de manera consistente.
 
-Para una lista v2, la elegibilidad tiene tres estados: es elegible una entrada marcada como `"v2"`, establecida explícitamente en `null` o sin campo `multi_agent_version`. Se excluye un pin genuino `"v1"` porque establece que el modelo pertenece a la otra superficie de colaboración.
+Un agente principal v2 puede delegar en un modelo con `multi_agent_version` igual a `"v1"` o `null`, o sin ese campo. El subagente puede completar la tarea, pero solo puede volver a delegar si tiene el valor `"v2"`. En v2, Codex omite las entradas con `"disabled"`.
 
 <a id="which-models-spawn_agent-advertises"></a>
 
 ## Qué modelos anuncia `spawn_agent`
 
-Codex muestra como máximo cinco modelos en la descripción de `spawn_agent`. Los elige ordenando las filas visibles del catálogo por `priority`, de menor a mayor, y tomando las cinco primeras. La lista de la página **Subagentes** (`subagentModels`) influye en esa selección al asignar a sus modelos las prioridades más bajas, en el orden configurado (`0` a `4` si no hay selectores de cuenta). No limita la selección exclusivamente a esos modelos.
+Codex anuncia como máximo 16 modelos para `spawn_agent` (cinco antes de Codex 0.171). Según la versión de Codex y la sesión, el agente lee esa lista en la descripción de la herramienta, en su contexto o con la herramienta `list_agent_models`. Codex los elige ordenando las filas visibles del catálogo por `priority`, de menor a mayor, y tomando las 16 primeras. La lista de la página **Subagentes** (`subagentModels`) influye en esa selección al asignar a sus modelos las prioridades más bajas, en el orden configurado (`0` a `15` si no hay selectores de cuenta). No limita la selección exclusivamente a esos modelos.
 
-Si destacas entre uno y cuatro modelos, Codex completa los espacios restantes con las siguientes filas por prioridad. Esas filas no las elegiste tú y el dashboard no muestra cuáles son. Dependen del catálogo:
+Si destacas menos de 16 modelos, Codex completa los espacios restantes con las siguientes filas por prioridad. Esas filas no las elegiste tú y el dashboard no muestra cuáles son. Dependen del catálogo:
 
 | Catálogo | Filas que completan los espacios restantes |
 | --- | --- |
-| Sin selectores de cuenta de Codex | Las demás filas enrutadas `provider/model`. Todas tienen prioridad `5`, por lo que se ordenan alfabéticamente por proveedor y después por identificador de modelo. Las filas GPT nativas no destacadas usan `featured.length + 100 + sourcePriority`, conservando su orden de origen detrás de esas filas enrutadas. |
+| Sin selectores de cuenta de Codex | Las demás filas enrutadas `provider/model`. Todas comparten una prioridad (`5`, o `16` detrás de una lista de más de cinco modelos), por lo que se ordenan alfabéticamente por proveedor y después por identificador de modelo. Las filas GPT nativas no destacadas usan `featured.length + 100 + sourcePriority`, conservando su orden de origen detrás de esas filas enrutadas. |
 | Con selectores de cuenta de Codex | Las filas nativas calificadas por cuenta (`<selector>/<native-model>`), inmediatamente después de las destacadas. Las filas enrutadas no destacadas pasan a la prioridad `1005` y quedan detrás. |
 
 Por ejemplo, sin selectores de cuenta y con esta lista:
@@ -90,21 +94,47 @@ Por ejemplo, sin selectores de cuenta y con esta lista:
 | 3 | `deepseek/deepseek-v4-flash` | `5` | Primera fila enrutada restante en orden alfabético |
 | 4 | `google/gemini-3-pro` | `5` | Siguiente fila enrutada |
 | 5 | `moonshot/kimi-k3` | `5` | Siguiente fila enrutada |
-| 6+ | `zai/glm-5.2`, y después las filas GPT nativas | `5`, y después `102 + sourcePriority` | Fuera de las cinco primeras |
+| 6–16 | `zai/glm-5.2`, y después las filas GPT nativas | `5`, y después `102 + sourcePriority` | Filas restantes, hasta 16 |
 
 La prioridad nativa de origen usa primero el descubrimiento actual, después la copia de seguridad intacta, la prioridad de origen conservada para el mismo modelo y la instantánea del proveedor, con `9` como valor de respaldo. Las sincronizaciones repetidas y los cambios entre destacar y dejar de destacar conservan esa prioridad sin el desplazamiento de banda. La lista en vivo, el catálogo publicado y la caché coinciden para las mismas entradas. Consulta [Orden de modelos](/es/guides/model-ordering/) para conocer la validación y las anulaciones del orden del selector.
 
-Con la lista vacía, opencodex no fija ninguna prioridad y se eligen las cinco filas según las prioridades habituales del catálogo.
+Con la lista vacía, opencodex no fija ninguna prioridad y se eligen las filas según las prioridades habituales del catálogo.
 
-Los modelos que completan la lista se anuncian normalmente, así que el agente principal puede elegirlos. La lista tampoco es una lista de permisos: Codex acepta un modelo del catálogo que esté fuera de las cinco primeras filas si el agente principal lo nombra exactamente. Para controlar lo que anuncia Codex:
+Los modelos que completan la lista se anuncian normalmente, así que el agente principal puede elegirlos. La lista tampoco es una lista de permisos: Codex acepta un modelo del catálogo que esté fuera de las 16 primeras filas si el agente principal lo nombra exactamente. Un apodo o un identificador sin el prefijo de su proveedor se rechaza como modelo desconocido. Para controlar lo que anuncia Codex:
 
-- Destaca cinco modelos. Una lista completa no deja espacios por rellenar.
+- Destaca 16 modelos. Una lista completa no deja espacios por rellenar.
 - Desactiva un modelo que no quieras que se ofrezca, o exclúyelo de `selectedModels` de su proveedor. Sale del selector y no puede completar un espacio.
 - `modelPickerOrder` cambia las prioridades usadas para ordenar. Una lista formada solo por modelos enrutados mueve sus filas no destacadas a `1000` o más, de modo que las filas enrutadas que no figuren en ella completan primero los espacios. Si contiene un identificador nativo sin calificar, ordena todo el selector, incluidas las filas destacadas: las filas de la lista ocupan los espacios antes que cualquier fila que no figure en ella. Véase [Orden de modelos](/es/guides/model-ordering/).
 
-En v2, Codex excluye las filas con valor fijo `"disabled"` antes de elegir las cinco; el resto funciona igual. La guía v2 de opencodex (`{{roster}}`) solo nombra los modelos configurados que estén entre esas cinco filas. Por eso los modelos de relleno aparecen en la descripción de la herramienta de Codex, pero no en la guía de opencodex. Codex lee el catálogo al iniciar una sesión, así que los cambios de la lista se aplican a sesiones nuevas.
+En v2, Codex excluye las filas con valor fijo `"disabled"` antes de elegir las 16; el resto funciona igual. La guía v2 de opencodex (`{{roster}}`) solo nombra los modelos configurados que estén entre esas 16 filas. Por eso los modelos de relleno aparecen en la descripción de la herramienta de Codex, pero no en la guía de opencodex. Codex lee el catálogo al iniciar una sesión, así que los cambios de la lista se aplican a sesiones nuevas.
 
 <a id="delegation-model-and-effort"></a>
+
+<a id="any-model"></a>
+
+## Cualquier modelo
+
+Codex ejecuta un subagente en cualquier modelo del catálogo si se indica su identificador exacto, pero muestra a su agente 16 como máximo. Si pides un modelo que está fuera de esa lista o usas un nombre corto como "Astra 6.3", el agente puede responder que no está disponible o encargar el trabajo a otro.
+
+**Cualquier modelo**, el último ajuste del panel de delegación de Codex en la página **Subagentes**, envía al agente el identificador de todos los modelos activados con estas reglas:
+
+- Si nombras un modelo, el agente usa el identificador que corresponde. El orden de las palabras, los espacios y la falta del prefijo de proveedor no importan.
+- Si corresponden varios, elige el que tiene el prefijo de proveedor de la sesión actual, después el que no tiene prefijo y después el primero según el orden del catálogo, y te dice cuál usó.
+- Si no corresponde ninguno, lo dice y no elige otro modelo.
+- Si no nombras ningún modelo, se usa el predeterminado.
+
+**Si no se indica un modelo** elige ese valor predeterminado: el modelo de la sesión principal o uno que selecciones. La selección se guarda como valor predeterminado de Codex, según se describe en [Modelo de delegación y esfuerzo](#modelo-de-delegación-y-esfuerzo), y se aplica a las tareas nuevas de Codex tras la próxima sincronización o reinicio. Mientras **Cualquier modelo** está activado, este menú sustituye al modelo que Codex llama primero y a la opción de guardarlo como valor predeterminado.
+
+El ajuste está desactivado de forma predeterminada y funciona en v1 y v2:
+
+```bash
+ocx agent injection set --any-model on
+```
+
+- Solo se incluyen los modelos activados. Codex comprueba cada identificador en su propio catálogo y opencodex no puede saltarse esa comprobación. Si rechaza un modelo que acabas de activar, reinicia Codex para que cargue el catálogo actual.
+- La lista se añade a cada sesión que puede iniciar subagentes, unos 1000 tokens para 30 modelos. Se detiene a los 4000 caracteres de identificadores, empezando por tus modelos destacados, e indica cuántos quedaron fuera.
+- Es independiente de la nota sobre cómo dividir el trabajo y no hace que Codex delegue.
+- El proveedor que atiende la sesión principal recibe la lista de identificadores de modelos.
 
 ## Modelo de delegación y esfuerzo
 
@@ -206,7 +236,7 @@ ocx v2 mode v2
 ocx v2 threads 8
 ```
 
-Utilice `ocx agent` para la configuración de delegación, lista, límite de esfuerzo y reserva:
+Utilice `ocx agent` para configurar la delegación, la lista de agentes y las alternativas. Ajuste los límites de esfuerzo con `ocx effort`.
 
 ```bash
 ocx agent status
@@ -217,7 +247,7 @@ ocx agent fallback set gpt-5.6-luna,xai/grok-4.5 --poll-ms 60000
 ocx effort set --subagent max
 ```
 
-El comando de nivel superior `ocx effort` es el punto de entrada canónico para la inspección de esfuerzo y sus límites (p. ej. `ocx effort high`, `ocx effort status`, `ocx effort clear`), con `ocx agent effort` preservado como una ruta compatible con versiones anteriores. Obsérvese que `ocx effort clear` elimina los límites del agente principal y del subagente activo mientras deja intacta la delegación `injectionEffort` (use `ocx effort set --injection -` o `ocx agent injection set --effort -` para borrar el esfuerzo de inyección).
+El comando de nivel superior `ocx effort` es el punto de entrada canónico para la inspección de esfuerzo y sus límites (p. ej. `ocx effort high`, `ocx effort status`, `ocx effort clear`). Obsérvese que `ocx effort clear` elimina los límites del agente principal y del subagente activo mientras deja intacta la delegación `injectionEffort` (use `ocx effort set --injection -` o `ocx agent injection set --effort -` para borrar el esfuerzo de inyección).
 
 Pase `-` para borrar un valor nullable de `ocx agent injection`, o use la acción relevante de `clear` para una lista o lista de reserva. Vea el [CLI referencia](/es/reference/cli/) para todas las familias de comando.
 
@@ -230,7 +260,7 @@ La gestión API expone los puntos finales coincidentes `GET` y `PUT`:
 | `/api/v2` | Modo de superficie, bandera de función nativa y configuración de subprocesos |
 | `/api/injection-model` | Modelo preferido, esfuerzo, prompt personalizado, orientación y sincronización predeterminada nativa |
 | `/api/effort-caps` | Límites máximos de esfuerzo del agente principal y del subagente |
-| `/api/subagent-models` | Lista de pedidos de hasta cinco modelos |
+| `/api/subagent-models` | Lista de pedidos de hasta 16 modelos |
 | `/api/subagent-model-fallback` | Orden de reserva global e intervalo de encuesta |
 
 Por ejemplo:
@@ -263,13 +293,13 @@ Una bifurcación v2 con el historial completo hereda el modelo del agente princi
 
 ### ¿Por qué falta un modelo configurado en la lista de v2?
 
-Puede estar oculto por el selector, fuera del límite de visualización de cinco modelos, falta en el catálogo o anclado a v1. Un `"v2"`, `null`, o el valor de superficie ausente es elegible; un verdadero `"v1"` pin no lo es.
+Compruebe que el modelo figure en el catálogo, sea visible en el selector y esté entre las primeras 16 entradas aptas por prioridad. En v2, `"disabled"` excluye el modelo. Con `"v1"` puede trabajar sin volver a delegar.
 
 <a id="why-does-spawn_agent-list-models-i-did-not-feature"></a>
 
 ### ¿Por qué `spawn_agent` muestra modelos que no destaqué?
 
-Codex completa hasta cinco posiciones según la prioridad de las filas del catálogo. Si destacas menos de cinco modelos, las filas siguientes ocupan los espacios restantes. Véase [Qué modelos anuncia `spawn_agent`](#which-models-spawn_agent-advertises).
+Codex completa hasta 16 posiciones según la prioridad de las filas del catálogo. Si destacas menos de 16 modelos, las filas siguientes ocupan los espacios restantes. Véase [Qué modelos anuncia `spawn_agent`](#which-models-spawn_agent-advertises).
 
 <a id="do-mode-changes-affect-running-sessions"></a>
 

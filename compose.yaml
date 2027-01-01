@@ -26,6 +26,15 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    # The test of the image, written out so that an older image under this file is checked the same way.
+    healthcheck:
+      test: ["CMD", "bun", "-e", "const r=await fetch('http://127.0.0.1:10100/healthz');const b=await r.json();if(!r.ok||b.status!=='ok'||b.service!=='opencodex')process.exit(1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    # Starts the same image on the same volumes again. This is not a rollback: neither the image nor the
+    # state goes back. See https://opencodex.me/guides/remote-hub/#upgrade-and-roll-back-the-container
     restart: unless-stopped
     stop_grace_period: 30s
 

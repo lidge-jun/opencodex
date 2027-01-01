@@ -1,11 +1,3 @@
-/**
- * OCX-2 (goat-si/goat #684 P4, #696): the serving Home's opaque instance id on `GET /healthz`
- * (`instanceId`) and on every `GET /v1/models` response (`x-opencodex-served-by`), whichever
- * path the request took: the Home or Hub data listener (a Hub-mode client's Codex calls it directly),
- * a Remote Link Child's relay to the Home's link listener, or a standalone proxy. The id is the
- * install's random `homeId`, stable across restarts, never a hostname, and absent (never empty)
- * while the identity is unavailable.
- */
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
@@ -74,8 +66,6 @@ async function instanceIdFromHealth(): Promise<string> {
 
 function expectOpaque(id: string): void {
   expect(id).toMatch(INSTANCE_ID);
-  // Only the random body can carry anything, and a short or hex-only label can occur in random hex
-  // by chance; check labels long enough for a match to mean derivation.
   const body = id.slice("home_".length);
   const label = hostname().toLowerCase().split(".")[0] ?? "";
   if (label.length >= 8) {

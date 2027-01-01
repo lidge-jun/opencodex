@@ -13,7 +13,7 @@ const REPO_AUTHORITY = join(MODULE_DIR, "..", "..", "..", "devlog", "_fin", "260
 function readAuthority(path: string): CaseAuthority { return JSON.parse(readFileSync(path, "utf8")) as CaseAuthority; }
 
 /** During source-tree execution, fail closed unless the runtime copy is byte-identical to normative 024. */
-export function assertLiveAuthorityMirror(): void {
+function assertLiveAuthorityMirror(): void {
   if (!existsSync(REPO_AUTHORITY)) return;
   const runtimeBytes = readFileSync(RUNTIME_AUTHORITY);
   const normativeBytes = readFileSync(REPO_AUTHORITY);

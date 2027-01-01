@@ -8,13 +8,15 @@ inceler ve desteklenen istemcileri opencodex'e bağlar.
 
 ## Ajan politikası
 
-### `ocx agent <status|injection|effort|subagents|fallback|sidecar> ...`
+### `ocx agent <status|injection|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...`
 
-Başsız (headless) çoklu ajan kadrosunu, çaba sınırlarını, istem enjeksiyonunu,
+Başsız (headless) çoklu ajan kadrosunu, istem enjeksiyonunu,
 geri dönüşü ve sidecar ayarlarını yönetin. Geçerli politika için `status`
 kullanın. Yüzey modlarının, delegasyonun, çabanın ve geri dönüş davranışının
 birbirine nasıl uyduğunu görmek için [Alt ajan
 yüzeyleri](/tr/guides/sub-agent-surface/) sayfasına bakın.
+
+Çaba sınırlarını görmek veya ayarlamak için `ocx effort` komutunu kullanın.
 
 ```bash
 ocx agent subagents set ark/model-a,openai/gpt-5.5
@@ -29,7 +31,7 @@ komut tetiklediği Codex tarafı yazmayı bildirir (`--json` içinde `codexWebSe
 halde son satırda `Codex config:`) ve yazma yapılamadığında `ocx sync` adresini gösterir.
 Bayrak `vision` için de çalışır.
 
-### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
+### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|model-mode <model> <v1|v2|v2-plaintext|default>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
 
 Codex `multi_agent_v2` özellik bayrağını ve dört durumlu çoklu ajan yüzey modunu
 yönetin.
@@ -37,12 +39,13 @@ yönetin.
 | Alt komut | Eylem |
 | --- | --- |
 | `status` (varsayılan) | Geçerli v2 bayrağını, çoklu ajan modunu ve iş parçacığı eşzamanlılığını bildirin. |
-| `on` | `multi_agent_v2` özelliğini etkinleştirin ve kataloğu yeniden senkronize edin. |
+| `on` | `multi_agent_v2` özelliğini açar ve kataloğu eşitler. Karma v2 veya `v2-plaintext` modunda ya da herhangi bir modele özel `v1` kaydı varsa komut reddedilir. |
 | `off` | `multi_agent_v2` özelliğini devre dışı bırakın ve kataloğu yeniden senkronize edin. |
-| `mode v1` | Tüm modelleri v1'e zorlayın, yerel v2'yi devre dışı bırakın ve aktif iş parçacığı sınırını koruyun. |
+| `mode v1` | Varsayılanı v1 yapar, genel V2 zorlamasını kapatır ve iş parçacığı sınırını korur. |
 | `mode default` | Yukarı akış model yüzeyi sabitlemelerine saygı gösterin. |
-| `mode v2` | İş parçacığı sınırını koruyarak modelleri v2 yapın. `keep-native-v1` kapalıysa genel yerel v2 etkinleşir; açıksa genel zorlama kapatılır ve katalog sabitlemeleri kullanılır. |
-| `keep-native-v1 on\|off` | `mode v2` içinde ChatGPT yerel modellerini v1, yönlendirilen modelleri v2 üzerinde tutun. Etkinleştirme katalog eşitlemesinden önce genel V2 zorlamasını kapatır. |
+| `mode v2` | Varsayılanı v2 yapar ve iş parçacığı sınırını korur. Yalnızca `keep-native-v1` kapalıysa ve modele özel `v1` kaydı yoksa genel V2 zorlamasını açar. Aksi durumda zorlamayı kapatıp katalog ayarlarını kullanır. |
+| `model-mode <model> v1\|v2\|v2-plaintext\|default` | Katalog kimliğine göre mod seçer. `default` bu kaydı kaldırır. Temel modda `v1` seçmeden önce `ocx v2 off` ile genel zorlamayı kapatın. `v2-plaintext` için `--acknowledge-plaintext-agent-messages` gerekir. |
+| `keep-native-v1 on\|off` | v2 modunda yerel ChatGPT modelleri için v1, yönlendirilen modeller için v2 varsayılan olur. Modele özel ayarlar önceliklidir. |
 | `mode v2-plaintext --acknowledge-plaintext-agent-messages` | Yeni oturumlar için V2 seçer ve genel zorlamayı kapalı tutarak uygun görevleri düz metin iletir. Giriş için `--acknowledge-plaintext-agent-messages` gerekir. |
 | `threads <n>` | Aktif v1/v2 iş parçacığı sınırını en az 1 olan bir tamsayıya ayarlayın. |
 | `mode-hint <text>` | Her model ve çaba için Proaktif yetkilendirme ipucunu (Ultra modu) ayarlayın. |
@@ -81,7 +84,7 @@ kontrol paneli kapısını karşılamaz.
 
 ## Kombo yönlendirme
 
-### `ocx combo <list|show|set|remove> ...` · `ocx route combo ...`
+### `ocx combo <list|show|set|remove|test|discover|stats> ...` · `ocx route combo ...`
 
 Kombo yük devretme ve round-robin sanal modellerini yönetin. `ocx route combo`
 hiyerarşik takma addır; combo şu anda desteklenen yönlendirme kaynağıdır.
@@ -247,7 +250,7 @@ Grok Build model çitini yönetin ve uygulayın.
 
 ## İstemci yapılandırma dışa aktarma
 
-### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid>`
+### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|dsh-tui|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid|gemini-cli>`
 
 Çalışan proxy'ye bağlı bir istemci yapılandırmasını yazdırın. Komut, `opencodex`
 sağlayıcı bloğunu — temel URL, model listesi ve istemcinin kimlik bilgisi
@@ -259,7 +262,7 @@ yalnızca Codex'in şu anda görebildiği modelleri yayınlar.
 
 | Bayrak | Eylem |
 | --- | --- |
-| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid>` | Gerekli. İstemci yapılandırma lehçesini seçer. |
+| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|dsh-tui\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid\|gemini-cli>` | Gerekli. İstemci yapılandırma lehçesini seçer. |
 | `--json` | Betikler için stdout üzerinde oluşturulan belgeyi JSON olarak yazdırın. Bu, seçilen istemcinin yerel formatı YAML, TOML veya JSON5 olsa bile JSON'dur. |
 | `--out <path>` | İstemcinin yerel yapılandırma formatını `<path>` konumuna yazın. Mevcut bir dosyanın üzerine yazmayı reddeder. |
 | `--force` | `--out`'un mevcut bir dosyanın üzerine yazmasına izin verin. |
@@ -286,6 +289,7 @@ için kendi varsayılanlarını uygular) gelir.
 | `kimi` | `~/.kimi-code/config.toml` | `kimi-config.toml` | yok — geri döngü yer tutucusu |
 | `gajae` | `~/.gjc/agent/models.yml` | `gajae-models.yaml` | gizli olmayan geri döngü yer tutucusu |
 | `dsh` | `$DSH_HOME/settings.yaml` (varsayılan `~/.dsh/settings.yaml`) | `settings.yaml` | yok — gizli olmayan geri döngü bearer yer tutucusu |
+| `dsh-tui` | `$DSH_HOME/settings.yaml` (varsayılan `~/.dsh/settings.yaml`) | `settings.yaml` | yok — gizli olmayan geri döngü bearer yer tutucusu |
 | `mcode` | `~/.minimax/config.yaml` (ayarlandığında `MINIMAX_DATA_DIR`, ardından eski `MAVIS_DATA_DIR` öncelikli; göreli değer reddedilir) | `mcode-config.yaml` | yok — geri döngü yer tutucusu |
 | `zcode` | `~/.zcode/v2/config.json` (ayarlandığında `ZCODE_DATA_DIR` öncelikli; göreli değer reddedilir) | `config.json` | yok — geri döngü yer tutucusu |
 | `prime` | `~/.prime/agent/models.json` (ayarlandığında `PRIME_AGENT_CODING_AGENT_DIR` öncelikli; göreli değer reddedilir) | `prime-models.json` | yok — geri döngü yer tutucusu |
@@ -295,6 +299,11 @@ için kendi varsayılanlarını uygular) gelir.
 | `kilo` | `~/.config/kilo` altında ilk bulunan `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json` veya `config.json` (`XDG_CONFIG_HOME` bu dizini taşır); hiçbiri yoksa `kilo.jsonc` kullanılır | `kilo.jsonc` | `OPENCODEX_KILO_API_KEY` |
 | `commandcode` | `~/.commandcode/providers.json` (Windows’ta varsayılan ana dizin kullanılırken: `HOME ?? USERPROFILE` değerini yalnızca boş veya sırf boşluklardan oluşmayan mutlak bir Windows yoluysa kullanır, aksi halde `homedir()` kullanılır; ayrıca verilen ana dizin korunur; sonuna `.commandcode\providers.json` eklenir) | `providers.json` | yalnızca geri döngü; `apiKey: false`; ortam değişkeni gerekmez |
 | `droid` | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` on Windows) | `factory-settings.json` | yalnızca loopback; ortam değişkeni gerekmez |
+| `gemini-cli` | `~/.gemini/.env` dosyasına eklenecek iki satır (`GEMINI_CLI_HOME` konumu değiştirir); `settings.json` içinde `security.auth.selectedType: gemini-api-key` de gerekir | `gemini-cli.env` | yok — loopback yer tutucusu |
+
+`dsh` ve `dsh-tui` eski `settings.yaml` biçiminde dışa aktarır. `profiles/dsh-tui/cordis.patch.yml` dosyasına yazmak için yönetilen DSH TUI entegrasyonunu kullanın.
+
+Gemini CLI dışa aktarımında model listesi yoktur ve model sayısı 0 görünür. Modeli başlatırken `gemini -m <provider>/<model>` ile seçin. `~/.gemini/.env` dosyasında zaten bir `GEMINI_API_KEY` varsa onu koruyun ve yalnızca diğer satırı ekleyin. Bu dosya yoksa ve `~/.env` içinde değişkenler varsa, Gemini CLI'nin ihtiyaç duyduklarını yeni dosyaya kopyalayın; çünkü yalnızca bulduğu ilk dosyayı okur. [İngilizce Gemini CLI bölümüne](/guides/integrations/#gemini-cli) bakın.
 
 Bu yollar varsayılandır. Varsayılan ev dizininde kalan `~/.zcode/v2/setting.json` içindeki mutlak `dataBaseDir`, depoyu `<dataBaseDir>/.zcode/v2/provider_config.json` konumuna taşır. `ZCODE_DATA_DIR` doğrudan `.zcode` kökünü belirtir ve ayardan önceliklidir; `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` sağlayıcı dosyası için önceliklidir. Okunamayan, bozuk veya göreli ayarlar yeni uygulamaları ve yenilemeleri engeller. Mevcut sahiplik ve geri alma kayıtları korunur. [İngilizce yol ve geri alma kurallarına](https://opencodex.me/guides/integrations/#zcode-314-and-later) bakın.
 

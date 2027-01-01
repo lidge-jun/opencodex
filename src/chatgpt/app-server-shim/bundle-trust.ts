@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { bundleSignatureDetailsReason, bundleTrustStat, untrustedBundleFilesystemReason, type BundleTrustDeps } from "./bundle-trust-policy";
+import { bundleSignatureDetailsReason, bundleTrustStat, precheckCliWrapper, untrustedBundleFilesystemReason, type BundleTrustDeps } from "./bundle-trust-policy";
 
 export { OPENAI_TEAM_ID, bundleSignatureDetailsReason, bundleTrustStat, untrustedBundleFilesystemReason } from "./bundle-trust-policy";
 export type { BundleTrustDeps } from "./bundle-trust-policy";
@@ -41,6 +41,10 @@ export function untrustedChatgptBundleReason(
   const filesystemProblem = untrustedBundleFilesystemReason(bundleRoot, binary, deps);
   if (filesystemProblem) return filesystemProblem;
   binary ??= join(bundleRoot, "Contents", "MacOS", "ChatGPT");
+  if (precheckCliWrapper(bundleRoot, binary, deps)) {
+    const preflight = deps.codesign(["--verify", "--strict", binary]);
+    if (preflight.status !== 0) return `${binary} failed code-signature verification`;
+  }
   for (const target of [bundleRoot, binary]) {
     if (deps.codesign(["--verify", "--strict", target]).status !== 0) return `${target} failed code-signature verification`;
     const detailsProblem = bundleSignatureDetailsReason(target, deps.codesign(["-dv", "--verbose=2", target]));

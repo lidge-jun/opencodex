@@ -42,7 +42,6 @@ function mcpTools(deferred = false, length = EAGER_CODEX_MCP_TOOL_WARNING_THRESH
   }];
 }
 
-/** codex-rs build_exec_tool_description: a heading, the description, then a ts declaration fence. */
 function renderedExec(names: string[], preface = ""): Record<string, unknown> {
   const sections = names.map(name => [
     "### " + TICK + name + TICK, "Fixture tool", "", "exec tool declaration:", FENCE + "ts",
@@ -60,10 +59,6 @@ function message(role: string, text: string): Record<string, unknown> {
   return { type: "message", role, content: [{ type: role === "assistant" ? "output_text" : "input_text", text }] };
 }
 
-/**
- * A Responses Lite first turn as codex-rs sends it (incremental_tools / responses_lite): the tool
- * catalog, two developer messages, a user-role environment context, then the user's prompt.
- */
 function liteFirstTurn(tools: unknown[]): unknown[] {
   return [
     { type: "additional_tools", role: "developer", tools },
@@ -214,8 +209,6 @@ describe("an eagerly expanded Codex MCP catalog is forwarded with a one-time dia
   });
 
   test("a resumed codex-rs window's client-sent catalog is counted, not treated as history", async () => {
-    // Codex resends the window's base catalog when its input diverges, and the request pays for
-    // every definition it carries. The client's own resend is this request's catalog.
     const result = await send("/v1/responses", [], codexHeaders(), {
       input: [...liteFirstTurn(mcpTools()), message("assistant", "Earlier response"), message("user", "Current request")],
     });
@@ -232,8 +225,6 @@ describe("an eagerly expanded Codex MCP catalog is forwarded with a one-time dia
   });
 
   test("history the proxy restores from previous_response_id is not re-counted", async () => {
-    // The client sends only its new input; the proxy prepends the stored entry, whose request held
-    // the eager catalog. That restored prefix is history this request did not send.
     const storedInput = liteFirstTurn(mcpTools());
     rememberResponseState(
       { model: "fixture/model", input: storedInput },
@@ -413,7 +404,6 @@ describe("the eager catalog count stays a bounded, side-effect-free diagnostic",
       markHistoricalItem({ type: "additional_tools", tools: mcpTools() }),
     ];
     const body = new Proxy({ input }, { ownKeys() { throw new Error("unrelated body fields were copied"); } });
-    // Provenance wins over a stale numeric prefix, even if history follows live declarations.
     expect(eagerCodexMcpToolCount(body, headers, "responses", input.length)).toBe(3);
     expect(input).toHaveLength(2);
     expect(input[0]![REPLAY_HISTORICAL_ITEM]).toBe(false);
@@ -535,7 +525,6 @@ describe("the eager catalog count stays a bounded, side-effect-free diagnostic",
       type: "function", name: `mcp__fixture__tool_${index}`, description: "Fixture tool", parameters: { type: "object", properties: {} },
     })) }];
     expect(eagerCodexMcpToolCount({ input: "hello", tools }, headers)).toBe(EAGER_CODEX_MCP_TOOL_WARNING_THRESHOLD);
-    // The same tools carried both inside `functions` and as a top-level group count once.
     expect(eagerCodexMcpToolCount({ input: "hello", tools: [...tools, ...mcpTools()] }, headers))
       .toBe(EAGER_CODEX_MCP_TOOL_WARNING_THRESHOLD);
   });

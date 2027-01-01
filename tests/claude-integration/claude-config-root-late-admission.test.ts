@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import * as management from "../../src/server/management-api";
@@ -416,7 +416,6 @@ test.each(["api", "native"] as const)("%s late gateway fingerprint timeout keeps
     if (surface === "api") expect(result.body).toMatchObject({ applied: true, saved: false, mode: "gateway" });
     expect(JSON.stringify(result.body)).toContain("mode/profile state was not saved");
     expect(readFileSync(join(root, "config.json"), "utf8")).toBe(beforeMarker);
-    // Gateway bytes landed, but its applied fingerprint could not be saved.
     expect(inspectDesktop3pConfigLibrary().kind).toBe("gateway_drifted");
     expect(parent!.descendants).toEqual([]);
   } finally { parent?.release(); await work; }
@@ -497,7 +496,12 @@ function blockAdmission(target: number, afterPicker = false) {
   if (afterPicker) {
     const transition = pickerRoutes.runPickerTransition;
     const hook = spyOn(pickerRoutes, "runPickerTransition").mockImplementation((config, fn) => transition(config, ops => fn({ ...ops,
-      disableLocked: async options => { const value = await ops.disableLocked(options); begin(); return value; },
+      disableLocked: async options => {
+        const value = await ops.disableLocked(options);
+        if (process.platform !== "win32") chmodSync(join(root, "config.json"), 0o400);
+        begin();
+        return value;
+      },
     })));
     restores.push(() => hook.mockRestore());
   } else {
@@ -521,7 +525,8 @@ test.each([
   const models = spyOn(management, "fetchAllModels").mockResolvedValue([]);
   restores.push(() => state.mockRestore(), () => models.mockRestore());
   await paths.flushConfigDirHardeningAndReaps(root);
-  const time = clock(), blocked = blockAdmission(phase, surface === "api" && phase === 3);
+  const afterPicker = surface === "api" && phase === 3;
+  const time = clock(), blocked = blockAdmission(phase, afterPicker);
   const work = (surface === "cli" ? applyProfile(undefined, "static", { findLiveProxyImpl: async () => null, lifecycleLockDeps: { lockPath: join(root, "lifecycle.sqlite") } })
     : desktopRequest(config, "api", "gateway").then(async response => ({ status: response!.status, body: await response!.json() })))
     .then(value => ({ value }), error => ({ error }));
@@ -544,6 +549,7 @@ test.each([
       if (phase > 1) expect(result.value).toMatchObject({ desiredEnabled: true, saved: phase > 2, applied: false, warning: expect.stringContaining("intent") });
     }
     expect(blocked.parent.descendants).toEqual([]);
+    if (afterPicker && process.platform !== "win32") expect(statSync(join(root, "config.json")).mode & 0o777).toBe(0o400);
   } finally { blocked.parent?.release(); await work; }
 });
 

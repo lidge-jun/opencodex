@@ -74,7 +74,6 @@ function spillTempNames(home: string): string[] {
   return existsSync(dir) ? readdirSync(dir).filter(name => name.endsWith(".tmp")) : [];
 }
 
-/** Price every physical file, including publish temps and failed-unlink debt. */
 function bytesOnDisk(home: string): number {
   const dir = responseSpillDirectory(home);
   if (!existsSync(dir)) return 0;
@@ -189,6 +188,33 @@ describe("Response spill admission headroom (#6747)", () => {
     return { started, release };
   }
 
+  test("a response that is still being written pushes no other response to disk", async () => {
+    setResponseStateByteCapForTests(4_000);
+    rememberLarge("resp_small", "small");
+    const acl = gateAcl();
+    clock += 1;
+    rememberLarge("resp_large");
+    await acl.started;
+    expect(pendingResponseSpillMetricsForTests().count).toBe(1);
+    acl.release();
+    await awaitResponseSpillPublicationTailForTests();
+    expect(spillFileNames(home)).toHaveLength(1);
+  });
+
+  test("a store over its memory limit moves only as many responses to disk as it has to", async () => {
+    setResponseStateByteCapForTests(12_000);
+    const acl = gateAcl();
+    for (const id of ["resp_1", "resp_2", "resp_3", "resp_4"]) {
+      clock += 1;
+      rememberLarge(id, id + "x".repeat(1_500));
+    }
+    await acl.started;
+    expect(pendingResponseSpillMetricsForTests().count).toBe(1);
+    acl.release();
+    await awaitResponseSpillPublicationTailForTests();
+    expect(spillFileNames(home)).toHaveLength(1);
+  });
+
   function failUnlink(file: string, code: "EBUSY" | "EPERM" = "EBUSY"): string[] {
     const attempts: string[] = [];
     setSpillIoForTest({ unlink(path) {
@@ -227,7 +253,6 @@ describe("Response spill admission headroom (#6747)", () => {
   });
 
   test("case 12: an envelope over the replay ceiling never evicts for headroom", async () => {
-    // Measure the incoming envelope with a same-length id, then start from an empty store.
     const probe = await seed("resp_prb", "y".repeat(16_000));
     clearResponseStateForTests();
     const a = await seed("resp_a");
@@ -235,7 +260,6 @@ describe("Response spill admission headroom (#6747)", () => {
     const c = await seed("resp_c");
     expect(probe.bytes).toBeGreaterThan(a.bytes);
     setResponseSpillPayloadCapForTests(probe.bytes - 1);
-    // Without the replay ceiling this publication would fit after evicting the oldest seed.
     const cap = 2 * a.bytes + 2 * probe.bytes + Math.floor(a.bytes / 2);
     setSpilledResponseByteCapForTests(cap);
     expect(getAccountedResponseSpillBytesForTests() + 2 * probe.bytes).toBeGreaterThan(cap);
@@ -287,7 +311,6 @@ describe("Response spill admission headroom (#6747)", () => {
     expect(exists(unrelated.file)).toBe(false);
     expect(getAccountedResponseSpillBytesForTests()).toBe(cap);
     await awaitResponseSpillPublicationTailForTests();
-    // The inherited file is deferred, still priced until a stable snapshot commits.
     expect(exists(inherited.file)).toBe(true);
     expect(getAccountedResponseSpillBytesForTests()).toBe(2 * inherited.bytes);
     expect(responseStateMetrics()).toMatchObject({ spillHeadroomEvictions: 1, spillCapacityRefusals: 0 });

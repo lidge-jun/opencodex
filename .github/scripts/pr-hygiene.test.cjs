@@ -320,9 +320,11 @@ describe("pr-hygiene workflow trust boundary", () => {
   const fs = require("node:fs");
   const path = require("node:path");
   const workflow = fs.readFileSync(
-    path.join(__dirname, "../workflows/pr-hygiene.yml"),
+    path.join(__dirname, "../workflows/enforce-pr-target.yml"),
     "utf8",
   );
+  // The hygiene step runs this script out of the trusted checkout.
+  const gate = fs.readFileSync(path.join(__dirname, "pr-hygiene-gate.cjs"), "utf8");
 
   it("checks out trusted scripts from an integration branch, never a PR-controlled ref", () => {
     // Scope to the checkout step so a stray `ref:` elsewhere cannot satisfy
@@ -330,13 +332,13 @@ describe("pr-hygiene workflow trust boundary", () => {
     // independent substring checks would pass even with the operator grouping
     // wrong or a `base.sha` fallback still present.
     const checkoutStep = workflow
-      .split("- name: Checkout trusted hygiene script")[1]
+      .split("- name: Checkout trusted PR-quality scripts")[1]
       .split(/\n {6}- name:/)[0];
     const ref = checkoutStep.match(/^\s*ref:\s*(.+)$/m)?.[1];
     assert.ok(ref, "trusted checkout must declare ref");
     assert.equal(
       ref.replace(/\s+/g, " ").trim(),
-      "dev",
+      "${{ github.event_name == 'status' && github.event.repository.default_branch || 'dev' }}",
     );
     // A stacked child PR's base is another open PR's head; neither a base nor
     // a head ref may select the code that runs with the write-capable token.
@@ -375,9 +377,12 @@ describe("pr-hygiene workflow trust boundary", () => {
     // `repository:` override pointing at the fork head is a third shape no
     // denylist would have caught.
     const checkouts = workflow.match(/uses:\s*actions\/checkout@[\s\S]*?(?=\n {6}- name:|$)/g) ?? [];
+    assert.equal(checkouts.length, 1);
+    // The step's script holds to the same rule. It starts no process and reads the head SHA only as data.
+    assert.doesNotMatch(gate, /child_process|\bexec\w*\(|\bspawn\w*\(|refs\/pull|gh\s+pr\s+checkout|git\s+(?:fetch|checkout|clone|switch)/);
     for (const step of checkouts) {
       const stepRef = (step.match(/^\s*ref:\s*(.+)$/m)?.[1] ?? "").replace(/\s+/g, " ").trim();
-      assert.equal(stepRef, "dev", "every checkout must use the trusted ref");
+      assert.equal(stepRef, "${{ github.event_name == 'status' && github.event.repository.default_branch || 'dev' }}", "every checkout must use the trusted ref");
       assert.doesNotMatch(step, /repository:/, "a checkout must not retarget its repository");
     }
     // Checkout is not the only way to obtain PR-controlled code. A `run:` step
@@ -411,10 +416,10 @@ describe("pr-hygiene workflow trust boundary", () => {
   });
 
   it("uses repository permission level for the sponsorship exemption", () => {
-    assert.match(workflow, /getCollaboratorPermissionLevel/);
-    assert.match(workflow, /authorHasPushPermission\(authorPermission\)/);
+    assert.match(gate, /getCollaboratorPermissionLevel/);
+    assert.match(gate, /authorHasPushPermission\(authorPermission\)/);
     assert.doesNotMatch(
-      workflow,
+      gate,
       /authorHasPushPermission:\s*\["OWNER",\s*"MEMBER",\s*"COLLABORATOR"\]\.includes\(\s*pr\.author_association/,
     );
   });
@@ -514,5 +519,45 @@ describe("head-bound approvals", () => {
     assert.equal(needsHeadRewriteCount({ ...base, headSha: OTHER }), false);
     assert.equal(needsHeadRewriteCount({ ...base, record: null }), false);
     assert.equal(needsHeadRewriteCount({ ...base, record: { head: HEAD, headRewrites: null } }), false);
+  });
+});
+
+describe("trusted parity check for a change to the Rust workflow", () => {
+  const workflow = ".github/workflows/rust-crates.yml";
+  const vector = "native/ocx-e2e/vectors/R01.json";
+  const engine = "native/ocx-host/src/lib.rs";
+  const edit = (filename) => ({ filename, status: "modified" });
+  const rename = (previous_filename, filename) => ({ previous_filename, filename, status: "renamed" });
+  const codes = (files, filesTruncated = false) => collectDeterministicHygieneFailures({
+    files, filesTruncated, authorHasPushPermission: true,
+    labels: ["test-exception-approved", "maintainer-sponsored"],
+  }).map(failure => failure.code);
+
+  it("rejects mixed changes despite workflow edits, renames, sponsorship or test exemptions", () => {
+    for (const file of [edit(workflow), rename(workflow, "retired.yml"), { filename: workflow, status: "removed" }]) {
+      for (const oracle of [edit(vector), rename(vector, "archive.json"), edit("scripts/ci/check-oracle-protection.ts")]) {
+        assert.deepEqual(codes([file, edit(engine), oracle]), ["mixed_parity_oracles"]);
+      }
+      assert.deepEqual(codes([file, rename("src/router.ts", "old.ts"), edit(vector)]), ["mixed_parity_oracles"]);
+    }
+  });
+
+  it("permits an oracle-only change, additions and copies without counting their unchanged source", () => {
+    assert.deepEqual(codes([edit(workflow), edit(vector)]), []);
+    assert.deepEqual(codes([edit(workflow), edit(engine), { filename: vector, status: "added" }]), []);
+    assert.deepEqual(codes([edit(workflow), { filename: engine, previous_filename: vector, status: "copied" }]), []);
+    assert.deepEqual(codes([edit(workflow), edit(engine), rename("example.json", vector)]), []);
+  });
+
+  it("refuses known-differences.json with an engine change, because file names do not show whether it only shrinks", () => {
+    const list = "native/ocx-e2e/known-differences.json";
+    for (const change of [edit(list), rename(list, "old.json"), rename("new.json", list), { filename: list, status: "added" }]) {
+      assert.deepEqual(codes([edit(workflow), edit(engine), change]), ["mixed_parity_oracles"]);
+      assert.deepEqual(codes([edit(workflow), change]), []);
+    }
+  });
+
+  it("requires a complete file list even when the visible part omits the workflow", () => {
+    assert.deepEqual(codes([edit(engine)], true), ["incomplete_file_list"]);
   });
 });

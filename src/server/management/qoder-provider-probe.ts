@@ -5,16 +5,15 @@ import { clearGatherRoutedModelsInflight } from "../../codex/catalog/routed-gath
 import type { OcxProviderConfig } from "../../types";
 import { jsonResponse } from "../auth-cors";
 
-export interface QoderProbeDeps {
+interface QoderProbeDeps {
   deadlineMs?: number;
-  /** Waits between re-sync attempts; the first attempt runs at once. */
   resyncDelaysMs?: readonly number[];
   sleep?: (ms: number) => Promise<void>;
   clearGatherInflight?: () => void;
 }
 
 /** Re-sync attempts after a late success: at once, then while a busy or stale convergence clears. */
-export const QODER_LATE_RESYNC_DELAYS_MS = [0, 2_000, 5_000, 10_000] as const;
+const QODER_LATE_RESYNC_DELAYS_MS = [0, 2_000, 5_000, 10_000] as const;
 
 function retryable(disposition: unknown): boolean {
   const outcome = disposition as { status?: unknown; retryable?: unknown } | null | undefined;
@@ -45,19 +44,7 @@ async function resyncAfterLateSuccess(
   }
 }
 
-/**
- * Connection test for Qoder (#8115). Lives outside `provider-routes.ts`, which sits at the
- * file-size threshold.
- *
- * `qoder --list-models` can take longer than this interactive test should wait, so the test joins
- * the shared background discovery (the same run the catalog gather uses, with its longer bound)
- * and waits only its own short deadline. Past it, the provider is reported as still discovering
- * rather than failed. A later success runs `converge`, the management catalog convergence, whose
- * gather reads that run ahead of the cached roster and publishes the models without a proxy
- * restart; running Codex sessions keep their copy until restarted (see
- * {@link resyncAfterLateSuccess}). Nothing happens when the cache was invalidated meanwhile: the run
- * belongs to the previous generation.
- */
+/** Connection test for Qoder. */
 export async function probeQoderProvider(
   name: string,
   prov: OcxProviderConfig,

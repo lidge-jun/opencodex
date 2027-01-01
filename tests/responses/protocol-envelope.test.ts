@@ -1,7 +1,3 @@
-/**
- * The request source envelope (PF-06, src/protocols/envelope.ts): features are scanned once and
- * only on demand; every fresh body is an independent copy charged to the translator budget.
- */
 import { describe, expect, test } from "bun:test";
 import { createProtocolEnvelope } from "../../src/protocols/envelope";
 import { isTranslatorBudgetExceededError } from "../../src/lib/translator-budget";

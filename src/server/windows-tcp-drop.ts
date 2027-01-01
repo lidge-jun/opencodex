@@ -5,7 +5,7 @@
 import { dlopen, ptr, type Pointer } from "bun:ffi";
 import { execFileSync } from "node:child_process";
 
-export type TcpQuad = {
+type TcpQuad = {
   localAddr: string;
   localPort: number;
   remoteAddr: string;
@@ -13,13 +13,6 @@ export type TcpQuad = {
   state: string;
 };
 
-/**
- * Parse netstat -ano rows whose local address uses `port`. Exported for tests.
- *
- * `ownerPids` restricts the rows to those the listed processes own. A row left by a process
- * that has exited is that process's to clear; a program that took the port between scans owns
- * its own rows, and resetting them would break a connection this stop does not own.
- */
 export function parseTcpQuadsForLocalPort(output: string, port: number, ownerPids?: readonly number[]): TcpQuad[] {
   const rows: TcpQuad[] = [];
   const portSuffix = `:${port}`;
@@ -84,7 +77,7 @@ export function isBareIpv6Address(addr: string): boolean {
   return host.includes(":");
 }
 
-export type WindowsTcpDropResult = {
+type WindowsTcpDropResult = {
   /** Successful SetTcpEntry(DELETE_TCB) calls for IPv4 rows. */
   dropped: number;
   /** IPv6 (or unparseable) rows skipped — never coerced into IPv4 wildcards. */
@@ -141,15 +134,7 @@ function readNetstatAno(): string {
   }
 }
 
-/**
- * Force-delete IPv4 TCP rows bound to `localPort` via SetTcpEntry(DELETE_TCB).
- * Does not kill foreign processes — only resets sockets so the listen port can bind again.
- * `ownerPids` restricts the deletion to rows those processes own (see
- * parseTcpQuadsForLocalPort); omitted, every row on the port is cleared, which is what the
- * hard-kill path wants and what a stale-port sweep must not do.
- * Bare IPv6 rows (`::1`, `::`, etc.) are skipped (not coerced into IPv4 wildcards);
- * IPv6 TCB reclamation is unsupported on this path.
- */
+/** Force-delete IPv4 TCP rows bound to `localPort` via SetTcpEntry(DELETE_TCB). */
 export function dropWindowsTcpRowsForLocalPort(
   port: number,
   mayMutate?: () => boolean,

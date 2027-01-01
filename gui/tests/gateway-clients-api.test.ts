@@ -32,7 +32,7 @@ test("a gateway summary keeps a valid state, rejects duplicates and does not ret
     { id: "unrecognized", state: "connected", overrides: [], notes: [] },
     { id: "agy", state: "drifted", files: [{ path: "/private/.bashrc" }], overrides: [{ code: "env-gateway", detail: "private detail" }], notes: [] },
   ] }));
-  expect(await loadGatewayClientOverview("")).toEqual({ agy: { state: "drifted", overridden: true } });
+  expect(await loadGatewayClientOverview("")).toEqual({ agy: { state: "modified", overridden: true } });
 });
 
 test.each([
@@ -43,14 +43,15 @@ test.each([
   ["antigravity", "connected", ["env-gateway"], true],
 ] as const)("%s %s with %j reports overridden=%p", async (id, state, codes, overridden) => {
   answer(Response.json({ clients: [{ id, state, overrides: codes.map(code => ({ code })), notes: [] }] }));
-  expect(await loadGatewayClientOverview("")).toEqual({ [id]: { state, overridden } });
+  const unified = state === "connected" ? "on" : state === "drifted" ? "modified" : "off";
+  expect(await loadGatewayClientOverview("")).toEqual({ [id]: { state: unified, overridden } });
 });
 
 test("admin-unreadable is unknown unless a confirmed override is also present", async () => {
   answer(Response.json({ clients: [{ id: "agy", state: "connected", overrides: [{ code: "admin-unreadable" }], notes: [] }] }));
   expect(await loadGatewayClientOverview("")).toEqual({});
   answer(Response.json({ clients: [{ id: "antigravity", state: "connected", overrides: [{ code: "admin-unreadable" }, { code: "env-gateway" }], notes: [] }] }));
-  expect(await loadGatewayClientOverview("")).toEqual({ antigravity: { state: "connected", overridden: true } });
+  expect(await loadGatewayClientOverview("")).toEqual({ antigravity: { state: "on", overridden: true } });
 });
 
 test("a malformed or absent gateway row never defaults to connected, disconnected or overridden", async () => {
@@ -69,14 +70,14 @@ test("a malformed or absent gateway row never defaults to connected, disconnecte
   await expect(loadGatewayClientOverview("")).rejects.toThrow("gateway client status unavailable");
 });
 
-test.each(["settings-not-json", "settings-not-object"])("%s is unknown unless a confirmed override is present", async code => {
+test.each(["settings-not-json", "settings-not-utf8", "settings-not-object"])("%s is unknown unless a confirmed override is present", async code => {
   const row = { id: "antigravity", state: "disconnected", notes: [{ code }] };
   answer(Response.json({ clients: [{ ...row, overrides: [] }] }));
   expect(await loadGatewayClientOverview("")).toEqual({});
   answer(Response.json({ clients: [{ ...row, overrides: [{ code: "admin-unreadable" }] }] }));
   expect(await loadGatewayClientOverview("")).toEqual({});
   answer(Response.json({ clients: [{ ...row, overrides: [{ code: "admin-gateway" }] }] }));
-  expect(await loadGatewayClientOverview("")).toEqual({ antigravity: { state: "disconnected", overridden: true } });
+  expect(await loadGatewayClientOverview("")).toEqual({ antigravity: { state: "off", overridden: true } });
 });
 
 test("aborted gateway requests reject with the abort error instead of unavailable", async () => {

@@ -128,15 +128,7 @@ export function checkAccountIdCollision(
 
 export type MainAuth = CodexTokenReadResult | { status: "api-key-only" };
 
-/**
- * A valid API-key login has no ChatGPT identity; anything else unreadable stays unknown.
- *
- * Why both `"api_key"` and `"apikey"`: Codex CLI writes `"auth_mode": "apikey"` (no underscore)
- * for API-key logins, whereas legacy envelopes and fixtures use `"api_key"` or omit `auth_mode`.
- * Any other `auth_mode` (such as `"chatgpt"` without tokens) or non-null `tokens` still fails
- * closed as `invalid` so malformed or half-written ChatGPT auth never clears collision evidence
- * or bypasses the native-main guard.
- */
+/** A valid API-key login has no ChatGPT identity; anything else unreadable stays unknown. */
 export function readMainAuth(authPath = join(resolveCodexHomeDir(), "auth.json")): MainAuth {
   const main = readCodexTokensResult(authPath, { bounded: true });
   if (main.status !== "invalid") return main;

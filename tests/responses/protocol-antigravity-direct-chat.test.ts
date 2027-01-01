@@ -1,16 +1,8 @@
-/**
- * Antigravity direct lane, end to end through the Chat ingress against a fake Cloud Code Assist
- * upstream.
- *
- * With `protocols.rollout.antigravityDirect` on (the default), the same Chat request must reach Antigravity as
- * the same wire body it gets on the bridge, reach the client as the same answer, and be traced as
- * `chat -> ir -> other` both ways. The core receives only the request settings: the conversation is
- * decoded straight from the Chat body.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { noteSubagentModelFailure, resetSubagentModelFallbackStateForTests } from "../../src/codex/subagent-model-fallback";
 import { saveConfig } from "../../src/config";
 import { saveCredential } from "../../src/oauth/store";
 import { clearGenericFailoverHealth } from "../../src/oauth/generic-account-failover";
@@ -72,6 +64,7 @@ beforeEach(async () => {
 afterEach(() => {
   releaseSpendHome?.();
   releaseSpendHome = undefined;
+  resetSubagentModelFallbackStateForTests();
   clearGenericFailoverHealth();
   globalThis.fetch = originalFetch;
   if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
@@ -130,14 +123,12 @@ async function send(direct: boolean, stream: boolean, overrides: Record<string, 
   return { status: response.status, text: await response.text(), requestId };
 }
 
-/** The wire body without the per-request random id. */
 function wire(body: string): Record<string, unknown> {
   const parsed = JSON.parse(body) as Record<string, unknown>;
   delete parsed.requestId;
   return parsed;
 }
 
-/** Client answers without their random ids and creation times. */
 function answer(text: string, stream: boolean): unknown {
   const scrub = (value: Record<string, unknown>) => ({ ...value, id: "ID", created: 0 });
   if (!stream) return scrub(JSON.parse(text) as Record<string, unknown>);
@@ -214,6 +205,24 @@ describe("Antigravity direct lane through the Chat ingress", () => {
       });
     });
   }
+
+  test("user audio survives a subagent fallback that leaves the direct lane", async () => {
+    const config = { ...antigravityConfig(true), subagentModelFallback: ["google-antigravity/gemini-3.7-flash"] } as OcxConfig;
+    config.providers["google-antigravity"]!.models!.push("gemini-3.7-flash");
+    saveConfig(config);
+    noteSubagentModelFailure("google-antigravity/gemini-3.8-flash", "429 rate limit exceeded", config);
+    const requestId = `agy-direct-audio-${crypto.randomUUID()}`;
+    const response = await handleChatCompletions(new Request("http://localhost/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-openai-subagent": "collab_spawn" },
+      body: JSON.stringify({ model: "google-antigravity/gemini-3.8-flash", messages: [
+        { role: "user", content: [{ type: "input_audio", input_audio: { data: "YWJj", format: "wav" } }] },
+      ] }),
+    }), config, { model: "", provider: "" }, { requestId, start: Date.now() });
+    expect({ status: response.status, text: await response.text() }).toMatchObject({ status: 200 });
+    expect(JSON.parse(upstreamBodies[0]!).request.contents[0].parts).toEqual([{ inline_data: { mime_type: "audio/wav", data: "YWJj" } }]);
+    expect(JSON.parse(upstreamBodies[0]!).model).toContain("gemini-3.7-flash");
+  });
 
   test("a declined request names the reason and keeps the bridge", async () => {
     // The sidecar is off so the hosted tool is simply dropped on the bridge: the case is about the

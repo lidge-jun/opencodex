@@ -9,7 +9,6 @@ export interface ProcReader {
   parent(pid: number): number;
 }
 
-/** One Win32_Process row; `created` is UTC ticks as a decimal string (exceeds 2^53). */
 export interface WindowsProcessRow {
   pid: number;
   parent: number;
@@ -40,6 +39,8 @@ export interface DesktopSupervisionDeps {
   windowsProcesses?: (pid: number, options: Pick<WindowsProcessReadOptions, "onExecutable" | "timeoutMs">) => WindowsProcessPair | null;
   resolveWindowsSystemDirectory?: () => string;
   now?: () => number;
+  /** An earlier caller deadline for the two Windows snapshots, in epoch milliseconds. */
+  deadlineAt?: number;
 }
 
 export function desktopSupervisionPaths(): { pid: string; runtimePort: string };

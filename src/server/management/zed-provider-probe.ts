@@ -2,15 +2,7 @@ import { resolveZedModels } from "../../providers/zed";
 import type { OcxProviderConfig } from "../../types";
 import { jsonResponse } from "../auth-cors";
 
-/**
- * Connection test for the experimental Zed Hosted AI provider.
- *
- * Lives outside `provider-routes.ts`, which sits at the file-size threshold, and is reached by a
- * dynamic import so Zed code stays off the module graph until someone tests a Zed row. The probe
- * forces a live roster fetch, which exercises the account lookup, the short-lived LLM token
- * exchange and the model list in one call. Failures return a fixed message: an upstream error can
- * echo account material, and the caller only needs to know that discovery failed.
- */
+/** Connection test for the experimental Zed Hosted AI provider. */
 export async function probeZedProvider(
   prov: OcxProviderConfig,
   apiKey: string | undefined,

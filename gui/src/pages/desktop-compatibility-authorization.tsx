@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { createBoundedFetch, type BoundedFetch } from "../bounded-fetch";
 import { authorizeDesktop, CompatibilityApiError } from "../desktop-compatibility-api";
 
 export default function DesktopCompatibilityAuthorization({ apiBase, authorized, onAuthorized }: {
   apiBase: string; authorized: boolean; onAuthorized: () => Promise<void>;
 }) {
-  const t = useT(), [grant, setGrant] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
+  const t = useT(), [grant, setGrant] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState<{ code: string; unsent: boolean } | null>(null);
   const owner = useRef({ alive: true, pending: false, operation: null as BoundedFetch | null });
   useEffect(() => { const current = owner.current; current.alive = true; return () => {
     current.alive = false; current.operation?.controller.abort(); current.operation?.clear();
@@ -18,7 +18,14 @@ export default function DesktopCompatibilityAuthorization({ apiBase, authorized,
     try {
       await authorizeDesktop(apiBase, code, operation.signal);
       if (current.alive) await onAuthorized();
-    } catch (cause) { if (current.alive) setError(cause instanceof CompatibilityApiError ? cause.code : "connection_unconfirmed"); }
+    } catch (cause) {
+      const unsent = cause instanceof CompatibilityApiError && cause.unsent;
+      if (current.alive) {
+        setError({ code: cause instanceof CompatibilityApiError ? cause.code : "connection_unconfirmed", unsent });
+        // The one-use code never left the page, so it is still good.
+        if (unsent) setGrant(code);
+      }
+    }
     finally { operation.clear(); current.pending = false; current.operation = null; if (current.alive) setBusy(false); }
   }
   return <div className="panel">
@@ -28,6 +35,6 @@ export default function DesktopCompatibilityAuthorization({ apiBase, authorized,
       <label>{t("desktopCompat.authorizationCode")}<input className="input" type="password" autoComplete="off" value={grant} disabled={busy} onChange={event => setGrant(event.target.value)} /></label>
       <button className="btn btn-primary" type="submit" disabled={busy || !grant.trim()}>{t("desktopCompat.authorize")}</button>
     </form>}
-    {error && <p className="notice-err" role="alert">{t("desktopCompat.authorizeHint")} <code>{error}</code></p>}
+    {error && <p className="notice-err" role="alert">{t(error.unsent ? "runtimeCompat.blocked" : "desktopCompat.authorizeHint")} <code>{error.code}</code></p>}
   </div>;
 }

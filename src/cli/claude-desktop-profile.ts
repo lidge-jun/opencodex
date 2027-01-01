@@ -4,7 +4,7 @@ import { runCatalogAction } from "./catalog-command-result";
 import { readJsonInput, serializeManagementJson } from "./json-input";
 import { CliUsageError, printData, runtimeRequest, takeFlag, type RuntimeApiDeps } from "./runtime-api";
 
-export interface DesktopProfileCliDeps extends RuntimeApiDeps {
+interface DesktopProfileCliDeps extends RuntimeApiDeps {
   runtimeRequestImpl?: typeof runtimeRequest;
 }
 

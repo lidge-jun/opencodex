@@ -130,6 +130,21 @@ describe("native Chat reasoning policy and physical replay ownership", () => {
     expect(preflightBudget.snapshot().currentBytes).toBe(preflightBaseline);
     expect(budget.snapshot().currentBytes).toBe(retainedBeforeBuild);
     preflightBudget.dispose();
+    const shared = "r".repeat(1024 * 1024);
+    const calls = Array.from({ length: 32 }, (_, i) => tool("shared_" + i));
+    capture.json({ choices: [
+      { message: { reasoning_content: shared, tool_calls: calls } },
+      { message: { reasoning_content: "\0".repeat(1024 * 1024), tool_calls: [tool("escaped")] } },
+    ] });
+    const turns = [
+      ...calls.map(call => ({ role: "assistant", tool_calls: [call] })),
+      { role: "assistant", reasoning: "provided" },
+    ];
+    const request = buildOpenAIChatPassthroughRequest(PROVIDER, { messages: turns }, MODEL, false, undefined, undefined, "fixture", owner);
+    const replay = JSON.parse(request.body).messages.map((m: { reasoning_content: string }) => m.reasoning_content);
+    expect(replay).toEqual([shared, shared, shared, shared, ...Array(28).fill(" "), "provided"]);
+    expect(reasoning(owner, PROVIDER, MODEL, "escaped")).toBe(" ");
+    expect(reasoning(owner, { ...PROVIDER, requiresReasoningPlaceholderModels: [] }, MODEL, "escaped")).toBeUndefined();
     budget.dispose();
   });
   test("exact value-delta accounting replaces a prior reasoning_content of any JSON shape", () => {

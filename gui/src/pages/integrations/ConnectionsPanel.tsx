@@ -1,6 +1,7 @@
 import { useCallback } from "react";
+import { StatusPill, type StatusPillTone } from "../../components/shared/StatusPill";
 import { useDataSurface } from "../../data-surface";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
 import {
   loadConnections,
@@ -51,10 +52,10 @@ const CHANGE_KEYS: Record<ConnectionKeyChange["change"], TKey> = {
   remove: "connections.change.remove",
 };
 
-function stateClass(desired: ConnectionDesired, observed: ConnectionObserved): string {
-  if (observed === "unknown") return "badge badge-muted";
+function observedTone(desired: ConnectionDesired, observed: ConnectionObserved): StatusPillTone {
+  if (observed === "unknown") return "muted";
   const matches = (desired === observed) || (desired === "unset");
-  return matches ? "badge badge-green" : "badge badge-amber";
+  return matches ? "ok" : "warn";
 }
 
 /** Masked keys can repeat (two user tables become `projects.….trust_level`); show each once with a count. */
@@ -78,18 +79,18 @@ function ConnectionCard({ view }: { view: ConnectionView }) {
       <div className="integration-card-head">
         <h4>{t(CLIENT_LABEL[view.client])}</h4>
         {view.homeSource && (
-          <span className="badge badge-muted">{view.homeSource === "default"
+          <StatusPill surface="legacy" tone="muted">{view.homeSource === "default"
             ? t("connections.homeDefault")
-            : t("connections.homeExtra", { n: String(view.homeOrdinal ?? "") })}</span>
+            : t("connections.homeExtra", { n: String(view.homeOrdinal ?? "") })}</StatusPill>
         )}
       </div>
       {view.home && <p className="integration-path"><code>{view.home}</code></p>}
       <p className="integration-meta">
-        {t("connections.desired")} <span className="badge badge-muted">{t(STATE_KEYS[view.desired])}</span>
+        {t("connections.desired")} <StatusPill surface="legacy" tone="muted">{t(STATE_KEYS[view.desired])}</StatusPill>
         {" · "}
-        {t("connections.observed")} <span className={stateClass(view.desired, view.observed)} data-connection-observed={view.observed}>{t(STATE_KEYS[view.observed])}</span>
+        {t("connections.observed")} <StatusPill surface="legacy" tone={observedTone(view.desired, view.observed)} dataAttrs={{ "data-connection-observed": view.observed }}>{t(STATE_KEYS[view.observed])}</StatusPill>
         {" · "}
-        {t("connections.owner")} <span className="badge badge-muted" data-connection-owner={view.owner}>{t(OWNER_KEYS[view.owner])}</span>
+        {t("connections.owner")} <StatusPill surface="legacy" tone="muted" dataAttrs={{ "data-connection-owner": view.owner }}>{t(OWNER_KEYS[view.owner])}</StatusPill>
       </p>
       <p className="integration-path"><code>{view.configPath}</code></p>
       {view.driftReasons.map(reason => (
@@ -127,10 +128,6 @@ function ConnectionCard({ view }: { view: ConnectionView }) {
   );
 }
 
-/**
- * The read-only Connections panel (catch-up 010, G-001): one card per client and Claude home,
- * read once per visit and on Refresh — no timer, the projection reads several files.
- */
 export default function ConnectionsPanel({ apiBase, active = true }: { apiBase: string; active?: boolean }) {
   const t = useT();
   const load = useCallback((signal: AbortSignal) => loadConnections(apiBase, signal), [apiBase]);
@@ -145,7 +142,7 @@ export default function ConnectionsPanel({ apiBase, active = true }: { apiBase: 
     <section className="connections-panel" aria-labelledby="connections-panel-title">
       <div className="connect-catalog-head">
         <h3 id="connections-panel-title">{t("connections.title")}</h3>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => resource.refresh({ forceLoading: true })}>
+        <button type="button" className="btn btn-ghost btn-sm" style={{ marginLeft: "auto" }} onClick={() => resource.refresh({ forceLoading: true })}>
           {t("connections.refresh")}
         </button>
       </div>

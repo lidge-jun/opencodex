@@ -16,12 +16,11 @@ export interface WindowsSecurityDescriptor {
 }
 export type WindowsPermissionRead = WindowsSecurityDescriptor | "unknown" | "unavailable";
 export type WindowsPermissionReader = (path: string) => WindowsPermissionRead;
-export interface WindowsPermissionJudgment {
+interface WindowsPermissionJudgment {
   readonly state: "private" | "no-access" | "other" | "unknown";
   readonly ownerIsUser: boolean | "unknown";
 }
 
-/** Parse only ordinary allow and deny entries; other layouts require separate interpretation. */
 export function parseWindowsSecurityDescriptor(bytes: Uint8Array): WindowsSecurityDescriptor | "unknown" {
   try {
     const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -201,7 +200,6 @@ export function judgeWindowsFilePermissions(
 }
 
 const MAX_DESCRIPTOR_BYTES = 1024 * 1024;
-/** Reader injection permits deterministic tests without loading platform libraries. */
 export function readWindowsFilePermissions(path: string, reader?: WindowsPermissionReader): WindowsPermissionRead {
   if (reader) { try { return reader(path); } catch { return "unknown"; } }
   if (process.platform !== "win32" || process.arch !== "x64") return "unavailable";

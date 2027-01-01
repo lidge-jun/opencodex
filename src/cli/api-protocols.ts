@@ -29,7 +29,7 @@ import {
 const USAGE = `Usage:
   ocx api protocols [--provider <name>] [--json]
   ocx api explain --model <id> --inbound <responses|chat|messages> [--feature <key>[,<key>]]... [--json]
-  ocx api policy [--messages <on|off>] [--unrepresentable <legacy|reject>]
+  ocx api policy [--messages <on|off>] [--gemini <on|off>] [--unrepresentable <legacy|reject>]
       [--forced-tool-choice <default|refuse|auto>] [--rollout <switch>=<on|off>]... [--json]`;
 
 type Rec = Record<string, unknown>;
@@ -59,7 +59,7 @@ function list(value: unknown): string {
 }
 
 /** Human view of the `GET /api/protocols` body (also the PATCH answer). */
-export function protocolInfoLines(payload: unknown): string[] {
+function protocolInfoLines(payload: unknown): string[] {
   if (!isRec(payload)) return [text(payload)];
   const lines = [
     `Contract: ${text(payload.contractVersion)}  policy revision: ${text(payload.policyRevision)}`,
@@ -69,6 +69,10 @@ export function protocolInfoLines(payload: unknown): string[] {
       if (!isRec(surface)) continue;
       lines.push(`API ${name}: ${surface.enabled === true ? "open" : "closed"} (${text(surface.source)})`);
     }
+  }
+  // Beside surfaces because older dashboards require exactly the three planning protocols there.
+  if (isRec(payload.geminiSurface)) {
+    lines.push(`API gemini: ${payload.geminiSurface.enabled === true ? "open" : "closed"} (${text(payload.geminiSurface.source)})`);
   }
   if (isRec(payload.settings)) {
     lines.push(`Unrepresentable features: ${text(payload.settings.unrepresentable)}`);
@@ -97,7 +101,7 @@ export function protocolInfoLines(payload: unknown): string[] {
 }
 
 /** Human view of a `ProtocolPlanV1`. */
-export function protocolPlanLines(plan: unknown): string[] {
+function protocolPlanLines(plan: unknown): string[] {
   if (!isRec(plan)) return [text(plan)];
   const lines = [
     `${text(plan.inbound)} ${text(plan.requestedModel)}: ${text(plan.mode)} (${text(plan.routeKind)} route, ${text(plan.basis)})`,
@@ -150,13 +154,15 @@ async function explain(argv: string[], deps: RuntimeApiDeps): Promise<void> {
 }
 
 /** The `PATCH /api/protocols/settings` body the flags describe, or `undefined` for a read. */
-export function protocolPolicyPatch(args: string[]): Rec | undefined {
+function protocolPolicyPatch(args: string[]): Rec | undefined {
   const messages = takeOption(args, "--messages");
+  const gemini = takeOption(args, "--gemini");
   const unrepresentable = takeOption(args, "--unrepresentable");
   const forcedToolChoice = takeOption(args, "--forced-tool-choice");
   const rolloutArgs = takeRepeated(args, "--rollout");
   const body: Rec = {};
   if (messages !== undefined) body.messagesEnabled = onOff("--messages", messages);
+  if (gemini !== undefined) body.geminiEnabled = onOff("--gemini", gemini);
   if (unrepresentable !== undefined) {
     if (unrepresentable !== "legacy" && unrepresentable !== "reject") {
       throw new CliUsageError("--unrepresentable must be legacy or reject", USAGE);
@@ -210,5 +216,3 @@ export async function handleApiCommand(argv: string[], deps: RuntimeApiDeps = {}
     else throw new CliUsageError(sub ? `unknown api command ${sub}` : "an api command is required", USAGE);
   });
 }
-
-export const API_USAGE = USAGE;

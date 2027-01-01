@@ -1,10 +1,3 @@
-/**
- * Shared plumbing for native ingresses that translate onto the internal Chat Completions path
- * (the Ollama-compatible and Gemini-compatible routes). It holds what is identical across them:
- * the identity-only internal request, Retry-After and refusal vocabulary, fixed error text by
- * status, and the SSE-to-native stream pump with its settlement and cancellation rules. The
- * protocol-specific parts (frame shapes, error bodies) stay in each ingress.
- */
 import { markInternalRequestBody } from "./request-decompress";
 import { isUnattendedAgyAcpHttpTurn } from "../adapters/agy-acp/policy";
 import { parseRetryAfterMs } from "../combos";
@@ -44,7 +37,6 @@ export function handleNativeChat(
   });
 }
 
-/** The request-log and admission identity a native handler passes to the inner Chat path. */
 export interface NativeLogIds {
   requestId: string;
   start: number;
@@ -83,7 +75,7 @@ const LOCAL_REFUSAL_CODES: ReadonlyMap<string, string> = new Map([
   ["workflow_spend_undurable", "workflow_spend_undurable"],
 ]);
 
-export interface NativeRefusalParts {
+interface NativeRefusalParts {
   status: number;
   message: string;
   retryAfter: string | null;
@@ -145,16 +137,14 @@ export function commitCancelled(finalLog: NativeFinalLog): void {
   finalLog.commit({ status: 499, closeReason: "client_cancel" });
 }
 
-export type NativeStreamTerminal = { ok: true; frames(): Uint8Array[] } | { ok: false; error: string };
+type NativeStreamTerminal = { ok: true; frames(): Uint8Array[] } | { ok: false; error: string };
 
 /** The protocol-specific half of a native stream: how Chat chunks become frames. */
-export interface NativeStreamTranslator {
+interface NativeStreamTranslator {
   contentType: string;
-  /** One parsed Chat chunk to zero or more encoded frames. Throwing marks the stream failed. */
   chunk(parsed: unknown): Uint8Array[];
   /** Evaluated once at end of stream, before settlement is known; frames are produced only on success. */
   terminal(): NativeStreamTerminal;
-  /** Encoded frames that end a stream that failed or did not settle. */
   failure(message: string): Uint8Array[];
   /** Release translator-owned buffers after success, failure, or cancellation. */
   dispose?(): void;
@@ -201,13 +191,11 @@ export function streamNativeFromChat(translator: NativeStreamTranslator, body: R
       }
       controller.close();
     } catch {
-      // The client cancelled between settlement and the terminal frames; the row still lands once.
       commitCancelled(finalLog);
     } finally {
       if (failure === undefined) translator.dispose?.();
     }
   };
-  // Returns how many frames were enqueued. Finish and usage chunks may enqueue nothing.
   const consume = (controller: ReadableStreamDefaultController<Uint8Array>, block: string): number => {
     let emitted = 0;
     for (const raw of block.split("\n")) {

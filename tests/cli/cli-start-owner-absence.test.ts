@@ -83,7 +83,7 @@ for (const scenario of ["start", "ensure", "service", "supervised", "sibling", "
         recoverStartStateUnderOwnershipLease, decideStartWithLiveOwner, startupOwnershipRefusal,
         serviceStatePaths: () => ({}), serviceChildOwnershipDecisionForClassifiedChild: () => ({ kind: "proceed" }),
         isSupervisedServiceChild: () => scenario === "supervised", serviceStayOutExitCode: () => 0,
-        forgetUpdateTeardownHandover() {}, updateRestartChild: null,
+        forgetUpdateTeardownHandover() {}, startBackupConfirmation() {}, updateRestartChild: null,
         startupDataPlaneToken: () => null, isApiAuthRequired: () => false, loadConfig: () => ({}),
         parseStartCliOptions: () => ({ port: scenario === "sibling" ? 10101 : undefined }),
         honorSiblingMarker: () => null, consumeSiblingHandoff() {},
@@ -255,6 +255,5 @@ test("an adopted update journal does not fence its own replacement process", asy
   // A malformed start time is not an absent one, wherever this process can read its own.
   if (result.owner.startTime !== undefined) expect(result.malformedStart).toBe(true);
   expect(result.foreign).toBe(true);
-  // A same-PID owner without a recorded identity is not proof of self (CodeRabbit on #9992).
   expect(result.unidentifiedSelf).toBe(true);
 }, watchdogMs(30_000));

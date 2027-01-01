@@ -8,7 +8,8 @@ import {
 } from "../../config";
 import { parseRequest } from "../../responses/parser";
 import { buildCompactV1Output, COMPACT_PROMPT, decodeCompactionSummary, extractCompactUserMessages } from "../../responses/compaction";
-import { FORWARD_HEADERS, sanitizeReasoningInputContent } from "../../adapters/openai-responses";
+import { FORWARD_HEADERS } from "../../adapters/openai-responses/passthrough";
+import { sanitizeReasoningInputContent } from "../../adapters/openai-responses/reasoning";
 import { expandPreviousResponseInput, previousResponseProviderState, rememberResponseState } from "../../responses/state";
 import { routeModel } from "../../router";
 import {
@@ -92,8 +93,8 @@ import {
   markNativePassthroughSseResponse,
   relaySseWithFailedTail,
   relayWithAbort,
-  sanitizePassthroughHeaders,
 } from "../relay";
+import { sanitizePassthroughHeaders } from "../relay-passthrough-headers";
 import { hasResponsesItemIdRepair, relaySseWithResponsesItemIdRepair } from "../responses-item-id-repair";
 import type { EffectiveSubagentRoster, SpawnAgentSurface } from "../../codex/catalog";
 
@@ -222,10 +223,6 @@ function textWithoutFernetRuns(payload: string, runs: readonly FernetTokenRun[])
  */
 export const AGENT_MESSAGE_ROUTING_ENVELOPE = /(?:^|\n)Message Type\s*:\s*(?:NEW_TASK|MESSAGE|FOLLOWUP_TASK)[^\n]*\n\s*Task name\s*:[^\n]*\n\s*Sender\s*:[^\n]*\n\s*Payload\s*:\s*(?:\n|$)|(?:^|\n)Message Type\s*:\s*FINAL_ANSWER[^\n]*\n\s*(?:Task name\s*:[^\n]*\n\s*)?Sender\s*:[^\n]*\n\s*Payload\s*:\s*(?:\n|$)/gi;
 
-// CXC is the compatibility-hook control namespace. Strip only the tagged paragraph:
-// later untagged paragraphs may be genuine task text. Repeated CXC paragraphs are
-// removed independently, and a following routing envelope remains available to the
-// envelope stripper below.
 export const AGENT_MESSAGE_CONTROL_PREAMBLE = /(?:^|\n)\[CXC-[A-Z0-9-]+\][^\n]*(?:\n(?!\n|Message Type\s*:)[^\n]*)*(?=\n{2,}|\nMessage Type\s*:|$)/gi;
 
 export const MAX_AGENT_TASK_ENCRYPTED_PARTS = 32;

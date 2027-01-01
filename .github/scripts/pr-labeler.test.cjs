@@ -9,6 +9,7 @@ const {
   detectTypeLabelFromCommits,
   hasHumanTypeLabelOverride,
   planTypeLabelSync,
+  syncTypeLabel,
   TYPE_LABELS,
 } = require("./pr-labeler.cjs");
 
@@ -256,44 +257,55 @@ describe("planTypeLabelSync commit fallback", () => {
 });
 
 describe("pr-labeler workflow", () => {
-  const workflowPath = path.join(__dirname, "../workflows/pr-labeler.yml");
-  const workflow = fs.readFileSync(workflowPath, "utf8");
-
-  // Since #7654 the trigger lives in pr-gates.yml, whose `label` job starts this
-  // reusable workflow only for the actions listed in its fromJSON(...) filter.
+  // The label sync is a step of the PR gate job. pr-gates.yml owns the trigger.
+  const workflow = fs.readFileSync(path.join(__dirname, "../workflows/enforce-pr-target.yml"), "utf8");
   const caller = fs.readFileSync(path.join(__dirname, "../workflows/pr-gates.yml"), "utf8");
+  const step = workflow.split("- name: Apply type label from PR title")[1].split(/\n {6}- name:/)[0];
 
   function pullRequestTargetTypes() {
     const triggerMatch = caller.match(/pull_request_target:\s*\n(?:[ \t].*\n)*?[ \t]+types:\s*\[([^\]]+)\]/);
     assert.ok(triggerMatch, "expected pull_request_target types array in pr-gates.yml");
-    const subscribed = triggerMatch[1].split(",").map((type) => type.trim());
-    const labelJob = caller.match(/^  label:\n((?:    .*\n|\n)+?)(?=^  \S)/m);
-    assert.ok(labelJob, "expected a label job in pr-gates.yml");
-    const filter = labelJob[1].match(/fromJSON\('(\[[^']*\])'\)/);
-    assert.ok(filter, "expected the label job to filter github.event.action");
-    assert.match(labelJob[1], /uses: \.\/\.github\/workflows\/pr-labeler\.yml/);
-    return JSON.parse(filter[1]).filter((type) => subscribed.includes(type));
+    return triggerMatch[1].split(",").map((type) => type.trim());
   }
 
-  it("listens for labeled and unlabeled so human overrides cancel stale sync runs", () => {
+  it("listens for labeled and unlabeled so a human override is read by a fresh run", () => {
     const types = pullRequestTargetTypes();
     assert.ok(types.includes("labeled"), "missing pull_request_target type: labeled");
     assert.ok(types.includes("unlabeled"), "missing pull_request_target type: unlabeled");
     assert.ok(types.includes("synchronize"), "missing pull_request_target type: synchronize");
+    assert.match(step, /^\s+if: github\.event_name == 'pull_request_target'$/m);
   });
 
-  it("keeps trusted default-branch checkout, concurrency cancel, and minimal permissions", () => {
-    assert.match(workflow, /ref:\s*\$\{\{\s*github\.event\.repository\.default_branch\s*\}\}/);
-    assert.match(workflow, /cancel-in-progress:\s*true/);
+  it("runs the trusted script and reads the title, labels and events when it runs, not from the event", async () => {
+    assert.match(step, /const \{ syncTypeLabel \} = require\(path\.join\(process\.cwd\(\), "\.github", "scripts", "pr-labeler\.cjs"\)\);/);
+    // The issues label endpoints are shared with pull requests: writing a label onto a PR number needs
+    // pull_requests=write alongside issues=write (#565).
     assert.match(workflow, /issues:\s*write/);
-    // The issues label endpoints are shared with pull requests: writing a label
-    // onto a PR number needs pull_requests=write alongside issues=write, which
-    // GitHub reports as `issues=write; pull_requests=write`. Pinning this to
-    // read made the workflow fail closed on the first PR that actually needed a
-    // label applied (#565), so write is the minimum here, not an escalation.
     assert.match(workflow, /pull-requests:\s*write/);
-    // contents stays read — the labeler never pushes.
-    assert.match(workflow, /contents:\s*read/);
-    assert.doesNotMatch(workflow, /contents:\s*write/);
+
+    const run = async (...reads) => {
+      const calls = [];
+      const rest = {
+        pulls: { get: async () => ({ data: { title: "fix: live title" } }), listCommits: "commits" },
+        issues: {
+          listLabelsOnIssue: async () => ({ data: [{ name: "enhancement" }] }),
+          listEvents: "events",
+          getLabel: async () => ({}),
+          removeLabel: async ({ name }) => calls.push(["remove", name]),
+          addLabels: async ({ labels }) => calls.push(["add", ...labels]),
+        },
+      };
+      await syncTypeLabel({
+        github: { rest, paginate: async (method) => (method === "events" ? (reads.length > 1 ? reads.shift() : reads[0]) : []) },
+        core: { info() {} },
+        context: { repo: { owner: "o", repo: "r" }, payload: { pull_request: { number: 7, title: "feat: old title" } } },
+      });
+      return calls;
+    };
+    assert.deepEqual(await run([]), [["remove", "enhancement"], ["add", "bug"]]);
+    const human = [{ event: "labeled", label: { name: "enhancement" }, actor: { login: "a-human" } }];
+    assert.deepEqual(await run(human), []);
+    // The person chose the label after the first read. The second read sees it, so nothing is written.
+    assert.deepEqual(await run([], human), []);
   });
 });

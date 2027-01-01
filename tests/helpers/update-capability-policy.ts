@@ -14,6 +14,13 @@ const fsReads = new Set(["access", "accessSync", "constants", "existsSync", "lst
 const bunReads = new Set(["sleep", "sleepSync", "version", "revision", "which", "semver", "env"]);
 const processReads = new Set(["env", "argv", "execPath", "platform", "arch", "pid", "ppid", "versions",
   "version", "cwd", "getuid", "geteuid", "exitCode"]);
+// These two low-level leaves have exact reviewed source pins. Any change fails the
+// scanner until reviewed. All launcher and transaction callers use the ordinary inventory.
+export const standaloneUpdateCoreReview = new Map([
+  ["src/update/activation-journal.mjs", "321d07266c94d2a52f261fbb5a8db56f0fe2c53bf8a2ca74fc8d373854a20daa"],
+  ["src/update/lkg.mjs", "11b3a9619aee14d2dd65315d694431aaf9a772b7afd8e89248f04cd8381e88bf"],
+]);
+export const standaloneUpdateCoreModules = new Set(standaloneUpdateCoreReview.keys());
 // These modules expose data/formatting/timing utilities, not runtime controls.
 const utilityModules = new Set(["path", "path/posix", "path/win32", "url", "util", "util/types",
   "buffer", "events", "assert", "assert/strict", "timers", "timers/promises", "string_decoder"]);
@@ -34,6 +41,23 @@ export function sensitiveModule(module: string): boolean {
   return !module.startsWith("./") && !module.startsWith("../")
     && !utilityModules.has(module.replace(/^node:/, ""));
 }
+// U-06's Node-only snapshot/restore has an explicit, per-file import allowlist.
+// This keeps the policy boundary active while admitting only the reviewed Node
+// primitives used by these synchronous leaves.
+const trustedStateImports = new Map([
+  ["src/update/state-file-operations.mjs", new Set([
+    "node:child_process:spawnSync", "node:fs:chmodSync", "node:fs:closeSync", "node:fs:fsyncSync", "node:fs:lstatSync",
+    "node:fs:mkdirSync", "node:fs:openSync", "node:fs:renameSync", "node:fs:statSync", "node:fs:writeFileSync",
+  ])],
+  ["src/update/state-snapshot.mjs", new Set([
+    "node:crypto:randomUUID", "node:fs:existsSync", "node:fs:lstatSync", "node:fs:mkdirSync",
+    "node:fs:readFileSync", "node:fs:readdirSync", "node:fs:realpathSync", "node:fs:rmSync", "node:fs:rmdirSync",
+  ])],
+  ["src/update/state-restore.mjs", new Set([
+    "node:fs:existsSync", "node:fs:lstatSync", "node:fs:readFileSync", "node:fs:readdirSync",
+    "node:fs:realpathSync", "node:fs:unlinkSync",
+  ])],
+]);
 const text = (node: ts.Node) => node.getText().replace(/\s+/g, " ");
 const member = (node: ts.Node): { base: ts.Expression; name?: string } | undefined => {
   if (ts.isPropertyAccessExpression(node)) return { base: node.expression, name: node.name.text };
@@ -44,6 +68,7 @@ const unwrap = (node: ts.Expression): ts.Expression => ts.isParenthesizedExpress
   || ts.isAsExpression(node) ? unwrap(node.expression) : node;
 
 export function capabilityPolicy(source: ts.SourceFile, file = "") {
+  const standaloneCore = standaloneUpdateCoreReview.has(file);
   const context = (node: ts.Node) => {
     for (let p = node.parent; p; p = p.parent) if (ts.isFunctionDeclaration(p) && p.name) return p.name.text;
     return "<module>";
@@ -103,12 +128,14 @@ export function capabilityPolicy(source: ts.SourceFile, file = "") {
     if (named && ts.isNamedImports(named)) for (const binding of named.elements)
       if (!binding.isTypeOnly) bindings.set(binding.name.text, { module, name: (binding.propertyName ?? binding.name).text });
   }
-  const safeImport = (module: string, name?: string) => name !== undefined && !!readsFor(module)?.has(name);
+  const safeImport = (module: string, name?: string) => name !== undefined && (!!readsFor(module)?.has(name)
+    || !!trustedStateImports.get(file)?.has(`${module}:${name}`));
   // Propagate forbidden acquisition identity through declarations, assignments,
   // destructuring and call results. The root itself is rejected even if unused;
   // this propagation also makes the inventory report downstream loader aliases.
   const tainted = new Set<string>();
   const rootViolation = (node: ts.Node): boolean => {
+    if (standaloneCore) return false;
     if (ts.isMetaProperty(node)) {
       const p = node.parent;
       return !(ts.isPropertyAccessExpression(p) && p.expression === node
@@ -168,6 +195,7 @@ export function capabilityPolicy(source: ts.SourceFile, file = "") {
     }
   }
   const reason = (node: ts.Node): string | undefined => {
+    if (standaloneCore) return undefined;
     if (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly || ts.isExportDeclaration(node) && node.moduleSpecifier && !node.isTypeOnly) {
       const specifier = (node.moduleSpecifier as ts.StringLiteral).text;
       const clause = ts.isImportDeclaration(node) ? node.importClause : undefined;

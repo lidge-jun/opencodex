@@ -1,16 +1,9 @@
-/**
- * Inbound / upstream protocol filters for the compatibility matrix, and the line that says
- * what the Lab knows about the filtered pair. Pair resolution is compatibility-protocol-pairs.ts.
- *
- * The filter reads Lab verdicts only. Delivery mode (native, translated) is how a request
- * travels and belongs to the path preview; the two are never folded into one badge here.
- */
 import { PROTOCOLS, type Protocol } from "../../../src/protocols/contract";
 import { protocolHopLabel } from "../components/protocols/protocol-labels";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Select } from "../ui";
 import type { ProtocolPairFilter } from "../protocol-deep-links";
-import { protocolFilterActive, type ProtocolPairEvidence } from "./compatibility-matrix-shared";
+import { protocolFilterActive, type ProtocolPairEvidence } from "./compatibility-matrix-evidence";
 import type { SubjectProtocolPairs } from "./compatibility-protocol-pairs";
 
 function useProtocolName() {
@@ -56,10 +49,6 @@ export function ProtocolPairFilters({ value, onChange }: {
   );
 }
 
-/**
- * The one line that states what the Lab knows about the filtered pair. With no matching row
- * the pair is unverified; nothing here ever calls it failed or unsupported.
- */
 export function ProtocolPairStatus({ filter, evidence, resolution }: {
   filter: ProtocolPairFilter;
   evidence: ProtocolPairEvidence;

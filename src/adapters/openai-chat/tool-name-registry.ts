@@ -36,7 +36,7 @@ function boundedAlias(tool: ToolIdentity, wireName: string): string {
 }
 
 /** Catalog declarations plus structured calls retained in replay history. */
-export function openAIChatToolNameIdentities(parsed: OcxParsedRequest): ToolIdentity[] {
+function openAIChatToolNameIdentities(parsed: OcxParsedRequest): ToolIdentity[] {
   const identities: ToolIdentity[] = [...(parsed.context.tools ?? [])];
   for (const message of parsed.context.messages) {
     if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
@@ -51,16 +51,7 @@ export function openAIChatToolNameIdentities(parsed: OcxParsedRequest): ToolIden
   return identities;
 }
 
-/**
- * One collision domain for a translated Chat Completions request.
- *
- * Namespaced names whose flattened spelling exceeds Chat Completions' 64-character function-name
- * bound are rewritten. Ordinary names and bare names pass through byte-for-byte unless they occupy
- * the reserved alias spelling; those are re-aliased so no declaration can shadow another identity's
- * deterministic alias. Distinct identities sharing one flattened spelling each keep an identity
- * alias, while replay rewriting leaves that ambiguous spelling untouched. Echoed aliases restore to
- * the original flattened name consumed by the Responses bridge's existing namespace map.
- */
+/** One collision domain for a translated Chat Completions request. */
 export function createOpenAIChatToolNameRegistry(
   tools: readonly ToolIdentity[] | undefined,
   strictNames = false,
@@ -122,7 +113,7 @@ export function createOpenAIChatToolNameRegistry(
   };
 }
 
-export function restoreOpenAIChatToolName(
+function restoreOpenAIChatToolName(
   registry: OpenAIChatToolNameRegistry,
   wireName: string,
 ): string {
@@ -134,7 +125,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Rewrite replayed assistant tool calls after the ordinary message converter has flattened them. */
-export function aliasOpenAIChatMessageToolNames(
+function aliasOpenAIChatMessageToolNames(
   messages: readonly unknown[],
   registry: OpenAIChatToolNameRegistry,
 ): unknown[] {

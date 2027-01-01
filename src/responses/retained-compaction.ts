@@ -20,20 +20,34 @@ export function encodeRetainedCompaction(summary: string, reasoning: string[]): 
   return RETAINED_COMPACTION_PREFIX + Buffer.from(JSON.stringify({ version: 2, summary, reasoning }), "utf-8").toString("base64");
 }
 
-export function decodeRetainedCompaction(value: string): RetainedCompaction | null {
+/** The JSON object behind a canonical `ocx2:` envelope, whatever version it declares. */
+function retainedPayload(value: string): Record<string, unknown> | null {
   if (!value.startsWith(RETAINED_COMPACTION_PREFIX)) return null;
   try {
     const payload = value.slice(RETAINED_COMPACTION_PREFIX.length);
     const bytes = Buffer.from(payload, "base64");
     if (bytes.toString("base64") !== payload) return null;
     const parsed: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    const item = parsed as Record<string, unknown>;
-    if (Object.keys(item).some(key => !["version", "summary", "reasoning"].includes(key))
-      || item.version !== 2 || typeof item.summary !== "string" || !item.summary.trim()
-      || !Array.isArray(item.reasoning) || !item.reasoning.every(text => typeof text === "string")) return null;
-    return item as unknown as RetainedCompaction;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
   } catch { return null; }
+}
+
+export function decodeRetainedCompaction(value: string): RetainedCompaction | null {
+  const item = retainedPayload(value);
+  if (!item || Object.keys(item).some(key => !["version", "summary", "reasoning"].includes(key))
+    || item.version !== 2 || typeof item.summary !== "string" || !item.summary.trim()
+    || !Array.isArray(item.reasoning) || !item.reasoning.every(text => typeof text === "string")) return null;
+  return item as unknown as RetainedCompaction;
+}
+
+/**
+ * Whether an `ocx2:` envelope declares a version newer than this build writes. It is well-formed
+ * state from a newer build, so callers keep it opaque, as they do an `ocx3:` prefix, instead of
+ * refusing the request as malformed.
+ */
+export function isFutureRetainedCompaction(value: string): boolean {
+  const version = retainedPayload(value)?.version;
+  return typeof version === "number" && Number.isSafeInteger(version) && version > 2;
 }
 
 /** True when `item` carries a proxy-owned retained envelope marker, valid payload or not. */
@@ -51,7 +65,9 @@ export function findInvalidRetainedCompactionEnvelope(input: unknown): InvalidRe
   if (!Array.isArray(input)) return null;
   for (const item of input) {
     if (!isRetainedCompactionEnvelopeItem(item)) continue;
-    if (!decodeRetainedCompaction(item.encrypted_content)) return new InvalidRetainedCompactionEnvelopeError();
+    if (!decodeRetainedCompaction(item.encrypted_content) && !isFutureRetainedCompaction(item.encrypted_content)) {
+      return new InvalidRetainedCompactionEnvelopeError();
+    }
   }
   return null;
 }
@@ -63,7 +79,10 @@ export function expandRetainedCompactionInput(input: unknown): unknown {
   return input.flatMap(item => {
     if (!isRetainedCompactionEnvelopeItem(item)) return [item];
     const data = decodeRetainedCompaction(item.encrypted_content);
-    if (!data) throw new InvalidRetainedCompactionEnvelopeError();
+    if (!data) {
+      if (isFutureRetainedCompaction(item.encrypted_content)) return [item];
+      throw new InvalidRetainedCompactionEnvelopeError();
+    }
     return [
       { ...item, encrypted_content: "ocx1:" + Buffer.from(data.summary, "utf-8").toString("base64") },
       ...data.reasoning.map(text => ({ type: "message", role: "user", content: [{ type: "input_text", text }] })),

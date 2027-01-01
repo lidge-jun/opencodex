@@ -19,9 +19,11 @@ import {
 } from "../../src/providers/api-key-cooldowns";
 import {
   API_KEY_COOLDOWN_FILE,
+  API_KEY_COOLDOWN_RETRY_TIMING,
   ApiKeyCooldownStore,
   installApiKeyCooldownPersistence,
   isInlineApiKey,
+  setApiKeyCooldownRetryTimingForTests,
   uninstallApiKeyCooldownPersistence,
   type ApiKeyCooldownHold,
   type ApiKeyCooldownRow,
@@ -31,6 +33,9 @@ import { setLiveStateStoreConfig } from "../../src/lib/state-store-registrations
 import { acquireServerBackgroundLifecycle } from "../../src/server/background-lifecycle";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+
+/** Ceiling between retries of a blocked write in this file; the shipped one is 4 s. */
+const RETRY_CEILING_MS = 300;
 
 let home: string;
 let previous: string | undefined;
@@ -66,16 +71,22 @@ function restart(cfg: OcxConfig): ApiKeyCooldownStore {
 }
 
 beforeEach(() => {
+  setApiKeyCooldownRetryTimingForTests({ maxFlushDelayMs: RETRY_CEILING_MS, shutdownRetryMs: 20 });
   previous = process.env.OPENCODEX_HOME;
   home = mkdtempSync(join(tmpdir(), "ocx-key-cooldown-"));
   process.env.OPENCODEX_HOME = home;
   resetLocalApiKeyCooldowns();
 });
 afterEach(() => {
-  uninstallApiKeyCooldownPersistence();
+  try { uninstallApiKeyCooldownPersistence(); }
+  finally { setApiKeyCooldownRetryTimingForTests(null); }
   resetLocalApiKeyCooldowns();
   if (previous === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = previous;
   removeTreeWithRetry(home);
+});
+
+test("the shipped retry ceiling is 4 s and the shutdown retry 200 ms", () => {
+  expect(API_KEY_COOLDOWN_RETRY_TIMING).toEqual({ maxFlushDelayMs: 4_000, shutdownRetryMs: 200 });
 });
 
 test("a key cooled before a restart stays cooled until its expiry", () => {
@@ -404,7 +415,6 @@ test("a spent-quota hold stays spent across a restart, so a quota-only Combo can
   setKeyCooldown("p", "b", until, true, "sk-beta-0002");
   expect(store.flush()).toBe(true);
   restart(cfg);
-  // The predicate core-combo-failure uses: every enabled key refused with a spent quota.
   expect(["a", "b"].every(id => isKeyQuotaSpent("p", id))).toBe(true);
   expect(isKeyInCooldown("p", "a")).toBe(true);
 });
@@ -534,7 +544,7 @@ test("a detached home's late write never clears the current home's holds", async
     writeFileSync(file(home), JSON.stringify({ version: 1, rows: [], epochs: { p: 5 }, allEpoch: 0 }));
     blocker.exec("ROLLBACK");
     await waitUntil(() => JSON.parse(readFileSync(file(home), "utf8")).epochs?.p === 5 && stored().rows.length === 0, 9_000);
-    await wait(4_500); // past the detached store's retry
+    await wait(3 * RETRY_CEILING_MS); // past the detached store's retry
     expect(getKeyCooldownUntil("p", "a")).toBe(otherUntil);
     await second.release();
   } finally {

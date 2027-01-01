@@ -1,4 +1,0 @@
-{
-  "test-network-egress-guard.test.ts": "ci-workflows",
-  "generation-fence.test.ts": "lib"
-}

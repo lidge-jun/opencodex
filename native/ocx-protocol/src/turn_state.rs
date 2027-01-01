@@ -67,11 +67,6 @@ impl TurnReplaySeal {
     pub fn allows_dispatch(&self, send_class: SendClass) -> bool {
         !self.is_sealed() || send_class.is_non_turn()
     }
-
-    /// Direct physical-send backstop for turn-carrying requests.
-    pub fn allows_physical_turn_send(&self) -> bool {
-        !self.is_sealed()
-    }
 }
 
 /// Unified pure sans-IO coordinator for one logical turn.
@@ -281,11 +276,9 @@ pub(crate) fn is_body_replay_veto_value(parsed: &JsonValue) -> bool {
         (response.and_then(|r| r.get("last_error")), 2),
         (response.and_then(|r| r.get("incomplete_details")), 2),
     ];
-    roots
-        .into_iter()
-        .any(|(carrier, depth)| {
-            carrier.is_some_and(|v| visit_replay_carrier(v, depth, false, true))
-        })
+    roots.into_iter().any(|(carrier, depth)| {
+        carrier.is_some_and(|v| visit_replay_carrier(v, depth, false, true))
+    })
 }
 
 /// Canonical `replayRefusalVerdict` refusal-code check (excludes provider-only
@@ -360,7 +353,10 @@ mod tests {
         let mut seal = TurnReplaySeal::new();
         assert!(!seal.is_sealed());
         assert_eq!(seal.seal(SealReason::HeaderVeto), SealReason::HeaderVeto);
-        assert_eq!(seal.seal(SealReason::CommittedOutput), SealReason::HeaderVeto);
+        assert_eq!(
+            seal.seal(SealReason::CommittedOutput),
+            SealReason::HeaderVeto
+        );
         assert_eq!(seal.refusal(), Some(SealReason::HeaderVeto));
         for cls in [
             SendClass::Initial,

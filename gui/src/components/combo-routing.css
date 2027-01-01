@@ -1,3 +1,4 @@
+@layer legacy {
 :is(.rb-suggest, .rb-suggest-policy):has(~ .combos-workspace-root[data-detail]) {
   display: none;
 }
@@ -366,4 +367,5 @@
   .cwi-preview-status {
     border: 1px solid currentColor;
   }
+}
 }

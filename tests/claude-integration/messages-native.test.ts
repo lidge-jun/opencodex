@@ -92,7 +92,6 @@ async function echoChunks(chunks: string[]): Promise<string> {
   return new Response(echoRequestedModel(body, "anth/claude-x", new MessagesSseFrameContext())).text();
 }
 
-/** What the client receives: the upstream stream with its selector echoed in message_start. */
 const ECHOED_SSE_TEXT = sseText(SSE_FRAMES.map((frame, index) => index === 0
   ? { ...frame, data: { ...frame.data, message: { ...(frame.data as { message: Record<string, unknown> }).message, model: "anth/claude-x" } } }
   : frame));
@@ -471,7 +470,6 @@ describe("managed native Messages", () => {
       "anthropic-beta": "fixture-beta",
     });
     expect(response.status).toBe(200);
-    // The client's selector is echoed, as on the translated lane.
     expect(JSON.parse(text)).toEqual({ ...MESSAGE_JSON, model: "anth/claude-x" });
     expect(seen).toHaveLength(1);
     const sent = seen[0]!;
@@ -568,7 +566,6 @@ describe("managed native Messages", () => {
       config.providers[providerName]!.baseUrl = "https://opencode.ai/zen/v1";
     }
     saveConfig(config);
-    // The Zen preset pins its public URL; intercept fetch so no external service is contacted.
     const fetchMock = spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const request = new Request(input, init);
       seen.push({ path: new URL(request.url).pathname, headers: request.headers, body: await request.json() as Record<string, unknown> });
@@ -600,7 +597,6 @@ describe("managed native Messages", () => {
     } else {
       expect(message).toBe(upstreamCode === "insufficient_quota" ? "The provider account has no remaining quota or credits." : "The provider rate limit was reached; retry later.");
     }
-    // The row carries the classified condition, never the provider's message.
     expect(row.upstreamError).toBeUndefined();
     expect(row.upstreamCondition).toBe("rate_limited");
     expect(text).not.toContain("fixture-key-alpha");
@@ -619,7 +615,6 @@ describe("managed native Messages", () => {
     const { requestId, response } = await send(config, { ...SOURCE_BODY, stream: false });
     expect(response.status).toBe(200);
     expect(seen).toHaveLength(1);
-    // The bridge rebuilds the body through the adapter, which has no top_k.
     expect(seen[0]!.body).not.toHaveProperty("top_k");
     expect(seen[0]!.body.stream).toBe(true);
     expect(rowFor(requestId).protocolTrace).toMatchObject({ inbound: "messages", mode: "legacy-bridge" });
@@ -682,7 +677,6 @@ describe("managed native Messages", () => {
       expect(JSON.parse(text)).toMatchObject({ type: "error", error: { type: "api_error" } });
       expect(text).toContain("The proxy could not reach or read the provider.");
       const row = rowFor(requestId);
-      // Same row as the streaming lane for the same reset.
       expect(row.status).toBe(502);
       expect(row.terminalStatus).toBe("failed");
       expect(row.closeReason).toBe("terminal");
@@ -861,7 +855,6 @@ describe("managed native Messages", () => {
     }), config);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ input_tokens: estimateClaudeRequestTokens(sentBody, "anth/claude-x") });
-    // Counting sends nothing.
     expect(seen).toHaveLength(1);
   });
 
@@ -892,7 +885,6 @@ describe("managed native Messages records the upstream's own model", () => {
     }
     return Response.json({ ...MESSAGE_JSON, model });
   };
-  // A known model that is neither the route's wire model nor the client selector: the pinned Codex catalog.
   const OTHER_KNOWN_MODEL = "gpt-5.5";
 
   for (const stream of [false, true]) {
@@ -900,7 +892,6 @@ describe("managed native Messages records the upstream's own model", () => {
       const config = fixtureConfig(startUpstream(replyModeled("claude-x")));
       const { requestId, response, text } = await send(config, { ...SOURCE_BODY, stream });
       expect(response.status).toBe(200);
-      // The client still sees its own selector.
       expect(text).toContain('"model":"anth/claude-x"');
       expect(text).not.toContain('"model":"claude-x"');
       expect(rowFor(requestId).servedModel).toBe("claude-x");

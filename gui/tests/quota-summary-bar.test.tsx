@@ -1,37 +1,28 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import QuotaSummaryBar, { QuotaSummaryChips } from "../src/components/quota-summary-bar/QuotaSummaryBar";
 import { en } from "../src/i18n/en";
-import { I18nContext, type TFn, type TKey } from "../src/i18n/shared";
+import { I18nContext, interpolate, type TFn, type TKey } from "../src/i18n/translation-context";
 import { freshQuotaReportsFromResponse } from "../src/provider-workspace/report";
 import { buildQuotaSummary } from "../src/quota-summary";
 
-const globals = ["document", "window", "navigator", "requestAnimationFrame", "cancelAnimationFrame", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#dashboard" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    requestAnimationFrame: { configurable: true, value: (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0) },
-    cancelAnimationFrame: { configurable: true, value: (id: number) => clearTimeout(id) },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ url: "http://localhost/#dashboard", omit: ["localStorage"], saveGlobals: ["requestAnimationFrame", "cancelAnimationFrame"] });
+  testWindow = dom.window;
+  dom.setGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0));
+  dom.setGlobal("cancelAnimationFrame", (id: number) => clearTimeout(id));
 });
 
-afterEach(() => {
-  testWindow.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
-});
+afterEach(async () => { await dom.teardown(); });
 
 const now = Date.now();
-const t = ((key: string) => key) as unknown as TFn;
+const t: TFn = (key, vars) => interpolate(en[key], vars);
 const rows = buildQuotaSummary(freshQuotaReportsFromResponse([
   { provider: "openai", label: "OpenAI (Codex login)", updatedAt: now, quota: { weeklyPercent: 69, updatedAt: now } },
   { provider: "xai", label: "xAI Grok", updatedAt: now, quota: { weeklyPercent: 74, updatedAt: now } },
@@ -44,7 +35,7 @@ async function mount(renderRows = rows, renderT: TFn = t, renderNow?: number) {
   const { createRoot } = await import("react-dom/client");
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<QuotaSummaryChips rows={renderRows} t={renderT} locale="en" now={renderNow} />);
   });
   const list = container.querySelector("ul")!;
@@ -58,26 +49,26 @@ async function mount(renderRows = rows, renderT: TFn = t, renderNow?: number) {
   };
 }
 
-test("WorkBuddy chip names unavailable credits so frozen funds are not called used", async () => {
+test("WorkBuddy chip labels the remaining credit balance after reservations", async () => {
   const workbuddy = buildQuotaSummary(freshQuotaReportsFromResponse([
     { provider: "workbuddy-ai", label: "WorkBuddy AI", updatedAt: now, quota: {
       updatedAt: now, workbuddyCredits: { total: 100, used: 0, remaining: 0, frozen: 100, groups: [] },
     } },
   ], now), provider => provider);
   const view = await mount(workbuddy);
-  expect(view.chip("WorkBuddy AI").textContent).toContain("quotaSummary.creditsUnavailable");
-  expect(view.chip("WorkBuddy AI").textContent).toContain("100%");
+  expect(view.chip("WorkBuddy AI").textContent).toContain("Credits balance");
+  expect(view.chip("WorkBuddy AI").textContent).toContain("0% left");
   await view.unmount();
 });
 
-test("WorkBuddy chip rounds its informational percentage to the nearest whole number", async () => {
+test("WorkBuddy chip floors consumption before displaying the remaining balance", async () => {
   const workbuddy = buildQuotaSummary(freshQuotaReportsFromResponse([
     { provider: "workbuddy-ai", label: "WorkBuddy AI", updatedAt: now, quota: {
       updatedAt: now, workbuddyCredits: { total: 100, used: 89.6, remaining: 10.4, frozen: 0, groups: [] },
     } },
   ], now), provider => provider);
   const view = await mount(workbuddy);
-  expect(view.chip("WorkBuddy AI").textContent).toContain("90%");
+  expect(view.chip("WorkBuddy AI").textContent).toContain("11% left");
   await view.unmount();
 });
 
@@ -95,7 +86,7 @@ test("Mistral quota chip shows budget amounts and plan in its actual popover", a
   const container = document.createElement("div");
   document.body.append(container);
   const { createRoot } = await import("react-dom/client");
-  const root = createRoot(container);
+  const root = dom.trackRoot(createRoot(container));
   await act(async () => { root.render(<QuotaSummaryChips rows={buildQuotaSummary(reports, name => name)} t={t} locale="en" />); });
   const chip = container.querySelector("a.quota-summary-chip")!;
   await act(async () => { chip.dispatchEvent(new testWindow.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }) as never); });
@@ -338,7 +329,7 @@ test("a clicked chip keeps its detail closed under the resting pointer until the
   expect(table?.id).toBe(`${tooltip()?.id}-table`);
   expect(view.chip("xAI Grok").getAttribute("aria-describedby")).toBe(table?.id ?? "missing");
   expect(table?.getAttribute("aria-label")).toBeNull();
-  expect(table?.textContent).toContain("74%");
+  expect(table?.textContent).toContain("26% left");
 
   await click(view.chip("xAI Grok"));
   expect(tooltip()).toBeNull();
@@ -352,7 +343,7 @@ test("a clicked chip keeps its detail closed under the resting pointer until the
   await view.unmount();
 });
 
-test("active full standard windows show per-window full labels aligned with #9515 while expired resets and vendor custom windows stay clear", async () => {
+test("active full standard windows show per-window zero remaining labels while expired resets and vendor custom windows stay clear", async () => {
   const fixedNow = Date.UTC(2026, 11, 11, 12, 0, 0);
   const future = fixedNow + 3_600_000;
   const past = fixedNow - 60_000;
@@ -384,42 +375,42 @@ test("active full standard windows show per-window full labels aligned with #951
   const view = await mount(summaryRows, enT, fixedNow);
   const anthropicChip = view.chip("Anthropic");
   expect(anthropicChip.closest("li")?.className).toContain("critical");
-  expect(anthropicChip.textContent).toContain("100%");
-  expect(anthropicChip.textContent).toContain("5-hour full");
+  expect(anthropicChip.textContent).not.toContain("100%");
+  expect(anthropicChip.textContent).toContain("5-hour 0% left");
   expect(anthropicChip.textContent).not.toContain("Unavailable");
 
   const openaiChip = view.chip("OpenAI");
-  expect(openaiChip.textContent).toContain("Weekly full");
+  expect(openaiChip.textContent).toContain("Weekly 0% left");
   expect(openaiChip.textContent).not.toContain("Unavailable");
 
   const kiroChip = view.chip("Kiro");
-  expect(kiroChip.textContent).toContain("Monthly full");
+  expect(kiroChip.textContent).toContain("Monthly 0% left");
 
   const expiredChip = view.chip("Expired");
-  expect(expiredChip.textContent).toContain("20%");
-  expect(expiredChip.textContent).not.toContain("full");
+  expect(expiredChip.textContent).toContain("80% left");
+  expect(expiredChip.textContent).not.toContain("Weekly 0% left");
 
   const customChip = view.chip("Custom");
-  expect(customChip.textContent).toContain("30%");
-  expect(customChip.textContent).not.toContain("full");
+  expect(customChip.textContent).toContain("70% left");
+  expect(customChip.textContent).not.toContain("Opus 0% left");
 
   await act(async () => {
     anthropicChip.dispatchEvent(new testWindow.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }) as unknown as Event);
   });
   const popover = view.container.querySelector(".quota-summary-popover");
-  expect(popover?.textContent).toMatch(/5-hour 100%, resets \d{2}:\d{2}/);
+  expect(popover?.textContent).toMatch(/5-hour 0% left, resets \d{2}:\d{2}/);
   expect(popover?.textContent).not.toContain("Unavailable");
-  expect(popover?.textContent).toContain("30%");
+  expect(popover?.textContent).toContain("70% left");
 
   await act(async () => {
     openaiChip.dispatchEvent(new testWindow.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }) as unknown as Event);
   });
   const popovers = [...view.container.querySelectorAll(".quota-summary-popover")];
-  expect(popovers.some(el => el.textContent?.includes("Weekly 100%") && !el.textContent?.includes("resets"))).toBe(true);
+  expect(popovers.some(el => el.textContent?.includes("Weekly 0% left") && !el.textContent?.includes("resets"))).toBe(true);
   await view.unmount();
 });
 
-test("mounted QuotaSummaryBar recomputes headline and severity back to weekly 45% once an exhausted 5-hour window crosses its reset without refetching", async () => {
+test("mounted QuotaSummaryBar recomputes headline and severity back to weekly 55% left once an exhausted 5-hour window crosses its reset without refetching", async () => {
   const enT = ((key: TKey, params?: Record<string, string | number>) => {
     let text = String(en[key] ?? key);
     if (params) {
@@ -451,7 +442,7 @@ test("mounted QuotaSummaryBar recomputes headline and severity back to weekly 45
   let root!: Root;
   try {
     await act(async () => {
-      root = createRoot(container);
+      root = dom.trackRoot(createRoot(container));
       root.render(
         <I18nContext.Provider value={{ locale: "en", setLocale: () => {}, t: enT }}>
           <QuotaSummaryBar apiBase="http://localhost:19382-reset" />
@@ -462,21 +453,224 @@ test("mounted QuotaSummaryBar recomputes headline and severity back to weekly 45
     const item = () => container.querySelector("li.quota-summary-item");
     const headlinePct = () => container.querySelector(".quota-summary-pct")?.textContent;
     expect(Date.now()).toBeLessThan(resetAt);
-    expect(headlinePct()).toBe("100%");
+    expect(headlinePct()).toBe("5-hour 0% left");
     expect(item()?.className).toContain("quota-summary-item--critical");
-    expect(container.textContent).toContain("5-hour full");
+    expect(container.textContent).toContain("5-hour 0% left");
     expect(fetches).toBe(1);
 
     await act(async () => {
       await Bun.sleep(Math.max(0, resetAt - Date.now()) + 60);
     });
 
-    expect(headlinePct()).toBe("45%");
+    expect(headlinePct()).toBe("55% left");
     expect(item()?.className).toContain("quota-summary-item--normal");
-    expect(container.textContent).not.toContain("5-hour full");
+    expect(container.textContent).not.toContain("5-hour 0% left");
     expect(fetches).toBe(1);
   } finally {
     await act(async () => { root.unmount(); });
     globalThis.fetch = previousFetch;
   }
+});
+
+test("Antigravity OAuth and ACP render as separate multi-family chips and surface exhausted sibling families with unified pill status", async () => {
+  const fixedNow = Date.UTC(2026, 11, 11, 12, 0, 0);
+  const future = fixedNow + 3_600_000;
+  const enT = ((key: TKey, params?: Record<string, string | number>) => {
+    let text = String(en[key] ?? key);
+    if (params) {
+      for (const [k, v] of Object.entries(params)) text = text.replaceAll(`{${k}}`, String(v));
+    }
+    return text;
+  }) as unknown as TFn;
+
+  const reports = freshQuotaReportsFromResponse([
+    {
+      provider: "google-antigravity",
+      label: "Antigravity OAuth",
+      source: "google-antigravity:retrieveUserQuotaSummary",
+      updatedAt: fixedNow,
+      quota: {
+        updatedAt: fixedNow,
+        customWindows: [
+          { label: "Gem", percent: 18, resetAt: future },
+          { label: "Cla", percent: 100, resetAt: future },
+          { label: "gemini-3.5-pro", modelId: "gemini-3.5-pro", percent: 42, resetAt: future },
+        ],
+      },
+    },
+    {
+      provider: "agy-acp",
+      label: "Antigravity ACP",
+      source: "agy-acp:usage",
+      updatedAt: fixedNow,
+      quota: {
+        updatedAt: fixedNow,
+        customWindows: [
+          { label: "Gem", percent: 72, resetAt: future },
+          { label: "Cla", percent: 5, resetAt: future },
+        ],
+      },
+    },
+  ], fixedNow);
+
+  const summaryRows = buildQuotaSummary(reports, provider => provider, fixedNow);
+  const view = await mount(summaryRows, enT, fixedNow);
+
+  const oauthChip = view.chip("Antigravity OAuth");
+  const acpChip = view.chip("Antigravity ACP");
+  expect(oauthChip).toBeTruthy();
+  expect(acpChip).toBeTruthy();
+  expect(oauthChip.getAttribute("href")).toBe("#providers?provider=google-antigravity&tab=accounts");
+  expect(acpChip.getAttribute("href")).toBe("#providers?provider=agy-acp&tab=accounts");
+
+  // OAuth chip shows both Gem and Cla side-by-side, excludes per-model diagnostic from the chip, and flags critical.
+  expect(oauthChip.textContent).toContain("Gem: 82% left");
+  expect(oauthChip.textContent).toContain("Cla: 0% left");
+  expect(oauthChip.textContent).not.toContain("gemini-3.5-pro");
+  expect(oauthChip.closest("li")?.className).toContain("quota-summary-item--critical");
+  expect(oauthChip.querySelector(".quota-summary-flag")).not.toBeNull();
+
+  // ACP chip stays separate with warn severity from Gem 72%.
+  expect(acpChip.textContent).toContain("Gem: 28% left");
+  expect(acpChip.textContent).toContain("Cla: 95% left");
+  expect(acpChip.closest("li")?.className).toContain("quota-summary-item--warn");
+
+  // Hovering OAuth opens the popover with unified exhausted pill status and full breakdown including diagnostic row.
+  await act(async () => {
+    oauthChip.dispatchEvent(new testWindow.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }) as unknown as Event);
+  });
+  const popover = view.container.querySelector(".quota-summary-popover")!;
+  expect(popover.querySelector('[data-quota-status="exhausted"]')).not.toBeNull();
+  expect(popover.textContent).toMatch(/Cla 0% left, resets \d{2}:\d{2}/);
+  expect(popover.textContent).toContain("gemini-3.5-pro");
+  await view.unmount();
+});
+
+test("mounted QuotaSummaryBar recomputes a 95% multi-family Antigravity window back to its weekly sibling once its reset crosses", async () => {
+  const enT = ((key: TKey, params?: Record<string, string | number>) => {
+    let text = String(en[key] ?? key);
+    if (params) {
+      for (const [k, v] of Object.entries(params)) text = text.replaceAll(`{${k}}`, String(v));
+    }
+    return text;
+  }) as unknown as TFn;
+
+  const start = Date.now();
+  const resetAt = start + 150;
+  let fetches = 0;
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (!String(input).endsWith("/api/provider-quotas")) throw new Error(`Unexpected fetch: ${String(input)}`);
+    fetches++;
+    return Response.json({
+      reports: [{
+        provider: "google-antigravity",
+        label: "Antigravity (OAuth)",
+        source: "google-antigravity:retrieveUserQuotaSummary",
+        updatedAt: start,
+        quota: {
+          updatedAt: start,
+          customWindows: [
+            { label: "Gem", percent: 15, resetAt: start + 3_600_000 },
+            { label: "Cla", percent: 95, resetAt },
+            { label: "Cla (Weekly)", percent: 40, resetAt: start + 3_600_000 },
+          ],
+        },
+      }],
+    });
+  }) as unknown as typeof fetch;
+
+  const container = document.createElement("div");
+  document.body.append(container);
+  const { createRoot } = await import("react-dom/client");
+  let root!: Root;
+  try {
+    await act(async () => {
+      root = dom.trackRoot(createRoot(container));
+      root.render(
+        <I18nContext.Provider value={{ locale: "en", setLocale: () => {}, t: enT }}>
+          <QuotaSummaryBar apiBase="http://localhost:19383-agy-reset" />
+        </I18nContext.Provider>,
+      );
+    });
+
+    const item = () => container.querySelector("li.quota-summary-item");
+    expect(item()?.className).toContain("quota-summary-item--critical");
+    expect(container.textContent).toContain("Cla: 5% left");
+    expect(fetches).toBe(1);
+
+    await act(async () => {
+      await Bun.sleep(Math.max(0, resetAt - Date.now()) + 60);
+    });
+
+    expect(item()?.className).toContain("quota-summary-item--normal");
+    expect(container.textContent).toContain("Cla: 60% left");
+    expect(fetches).toBe(1);
+  } finally {
+    await act(async () => { root.unmount(); });
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("multi-family exhausted badge includes the reset date when the blocking reset is more than 24h away", async () => {
+  const fixedNow = Date.UTC(2026, 11, 11, 12, 0, 0);
+  const reset2h = fixedNow + 2 * 3_600_000;
+  const reset95h = fixedNow + 95 * 3_600_000;
+  const enT = ((key: TKey, params?: Record<string, string | number>) => {
+    let text = String(en[key] ?? key);
+    if (params) {
+      for (const [k, v] of Object.entries(params)) text = text.replaceAll(`{${k}}`, String(v));
+    }
+    return text;
+  }) as unknown as TFn;
+
+  const reports = freshQuotaReportsFromResponse([
+    {
+      provider: "google-antigravity",
+      label: "Antigravity (OAuth)",
+      source: "google-antigravity:retrieveUserQuotaSummary",
+      updatedAt: fixedNow,
+      quota: {
+        updatedAt: fixedNow,
+        customWindows: [
+          { label: "Gem", percent: 15, resetAt: reset2h },
+          { label: "Cla", percent: 100, resetAt: reset2h },
+          { label: "Cla (Weekly)", percent: 99.6, resetAt: reset95h },
+        ],
+      },
+    },
+  ], fixedNow);
+
+  const view = await mount(buildQuotaSummary(reports, provider => provider, fixedNow), enT, fixedNow);
+  const chip = view.chip("Antigravity (OAuth)");
+  await act(async () => {
+    chip.dispatchEvent(new testWindow.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }) as unknown as Event);
+  });
+  const badge = view.container.querySelector(".quota-summary-popover .quota-summary-badge");
+  // 95h past Dec 11 12:00 UTC lands on Dec 15 (includes date + clock, not bare HH:MM).
+  expect(badge?.textContent?.trim()).toMatch(/^Cla 0% left, resets .*Dec.*, \d{2}:\d{2}$/);
+  await view.unmount();
+});
+
+test("a full model in the details or named Argon chip never sets a provider badge", async () => {
+  const reports = {
+    "google-antigravity": { quota: { customWindows: [
+      { label: "Gem", percent: 20 }, { label: "Argon", modelId: "gemini-4-argon", percent: 100 },
+      { label: "Cla", scope: "model", percent: 100 },
+    ] } },
+  };
+  const view = await mount(buildQuotaSummary(reports, () => "Antigravity", now), t, now);
+  const chip = view.chip("Antigravity");
+  expect(chip.textContent).toContain("Model · Argon: 0% left");
+  expect(chip.textContent).not.toContain("Cla: 0% left");
+  expect(chip.querySelector(".quota-summary-flag")).toBeNull();
+  await act(async () => {
+    chip.dispatchEvent(new testWindow.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }) as unknown as Event);
+  });
+  const popover = view.container.querySelector(".quota-summary-popover")!;
+  expect(popover.querySelector("[data-quota-status]")).toBeNull();
+  const model = [...popover.querySelectorAll("tr")].find(row => row.querySelector("th")?.textContent === "Model · Cla");
+  expect(model?.getAttribute("data-quota-tier")).toBe("exhausted");
+  expect(model?.querySelector(".quota-summary-row-pct")?.textContent).toBe("0% left");
+  await view.unmount();
 });

@@ -50,6 +50,6 @@ run's Windows legs record their own outcome and `attach-release` attaches that r
 immutable, and `attach-release` already requires its assets to match the run's verified digests.
 
 Release bodies published before this record existed carry an explicit "not code-signed" line added by hand; the
-workflow never rewrites a published body. `tests/ci-workflows/release-windows-signing-outcome.test.ts` covers the
+workflow never rewrites a published body. tests/ci-workflows/release-windows-signing-outcome.test.ts covers the
 record script, the workflow wiring, each wording, and stale or digest-mismatched records;
-`tests/ci-workflows/release-windows-signing.test.ts` covers the plan, the SignPath gates and the swap script.
+tests/ci-workflows/release-windows-signing.test.ts covers the plan, the SignPath gates and the swap script.

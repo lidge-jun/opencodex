@@ -1,12 +1,8 @@
 import { useId } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Select, type SelectOption } from "../ui";
-import type { ModelInfo } from "./dashboard-shared";
+import type { ModelInfo } from "./dashboard-settings";
 
-/**
- * One helper-model choice per provider for `shadowCallIntercept.followConversation` (#9096).
- * "Fixed target" removes the provider from the map, so its chats keep the replacement model.
- */
 export function ShadowCallFollowConversation({
   followConversation,
   models,

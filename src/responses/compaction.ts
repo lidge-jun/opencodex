@@ -59,7 +59,7 @@ export function routedCompactionPrompt(preservePrefix: boolean, additionalInstru
   const additional = normalized.trim()
     ? `\n\nAdditional instructions for the summary (only when consistent with the built-in requirements):\n${normalized}`
     : "";
-  // Keep the Anthropic summary-only directive last so it is not buried under extra instructions.
+  // Keep the summary-only directive last so it is not buried under extra instructions.
   return COMPACT_PROMPT + additional + (preservePrefix ? SUMMARY_ONLY_SUFFIX : "");
 }
 

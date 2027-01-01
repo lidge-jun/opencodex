@@ -5,11 +5,6 @@ export type ResourceSnapshot<T> = {
   data: T | undefined;
   error: unknown;
   loading: boolean;
-  /**
-   * A request is in flight. Unlike `loading`, this never means "replace the content":
-   * a quiet poll over cached data raises only this, so a slow revalidation stays visible
-   * without blanking the surface.
-   */
   refreshing: boolean;
   /** Set once a fetch resolved successfully for this key. Survives later failures. */
   hasSucceeded: boolean;
@@ -23,12 +18,6 @@ type Store<T> = {
   listeners: Set<() => void>;
   /** listener → requested poll interval (undefined = no poll from that subscriber) */
   pollByListener: Map<() => void, number | undefined>;
-  /**
-   * listener → whether that subscriber's poll may be skipped while the document is hidden.
-   *
-   * Per subscriber rather than per store: a fixed key can be shared by consumers with
-   * different needs, and one opt-out must not be lost because a peer subscribed later.
-   */
   pauseWhenHiddenByListener: Map<() => void, boolean>;
   /** listener → fetcher owned by that subscriber */
   fetcherByListener: Map<() => void, (signal: AbortSignal) => Promise<T>>;
@@ -41,32 +30,14 @@ type Store<T> = {
   /** Subscriber that started the current in-flight request (if any). */
   inflightOwner: (() => void) | null;
   generation: number;
-  /**
-   * Set when `setClientResourceData` publishes while nobody is subscribed (session-cache
-   * seed). The first subscribe must quiet-revalidate; otherwise mount never fetches and
-   * seeded rows stay indefinitely stale with `lastAttemptOk: true`.
-   */
   seedNeedsRevalidate: boolean;
-  /**
-   * When the current data last settled successfully (epoch ms). Drives staleAfterMs
-   * for in-page re-subscribes; a seed carries its own age instead.
-   */
   lastSettledAt: number | undefined;
 };
 
-/**
- * Module cache keyed by string. Call sites must not reuse the same key for
- * different resource types (no runtime check — keys are an API contract).
- */
 const stores = new Map<string, Store<unknown>>();
 // Explicit invalidations survive store eviction and fresh session-cache seeds.
 const invalidatedKeys = new Set<string>();
 
-/**
- * Per-attempt deadline for every store fetch. Endpoints documented as slow finish in
- * ~5s; 30s leaves generous headroom. Without this a hung request wedges the store
- * forever: poll ticks skip while inflight and no abort ever fires on its own.
- */
 const DEFAULT_REQUEST_DEADLINE_MS = 30_000;
 /** Abort-reason sentinel distinguishing the deadline from owner aborts (replace/unmount). */
 const RESOURCE_TIMEOUT = "ocx-resource-deadline";
@@ -115,14 +86,6 @@ function emit<T>(store: Store<T>) {
   for (const listener of store.listeners) listener();
 }
 
-/**
- * One timer per distinct interval, shared by every store polling at that cadence.
- *
- * Per-store intervals meant a dashboard with nine 5-second resources woke the event
- * loop nine times per cycle to do the same thing. A bucket is the same schedule with
- * one wakeup: membership changes are bookkeeping, and the per-store skip rules
- * (in-flight, hidden opt-out) still run inside the tick.
- */
 type PollBucket = {
   timer: ReturnType<typeof setInterval> | null;
   stores: Set<Store<unknown>>;
@@ -204,13 +167,6 @@ function documentIsHidden(): boolean {
   return hostDocumentHidden();
 }
 
-/**
- * Pick a subscriber whose poll may run right now.
- *
- * While the document is hidden only subscribers that opted out of pausing are eligible:
- * a background tab has no one reading the paint, but a restart-reconnect poll still has
- * to notice the server coming back. When nothing opted out, the tick is skipped entirely.
- */
 function pickPollEntry<T>(
   store: Store<T>,
 ): { owner: () => void; fetcher: (signal: AbortSignal) => Promise<T>; deadlineMs: number | undefined } | null {
@@ -270,19 +226,6 @@ function recomputePoll<T>(store: Store<T>) {
   ensureVisibilityListener(store);
 }
 
-/**
- * ONE listener for the whole module, not one per store. Timers are shared by bucket,
- * so a visibility flip is a single global re-evaluation: hidden buckets with no
- * opt-out member drop their timers outright (zero wakeups), visible ones re-arm, and
- * every store that polls gets one quiet make-up fetch. A per-store listener would run
- * that same global sweep N times per flip.
- *
- * `replaceInflight: false` keeps this from cancelling work a visible-again mount just
- * started; if something is already loading, that request is the fresh answer.
- *
- * The subscription is host-visibility's deduped one, so a single hide (both the
- * document event and the desktop host event on macOS) sweeps once, not twice.
- */
 let moduleVisibilityUnsubscribe: (() => void) | null = null;
 
 function ensureVisibilityListener<T>(_store: Store<T>) {
@@ -324,14 +267,6 @@ async function runFetch<T>(
   store.inflightOwner = options?.owner ?? null;
   const gen = ++store.generation;
 
-  /**
-   * Every attempt has a deadline, enforced two ways at once:
-   * - the abort tells well-behaved fetchers to stop (with RESOURCE_TIMEOUT as the
-   *   reason, so the settle guard can tell the deadline apart from an owner abort);
-   * - the race settles the store even when a fetcher drops the signal entirely.
-   * Without the flag, a fallback that aborts the guarded controller would make a
-   * timeout indistinguishable from an owner abort and the store would never settle.
-   */
   const deadlineMs = options?.deadlineMs ?? DEFAULT_REQUEST_DEADLINE_MS;
   let timedOut = false;
   const deadlineTimer = setTimeout(() => {
@@ -412,11 +347,6 @@ function abortInflightOwnedBy<T>(store: Store<T>, owner: () => void): boolean {
   return true;
 }
 
-/**
- * Drop the module cache only after a macrotask so React's subscribe teardown +
- * resubscribe (pollMs / enabled / key churn) can reattach in the same turn
- * without wiping cached data.
- */
 function scheduleStoreEviction(key: string, store: Store<unknown>) {
   leavePollBucket(store);
   // The visibility listener exists to wake a poll; with no poll left there is nothing to
@@ -494,37 +424,13 @@ function subscribeResource<T>(
 }
 
 /** Module-level fetch cache with useSyncExternalStore subscriptions (no fetch in useEffect). */
-export interface ClientResourceOptions<T = unknown> {
+interface ClientResourceOptions<T = unknown> {
   pollMs?: number;
   enabled?: boolean;
-  /**
-   * Whether this subscriber's poll may be skipped while the document is hidden.
-   * Defaults to true. Set false for polls whose whole purpose is to notice something
-   * happening off-screen — a restarting server, for instance.
-   */
   pauseWhenHidden?: boolean;
-  /**
-   * Optional seed applied once before the first subscribe (session-cache revisit).
-   * Lives in the store — not a render-time ref — so React Compiler / react-hooks/refs
-   * stay quiet while the mount fetch still quiet-revalidates via `seedNeedsRevalidate`.
-   */
   initialData?: T;
-  /**
-   * Per-attempt deadline override. Default DEFAULT_REQUEST_DEADLINE_MS (30s). Raise it
-   * for endpoints documented as slow; a timed-out attempt settles failed instead of
-   * wedging the store.
-   */
   deadlineMs?: number;
-  /**
-   * Revalidate on (re)subscribe when the data is older than this. Opt-in: without it a
-   * seeded store keeps today's behavior. Quiet by construction — cached data stays
-   * visible while the refetch runs, so a revisit never flashes a skeleton.
-   */
   staleAfterMs?: number;
-  /**
-   * Age evidence for `initialData`, from readSessionListCacheEntry. A seed with no
-   * known age counts as stale, so legacy caches self-heal on first use.
-   */
   initialDataCachedAt?: number | null;
 }
 
@@ -611,13 +517,6 @@ function depsChanged(prev: readonly unknown[] | null, next: readonly unknown[]):
   return false;
 }
 
-/**
- * Like `useClientResource`, but refetches when `deps` change (element-wise
- * `Object.is`), even if the cache `key` stays the same. Callers may allocate a
- * fresh deps array each render — identity of the array is ignored.
- * Deps changes force `loading: true` while retaining previous data until the
- * new response arrives (unlike quiet poll refreshes).
- */
 export function useKeyedClientResource<T>(
   key: string,
   deps: readonly unknown[],
@@ -698,11 +597,6 @@ export function clearClientResourceStoresForTests(): void {
   moduleVisibilityUnsubscribe = null;
 }
 
-/**
- * Test-only: whether a live poll timer exists for the key. Suspension (hidden with no
- * opt-out subscriber) means NO timer — that absence is the whole hidden-tab guarantee,
- * and fetch counts alone cannot see it (skipped ticks look identical).
- */
 export function hasPollTimerForTests(key: string): boolean {
   const store = stores.get(key);
   if (!store || store.pollIntervalMs === undefined) return false;

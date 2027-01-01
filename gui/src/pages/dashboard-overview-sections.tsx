@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { IconAlert, IconCheck, IconChevron, IconRefresh, IconX } from "../icons";
 import { Trans } from "../i18n/provider";
-import { Select } from "../ui";
+import { Select, Switch } from "../ui";
 import { formatNamespacedModelId } from "../provider-icons";
 import { navigateHash } from "../hash-routing";
 import {
@@ -26,7 +26,7 @@ import {
   visionTimeoutPatch,
   VISION_MAX_DESCRIPTIONS_DEFAULT,
   VISION_TIMEOUT_MS_DEFAULT,
-} from "./dashboard-shared";
+} from "./dashboard-settings";
 import { DashboardMultiAgentControl, DashboardMultiAgentHelp } from "./dashboard-overview-head";
 import { VisionAdvancedPopover } from "./dashboard-vision-popover";
 import { shadowBackgroundModelBadge } from "./shadow-call-source";
@@ -39,8 +39,6 @@ type Dash = ReturnType<typeof useDashboardData>;
 /* Row control widths: one model column and one effort column, shared by every row. */
 const MODEL_FIELD = "w-[15rem] max-w-full";
 const EFFORT_FIELD = "w-[9.5rem] max-w-full";
-
-/* ---- Subagents -------------------------------------------------------------------------------- */
 
 export function DashboardSubagentSection({ d }: { d: Dash }) {
   const { t, maMode, maError } = d;
@@ -124,7 +122,7 @@ function DashboardEffortCapRows({ apiBase, d }: { apiBase: string; d: Dash }) {
   );
 }
 
-export function DashboardInjectionPanel({ d }: { apiBase: string; d: Dash }) {
+function DashboardInjectionPanel({ d }: { apiBase: string; d: Dash }) {
   const {
     t, injectionModel, injectionEffort, injectionEfforts, injectionAvailable, injectionSaving,
     saveInjection,
@@ -140,7 +138,7 @@ export function DashboardInjectionPanel({ d }: { apiBase: string; d: Dash }) {
           <Select
             value={injectionModel}
             options={[
-              { value: "", label: t("dash.injectionNone") },
+              { value: "", label: t("subagentsV2.sameAsParent") },
               ...injectionAvailable.map(m => ({ value: m.namespaced, label: formatNamespacedModelId(`${m.provider}/${m.model}`, t) })),
             ]}
             onChange={(v) => { void saveInjection({ model: v || null, effort: injectionEffort || null }); }}
@@ -174,8 +172,6 @@ export function DashboardInjectionPanel({ d }: { apiBase: string; d: Dash }) {
   );
 }
 
-/* ---- Codex app ---------------------------------------------------------------------------------- */
-
 export function DashboardCodexSection({ d }: { d: Dash }) {
   const { t, settings, settingsSaving, syncing, toggleCodexAutoStart, toggleCodexDesktopAuthless, toggleCodexClientCompaction, toggleReplayRefusalRetryable } = d;
   const locked = !settings || settingsSaving || syncing;
@@ -191,14 +187,14 @@ export function DashboardCodexSection({ d }: { d: Dash }) {
         hint={t("proxyV2.autoStartShort")}
         details={t("dash.codexAutoStartHint")}
         inline
-        control={<CodexSwitch on={settings?.codexAutoStart ?? true} label={t("dash.codexAutoStart")} disabled={locked} onClick={toggleCodexAutoStart} />}
+        control={<Switch on={settings?.codexAutoStart ?? true} label={t("dash.codexAutoStart")} disabled={locked} onClick={toggleCodexAutoStart} />}
       />
       <SettingsRow
         label={t("dash.codexDesktopAuthless")}
         hint={t("proxyV2.authlessShort")}
         details={t("dash.codexDesktopAuthlessHint")}
         inline
-        control={<CodexSwitch on={settings?.codexDesktopAuthless ?? false} label={t("dash.codexDesktopAuthless")} disabled={locked} onClick={toggleCodexDesktopAuthless} />}
+        control={<Switch on={settings?.codexDesktopAuthless ?? false} label={t("dash.codexDesktopAuthless")} disabled={locked} onClick={toggleCodexDesktopAuthless} />}
       >
         {(settings?.codexDesktopAuthless || settings?.catalogRefreshPending) && (
           <div className="flex flex-col gap-1">
@@ -212,7 +208,7 @@ export function DashboardCodexSection({ d }: { d: Dash }) {
         hint={t("proxyV2.clientCompactionShort")}
         details={t("dash.codexClientCompactionHint")}
         inline
-        control={<CodexSwitch on={settings?.codexClientCompaction ?? false} label={t("dash.codexClientCompaction")} disabled={locked} onClick={toggleCodexClientCompaction} />}
+        control={<Switch on={settings?.codexClientCompaction ?? false} label={t("dash.codexClientCompaction")} disabled={locked} onClick={toggleCodexClientCompaction} />}
       >
         {((!settings?.codexDesktopAuthless && settings?.codexClientCompaction) || settings?.catalogRefreshPending) && (
           <div className="flex flex-col gap-1">
@@ -225,19 +221,10 @@ export function DashboardCodexSection({ d }: { d: Dash }) {
         label={t("dash.replayRefusalRetryable")}
         details={t("dash.replayRefusalRetryableHint")}
         inline
-        control={<CodexSwitch on={settings?.replayRefusalRetryable ?? false} label={t("dash.replayRefusalRetryable")} disabled={locked} onClick={toggleReplayRefusalRetryable} />}
+        control={<Switch on={settings?.replayRefusalRetryable ?? false} label={t("dash.replayRefusalRetryable")} disabled={locked} onClick={toggleReplayRefusalRetryable} />}
       />
       <DashboardMaintenancePanel d={d} />
     </SettingsSection>
-  );
-}
-
-function CodexSwitch({ on, label, disabled, onClick }: { on: boolean; label: string; disabled: boolean; onClick: () => void }) {
-  return (
-    <button type="button" className={`switch ${on ? "on" : ""}`} onClick={onClick} disabled={disabled}
-      aria-label={label} aria-pressed={on}>
-      <span className="knob" />
-    </button>
   );
 }
 
@@ -297,6 +284,7 @@ export function DashboardMaintenancePanel({ d }: { d: Dash }) {
               ref={updateTriggerRef}
               type="button"
               className="maintenance-update-anchor"
+              data-draft-neutral
               onClick={openUpdateDialog}
               disabled={updateLoading}
               aria-haspopup="dialog"
@@ -345,8 +333,6 @@ export function DashboardMaintenancePanel({ d }: { d: Dash }) {
     </>
   );
 }
-
-/* ---- Helper models (sidecars) --------------------------------------------------------------------- */
 
 export function DashboardSidecarPanels({ d }: { d: Dash }) {
   const {
@@ -459,18 +445,14 @@ export function DashboardSidecarPanels({ d }: { d: Dash }) {
           )}
           <div className="dash-sidecar-trailing-row" title={t("dash.webSearchStreamHint")}>
             <span className="muted setting-hint dash-sidecar-toggle-label">{t("dash.webSearchStream")}</span>
-            <button
-              type="button"
-              className={`switch ${sidecar?.webSearch?.streamRoutedModelOutput ? "on" : ""}`}
+            <Switch
+              on={sidecar?.webSearch?.streamRoutedModelOutput === true}
               onClick={() => {
                 void saveSidecar({ webSearch: { streamRoutedModelOutput: !sidecar?.webSearch?.streamRoutedModelOutput } });
               }}
               disabled={!webSearchEnabled || !sidecar || sidecarSaving}
-              aria-label={t("dash.webSearchStream")}
-              aria-pressed={sidecar?.webSearch?.streamRoutedModelOutput === true}
-            >
-              <span className="knob" />
-            </button>
+              label={t("dash.webSearchStream")}
+            />
           </div>
         </div>
       </div>
@@ -594,16 +576,12 @@ export function DashboardSidecarPanels({ d }: { d: Dash }) {
               fullWidth
               className={MODEL_FIELD}
             />
-            <button
-              type="button"
-              className={`switch ${shadowCall?.enabled ? "on" : ""}`}
+            <Switch
+              on={shadowCall?.enabled ?? false}
               onClick={() => saveShadowCall({ enabled: !shadowCall?.enabled })}
               disabled={!shadowCall || shadowCallSaving}
-              aria-label={t("dash.shadowCallIntercept")}
-              aria-pressed={shadowCall?.enabled ?? false}
-            >
-              <span className="knob" />
-            </button>
+              label={t("dash.shadowCallIntercept")}
+            />
           </div>
         )}
       >

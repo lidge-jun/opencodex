@@ -1,12 +1,8 @@
 import { useState } from "react";
 import { readJsonOrThrow } from "../fetch-json";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import type { ConfiguredProviderSummary } from "../models-groups";
 
-/**
- * Off/On switch for a provider's opt-in Fast lane (Anthropic fast mode spends usage credits at 2x
- * price, so it ships off). Drawn only when the server reports `fastOptIn` for the provider.
- */
 export function ProviderFastRow({ summary, apiBase, onSaved }: {
   summary: ConfiguredProviderSummary | undefined;
   apiBase: string;

@@ -150,7 +150,6 @@ describe("xAI device login", () => {
     }) as typeof fetch;
     const waits: number[] = [];
     expect(await loginXaiDevice({}, { sleep: async ms => { waits.push(ms); } })).toMatchObject({ access: "access" });
-    // No hidden retry burst: four polls, one per five-second interval.
     expect(calls.filter(c => c.url === TOKEN)).toHaveLength(4);
     expect(waits).toEqual([5000, 5000, 5000, 5000]);
   });
@@ -231,7 +230,6 @@ describe("xAI device login", () => {
     }
   });
 
-  // ---- provider-supplied poll timing and grant lifetime -------------------------------------
   // `interval` and `expires_in` arrive in the device-authorization response, i.e. from the issuer.
   // A timer delay above 2^31-1 ms overflows to 1 ms, and a sub-second delay is a hot loop against
   // the auth endpoint, so both are clamped before they reach `sleep`/`AbortSignal.timeout`.
@@ -276,7 +274,6 @@ describe("xAI device login", () => {
       const error = await loginXaiDevice({}, { sleep: f.sleep }).catch(e => e);
       expect(error).toBeInstanceOf(XaiTokenRequestError);
       expect(error.oauthError).toBe("expired_token");
-      // Exactly the 30-minute ceiling: 30 one-minute waits, then the deadline, not 5e8 polls.
       expect(f.waits).toEqual(Array(30).fill(60_000));
     } finally {
       f.clock.mockRestore();
@@ -314,7 +311,6 @@ describe("xAI device login", () => {
     }
   });
 
-  // ---- redirect handling on the newly introduced path --------------------------------------
   test("the device authorization request refuses a redirect instead of following it", async () => {
     const f = clockFixture();
     try {
@@ -347,13 +343,6 @@ describe("xAI device login", () => {
     expect(redirects).toEqual(["error"]);
   });
 
-  // ---- a refused redirect must end the login, not expire it ---------------------------------
-  //
-  // `postXaiToken` asks for `redirect: "error"`, so `fetch` throws instead of returning a
-  // response. That throw used to land in the generic network branch: the poll was retried every
-  // interval until the grant ran out, then reported `expired_token` — a wrong cause, a delayed
-  // failure, and extra requests carrying the `device_code`. The fix classifies the runtime's own
-  // redirect error as a deterministic refusal.
 
   /**
    * The error the running JavaScript runtime really throws for `redirect: "error"`.
@@ -441,7 +430,6 @@ describe("xAI device login", () => {
     } finally {
       f.clock.mockRestore();
     }
-    // Two polls, one interval apart: the first failure was retried, not classified.
     expect(polls).toBe(2);
     expect(f.waits).toEqual([5_000, 5_000]);
     expect(retryCalls.some(c => c.url === DEVICE)).toBe(true);
@@ -465,7 +453,6 @@ describe("xAI device login", () => {
     expect(calls.filter(c => c.url === TOKEN)).toHaveLength(0);
   });
 
-  // ---- 429 Retry-After on a device poll ------------------------------------------------------
   // `postXaiToken` is called with `maxAttempts: 1` here, so its own Retry-After path never runs.
   // The outer loop owns the schedule, and it must honour the server's throttle rather than
   // re-polling on the client interval; it is still bounded by the grant deadline.

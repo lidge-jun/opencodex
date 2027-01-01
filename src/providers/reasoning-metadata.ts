@@ -1,23 +1,4 @@
-/**
- * Data-driven reasoning ladders for routed providers.
- *
- * Routed providers rarely publish per-model effort ladders: OpenCode Zen Go answers /models
- * with ids only (id/object/created/owned_by), so opencodex had to hardcode ladders in
- * registry.ts and synthesise max/ultra for codex-rs catalog membership. The public models.dev
- * catalogue DOES publish them per model:
- *   reasoning: true
- *   reasoning_options: [{type:"effort",values:["low","high","max"]}, {type:"toggle"},
- *                       {type:"budget_tokens"}]
- * This module snapshots that catalogue to disk and hands configuredReasoningEfforts() a
- * fallback ladder, so the Codex catalog AND the wire clamp agree with the model instead of a
- * hand-written guess.
- *
- * Failure policy: a missing or corrupt snapshot yields undefined, and an expired snapshot still
- * serves its last ladder while a best-effort refresh runs in the background. The second
- * cache records rungs the upstream actually rejected (400/403 naming reasoning_effort), so an
- * entitlement gap (muse-spark max needs an active Muse Code subscription) costs one rejected
- * request instead of failing every turn that selects that rung.
- */
+/** Data-driven reasoning ladders for routed providers. */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -57,11 +38,7 @@ const RANKED = ["low", "medium", "high", "xhigh", "max"];
 /** Mirror of registry.ts THINKING_TOGGLE_EFFORTS / THINKING_BUDGET_EFFORTS. */
 const CLASSIFIED_STYLE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
-/**
- * models.dev provider key for a provider config. OcxProviderConfig carries no id, so the
- * destination URL is the stable handle. Only destinations this patch has evidence for are
- * listed; an unlisted provider simply keeps its current behaviour.
- */
+/** models.dev provider key for a provider config. */
 const BASE_URL_TO_METADATA_PROVIDER: Record<string, string> = {
   "https://opencode.ai/zen/go/v1": "opencode-go",
   "https://opencode.ai/zen/v1": "opencode",
@@ -156,12 +133,8 @@ export function providerUsesReasoningMetadata(provider: OcxProviderConfig): bool
   return metadataProviderKey(provider) !== undefined;
 }
 
-/**
- * Local mirror of `modelRecordValue()` from `src/reasoning-effort.ts`, which imports this
- * module and so cannot be imported back. Exact id, then the `family:` prefix, then a
- * case-folded match — a configured ladder must resolve here exactly as it does there, or the
- * downgrade rung is chosen off a different ladder than the catalog advertises.
- */
+// Local mirror of `modelRecordValue()` from `src/reasoning-effort.ts`, which imports this module and so
+// cannot be imported back.
 function modelLadderValue(
   record: Record<string, string[]> | undefined,
   modelId: string,
@@ -218,9 +191,7 @@ function loadSnapshot(): MetadataSnapshot | null {
 
 /**
  * Mapping report for diagnostics and tests: every gated destination, the models.dev provider it
- * resolves to, and whether the snapshot (v2) publishes an `api` URL that confirms it. The gate is
- * deliberate -- 36 of the registry's 83 destinations match a models.dev provider, so resolving by
- * URL alone would silently move ladders for providers this change has no evidence for.
+ * resolves to, and whether the snapshot (v2) publishes an `api` URL that confirms it.
  */
 export function reasoningMetadataMapping(): Array<{
   destination: string;
@@ -248,9 +219,6 @@ function loadSupport(): Map<string, number> {
   const nowMs = Date.now();
   if (supportMemo) {
     // The memo lives for the process lifetime, so the TTL has to be re-applied on every read.
-    // Checking it only on the disk load meant a long-running proxy kept clamping on a refusal
-    // it recorded a month earlier, and `dropLearnedUnsupportedReasoningEfforts` inherited that
-    // through the same map.
     for (const [key, at] of supportMemo) {
       if (nowMs - at > SUPPORT_TTL_MS) {
         supportMemo.delete(key);
@@ -322,11 +290,8 @@ export function isReasoningEffortLearnedUnsupported(provider: OcxProviderConfig,
 }
 
 /**
- * After the ladder is chosen (registry config or models.dev metadata), remove the rungs this
- * account actually had refused. Applied at the configuredReasoningEfforts() exit so a
- * registry-pinned ladder learns exactly like a metadata-derived one; without it a pinned rung
- * the upstream rejects would replay-and-fail on every request. An all-refused ladder keeps the
- * original list: turning "some rungs" into "no effort control" would silently drop the picker.
+ * After the ladder is chosen (registry config or models.dev metadata), remove the rungs this account
+ * actually had refused.
  */
 export function dropLearnedUnsupportedReasoningEfforts(
   provider: OcxProviderConfig,
@@ -344,15 +309,7 @@ export function dropLearnedUnsupportedReasoningEfforts(
   return kept.length === 0 ? [...efforts] : kept;
 }
 
-/**
- * Metadata fallback ladder for a provider/model.
- *
- * - Published effort values win.
- * - A model the provider already classifies as thinking-toggle / thinking-budget keeps the
- *   provider's own effort list; a toggle-only entry never invents wire semantics here.
- * - Rungs the upstream actually refused are removed; a ladder emptied by that learning
- *   returns undefined (status quo) rather than advertising "no effort control".
- */
+/** Metadata fallback ladder for a provider/model. */
 export function reasoningEffortsFromMetadata(provider: OcxProviderConfig, modelId: string): string[] | undefined {
   const published = metadataEffortValues(provider, modelId);
   let ladder = published;
@@ -369,10 +326,7 @@ export function reasoningEffortsFromMetadata(provider: OcxProviderConfig, modelI
 
 const supportEvidence = new Map<string, string>();
 
-/**
- * Record that the upstream refused a rung. Persisted (debounced) so the next catalog sync and
- * every later request clamp before dispatch. Returns true when this is new information.
- */
+/** Record that the upstream refused a rung. */
 export function recordUnsupportedReasoningEffort(
   provider: OcxProviderConfig,
   modelId: string,
@@ -390,8 +344,8 @@ export function recordUnsupportedReasoningEffort(
   if (persistTimer) clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
     persistTimer = null;
-    // Admitted after an overlapping optional config-root ACL flight (#7815); rows are read
-    // inside the callback, and a timed-out admission skips this best-effort write.
+    // Admitted after an overlapping optional config-root ACL flight; rows are read inside the callback,
+    // and a timed-out admission skips this best-effort write.
     const dir = getConfigDir();
     const generation = persistGeneration;
     void withConfigDirHardeningSettled(dir, () => {
@@ -413,7 +367,7 @@ export function recordUnsupportedReasoningEffort(
   return true;
 }
 
-/** Test seam: flush a pending support write, admitted like the timer write (#7815). */
+/** Test seam: flush a pending support write, admitted like the timer write. */
 export async function flushReasoningSupportCache(): Promise<void> {
   if (!persistTimer) return;
   clearTimeout(persistTimer);
@@ -449,10 +403,8 @@ export function planReasoningEffortDowngrade(args: {
   const requested = args.requested === "ultra" ? "max" : args.requested;
   if (!requested || !RANKED.includes(requested)) return undefined;
   const recorded = recordUnsupportedReasoningEffort(args.provider, args.modelId, requested, args.rejectionText);
-  // Same precedence as configuredReasoningEfforts(): a hand-written ladder is a contract and
-  // models.dev is only consulted when nothing was configured for this model. Reading metadata
-  // first would have picked the downgrade rung off the published ladder even where a pinned
-  // one disagreed, so the replay could land on a rung the registry deliberately excludes.
+  // Same precedence as configuredReasoningEfforts(): a hand-written ladder is a contract and models.dev
+  // is only consulted when nothing was configured for this model.
   const effective = sanitizeLadder(modelLadderValue(args.provider.modelReasoningEfforts, args.modelId))
     ?? sanitizeLadder(args.provider.reasoningEfforts)
     ?? metadataEffortValues(args.provider, args.modelId);
@@ -465,13 +417,7 @@ export function planReasoningEffortDowngrade(args: {
   return { effort: candidates[candidates.length - 1], recorded };
 }
 
-/**
- * Refresh the models.dev snapshot. Best-effort and idempotent: never throws, never blocks a
- * request, keeps the previous snapshot on failure. Ladders are stored for the gated destinations
- * only (OpenCode Zen + Zen Go: about 130 models), while every published provider `api` URL is
- * kept so the gate can be checked against real data and widened without another format change.
- * Non-reasoning models carry no ladder and are dropped.
- */
+/** Refresh the models.dev snapshot. */
 type RefreshOutcome = {
   ok: boolean;
   reason: string;
@@ -546,8 +492,8 @@ export async function refreshReasoningMetadata(options: { force?: boolean; waitM
       providers[providerKey] = out;
     }
     const next: MetadataSnapshot = { version: 2, fetchedAt: Date.now(), source: SOURCE_URL, providers, apis };
-    // The last await is the network read; publication waits out an overlapping optional
-    // config-root ACL flight (#7815) and a timed-out admission fails this refresh unpublished.
+    // The last await is the network read; publication waits out an overlapping optional config-root ACL
+    // flight and a timed-out admission fails this refresh unpublished.
     const dir = getConfigDir();
     await withConfigDirHardeningSettled(dir, () => atomicWriteFile(join(dir, FILENAME), JSON.stringify(next) + "\n"));
     snapshotMemo = next;
@@ -562,12 +508,7 @@ export async function refreshReasoningMetadata(options: { force?: boolean; waitM
   return waitForRefresh(settled, options.waitMs);
 }
 
-/**
- * Optional background refresh for callers that do not wait for a snapshot. Catalog sync uses
- * refreshReasoningMetadata with a bounded wait; an expired ladder read can request this refresh.
- * A classified toggle/budget model can have a fallback ladder without any snapshot, so this
- * path must never bootstrap a missing snapshot. One refresh per process; failures are ignored.
- */
+/** Optional background refresh for callers that do not wait for a snapshot. */
 export function ensureReasoningMetadataSnapshot(): void {
   const snapshot = loadSnapshot();
   if (!snapshot || Date.now() - snapshot.fetchedAt <= CACHE_TTL_MS) return;

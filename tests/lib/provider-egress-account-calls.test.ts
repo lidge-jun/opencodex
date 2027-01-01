@@ -1,11 +1,3 @@
-/**
- * Per-account egress for a Codex pool account's credentialed calls outside inference (catch-up
- * G-012): token refresh, usage probes (initial and 401 replay), model discovery and reset credits
- * leave by the account's route over the \`openai\` provider's, and refuse rather than drop a route.
- *
- * These use a fake transport and assert the route each physical call receives; real loopback
- * proxies for inference are in provider-egress-account.test.ts.
- */
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

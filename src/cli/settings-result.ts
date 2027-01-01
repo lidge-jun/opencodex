@@ -3,6 +3,7 @@ import type { CodexDesktopSwitchApply, CodexDesktopSwitchApplyReason } from "../
 
 const APPLY_REASONS = {
   not_requested: true, proxy_not_running: true, integration_disabled: true,
+  history_version_unverified: true, native_config_pending: true,
   external_provider: true, ownership_undetermined: true, write_lock_busy: true, injection_refused: true,
 } satisfies Record<CodexDesktopSwitchApplyReason, true>;
 

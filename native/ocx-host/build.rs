@@ -1,9 +1,24 @@
 #![forbid(unsafe_code)]
 
-use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
+mod config {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Read Cargo and build provenance settings"
+    )]
+    pub fn var(key: &str) -> Result<String, std::env::VarError> {
+        std::env::var(key)
+    }
+}
+
+mod process {
+    #[expect(clippy::disallowed_methods, reason = "Query Git for build provenance")]
+    pub fn git() -> std::process::Command {
+        std::process::Command::new("git")
+    }
+}
 
 /// CR-R2#1: Exact set of build inputs shared between Cargo rerun hints and
 /// `git status` dirty-state evaluation so cached and fresh builds stay aligned.
@@ -20,7 +35,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=OCX_BUILD_SHA");
     println!("cargo:rerun-if-env-changed=OCX_BUILD_DIRTY");
 
-    let manifest_dir = env::var("CARGO_MANIFEST_DIR")
+    let manifest_dir = config::var("CARGO_MANIFEST_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
 
@@ -35,13 +50,13 @@ fn main() {
 }
 
 fn resolve_build_sha(cwd: &Path) -> (String, &'static str) {
-    if let Ok(raw) = env::var("OCX_BUILD_SHA") {
+    if let Ok(raw) = config::var("OCX_BUILD_SHA") {
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
             return (trimmed.to_owned(), "env");
         }
     }
-    let sha = match Command::new("git")
+    let sha = match process::git()
         .args(["rev-parse", "HEAD"])
         .current_dir(cwd)
         .output()
@@ -60,7 +75,7 @@ fn resolve_build_sha(cwd: &Path) -> (String, &'static str) {
 }
 
 fn resolve_build_dirty(cwd: &Path) -> &'static str {
-    if let Ok(raw) = env::var("OCX_BUILD_DIRTY") {
+    if let Ok(raw) = config::var("OCX_BUILD_DIRTY") {
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
             return if trimmed.eq_ignore_ascii_case("false") || trimmed == "0" {
@@ -70,7 +85,7 @@ fn resolve_build_dirty(cwd: &Path) -> &'static str {
             };
         }
     }
-    let mut cmd = Command::new("git");
+    let mut cmd = process::git();
     cmd.args(["status", "--porcelain", "--untracked-files=no", "--"]);
     for rel in BUILD_INPUT_PATHS {
         if cwd.join(rel).exists() {

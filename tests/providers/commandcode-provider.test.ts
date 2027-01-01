@@ -19,6 +19,7 @@ import { routeModel } from "../../src/router";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { withStubbedProviderFetch } from "../helpers/catalog-provider-fetch";
 import { fixturePath } from "../helpers/repo-root";
+import { forgetLiveModelRows } from "../helpers/forget-live-model-rows";
 
 const FIXTURE = readFileSync(fixturePath("commandcode-models.json"), "utf8");
 const originalFetch = globalThis.fetch;
@@ -26,6 +27,7 @@ const originalFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = originalFetch;
   clearModelCache("commandcode");
+  forgetLiveModelRows();
 });
 
 function commandcodeEntry() {
@@ -215,7 +217,6 @@ describe("Command Code provider", () => {
     const deepseek = models.find(row => row.id === "deepseek/deepseek-v4-flash")!;
     expect(deepseek.contextWindow).toBe(1_000_000);
     expect(deepseek.owned_by).toBe("command-code");
-    // #1800: discovered models now surface the curated effort table (command-code-efforts.ts).
     expect(deepseek.reasoningEfforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
 
     const haiku = models.find(row => row.id === "claude-haiku-4-5-20251001")!;

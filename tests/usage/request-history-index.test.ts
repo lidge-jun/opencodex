@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   truncateSync,
@@ -19,15 +20,22 @@ import {
   appendUsageEntry,
   currentUsageLogRevision,
   normalizeUsageEntryForTest,
+  persistedUsageLogIdentityMatches,
+  reconcilePersistedUsageLogRevision,
   resetUsageReadCacheForTests,
+  setPersistedLedgerIdentityPlatformForTests,
   usageLogPath,
   type PersistedUsageEntry,
 } from "../../src/usage/log";
 import {
   closeRequestHistoryIndex,
+  openRequestHistoryIndex,
+  persistedSourceIdentityMatches,
   queryRequestHistory,
   rebuildRequestHistoryIndex,
+  requestHistoryDb,
   requestHistoryRowById,
+  setRequestHistoryIntegrityOptionsForTests,
   sourceIdentityMatches,
   REQUEST_HISTORY_MAX_RECORD_BYTES,
   REQUEST_HISTORY_MAX_PAGE_SIZE,
@@ -83,6 +91,8 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  setPersistedLedgerIdentityPlatformForTests(undefined);
+  setRequestHistoryIntegrityOptionsForTests(undefined);
   closeRequestHistoryIndex();
   // Management/config reads may still own a Windows ACL child after the query ends.
   await flushConfigDirHardeningForTests();
@@ -110,6 +120,80 @@ async function apiGet(path: string): Promise<Response> {
 }
 
 describe("request-history index (RI-02)", () => {
+  test("classifier stages filter before lookahead and page sparse equal-time rows exactly once", async () => {
+    appendUsageEntry(entry("first-stage1", 1000, "a", "m1", { classifierStage: "stage1" }));
+    for (let index = 0; index < 130; index += 1) appendUsageEntry(entry(`ordinary-${index}`, 1000));
+    appendUsageEntry(entry("stage2", 1000, "a", "m1", { classifierStage: "stage2" }));
+    appendUsageEntry(entry("last-stage1", 1000, "a", "m1", { classifierStage: "stage1" }));
+    appendUsageEntry(entry("other-provider", 1000, "b", "m1", { classifierStage: "stage1" }));
+    for (const [classifierStage, expected] of [
+      ["all", ["last-stage1", "stage2", "first-stage1"]],
+      ["stage1", ["last-stage1", "first-stage1"]],
+      ["stage2", ["stage2"]],
+    ] as const) {
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      for (let pageNumber = 0; pageNumber < 5; pageNumber += 1) {
+        const page = await queryRequestHistory({ classifierStage, provider: "a", model: "m1", from: 1000, to: 1000 }, cursor, 1);
+        expect(page.rows).toHaveLength(1);
+        seen.push(page.rows[0]!.requestId);
+        expect(page.hasMore).toBe(seen.length < expected.length);
+        expect(page.nextCursor !== undefined).toBe(page.hasMore);
+        cursor = page.nextCursor;
+        if (!page.hasMore) break;
+      }
+      expect(seen).toEqual([...expected]);
+    }
+    const unfiltered = await queryRequestHistory({}, undefined, 100);
+    expect(unfiltered.rows).toHaveLength(100);
+    expect(unfiltered.hasMore).toBe(true);
+    const remainder = await queryRequestHistory({}, unfiltered.nextCursor, 100);
+    expect(remainder.rows).toHaveLength(34);
+    expect(remainder.hasMore).toBe(false);
+    expect(new Set([...unfiltered.rows, ...remainder.rows].map(row => row.requestId)).size).toBe(134);
+    expect((await queryRequestHistory({ classifierStage: "all", provider: "missing" }, undefined, 1)).rows).toEqual([]);
+    expect((await queryRequestHistory({ classifierStage: "stage2", from: 1001 }, undefined, 1)).rows).toEqual([]);
+    appendUsageEntry(entry("appended-stage2", 1001, "a", "m1", { classifierStage: "stage2" }));
+    expect((await queryRequestHistory({ classifierStage: "stage2" }, undefined, 1)).rows.map(row => row.requestId)).toEqual(["appended-stage2"]);
+  });
+
+  test("history API validates closed classifier selectors before index readiness", async () => {
+    for (const selector of ["", "unknown", "STAGE1", "stage1&classifierStage=stage2", "all&classifierStage=all"]) {
+      const response = await apiGet(`/api/request-history?classifierStage=${selector}`);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ error: { code: "invalid_classifier_stage" } });
+      expect(existsSync(join(getConfigDir(), HISTORY_DB_FILENAME))).toBe(false);
+    }
+    appendUsageEntry(entry("ordinary", 1000));
+    appendUsageEntry(entry("marked", 1000, "a", "m1", { classifierStage: "stage1" }));
+    for (const [selector, expected] of [["all", ["marked"]], ["stage1", ["marked"]], ["stage2", []]] as const) {
+      const response = await apiGet(`/api/request-history?classifierStage=${selector}&limit=1`);
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.entries.map((row: { requestId: string }) => row.requestId)).toEqual([...expected]);
+      expect(body.classifierStage).toBe(selector);
+      const empty = await apiGet(`/api/request-history?classifierStage=${selector}&provider=missing`);
+      expect(await empty.json()).toMatchObject({ entries: [], classifierStage: selector });
+    }
+    for (const selector of ["all", "stage1", "stage2"] as const) {
+      appendUsageEntry(entry(`next-${selector}-a`, 2000, "a", "m1", { classifierStage: selector === "all" ? "stage1" : selector }));
+      appendUsageEntry(entry(`next-${selector}-b`, 2000, "a", "m1", { classifierStage: selector === "all" ? "stage2" : selector }));
+      const firstResponse = await apiGet(`/api/request-history?classifierStage=${selector}&limit=1`);
+      const page = await firstResponse.json();
+      expect(page.classifierStage).toBe(selector);
+      expect(page.hasMore).toBe(true);
+      const nextResponse = await apiGet(`/api/request-history?classifierStage=${selector}&limit=1&cursor=${encodeURIComponent(page.nextCursor)}`);
+      const nextPage = await nextResponse.json();
+      expect(nextPage.classifierStage).toBe(selector);
+      expect(nextPage.entries).toHaveLength(1);
+    }
+    const unfiltered = await apiGet("/api/request-history?limit=1");
+    const first = await unfiltered.json();
+    expect(first).not.toHaveProperty("classifierStage");
+    const next = await apiGet(`/api/request-history?limit=1&cursor=${encodeURIComponent(first.nextCursor)}`);
+    expect(await next.json()).not.toHaveProperty("classifierStage");
+  });
+
   test("SQLite source identities distinguish adjacent device and inode ids above 2^53", () => {
     appendUsageEntry(entry("exact-id", 1234, "a", "m1"));
     const revision = currentUsageLogRevision()!;
@@ -645,5 +729,204 @@ describe("request-history index (RI-02)", () => {
     const ids = [...first.rows, ...second.rows].map(row => row.requestId);
     expect(ids).toEqual(["req-5", "req-4", "req-3", "req-2", "req-1", "req-0"]);
     expect(second.hasMore).toBe(false);
+  });
+
+  test("persisted ledger identity tolerates macOS/APFS reboot device drift while staying strict elsewhere", () => {
+    appendUsageEntry(entry("apfs-id", 1234, "a", "m1"));
+    const revision = currentUsageLogRevision()!;
+    const drifted = { ...revision, dev: String(BigInt(revision.dev) + 1n) };
+
+    expect(persistedUsageLogIdentityMatches(drifted, revision, "darwin")).toBe(true);
+    expect(persistedUsageLogIdentityMatches({ ...drifted, dev: "" }, revision, "darwin")).toBe(false);
+    expect(persistedUsageLogIdentityMatches({ ...drifted, ino: String(BigInt(revision.ino) + 1n) }, revision, "darwin")).toBe(false);
+    expect(persistedUsageLogIdentityMatches({ ...drifted, ino: "0" }, { ...revision, ino: "0" }, "darwin")).toBe(false);
+    expect(persistedUsageLogIdentityMatches({ ...drifted, birthtimeMs: 0 }, { ...revision, birthtimeMs: 0 }, "darwin")).toBe(false);
+    expect(persistedUsageLogIdentityMatches({ ...revision, birthtimeMs: 0 }, { ...revision, birthtimeMs: 0 }, "darwin")).toBe(true);
+    expect(persistedUsageLogIdentityMatches({ ...drifted, birthtimeMs: revision.birthtimeMs + 1 }, revision, "darwin")).toBe(false);
+    expect(persistedUsageLogIdentityMatches({ ...drifted, path: `${revision.path}.other` }, revision, "darwin")).toBe(false);
+    expect(persistedUsageLogIdentityMatches(drifted, revision, "linux")).toBe(false);
+    expect(persistedUsageLogIdentityMatches(drifted, revision, "win32")).toBe(false);
+
+    expect(reconcilePersistedUsageLogRevision(drifted, revision, "darwin")?.dev).toBe(revision.dev);
+    expect(reconcilePersistedUsageLogRevision(drifted, revision, "linux")?.dev).toBe(drifted.dev);
+
+    const db = new Database(":memory:");
+    try {
+      resetAndCreateSchema(db);
+      recordSourceMeta(db, drifted);
+      expect(sourceIdentityMatches(db, revision)).toBe(false);
+      expect(persistedSourceIdentityMatches(db, revision, "darwin")).toBe(true);
+      expect(persistedSourceIdentityMatches(db, revision, "linux")).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
+
+  test("reuses and reconciles routing-history.sqlite across macOS/APFS device drift without rebuilding", async () => {
+    for (const row of seedRows(4, 1000)) appendUsageEntry(row);
+    await queryRequestHistory({}, undefined, 10);
+    closeRequestHistoryIndex();
+
+    const dbFile = join(getConfigDir(), HISTORY_DB_FILENAME);
+    const live = currentUsageLogRevision()!;
+    const driftedDev = String(BigInt(live.dev) + 7n);
+    let db = new Database(dbFile);
+    try {
+      setMeta(db, "source_dev", driftedDev);
+      setMeta(db, "reuse_marker", "preserve-apfs");
+    } finally {
+      db.close();
+    }
+
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+    const page = await queryRequestHistory({}, undefined, 10);
+    expect(page.rows.map(row => row.requestId)).toEqual(["req-3", "req-2", "req-1", "req-0"]);
+    expect((await requestHistoryRowById("req-2"))?.timestamp).toBe(1002);
+    closeRequestHistoryIndex();
+
+    db = new Database(dbFile);
+    try {
+      expect(metaValue(db, "reuse_marker")).toBe("preserve-apfs");
+      expect(metaValue(db, "source_dev")).toBe(live.dev);
+    } finally {
+      db.close();
+    }
+  });
+
+  test("tails new rows after macOS/APFS device drift without rebuilding existing rows", async () => {
+    for (const row of seedRows(3, 1000)) appendUsageEntry(row);
+    await queryRequestHistory({}, undefined, 10);
+    closeRequestHistoryIndex();
+
+    const dbFile = join(getConfigDir(), HISTORY_DB_FILENAME);
+    const live = currentUsageLogRevision()!;
+    let db = new Database(dbFile);
+    try {
+      setMeta(db, "source_dev", String(BigInt(live.dev) + 9n));
+      setMeta(db, "reuse_marker", "preserve-apfs-tail");
+    } finally {
+      db.close();
+    }
+    appendUsageEntry(entry("req-3", 1003));
+    appendUsageEntry(entry("req-4", 1004));
+
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+    const page = await queryRequestHistory({}, undefined, 10);
+    expect(page.rows.map(row => row.requestId)).toEqual(["req-4", "req-3", "req-2", "req-1", "req-0"]);
+    closeRequestHistoryIndex();
+
+    db = new Database(dbFile);
+    try {
+      expect(metaValue(db, "reuse_marker")).toBe("preserve-apfs-tail");
+      expect(metaValue(db, "source_dev")).toBe(live.dev);
+    } finally {
+      db.close();
+    }
+  });
+
+  test("rebuilds on startup when macOS/APFS device drift accompanies modified boundary row content", async () => {
+    for (const row of seedRows(3, 1000)) appendUsageEntry(row);
+    await queryRequestHistory({}, undefined, 10);
+    closeRequestHistoryIndex();
+
+    const dbFile = join(getConfigDir(), HISTORY_DB_FILENAME);
+    const live = currentUsageLogRevision()!;
+    let db = new Database(dbFile);
+    try {
+      setMeta(db, "source_dev", String(BigInt(live.dev) + 11n));
+      setMeta(db, "reuse_marker", "must-rebuild");
+    } finally {
+      db.close();
+    }
+    const rewritten = readFileSync(usageLogPath(), "utf8").replace('"provider":"a"', '"provider":"z"');
+    writeFileSync(usageLogPath(), rewritten);
+
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+    const opened = await openRequestHistoryIndex();
+    expect(opened.lastError).toBe("rebuilt after identity/schema mismatch");
+    expect(metaValue(requestHistoryDb(), "reuse_marker")).toBeNull();
+    const page = await queryRequestHistory({}, undefined, 10);
+    expect(page.rows.find(row => row.requestId === "req-0")?.provider).toBe("z");
+    closeRequestHistoryIndex();
+  });
+
+  test("rebuilds if the ledger identity changes between drift validation and refresh completion", async () => {
+    for (const row of seedRows(3, 1000)) appendUsageEntry(row);
+    await queryRequestHistory({}, undefined, 10);
+    closeRequestHistoryIndex();
+
+    const dbFile = join(getConfigDir(), HISTORY_DB_FILENAME);
+    const live = currentUsageLogRevision()!;
+    const db = new Database(dbFile);
+    try {
+      setMeta(db, "source_dev", String(BigInt(live.dev) + 13n));
+      setMeta(db, "reuse_marker", "must-not-serve-stale");
+    } finally {
+      db.close();
+    }
+
+    let checks = 0;
+    let swapped = false;
+    setRequestHistoryIntegrityOptionsForTests({
+      createJob: () => ({
+        check: async () => { checks += 1; return true; },
+        dispose: async () => {},
+        afterExit: async cleanup => { cleanup(); },
+      }),
+      now: () => {
+        // After the background integrity check succeeds, swap usage.jsonl to a different file of
+        // equal or greater length right before ensureSchemaAndIdentity returns ready.
+        if (checks >= 1 && !swapped) {
+          swapped = true;
+          const replacement = [
+            entry("new-0", 2000, "b", "m9"),
+            entry("new-1", 2001, "b", "m9"),
+            entry("new-2", 2002, "b", "m9"),
+            entry("new-3", 2003, "b", "m9"),
+          ].map(row => JSON.stringify(row)).join("\n") + "\n";
+          writeFileSync(`${usageLogPath()}.next`, replacement);
+          renameSync(`${usageLogPath()}.next`, usageLogPath());
+        }
+        return 10_000;
+      },
+    });
+
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+    const opened = await openRequestHistoryIndex();
+    expect(swapped).toBe(true);
+    expect(opened.lastError).toBe("rebuilt after identity/schema mismatch");
+    expect(metaValue(requestHistoryDb(), "reuse_marker")).toBeNull();
+    const page = await queryRequestHistory({}, undefined, 10);
+    expect(page.rows.map(row => row.requestId)).toEqual(["new-3", "new-2", "new-1", "new-0"]);
+  });
+
+  test("still rebuilds on persisted device drift on non-darwin platforms", async () => {
+    for (const row of seedRows(2, 1000)) appendUsageEntry(row);
+    await queryRequestHistory({}, undefined, 10);
+    closeRequestHistoryIndex();
+
+    const dbFile = join(getConfigDir(), HISTORY_DB_FILENAME);
+    const live = currentUsageLogRevision()!;
+    let db = new Database(dbFile);
+    try {
+      setMeta(db, "source_dev", String(BigInt(live.dev) + 5n));
+      setMeta(db, "reuse_marker", "linux-must-rebuild");
+    } finally {
+      db.close();
+    }
+
+    setPersistedLedgerIdentityPlatformForTests("linux");
+    const page = await queryRequestHistory({}, undefined, 10);
+    expect(page.rows.map(row => row.requestId)).toEqual(["req-1", "req-0"]);
+    expect(page.meta.lastError).toBe("rebuilt after identity/schema mismatch");
+    closeRequestHistoryIndex();
+
+    db = new Database(dbFile);
+    try {
+      expect(metaValue(db, "reuse_marker")).toBeNull();
+      expect(metaValue(db, "source_dev")).toBe(live.dev);
+    } finally {
+      db.close();
+    }
   });
 });

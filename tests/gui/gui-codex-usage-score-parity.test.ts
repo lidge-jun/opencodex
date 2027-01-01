@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { computeCodexUsageScore as guiScore } from "../../gui/src/codex-quota-utils";
-import type { AccountQuota } from "../../gui/src/codex-quota-utils";
+import { computeCodexUsageScore as guiScore } from "../../gui/src/codex-quota-scoring";
+import type { AccountQuota } from "../../gui/src/codex-quota-scoring";
 import { computeCodexUsageScore as routerScore } from "../../src/codex/routing/cooldown-math";
 import { providerQuotaFromCodexQuota } from "../../src/providers/quota/report-cache";
 import { CODEX_UNKNOWN_USAGE_SCORE } from "../../src/codex/quota";

@@ -48,13 +48,13 @@ function identity(live: LiveProxy | undefined): string {
   return JSON.stringify(live ? [live.pid, live.port, live.hostname, live.role] : null);
 }
 
-export interface ObserveStream {
+interface ObserveStream {
   signal: AbortSignal;
   get(path: ObservationPath, query: URLSearchParams): Promise<unknown>;
   wait(): Promise<void>;
 }
 
-export interface ObservationContext {
+interface ObservationContext {
   kind: "follow" | "snapshot";
   limitOption?: "--limit" | "--scan-limit";
 }
@@ -113,7 +113,7 @@ export async function withObserveStream(
     try {
       signal.throwIfAborted();
       const responsePromise = (deps.fetchImpl ?? fetch)(`${origin}${path}?${query}`, {
-        method: "GET", headers: runningProxyUpdateHeaders(), credentials: "omit", redirect: "error", signal: request.signal,
+        method: "GET", headers: runningProxyUpdateHeaders(), proxy: false, credentials: "omit", redirect: "error", signal: request.signal,
       });
       // A test transport or late fetch may settle after abort. Release its body too.
       void responsePromise.then(response => {

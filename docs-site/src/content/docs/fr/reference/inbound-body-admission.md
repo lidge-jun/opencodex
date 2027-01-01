@@ -9,14 +9,13 @@ reste 256 MiB et les valeurs configurées restent comprises entre 1 MiB et 512 M
 proxy après avoir modifié la limite afin que l'écouteur et les lecteurs utilisent ensemble la
 valeur voulue.
 
-Conserver l'ancien budget partagé par défaut de 512 MiB ne supprime pas les compromis
+Le budget partagé est de 1 GiB par défaut. L'augmenter ne supprime pas les compromis
 décrits ci-dessous concernant la file et la rétention pendant le cycle de vie des réponses.
 
 ## Choisir explicitement le budget partagé
 
 `maxConcurrentInboundBodyBytes` est un réglage facultatif de **premier niveau** dans
-`config.json`, exprimé en octets. Sa valeur par défaut reste **512 MiB (`536870912`)**,
-comme auparavant. Une valeur absente, `0` ou invalide utilise cette valeur par défaut.
+`config.json`, exprimé en octets. Sa valeur par défaut est **1 GiB (`1073741824`)**. Une valeur absente, `0` ou invalide utilise cette valeur par défaut.
 Un entier positif valide est borné à **512 MiB–2 GiB (`536870912`–`2147483648`)** lors
 de son utilisation. Redémarrez le proxy après modification. Tous les écouteurs d'un même
 processus partagent un seul budget, distinct de `appOwnedMemoryBudgetMb`.
@@ -38,7 +37,7 @@ détecte pas automatiquement la RAM disponible et ne choisit pas le budget en fo
 
 Quand la limite effective dépasse 256 MiB, chaque requête HTTP concernée doit réserver toute
 sa marge par requête **avant toute lecture du corps**. Ces réservations partagent le budget
-`maxConcurrentInboundBodyBytes` du processus, dont la valeur par défaut reste **512 MiB**.
+`maxConcurrentInboundBodyBytes` du processus, dont la valeur par défaut est **1 GiB**.
 
 Avant la fin de l'analyse JSON avec contrôle de taille, ni un petit `Content-Length` ni un petit
 corps compressé sur le réseau ne réduisent la réservation. L'admission ne considère pas ces
@@ -52,11 +51,11 @@ normalisé supérieure à cette marge ne l'augmente jamais. Les contrôles UTF-8
 resérialisé sont conservés ; la longueur d'entrée ne remplace pas la taille potentiellement
 plus grande du JSON normalisé.
 
-Avec le **budget partagé par défaut de 512 MiB** et une **limite de 512 MiB par requête**,
-**un seul envoi non encore analysé** peut réserver toute sa marge. Même si l'analyse réduit
-sa réservation à **un octet**, la capacité restante est inférieure à 512 MiB. La prochaine
-marge complète doit donc attendre qu'assez de capacité soit libérée. La valeur par défaut
-**ne résout pas** le problème initial de simultanéité avec une limite de 512 MiB par requête.
+Avec le **budget partagé par défaut de 1 GiB** et une **limite de 512 MiB par requête**,
+**deux envois non encore analysés** peuvent réserver toute leur marge. Tant qu'une requête
+précédente conserve une réservation, même d'**un octet**, il reste moins de 1 GiB : une seule
+marge complète supplémentaire peut donc être admise à la fois. La valeur par défaut limite
+ainsi toujours la simultanéité avec une limite de 512 MiB par requête.
 
 Définir explicitement `maxConcurrentInboundBodyBytes` à `2147483648` choisit **2 GiB** et
 permet jusqu'à **4 envois réservant chacun 512 MiB** avant l'analyse et les réductions après
@@ -79,12 +78,29 @@ existantes par corps. Les modifications d’images via le pont xAI ont aussi un 
 une deuxième marge HTTP. Les limites de gestion, d'audio, d'historique de contexte et de
 WebSocket restent inchangées.
 
-Ce contrôle supplémentaire ne s'applique que si la valeur effective de `maxInboundBodyBytes`
-dépasse 256 MiB. Omettre ce réglage par requête ou le définir à `0` conserve sa valeur par
-défaut de 256 MiB et laisse le contrôle inactif. Omettre ou mettre à zéro
-`maxConcurrentInboundBodyBytes` choisit au contraire le budget partagé par défaut de 512 MiB,
+Pour les corps non compressés, ce contrôle supplémentaire ne s'applique que si la valeur
+effective de `maxInboundBodyBytes` dépasse 256 MiB. Omettre ce réglage par requête ou le définir
+à `0` conserve sa valeur par défaut de 256 MiB et laisse le contrôle inactif. Omettre ou mettre
+à zéro `maxConcurrentInboundBodyBytes` choisit au contraire le budget partagé par défaut de 1 GiB,
 sans désactiver un contrôle déjà actif. Les limites existantes sur le nombre de requêtes et
 les autres ressources continuent de s'appliquer.
+
+## Corps compressés
+
+Un corps avec un `Content-Encoding`, par exemple zstd, partage le budget quelle que soit la limite
+par requête, car un petit envoi peut se décompresser en un grand corps. Codex et Remote Link
+envoient de tels corps. Avec une limite de 256 MiB au plus, la requête réserve **quatre fois son
+`Content-Length`**, avec un minimum de 8 MiB et sans dépasser la limite par requête, avant la lecture du corps. Sans `Content-Length`, elle
+réserve toute la limite par requête. Après l'analyse, la réservation est ajustée à la taille
+mesurée. Des nombres comme `1e20` sont plus longs une fois écrits en entier : cette taille peut donc
+dépasser la réservation, qui augmente alors comme décrit ci-dessous.
+
+Un corps qui se décompresse au-delà de sa réservation doit d'abord réserver toute la taille qu'il peut
+atteindre. Un seul corps de ce type à la fois peut dépasser le budget partagé. Le suivant attend
+qu'une place se libère, devant les envois de la file. S'il n'y en a pas au bout de 120 secondes, il est
+refusé avec un HTTP **503** et `Retry-After: 5`. Un corps peut se décompresser jusqu'à la plus grande de ces deux valeurs : 200 fois sa
+taille compressée ou 8 MiB, sans jamais dépasser la limite par requête. Un corps plus grand est refusé
+avec un HTTP **413**, ou **400** sur `/v1/chat/completions`.
 
 ## Refus temporaire ou corps trop volumineux
 
@@ -122,7 +138,7 @@ Les requêtes contenant plus de **20 000 objets et tableaux** partagent en plus 
 
 Une requête volumineuse qui ne tient pas à côté des autres est refusée par HTTP **503** avec `Retry-After: 5`. Aucun fournisseur n'est contacté et le refus ne compte pas comme un échec du fournisseur. Renvoyez la requête après le délai indiqué. Le corps de l'erreur suit l'API du client. La plupart des clients reçoivent le code d'erreur `server_busy`. Un client Gemini reçoit `error.code` 503 avec `error.status` `UNAVAILABLE`, et un client Ollama ne reçoit qu'un texte dans `error`. Un client WebSocket reçoit un message d'erreur avec le statut 503 et `server_busy`. Si le message refusé oriente ou poursuit un tour en cours, ce tour continue.
 
-Les messages volumineux qui orientent ou poursuivent un même tour s'additionnent jusqu'à la fin de ce tour. Un message suivant peut donc être refusé même si aucune autre requête n'est en cours. Attendre ne sert alors à rien, car la place n'est libérée qu'à la fin du tour.
+Les messages volumineux qui orientent ou poursuivent un même tour s'additionnent jusqu'à la fin de ce tour. Un message suivant peut donc être refusé même si aucune autre requête n'est en cours. Le proxy vérifie si le message tiendrait une fois que toutes les autres requêtes auraient libéré leur charge. Si oui, le refus est le 503 `server_busy` réessayable ci-dessus ; seul le message est refusé et le tour continue. Si le tour en cours à lui seul dépassait encore la limite, le proxy envoie une trame d’erreur WebSocket avec le statut **413** et le code `inbound_body_too_large`. Son champ `headers` ne contient pas `Retry-After`. Le tour continue pour que le client envoie un message plus petit ou l'annule. Attendre ne sert alors à rien, car la place du tour n'est libérée qu'à la fin du tour.
 
 `GET /api/system/memory` indique dans `requestContainers` le total actuel, le total le plus élevé et le nombre de refus.
 
@@ -134,11 +150,12 @@ puis les réservations mesurées. Il **ne préalloue ni 2 GiB ni le volume confi
 les graphes d'objets, les copies de requêtes et les autres états de l'application consomment
 de la mémoire supplémentaire ; la consommation réelle peut donc dépasser le budget.
 
-Choisir 2 GiB au lieu du budget partagé par défaut de 512 MiB quadruple la réservation totale
+Choisir 2 GiB au lieu du budget partagé par défaut de 1 GiB double la réservation totale
 possible. Avec une limite de 512 MiB par requête, ce choix explicite admet jusqu'à quatre envois
-complets avant l'analyse au lieu d'un, ce qui augmente le pic potentiel de consommation mémoire.
+complets avant l'analyse au lieu de deux, ce qui augmente le pic potentiel de consommation mémoire.
 Choisissez le budget selon la marge mémoire de votre déploiement. Une limite par requête
-inférieure ou égale à 256 MiB laisse ce contrôle inactif, quel que soit le budget partagé.
+inférieure ou égale à 256 MiB laisse ce contrôle inactif pour les corps non compressés, quel que
+soit le budget partagé.
 
 Conservez si possible la limite par requête par défaut. Augmentez-la volontairement si un
 parcours avec un historique volumineux l'exige, en tenant compte du pic mémoire potentiellement

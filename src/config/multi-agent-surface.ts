@@ -43,10 +43,6 @@ export function isMultiAgentModelKey(value: unknown): value is string {
   return true;
 }
 
-/**
- * Why a raw `multiAgentModeByModel` value is not usable as written, or null. The load path
- * reports this and keeps the usable entries; the write path refuses the whole candidate.
- */
 export function multiAgentModeByModelProblem(raw: unknown): string | null {
   if (raw === undefined) return null;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -59,10 +55,6 @@ export function multiAgentModeByModelProblem(raw: unknown): string | null {
   return null;
 }
 
-/**
- * Why a `multiAgentModeByModel` patch is unusable, or null. A patch names only what changes:
- * null clears every entry, and a null value removes one model, as `modelPinnedEfforts` patches do.
- */
 export function multiAgentModeByModelPatchProblem(patch: unknown): string | null {
   if (patch === null) return null;
   if (typeof patch !== "object" || Array.isArray(patch)) return "must be an object or null";
@@ -157,7 +149,6 @@ export function multiAgentPinsRequireGlobalV2Disabled(
     || hasMultiAgentModelMode(config, "v1");
 }
 
-/** Whether any model selects the v2 surface through its own entry, whatever the global mode. */
 export function multiAgentModelModesSelectV2(config: ModelModeConfig): boolean {
   return hasMultiAgentModelMode(config, "v2") || hasMultiAgentModelMode(config, "v2-plaintext");
 }
@@ -219,8 +210,7 @@ export function multiAgentSurfaceAdvisoryRequired(config: AdvisoryConfig): boole
   return (config.multiAgentSurfaceAdvisoryVersion ?? 0) < MULTI_AGENT_SURFACE_ADVISORY_VERSION;
 }
 
-export type MultiAgentSurfaceAdvisory = {
-  /** Whether the dashboard should raise the notice. */
+type MultiAgentSurfaceAdvisory = {
   required: boolean;
   /** The surface stored today. */
   mode: MultiAgentMode;

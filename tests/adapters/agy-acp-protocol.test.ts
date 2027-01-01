@@ -1,16 +1,26 @@
 /** Pure ACP framing, option matching, the Gemini proof and process/workspace lifetime (plan 080). */
 import { afterEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, mkdirSync, realpathSync, statSync, writeFileSync, chmodSync, renameSync, utimesSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, statSync, writeFileSync, chmodSync, renameSync, symlinkSync, utimesSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { posix, join } from "node:path";
 import { ACP_TRUNCATION_NOTICE, acpPromptBlocks, acpTerminal, buildAcpPrompt, classifyFrame, MAX_ACP_PROMPT_BYTES, permissionCancelledFrame } from "../../src/adapters/agy-acp/acp";
 import { matchValue, parseConfigOptions, proveModel } from "../../src/adapters/agy-acp/options";
 import { AcpTurnOutput } from "../../src/adapters/agy-acp/output-redaction";
-import { agyInstallCandidates, clearAgyVersionCacheForTests, parseAgyVersion, probeAgyVersion, resolveAgyBinary, versionAtLeast } from "../../src/adapters/agy-acp/binary";
+import { agyInstallCandidates, clearAgyVersionCacheForTests, isAgyExecutable, parseAgyVersion, probeAgyVersion, resolveAgyBinary, versionAtLeast } from "../../src/adapters/agy-acp/binary";
 import { createTurnWorkspace, reapProcessTree, type AgyAcpChild } from "../../src/adapters/agy-acp/process";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import type { OcxParsedRequest } from "../../src/types";
+
+/** Windows makes no symbolic link to a file without a special right. */
+const canSymlink = (() => {
+  const probe = mkdtempSync(join(tmpdir(), "ocx-agy-symlink-probe-"));
+  try {
+    symlinkSync(join(probe, "file"), join(probe, "link"), "file");
+    return true;
+  } catch { return false; }
+  finally { removeTreeWithRetry(probe); }
+})();
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) removeTreeWithRetry(root); clearAgyVersionCacheForTests(); });
@@ -164,7 +174,6 @@ describe("frames", () => {
   });
 
   test("retains paired results for a priority assistant reply and rejects prefixes that leave no room under the byte ceiling", () => {
-    // CodeRabbit trigger: priority priorReply (text + call a) + 20KB result + large latestUser.
     const priorityCall = {
       context: {
         messages: [
@@ -502,6 +511,40 @@ describe("binary and version", () => {
     expect(await probeAgyVersion(bin, async () => "1.5.2")).toEqual({ ok: false, reason: "too_old", version: "1.5.2" });
     clearAgyVersionCacheForTests();
     expect(await probeAgyVersion(bin, async () => "1.5.3")).toEqual({ ok: true, version: "1.5.3" });
+  });
+  test("a regular but non-executable override is unavailable", () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-agy-nonexec-"));
+    roots.push(root);
+    const bin = join(root, "agy");
+    writeFileSync(bin, "fixture");
+    chmodSync(bin, 0o600);
+    expect(isAgyExecutable(bin)).toBe(false);
+  });
+  test("on Windows the extension decides whether an override is executable", () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-agy-windows-"));
+    roots.push(root);
+    const check = (name: string): boolean => {
+      const file = join(root, name);
+      writeFileSync(file, "fixture");
+      return isAgyExecutable(file, "win32");
+    };
+    for (const name of ["agy.exe", "AGY.EXE", "agy.cmd", "agy.bat", "agy.com"]) expect({ name, ok: check(name) }).toEqual({ name, ok: true });
+    for (const name of ["agy", "agy.txt", "agy.exe.bak", "exe"]) expect({ name, ok: check(name) }).toEqual({ name, ok: false });
+    mkdirSync(join(root, "folder.exe"));
+    expect(isAgyExecutable(join(root, "folder.exe"), "win32")).toBe(false);
+    expect(isAgyExecutable(join(root, "missing.exe"), "win32")).toBe(false);
+  });
+  test.skipIf(!canSymlink)("on Windows a link counts by its own name or by the name of its target", () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-agy-windows-link-"));
+    roots.push(root);
+    const check = (link: string, target: string): boolean => {
+      writeFileSync(join(root, target), "fixture");
+      symlinkSync(join(root, target), join(root, link), "file");
+      return isAgyExecutable(join(root, link), "win32");
+    };
+    expect(check("agy", "agy-1.5.3.exe")).toBe(true);
+    expect(check("agy.exe", "agy-1.5.3")).toBe(true);
+    expect(check("agy-notes", "notes.txt")).toBe(false);
   });
   test("replacing a file at the same path with the same mtime invalidates a passing version", async () => {
     const root = mkdtempSync(join(tmpdir(), "ocx-agy-bin-replace-"));

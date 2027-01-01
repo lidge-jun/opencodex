@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IconRefresh } from "../icons";
-import { useI18n, type TKey } from "../i18n/shared";
+import { useI18n, type TKey } from "../i18n/translation-context";
 import { labSupplement, type LabSupplementKey } from "../i18n/lab-translations";
 import { EmptyState, Notice, Select } from "../ui";
 import { useDataSurface } from "../data-surface";
@@ -37,7 +37,7 @@ import {
   type EvidenceLayer,
   type VerdictDto,
   type VerdictFilters,
-} from "./compatibility-matrix-shared";
+} from "./compatibility-matrix-evidence";
 
 const LAYER_LABEL: Record<EvidenceLayer, TKey> = {
   protocol_conformance: "lab.layer.protocol_conformance",

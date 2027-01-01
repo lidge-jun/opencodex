@@ -243,8 +243,6 @@ describe("Antigravity web-search structured validation rotation (#6666)", () => 
     expect(durableHealth()).toEqual(before);
   });
 
-  // Google's own structured PERMISSION_DENIED (without a validation demand) refuses this account (#8750):
-  // it earns the sidecar's one sibling rotation, and nothing durable is written.
   test.each([
     ["PERMISSION_DENIED envelope", JSON.stringify({ error: { code: 403, status: "PERMISSION_DENIED", message: "The caller does not have permission" } })],
     ["authentication wording under PERMISSION_DENIED", JSON.stringify({ error: { code: 403, status: "PERMISSION_DENIED", message: "Request had invalid authentication credentials." } })],
@@ -351,7 +349,6 @@ test("web-search preserves structured refusal once the roster's failover limit i
     if (sendIndex <= 4) return Response.json({ error: {
       status: "RESOURCE_EXHAUSTED", message: "Quota exceeded for quota metric",
     } }, { status: 429 });
-    // A new eligible sibling exists, but it cannot enlarge the captured failover ceiling.
     await saveCredential("google-antigravity", {
       access: "late-token", refresh: "late-refresh", expires: Date.now() + 3_600_000,
       accountId: "late-account", projectId: "late-project",

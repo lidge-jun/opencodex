@@ -130,7 +130,7 @@ Démarrez OAuth avec `POST /api/oauth/login`; si le rappel ne rejoint pas le hub
 
 La rotation garde les deux clés valides sous le même `apiKeyId` pendant dix minutes au plus. L’ancienne clé est sauvegardée dans `service-api-token.prev`, la nouvelle est installée atomiquement et vérifiée avec `/v1/catalog`, puis validée. Si le résultat est incertain, relancez `ocx connect rotate` avec une autorité transitoire; ne supprimez aucun candidat.
 
-`ocx disconnect` restaure l’état local même hors ligne et ne révoque pas la clé du hub. Après déconnexion, la seule voie de révocation est **Connexion → Clés API** sur le hub. `ocx connect revoke --admin-token-stdin` fonctionne uniquement tant que le client est connecté.
+`ocx disconnect` restaure l’état local même hors ligne et ne révoque pas la clé du hub. Après déconnexion, la seule voie de révocation est **Routage → Clés API** sur le hub. `ocx connect revoke --admin-token-stdin` fonctionne uniquement tant que le client est connecté.
 
 ## Docker, retour arrière et dépannage
 
@@ -194,3 +194,127 @@ Le conteneur s’exécute avec l’utilisateur non-root `bun`, un système de fi
 - `403 origin_rejected` sur `/v1/catalog` alors que `/readyz` renvoie `200` : l'écoute de données est liée au loopback derrière un frontal TLS. Voir « Donner du TLS à l'écoute de données » ci-dessus.
 - Déconnexion/expiration de session navigateur n’affecte pas la clé de données.
 - Avant `tailscale serve reset`, inspectez `tailscale serve status`, car reset supprime tous les mappages.
+
+<a id="upgrade-and-roll-back-the-container"></a>
+
+### Mettre à jour le conteneur et revenir en arrière
+
+**Avant chaque mise à jour**, arrêtez le hub, conservez l’image actuelle sous une seconde étiquette et copiez les deux volumes dans un fichier :
+
+```bash
+test ! -e ocx-before-upgrade.tar && test ! -d ocx-before-upgrade.sha256 &&
+docker compose stop hub &&
+docker image tag opencodex:local opencodex:before-upgrade &&
+docker image tag opencodex:local opencodex:upgraded &&
+(umask 077 && part=$(mktemp -d ./ocx-backup.XXXXXX) && trap 'rm -rf "$part"' EXIT &&
+  docker compose run --rm --no-deps -T hub \
+    tar -C /home/bun -cf - .opencodex .codex > "$part/tar" &&
+  tar -tf "$part/tar" > /dev/null &&
+  sha256sum < "$part/tar" > "$part/sha256" &&
+  mv -f "$part/sha256" ocx-before-upgrade.sha256 &&
+  mv -f "$part/tar" ocx-before-upgrade.tar) && echo "backup complete"
+```
+
+Ne continuez qu’après l’affichage de `backup complete`. Si `ocx-before-upgrade.tar` existe déjà, la commande ne fait rien : déplacez d’abord les deux fichiers d’une mise à jour précédente. Le fichier `.tar` contient vos connexions, vos clés API et le jeton du plan de données. Gardez-le privé et supprimez-le lorsqu’il ne sert plus. Le fichier `.sha256` contient sa somme de contrôle, vérifiée avant que la sauvegarde ne remplace quoi que ce soit. Si votre système n’a pas `sha256sum`, utilisez `shasum -a 256` à la place dans les deux commandes.
+
+Mettez ensuite les sources à jour et démarrez la nouvelle image :
+
+```bash
+docker compose build &&
+docker image tag opencodex:local opencodex:upgraded &&
+docker compose up -d --wait hub
+```
+
+`--wait` ne réussit que si le healthcheck passe, donc si `/healthz` a répondu avec l’état `ok`. Vérifiez aussi `/readyz` et le catalogue authentifié.
+
+À son premier démarrage, la nouvelle image enregistre une copie de l’état sous `backups/` dans `ocx-state`, avant que le serveur n’ouvre quoi que ce soit. La copie contient `config.json`, le manifeste d’état et les enregistrements de liaison entre machines. `config.json` peut contenir des clés API de fournisseurs, et sa copie garde les mêmes permissions privées. `auth.json`, `codex-accounts.json` et les fichiers de jetons ne sont jamais copiés. Si la copie ne peut pas être écrite puis relue, le serveur ne démarre pas et votre état reste inchangé. Redémarrer la même image n’ajoute aucune copie. Une commande personnalisée qui remplace la commande par défaut du conteneur saute cette étape.
+
+:::caution[Un redémarrage n’est pas un retour arrière]
+`restart: unless-stopped` relance la même image sur les mêmes volumes. Quel que soit le nombre d’échecs du conteneur, Docker ne revient ni à une image ni à un état antérieurs. Le healthcheck ne fait que signaler l’échec. Pour revenir en arrière, exécutez la commande ci-dessous.
+:::
+
+**Revenez à l’image et à l’état précédents** en une seule commande. Elle utilise la nouvelle image pour restaurer ce que l’ancienne ne peut pas lire, puis démarre l’ancienne. Elle s’arrête à la première étape qui échoue et peut être relancée depuis le début :
+
+```bash
+upgraded=$(docker image inspect --format '{{.Id}}' opencodex:upgraded) &&
+previous=$(docker image inspect --format '{{.Id}}' opencodex:before-upgrade) &&
+docker compose stop hub &&
+docker image tag opencodex:upgraded opencodex:local &&
+{ test "$upgraded" = "$previous" ||
+  docker compose run --rm --no-deps -T hub bun docker/state.ts restore; } &&
+docker image tag opencodex:before-upgrade opencodex:local &&
+docker compose up -d --no-build --wait hub
+```
+
+Rien n’est restauré si l’image précédente peut tout lire, ou si la nouvelle image n’a jamais été construite ou démarrée. Sinon, seuls les réglages qu’elle ne peut pas lire viennent de la copie. Vos connexions, clés API et historique d’utilisation actuels restent en place, et chaque fichier remplacé est conservé sous `backups/update-…/live/`.
+
+**Pour revenir de plus d’une mise à jour**, il vous faut l’image de cette époque. Chaque commande de sauvegarde déplace l’étiquette `opencodex:before-upgrade` vers l’image actuelle. Avant chaque mise à jour, donnez donc aussi à l’image sa propre étiquette, par exemple `docker image tag opencodex:local opencodex:before-2027-01-15`. Affichez les copies avec la nouvelle image, qui contient cette commande :
+
+```bash
+(current=$(docker image inspect --format '{{.Id}}' opencodex:local) &&
+  trap 'docker image tag "$current" opencodex:local' EXIT &&
+  docker image tag opencodex:upgraded opencodex:local &&
+  docker compose run --rm --no-deps -T hub bun docker/state.ts list)
+```
+
+Dans la commande de retour arrière, ajoutez le nom de la copie après `restore` et utilisez votre propre étiquette à la place de `opencodex:before-upgrade`. Une ancienne copie est supprimée à un moment donné, une fois que son image a aussi pu lire l’état d’une copie plus récente. Si celle qu’il vous faut n’apparaît plus, seule la sauvegarde des volumes faite avant cette mise à jour permet de revenir à son image, comme décrit à la fin de cette section.
+
+| État du volume | Résultat avec l’image précédente |
+| --- | --- |
+| Écrit par la nouvelle image dans des formats que la précédente lit | Elle démarre et conserve les champs qu’elle ne connaît pas. |
+| Un fichier présent dans la copie a un format plus récent | Elle doit démarrer après la restauration. Une image dotée de ce contrôle refuse de démarrer avant. Une image plus ancienne ne contrôle rien, donc utilisez toujours la commande ci-dessus. |
+| Un autre fichier, comme celui des connexions, a un format plus récent | La restauration refuse et ne change rien. La marche à suivre est décrite plus bas. |
+
+Une image refuse aussi un état que seule une image ultérieure peut lire. Elle s’arrête alors avant le démarrage du serveur et laisse tous les fichiers tels quels.
+
+**Si la restauration refuse**, lisez d’abord son message. Si une restauration ne s’est pas terminée, ne démarrez encore aucune image. Terminez la restauration de la copie nommée dans le message, puis relancez la commande de retour arrière :
+
+```bash
+docker compose run --rm --no-deps -T hub bun docker/state.ts restore update-ID
+```
+
+Si le message indique qu’une image ne peut pas lire l’état actuel, aucune copie ne couvre le format plus récent. L’image précédente ne doit pas démarrer sur cet état. Continuez avec la nouvelle image, qui sait le lire :
+
+```bash
+docker image tag opencodex:upgraded opencodex:local &&
+docker compose up -d --no-build --wait hub
+```
+
+En dernier recours, vous pouvez remplacer les deux volumes par la sauvegarde.
+
+:::danger[Les anciennes connexions et les anciens relevés d’utilisation reviennent]
+Tout ce qui a été écrit depuis la sauvegarde disparaît des volumes. Un fournisseur peut refuser une connexion renouvelée depuis, et il faut alors se reconnecter. Les budgets et les crédits de réinitialisation utilisés depuis comptent de nouveau comme inutilisés et peuvent être dépensés deux fois.
+:::
+
+Enregistrez d’abord les volumes actuels et ne continuez qu’après l’affichage de `current state saved` :
+
+```bash
+test ! -e ocx-rejected.tar &&
+docker compose stop hub &&
+(umask 077 && part=$(mktemp -d ./ocx-backup.XXXXXX) && trap 'rm -rf "$part"' EXIT &&
+  docker compose run --rm --no-deps -T hub \
+    tar -C /home/bun -cf - .opencodex .codex > "$part/tar" &&
+  tar -tf "$part/tar" > /dev/null &&
+  mv -f "$part/tar" ocx-rejected.tar) && echo "current state saved"
+```
+
+Remplacez-les ensuite. Les deux premières lignes comparent la sauvegarde à sa somme de contrôle. Si elles échouent, rien n’est remplacé et vous ne devez pas utiliser cette sauvegarde. Si une étape suivante échoue, relancez cette commande :
+
+```bash
+test -s ocx-before-upgrade.sha256 &&
+sha256sum < ocx-before-upgrade.tar | cmp - ocx-before-upgrade.sha256 &&
+docker compose stop hub &&
+docker image tag opencodex:before-upgrade opencodex:local &&
+docker compose run --rm --no-deps -T hub sh -c \
+  'find /home/bun/.opencodex /home/bun/.codex -mindepth 1 -delete && tar -C /home/bun -xpf -' \
+  < ocx-before-upgrade.tar &&
+docker compose up -d --no-build --wait hub
+```
+
+Trois points valent pour toutes ces commandes :
+
+- Avec `pull_policy: build`, comme dans l’exemple Git distant, passez d’abord à `pull_policy: never`. Sinon, Compose reconstruit la nouvelle version et ne démarre pas l’image étiquetée.
+- Les étiquettes sont des noms locaux. `docker image inspect --format '{{.Id}}' opencodex:before-upgrade` affiche l’image exacte, et cet ID peut remplacer l’étiquette.
+- Les commandes tar utilisent les chemins par défaut. Si vous avez changé `CODEX_HOME`, sauvegardez et restaurez aussi ce chemin.
+
+Si le conteneur affiche ensuite `Proxy ownership is unverified`, suivez [la section correspondante du guide anglais](/guides/remote-hub/#restarts-after-an-unclean-exit).

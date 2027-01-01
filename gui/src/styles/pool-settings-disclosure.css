@@ -1,5 +1,3 @@
-/* Imported by its component, so it sits in the `legacy` cascade layer itself:
-   unlayered CSS would outrank design/bridge.css and every Tailwind utility. */
 @layer legacy {
 .pool-disclosure__head { gap: 12px; }
 .pool-disclosure__toggle {
@@ -24,7 +22,6 @@
 /* No display rule on .pool-disclosure__body: the UA's [hidden] { display: none } must keep winning. */
 .pool-disclosure__body > :last-child { margin-bottom: 0; }
 
-/* Codex usage-based switching: the copy and the threshold field share the details. */
 .codex-auto-switch-card .codex-auto-switch-body {
   display: flex;
   flex-wrap: wrap;
@@ -35,8 +32,6 @@
 .codex-auto-switch-card .codex-auto-switch-alert { padding: 0 16px 10px; }
 .codex-auto-switch-card .codex-auto-switch-alert .btn { margin-top: 6px; }
 .codex-auto-switch-card > .codex-auto-switch-feedback { margin: 0; padding: 0 16px 12px; }
-/* Inside Advanced settings the card already carries the 14px 16px inset (design/pages/accounts.css),
-   so its rows add none of their own. */
 .acc-v2 .codex-auth-advanced__boxes > .codex-auto-switch-card .pool-disclosure__head { padding: 0; }
 .acc-v2 .codex-auth-advanced__boxes > .codex-auto-switch-card .codex-auto-switch-body { padding: 10px 0 0; }
 .acc-v2 .codex-auth-advanced__boxes > .codex-auto-switch-card .codex-auto-switch-alert { padding: 8px 0 0; }

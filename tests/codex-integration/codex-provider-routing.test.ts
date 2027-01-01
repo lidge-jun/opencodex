@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { writeCodexAgentRoleModel } from "../../src/codex/agent-role-models";
 import { repoRoot } from "../helpers/repo-root";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
@@ -119,7 +120,6 @@ test("validation is read-only, revocation restores managed URL and removes futur
   expect(readFileSync(join(codexHome, "config.toml"), "utf8")).toBe(original);
 });
 
-
 test("explicit sync applies an approved provider instead of taking the external catalog-only path", () => {
   run(`
     allow();
@@ -135,7 +135,6 @@ test("explicit sync applies an approved provider instead of taking the external 
   `);
 });
 
-
 test("approving a provider in one Codex home does not approve the same ID in another", () => {
   run("allow();");
   const other = join(root, "other-codex");
@@ -147,7 +146,6 @@ test("approving a provider in one Codex home does not approve the same ID in ano
   `, other);
   expect(readFileSync(join(other, "config.toml"), "utf8")).toBe(original);
 });
-
 
 test("a new process restores URL-only recovery after abrupt process exit", () => {
   run("allow(); await injectCodexConfig(18272, {}); process.exit(0);");
@@ -198,7 +196,6 @@ test("concurrent sync processes leave a complete restorable config", () => {
   expect(readFileSync(join(codexHome, "config.toml"), "utf8")).toBe(original);
 });
 
-
 test("approved restore preserves partial native outcome and reports recovery failures structurally", () => {
   run(`
     const { finishApprovedProviderRestore, skippedRestoreEnvelope } = await import("./src/codex/inject/restore");
@@ -215,6 +212,22 @@ test("approved restore preserves partial native outcome and reports recovery fai
   `);
 });
 
+test("a config.toml saved right before the provider URL is written keeps what was saved", () => {
+  run(`
+    allow();
+    const { setBeforeProviderRoutingPublishForTests } = await import("./src/codex/provider-routing");
+    const edited = readFileSync(path, "utf8") + "# mine\\n";
+    setBeforeProviderRoutingPublishForTests(() => writeFileSync(path, edited));
+    const result = await injectCodexConfig(18281, {}).catch(error => ({ success: false, message: error.message }));
+    if (result.success || !result.message.includes("nothing was overwritten")) throw new Error("late edit was not refused: " + JSON.stringify(result));
+    if (readFileSync(path, "utf8") !== edited) throw new Error("late edit was overwritten");
+    const { isApprovedCodexProviderUrl } = await import("./src/codex/provider-routing");
+    if (isApprovedCodexProviderUrl(id, "http://127.0.0.1:18281/v1")) throw new Error("a URL that was never written counts as ours");
+    setBeforeProviderRoutingPublishForTests(undefined);
+    if (!(await injectCodexConfig(18281, {})).success) throw new Error("retry failed");
+    if (!readFileSync(path, "utf8").includes("# mine")) throw new Error("retry lost the edit");
+  `);
+}, SPAWN_BUDGET_MS);
 
 test("a crash between recovery publication and URL publication preserves both recovery candidates", () => {
   run(`
@@ -230,24 +243,13 @@ test("a crash between recovery publication and URL publication preserves both re
     const record = readdirSync(process.env.OPENCODEX_HOME).find(name => name.startsWith("codex-provider-routing-") && name.endsWith(".json"));
     const saved = JSON.parse(readFileSync(join(process.env.OPENCODEX_HOME, record), "utf8")).providers[id];
     if (!saved.managedUrls.includes("http://127.0.0.1:18279/v1") || !saved.managedUrls.includes("http://127.0.0.1:18280/v1")) throw new Error("crash recovery candidates lost");
-    // A fresh crashed lock must refuse without writing, either as a thrown retryable error or as
-    // the retryable failed envelope the external-provider restore path returns.
-    const beforeRefusal = readFileSync(path, "utf8");
-    let busy = false;
-    try {
-      const refused = restoreNativeCodex();
-      busy = refused.success === false && refused.artifacts.config.retryable === true;
-    } catch (error) { busy = error.retryable === true; }
-    if (!busy) throw new Error("fresh crashed lock was not respected");
-    if (readFileSync(path, "utf8") !== beforeRefusal) throw new Error("refused restore wrote config");
-    const { STALE_AFTER_MS } = await import("./src/codex/prompt-lock");
-    await Bun.sleep(STALE_AFTER_MS + 100);
+    // The crashed process left both config locks behind. Its death is proven, so nobody has to wait for them to age.
+    if (!existsSync(path + ".lock") || !existsSync(path + ".ocx-write.lock")) throw new Error("the crash left no lock to recover");
     const result = restoreNativeCodex();
     if (!result.success) throw new Error(result.message);
   `);
   expect(readFileSync(join(codexHome, "config.toml"), "utf8")).toBe(original);
 }, SPAWN_BUDGET_MS);
-
 
 test("startup health recognizes only the exact managed URL of an approved provider", () => {
   run(`
@@ -261,7 +263,6 @@ test("startup health recognizes only the exact managed URL of an approved provid
     if (getCodexRoutingKind() !== "custom-local") throw new Error("unrecorded URL was claimed");
   `);
 });
-
 
 test.each(["already-off", "late-off"])("approved routing respects integration OFF at publication (%s)", timing => {
   run(`
@@ -289,7 +290,6 @@ test.each(["already-off", "late-off"])("approved routing respects integration OF
   expect(readFileSync(join(codexHome, "history.jsonl"), "utf8")).toBe("history sentinel\n");
 });
 
-
 test("concurrent approval replacement cannot escape injection as an unhandled read failure", () => {
   run(`
     const fs = await import("node:fs");
@@ -312,3 +312,74 @@ test("concurrent approval replacement cannot escape injection as an unhandled re
     } finally { observation.mockRestore(); }
   `);
 });
+
+const last = (stdout: string) => JSON.parse(stdout.trim().split("\n").at(-1)!);
+const inject = () => last(run("console.log(JSON.stringify(await injectCodexConfig(10100, {})));"));
+
+test("a config.toml that is not UTF-8 is left alone, byte for byte, by every writer", () => {
+  const config = join(codexHome, "config.toml"), notUtf8 = "Codex config.toml is not UTF-8 text";
+  // "한글" as Windows saves it in the Korean code page. Codex refuses to load such a file too.
+  const korean = Buffer.concat([Buffer.from("# "), Buffer.from([0xc7, 0xd1, 0xb1, 0xdb]), Buffer.from("\n")]);
+  const native = Buffer.concat([korean, Buffer.from('model = "gpt-5"\n')]);
+  writeFileSync(config, native);
+  expect(inject()).toEqual({ success: false, retryable: false, message: expect.stringContaining(notUtf8) });
+  expect(readFileSync(config).equals(native)).toBe(true);
+  expect(existsSync(join(codexHome, "opencodex-journal.json"))).toBe(false);
+
+  // The same comment, saved while OpenCodex was connected.
+  writeFileSync(config, 'model = "gpt-5"\n');
+  expect(inject()).toMatchObject({ success: true });
+  const routed = Buffer.concat([korean, readFileSync(config)]);
+  writeFileSync(config, routed);
+  const refused = last(run(`
+    const { setAgentsEnabled } = require("./src/codex/features");
+    const { readPromptLayers, setToggle } = require("./src/codex/prompt-layers");
+    const layers = readPromptLayers();
+    console.log(JSON.stringify({ restore: restoreNativeCodex(), agents: setAgentsEnabled(true),
+      readable: layers.readable, toggle: setToggle("apps", false, layers.revision) }));
+  `));
+  expect(refused).toMatchObject({ restore: { success: false, artifacts: { config: { message: expect.stringContaining(notUtf8) } } },
+    agents: { ok: false, error: expect.stringContaining("is not UTF-8 text") }, readable: false, toggle: { ok: false, error: "config_unreadable" } });
+  // Trying again cannot help before the person saves the file as UTF-8.
+  expect(refused.restore.artifacts.config.retryable).toBeUndefined();
+  expect(readFileSync(config).equals(routed)).toBe(true);
+
+  const role = join(codexHome, "agents", "explorer.toml"), before = Buffer.concat([korean, Buffer.from('name = "explorer"\nmodel = "gpt-5"\n')]);
+  mkdirSync(join(codexHome, "agents"));
+  writeFileSync(role, before);
+  expect(() => writeCodexAgentRoleModel("explorer", "new", codexHome)).toThrow("explorer.toml is not UTF-8 text");
+  expect(readFileSync(role).equals(before)).toBe(true);
+}, SPAWN_BUDGET_MS);
+
+/** Saves `text` over `file` once, right before OpenCodex would replace a file for `site`. */
+const lateSave = (site: string, file: string, text: string) => `
+  const { setBeforeCodexConfigPublishForTests } = require("./src/codex/inject/config-write-section");
+  let saved = false;
+  setBeforeCodexConfigPublishForTests(at => { if (at === ${JSON.stringify(site)} && !saved) { saved = true; writeFileSync(${JSON.stringify(file)}, ${JSON.stringify(text)}); } });
+`;
+
+test("a config.toml saved while a setting is being written keeps what was saved", () => {
+  const config = join(codexHome, "config.toml"), edited = 'model = "gpt-5"\n# mine\n';
+  writeFileSync(config, 'model = "gpt-5"\n');
+  const { first, kept, again } = last(run(`${lateSave("setting", config, edited)}
+    const { setAgentsEnabled } = require("./src/codex/features");
+    const first = setAgentsEnabled(true), kept = readFileSync(path, "utf8");
+    console.log(JSON.stringify({ first, kept, again: setAgentsEnabled(true) }));
+  `));
+  expect(first).toMatchObject({ ok: false, error: expect.stringContaining("nothing was overwritten") });
+  expect(first.retryable).not.toBe(false);
+  expect(kept).toBe(edited);
+  expect(again).toEqual({ ok: true, changed: true });
+  expect(readFileSync(config, "utf8")).toContain("# mine");
+}, SPAWN_BUDGET_MS);
+
+test("a Codex profile saved while OpenCodex connects keeps what was saved", () => {
+  const config = join(codexHome, "config.toml"), profile = join(codexHome, "opencodex.config.toml");
+  const native = 'model = "gpt-5"\n', edited = 'model_reasoning_effort = "high"\n# mine\n';
+  writeFileSync(config, native);
+  writeFileSync(profile, 'model_reasoning_effort = "high"\n');
+  const result = last(run(`${lateSave("inject", profile, edited)} console.log(JSON.stringify(await injectCodexConfig(10100, {})));`));
+  expect(result).toMatchObject({ success: false, retryable: true, message: expect.stringContaining("Codex opencodex.config.toml changed") });
+  expect(readFileSync(profile, "utf8")).toBe(edited);
+  expect(readFileSync(config, "utf8")).toBe(native);
+}, SPAWN_BUDGET_MS);

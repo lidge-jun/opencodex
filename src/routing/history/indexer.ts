@@ -1,24 +1,4 @@
-/**
- * Derived request-history index (RI-02).
- *
- * `usage.jsonl` stays canonical; this module maintains a rebuildable SQLite
- * projection (ADR-1, ADR-8). On every open/query it verifies schema version,
- * file identity and byte offset, then appends whatever complete
- * JSONL rows arrived since the last index. Missing/corrupt/stale index or a
- * replaced/truncated source triggers an automatic full rebuild; canonical
- * history is never touched.
- *
- * A full rebuild of a ledger of at least `REQUEST_HISTORY_WORKER_REBUILD_MIN_BYTES`
- * runs on a worker thread (#6990): the worker writes a private build file and
- * this thread swaps it in once complete. Async readers wait for it; the
- * routing-time sync entry never waits and throws `RequestHistoryIndexBusyError`.
- * Full integrity scans run on that worker at open and periodically while in
- * use, never synchronously on the serving thread (#7966). An index far behind
- * its ledger catches up on the same worker.
- *
- * The index holds no ledger lines, only where they are: list, detail and
- * analytics reads fetch their rows from the ledger (`withRequestHistoryEntries`).
- */
+/** Derived request-history index (RI-02). */
 
 import { Database } from "bun:sqlite";
 import { existsSync, renameSync, statSync, unlinkSync } from "node:fs";
@@ -27,6 +7,7 @@ import { recordOwnedConfigPath } from "../../lib/config-ownership";
 import {
   currentUsageLogRevision,
   normalizeUsageEntryForTest,
+  persistedUsageLogIdentityMatches,
   usageLogPath,
   type PersistedUsageEntry,
   type UsageLogRevision,
@@ -58,15 +39,19 @@ import { RequestHistoryIntegrityMonitor, type RequestHistoryIntegrityOptions } f
 import { isHistoryIndexCorruption } from "./sqlite-errors";
 import {
   buildSpaceShortage,
+  captureHistoryBoundary,
   formatBytes,
   HISTORY_INDEX_UNUSED_DAYS,
-  inspectHistoryFile,
+  inspectHistoryFileWithBoundary,
   keptHistoryFilePath,
   ledgerCoversIndex,
   readHistoryFileState,
   removeHistoryFile,
   setHistoryFileAside,
   utcDay,
+  verifyHistoryBoundary,
+  type HistoryBoundarySample,
+  type HistoryFileState,
 } from "./index-files";
 import { ROW_LOCATION_COLUMNS, selectHistoryPage, type HistoryRowLocation, type RequestHistoryFilters } from "./query-sql";
 
@@ -149,7 +134,6 @@ interface WorkerRebuild {
 type RebuildJob = Pick<RebuildWorkerJob, "build" | "dispose" | "afterExit"> & Partial<Pick<RebuildWorkerJob, "append" | "progress">>;
 let createRebuildJob: () => RebuildJob = () => new RebuildWorkerJob();
 
-/** Test seam: replace the worker job factory; `undefined` restores the real worker. */
 export function setRequestHistoryRebuildJobFactoryForTests(factory: (() => RebuildJob) | undefined): void {
   createRebuildJob = factory ?? (() => new RebuildWorkerJob());
 }
@@ -190,7 +174,6 @@ let notedRead: { handle: Database; day: number } | null = null;
 const keptFilesLogged = new Set<string>();
 let validatedBuildPath: string | null = null;
 
-/** Test seam: replace integrity scheduling without leaving a scanner on an old file. */
 export function setRequestHistoryIntegrityOptionsForTests(options?: RequestHistoryIntegrityOptions): void {
   closeRequestHistoryIndex();
   integrity = new RequestHistoryIntegrityMonitor(options);
@@ -213,17 +196,14 @@ function prepareIndexReplacement(): void {
   if (pending) throw new IntegrityHandedOff(pending);
 }
 
-/** Test seam: move the worker threshold; `undefined` restores the default. */
 export function setRequestHistoryWorkerRebuildMinBytesForTests(bytes: number | undefined): void {
   workerRebuildMinBytes = bytes ?? REQUEST_HISTORY_WORKER_REBUILD_MIN_BYTES;
 }
 
-/** Test seam: the largest lag indexed on the serving thread; `undefined` restores the default. */
 export function setRequestHistoryInlineTailMaxBytesForTests(bytes: number | undefined): void {
   inlineTailMaxBytes = bytes ?? REQUEST_HISTORY_INLINE_TAIL_MAX_BYTES;
 }
 
-/** Test seam: how many worker rebuilds one async refresh waits for; `undefined` restores the default. */
 export function setRequestHistoryAsyncRefreshBuildsForTests(builds: number | undefined): void {
   maxAsyncRefreshBuilds = builds ?? MAX_ASYNC_REFRESH_BUILDS;
 }
@@ -280,6 +260,93 @@ export function sourceIdentityMatches(dbHandle: Database, revision: UsageLogRevi
     && storedBirthtimeMs === Number(revision.birthtimeMs);
 }
 
+/**
+ * Persisted cross-restart identity check. Keeps strict `dev + ino` on Linux/Windows and tolerates
+ * macOS/APFS reboot `st_dev` drift when `path`, `ino`, and `birthtimeMs` match (#7041).
+ */
+export function persistedSourceIdentityMatches(
+  dbHandle: Database,
+  revision: UsageLogRevision | null,
+  platform?: NodeJS.Platform,
+): boolean {
+  const stored = readIndexedMeta(dbHandle);
+  if (revision === null) return stored.sourceSize === 0;
+  const storedPath = readStoredMetaField(dbHandle, HISTORY_META_KEYS.sourcePath);
+  if (!storedPath) return false;
+  return persistedUsageLogIdentityMatches({
+    path: storedPath,
+    dev: readStoredMetaField(dbHandle, HISTORY_META_KEYS.sourceDev),
+    ino: readStoredMetaField(dbHandle, HISTORY_META_KEYS.sourceIno),
+    birthtimeMs: Number(readStoredMetaField(dbHandle, HISTORY_META_KEYS.sourceBirthtimeMs)),
+  }, revision, platform);
+}
+
+// Spot-check boundary rows (first and last indexed lines) against the live ledger before accepting a
+// macOS/APFS reboot `st_dev` change.
+function verifyDriftedHistoryBoundary(dbHandle: Database, revision: UsageLogRevision): boolean {
+  const stored = readIndexedMeta(dbHandle);
+  return verifyHistoryBoundary(captureHistoryBoundary(dbHandle), stored.indexedOffset, revision);
+}
+
+function sameLiveLedgerIdentity(left: UsageLogRevision, right: UsageLogRevision): boolean {
+  return left.path === right.path
+    && left.dev === right.dev
+    && left.ino === right.ino
+    && left.birthtimeMs === right.birthtimeMs;
+}
+
+// Establish coverage for retiring or removing a persisted index file, and build the removal-boundary
+// guard that re-reads the locked index's state, eligibility, and boundary inside `withSoleAccess`
+// immediately before rename.
+function removalGuardForIndex(
+  state: HistoryFileState,
+  boundary: HistoryBoundarySample,
+  isEligible: (lockedState: HistoryFileState) => boolean,
+  onRejection?: (reason: "ineligible" | "coverage") => void,
+): ((lockedHandle: Database) => boolean) | null {
+  const initial = sourceIdentity();
+  if (!initial || !ledgerCoversIndex(state, initial)) return null;
+  const initialDrifted = state.source.dev !== initial.dev;
+  if (initialDrifted && !verifyHistoryBoundary(boundary, state.indexedOffset, initial)) return null;
+  return (lockedHandle: Database) => {
+    let lockedState: HistoryFileState;
+    let lockedBoundary: HistoryBoundarySample;
+    try {
+      lockedState = readHistoryFileState(lockedHandle);
+      lockedBoundary = captureHistoryBoundary(lockedHandle);
+    } catch {
+      onRejection?.("coverage");
+      return false;
+    }
+    if (!isEligible(lockedState)) {
+      onRejection?.("ineligible");
+      return false;
+    }
+    const live = sourceIdentity();
+    if (!live
+      || !sameLiveLedgerIdentity(live, initial)
+      || !ledgerCoversIndex(lockedState, live)) {
+      onRejection?.("coverage");
+      return false;
+    }
+    const lockedDrifted = lockedState.source.dev !== live.dev;
+    if (lockedDrifted && !verifyHistoryBoundary(lockedBoundary, lockedState.indexedOffset, live)) {
+      onRejection?.("coverage");
+      return false;
+    }
+    if (lockedDrifted) {
+      const afterScan = sourceIdentity();
+      if (!afterScan
+        || !sameLiveLedgerIdentity(afterScan, live)
+        || !ledgerCoversIndex(lockedState, afterScan)) {
+        onRejection?.("coverage");
+        return false;
+      }
+    }
+    return true;
+  };
+}
+
 /** Remove the index file and its WAL side files. */
 function removeIndexFiles(path: string): void {
   // Windows: a partially-opened handle from a failed `new Database` can hold
@@ -323,25 +390,43 @@ function storedSchemaVersion(handle: Database): string | null {
   return table ? metaValue(handle, HISTORY_META_KEYS.schemaVersion) : null;
 }
 
-/**
- * Make room for the current format. The old file is removed when the ledger still holds all of its
- * rows and is otherwise kept under another name. A file another process has open is not touched.
- */
-function retireOldFormat(handle: Database, schemaVersion: string | null): void {
+/** Make room for the current format. */
+function retireOldFormat(handle: Database, schemaVersion: string | null): "retired" | "preserved-successor" {
   prepareIndexReplacement();
   const state = readHistoryFileState(handle);
+  const boundary = captureHistoryBoundary(handle);
   try { handle.close(); } catch { /* already closed */ }
   if (db === handle) db = null;
-  const removable = ledgerCoversIndex(state, sourceIdentity());
-  const target = removable ? null : keptHistoryFilePath(dbPath, schemaVersion);
-  if (target) recordOwnedConfigPath(getConfigDir(), target);
-  const outcome = target ? setHistoryFileAside(dbPath, target) : removeHistoryFile(dbPath);
+  const isOldFormat = (lockedState: HistoryFileState) =>
+    lockedState.schemaVersion !== String(HISTORY_SCHEMA_VERSION);
+  let rejectionReason: "ineligible" | "coverage" | null = null;
+  const canRemove = removalGuardForIndex(state, boundary, isOldFormat, reason => {
+    rejectionReason = reason;
+  });
+  if (canRemove) {
+    const removed = removeHistoryFile(dbPath, canRemove);
+    if (removed.kind === "in-use") {
+      throw new RequestHistoryIndexBusyError("the request-history index of another OpenCodex version is still open in another process");
+    }
+    if (removed.kind === "done") {
+      console.log(`[request-history] removed the old index (format ${schemaVersion ?? "unknown"}), freed ${formatBytes(removed.bytes)}`);
+      return "retired";
+    }
+    // Another process already replaced the path with a current-format index; keep it in place.
+    if (rejectionReason === "ineligible") return "preserved-successor";
+  }
+  const target = keptHistoryFilePath(dbPath, schemaVersion);
+  const outcome = setHistoryFileAside(dbPath, target, lockedHandle => storedSchemaVersion(lockedHandle) !== String(HISTORY_SCHEMA_VERSION));
   if (outcome.kind === "in-use") {
     throw new RequestHistoryIndexBusyError("the request-history index of another OpenCodex version is still open in another process");
   }
-  console.log(target
-    ? `[request-history] kept the old index (format ${schemaVersion ?? "unknown"}, ${formatBytes(outcome.bytes)}) as ${target}: usage.jsonl no longer holds everything it was built from`
-    : `[request-history] removed the old index (format ${schemaVersion ?? "unknown"}), freed ${formatBytes(outcome.bytes)}`);
+  if (outcome.kind === "aborted") {
+    // Another process already published a current-format index (or removed the old one).
+    return "preserved-successor";
+  }
+  recordOwnedConfigPath(getConfigDir(), target);
+  console.log(`[request-history] kept the old index (format ${schemaVersion ?? "unknown"}, ${formatBytes(outcome.bytes)}) as ${target}: usage.jsonl no longer holds everything it was built from`);
+  return "retired";
 }
 
 function fileIdentity(path: string): string | null {
@@ -395,26 +480,41 @@ function openIndexDb(): Database {
   return handle;
 }
 
-function ensureSchemaAndIdentity(dbHandle: Database): "ready" | "rebuilt" {
+function ensureSchemaAndIdentity(
+  initialHandle: Database,
+): { status: "ready"; verifiedRevision: UsageLogRevision | null } | { status: "rebuilt" } {
+  let dbHandle = initialHandle;
   try {
     if (corruptHandle === dbHandle) {
       destroyAndRecreate(dbPath, "integrity check failed; index rebuilt");
-      return "rebuilt";
+      return { status: "rebuilt" };
     }
-    const storedVersion = metaValue(dbHandle, HISTORY_META_KEYS.schemaVersion);
-    if (storedVersion !== String(HISTORY_SCHEMA_VERSION)) {
-      retireOldFormat(dbHandle, storedVersion);
-      destroyAndRecreate(dbPath, `schema version ${storedVersion ?? "missing"} -> ${HISTORY_SCHEMA_VERSION}`);
-      return "rebuilt";
+    for (let attempt = 0; ; attempt += 1) {
+      const storedVersion = metaValue(dbHandle, HISTORY_META_KEYS.schemaVersion);
+      if (storedVersion === String(HISTORY_SCHEMA_VERSION)) break;
+      const outcome = retireOldFormat(dbHandle, storedVersion);
+      if (outcome === "retired") {
+        destroyAndRecreate(dbPath, `schema version ${storedVersion ?? "missing"} -> ${HISTORY_SCHEMA_VERSION}`);
+        return { status: "rebuilt" };
+      }
+      if (attempt >= 2) {
+        throw new RequestHistoryIndexBusyError("request-history index format upgrade is still in progress in another process");
+      }
+      // Another process replaced or removed the old file; reopen and validate what is now at dbPath.
+      dbHandle = openIndexDb();
     }
     const revision = sourceIdentity();
     if (!sourceIdentityMatches(dbHandle, revision)) {
-      destroyAndRecreate(dbPath, "source identity changed; index rebuilt");
-      return "rebuilt";
+      if (revision === null
+        || !persistedSourceIdentityMatches(dbHandle, revision)
+        || !verifyDriftedHistoryBoundary(dbHandle, revision)) {
+        destroyAndRecreate(dbPath, "source identity changed; index rebuilt");
+        return { status: "rebuilt" };
+      }
     }
     if (movedHandle === dbHandle) {
       destroyAndRecreate(dbPath, "ledger rows moved; index rebuilt");
-      return "rebuilt";
+      return { status: "rebuilt" };
     }
     const check = integrity.inspect(dbHandle, dbPath);
     if (check.state === "pending") throw new IntegrityHandedOff(check.promise);
@@ -424,9 +524,9 @@ function ensureSchemaAndIdentity(dbHandle: Database): "ready" | "rebuilt" {
     if (check.state === "corrupt") {
       corruptHandle = dbHandle;
       destroyAndRecreate(dbPath, "integrity check failed; index rebuilt");
-      return "rebuilt";
+      return { status: "rebuilt" };
     }
-    return "ready";
+    return { status: "ready", verifiedRevision: revision };
   } catch (error) {
     if (!isHistoryIndexCorruption(error)) throw error;
     // A file that opens but is not actually SQLite (or is mid-corruption)
@@ -434,7 +534,7 @@ function ensureSchemaAndIdentity(dbHandle: Database): "ready" | "rebuilt" {
     corruptHandle = dbHandle;
     integrity.markCorrupt(dbHandle);
     destroyAndRecreate(dbPath, "index unreadable; rebuilt");
-    return "rebuilt";
+    return { status: "rebuilt" };
   }
 }
 
@@ -550,10 +650,8 @@ function installBuild(buildPath: string, indexPath: string): void {
   validatedBuildPath = indexPath;
 }
 
-/**
- * Who is refreshing. Routing-time reads never rebuild a large ledger inline;
- * async readers do once the worker has just failed, up to `INLINE_REBUILD_MAX_BYTES`.
- */
+// Who is refreshing. Routing-time reads never rebuild a large ledger inline; async readers do once the
+// worker has just failed, up to `INLINE_REBUILD_MAX_BYTES`.
 type RefreshCaller = "routing" | "reader";
 
 /** Full rebuild, on the worker when the ledger is large enough to stall the event loop. */
@@ -607,10 +705,29 @@ function refreshOnceLockedSync(caller: RefreshCaller): RequestHistoryIndexMeta {
   openIndexDb();
   const state = ensureSchemaAndIdentity(db!);
   const handle = db!;
-  const revision = sourceIdentity();
-  if (state === "rebuilt") {
+  if (state.status === "rebuilt") {
     rebuildFromLedger(handle, "rebuilt after identity/schema mismatch", caller);
     return metaFor(handle);
+  }
+  const revision = sourceIdentity();
+  if (state.verifiedRevision !== null) {
+    if (revision === null) {
+      const current = readIndexedMeta(handle);
+      if (current.indexedRows > 0) fullRebuild(handle, "source ledger missing; index reset");
+      return metaFor(handle);
+    }
+    if (!sameLiveLedgerIdentity(revision, state.verifiedRevision)) {
+      const rebuilt = destroyAndRecreate(dbPath, "source identity changed; index rebuilt");
+      rebuildFromLedger(rebuilt, "rebuilt after identity/schema mismatch", caller);
+      return metaFor(rebuilt);
+    }
+    if (readStoredMetaField(handle, HISTORY_META_KEYS.sourceDev) !== state.verifiedRevision.dev) {
+      setMeta(handle, HISTORY_META_KEYS.sourceDev, state.verifiedRevision.dev);
+    }
+  } else if (revision !== null && !sourceIdentityMatches(handle, revision)) {
+    const rebuilt = destroyAndRecreate(dbPath, "source identity changed; index rebuilt");
+    rebuildFromLedger(rebuilt, "rebuilt after identity/schema mismatch", caller);
+    return metaFor(rebuilt);
   }
   const current = readIndexedMeta(handle);
   if (revision === null) {
@@ -626,10 +743,17 @@ function refreshOnceLockedSync(caller: RefreshCaller): RequestHistoryIndexMeta {
   }
   if (tailNextOffset < Number(revision.size)) {
     catchUpOnWorker(revision, tailNextOffset, caller);
-    const inserted = ingestSourceTail(handle, revision.path, tailNextOffset);
-    // A clean tail ingest proves the index is healthy: clear any earlier
-    // rebuild marker so status readers can distinguish rebuilds from tails.
-    if (inserted > 0) setMeta(handle, HISTORY_META_KEYS.lastError, "");
+    try {
+      const inserted = ingestSourceTail(handle, revision.path, tailNextOffset, { expected: revision });
+      // A clean tail ingest proves the index is healthy: clear any earlier
+      // rebuild marker so status readers can distinguish rebuilds from tails.
+      if (inserted > 0) setMeta(handle, HISTORY_META_KEYS.lastError, "");
+    } catch (error) {
+      if (!(error instanceof RequestHistoryIndexStaleError)) throw error;
+      const rebuilt = destroyAndRecreate(dbPath, "source identity changed; index rebuilt");
+      rebuildFromLedger(rebuilt, "rebuilt after identity/schema mismatch", caller);
+      return metaFor(rebuilt);
+    }
   }
   return metaFor(handle);
 }
@@ -653,11 +777,7 @@ function refreshLockedSync(caller: RefreshCaller): RequestHistoryIndexMeta {
   }
 }
 
-/**
- * Synchronous refresh for routing-time evidence reads (RI-06+). Never waits
- * for a worker rebuild: while one runs (this call may start it), throws
- * `RequestHistoryIndexBusyError`, which health scoring reads as unknown evidence.
- */
+/** Synchronous refresh for routing-time evidence reads (RI-06+). */
 export function openRequestHistoryIndexSync(): RequestHistoryIndexMeta {
   if (manualRebuild) throw new RequestHistoryIndexBusyError();
   try {
@@ -699,13 +819,7 @@ async function refreshWaitingForWorker(fromManualRebuild = false): Promise<Reque
   }
 }
 
-/**
- * Open (and refresh) the index. Single-flight: concurrent callers share one
- * refresh, and wait for a worker rebuild without blocking the event loop.
- * Missing/corrupt index or ledger state is repaired or reflected in the
- * returned meta; a close during a rebuild rejects with
- * `RequestHistoryIndexClosedError`.
- */
+/** Open (and refresh) the index. */
 export function openRequestHistoryIndex(): Promise<RequestHistoryIndexMeta> {
   if (!openPromise) {
     const pending = refreshWaitingForWorker().finally(() => {
@@ -742,34 +856,51 @@ export type RequestHistoryMaintenanceOutcome = "absent" | "kept" | "removed" | "
 
 /**
  * The Home's own upkeep of the index file: remove one in an old format, or one nobody has read for
- * `HISTORY_INDEX_UNUSED_DAYS`, while the ledger still holds everything in it. Never called for a
- * request. "busy" means it is worth trying again soon.
+ * `HISTORY_INDEX_UNUSED_DAYS`, while the ledger still holds everything in it.
  */
 export function maintainRequestHistoryIndex(nowMs = Date.now()): RequestHistoryMaintenanceOutcome {
   const path = historyIndexPath(getConfigDir());
   if (workerRebuild || manualRebuild || openPromise || integrityDrain) return "busy";
   removeAbandonedBuilds(path);
   if (!existsSync(path)) return "absent";
-  const state = inspectHistoryFile(path);
-  if (!state) return "kept";
+  const inspected = inspectHistoryFileWithBoundary(path);
+  if (!inspected) return "kept";
+  const { state, boundary } = inspected;
   const oldFormat = state.schemaVersion !== String(HISTORY_SCHEMA_VERSION);
   const unusedDays = utcDay(nowMs) - state.lastUsedDay;
   // An empty current file has nothing to free.
   if (!oldFormat && (unusedDays < HISTORY_INDEX_UNUSED_DAYS || state.indexedOffset === 0)) return "kept";
   const what = oldFormat ? `old index (format ${state.schemaVersion ?? "unknown"})` : `index, unused for ${unusedDays} days`;
-  if (!ledgerCoversIndex(state, sourceIdentity())) {
+  const logKept = () => {
     if (!keptFilesLogged.has(path)) {
       keptFilesLogged.add(path);
       console.log(`[request-history] kept the ${what}: usage.jsonl no longer holds everything it was built from`);
     }
+  };
+  const isEligible = (candidate: HistoryFileState): boolean => {
+    const candidateOldFormat = candidate.schemaVersion !== String(HISTORY_SCHEMA_VERSION);
+    const candidateUnusedDays = utcDay(nowMs) - candidate.lastUsedDay;
+    return candidateOldFormat
+      || (candidateUnusedDays >= HISTORY_INDEX_UNUSED_DAYS && candidate.indexedOffset > 0);
+  };
+  let rejectionReason: "ineligible" | "coverage" | null = null;
+  const canRemove = removalGuardForIndex(state, boundary, isEligible, reason => {
+    rejectionReason = reason;
+  });
+  if (!canRemove) {
+    logKept();
     return "kept";
   }
   if (db && dbPath === path) {
     if (stopIntegrityScan()) return "busy";
     closeRequestHistoryIndex();
   }
-  const outcome = removeHistoryFile(path);
+  const outcome = removeHistoryFile(path, canRemove);
   if (outcome.kind === "in-use") return "busy";
+  if (outcome.kind === "aborted") {
+    if (rejectionReason === "coverage") logKept();
+    return "kept";
+  }
   console.log(`[request-history] removed the ${what}, freed ${formatBytes(outcome.bytes)}; it is rebuilt when request history is next used`);
   return "removed";
 }
@@ -856,11 +987,7 @@ export interface HistoryEntrySelection<T> {
   finish(): T;
 }
 
-/**
- * Select rows in the index, then read them from the ledger. A row is accepted only when its line
- * is still the one that was indexed. If the ledger moved under the index, the index is rebuilt
- * once; a second mismatch reports the history as unavailable instead of guessing.
- */
+/** Select rows in the index, then read them from the ledger. */
 export async function withRequestHistoryEntries<T>(
   select: (handle: Database, meta: RequestHistoryIndexMeta) => HistoryEntrySelection<T>,
 ): Promise<T> {
@@ -950,11 +1077,7 @@ export async function requestHistoryIndexStatus(): Promise<RequestHistoryIndexMe
   return openRequestHistoryIndex();
 }
 
-/**
- * Raw handle for analytics-style queries. Callers must await
- * `openRequestHistoryIndex()` first; the handle is valid until
- * `closeRequestHistoryIndex()`.
- */
+/** Raw handle for analytics-style queries. */
 export function requestHistoryDb(): Database {
   if (!db) throw new Error("request-history index is not open");
   return db;

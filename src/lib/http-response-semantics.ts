@@ -1,11 +1,3 @@
-/**
- * Shared response rules for raw outbound transports and internal response consumers.
- *
- * `fetch` applies null-body and content-coding rules below the Response constructor.
- * Raw socket transports apply them explicitly; internal response consumers also need a
- * consistent Content-Type match before choosing their body decoder.
- */
-
 /** Match the exact type/subtype, ignoring case and parameters (RFC 9110 section 8.3.1). */
 export function hasResponseMediaType(headers: Headers, mediaType: string): boolean {
   return headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() === mediaType.toLowerCase();
@@ -32,7 +24,7 @@ export function isNullBodyStatus(status: number): boolean {
 }
 
 /** What a transport must do with the coding a response declares. */
-export type ContentCoding =
+type ContentCoding =
   | { kind: "identity" }
   | { kind: "decodable"; format: "gzip" | "deflate" }
   | { kind: "unsupported"; coding: string };

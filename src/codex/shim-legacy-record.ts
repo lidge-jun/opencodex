@@ -31,7 +31,7 @@ const SIDE_BY_SIDE_ORIGINAL = /^codex(\.(exe|com|bat|cmd|ps1))?$/i;
 const MAX_LEGACY_ENTRIES = 3;
 const BACKUP_MARKER_SCAN_BYTES = 16 * 1024;
 
-export type LegacyShimRecordVerdict =
+type LegacyShimRecordVerdict =
   | { ok: true; files: ShimFileState[]; directory: string }
   | { ok: false; reason: string };
 
@@ -107,13 +107,13 @@ export function validateLegacyWindowsShimRecord(value: unknown, api: PlatformPat
   return { ok: true, files, directory };
 }
 
-export interface LegacyShimDiskDeps {
+interface LegacyShimDiskDeps {
   lstat?: (path: string) => { isFile(): boolean; isDirectory(): boolean; isSymbolicLink(): boolean; size: number | bigint; nlink?: number | bigint; dev?: number | bigint; ino?: number | bigint };
   realpath?: (path: string) => string;
   readPrefix?: (path: string, bytes: number) => string;
 }
 
-export type LegacyShimDirectoryVerdict =
+type LegacyShimDirectoryVerdict =
   /** `resolved` is null when the recorded directory no longer exists: nothing to act on. */
   | { ok: true; resolved: string | null; identity: string | null }
   | { ok: false; reason: string };
@@ -206,7 +206,7 @@ export function legacyShimFilesProblem(files: readonly ShimFileState[], resolved
   return null;
 }
 
-export type LegacyShimCheck =
+type LegacyShimCheck =
   | { ok: true; files: ShimFileState[]; recordedDirectory: string; resolvedDirectory: string | null; directoryIdentity: string | null }
   | { ok: false; reason: string };
 

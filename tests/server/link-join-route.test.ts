@@ -11,7 +11,6 @@ import { quoteRemote, remoteOcxArgv } from "../../src/link/ssh-argv";
 const LINK_ID = "lnk_0123456789abcdef";
 const REVOKE_COMMAND = quoteRemote(remoteOcxArgv(["link", "revoke", "--link-id", LINK_ID]));
 
-/** The issue command up to its variable arguments, wrapped in the remote PATH prelude. */
 function isWrappedIssue(argv: readonly string[]): boolean {
   return (argv.at(-1) ?? "").startsWith(`${quoteRemote(remoteOcxArgv(["link", "issue", "--alias"]))} `);
 }
@@ -45,7 +44,6 @@ function runnerFor(calls: string[][], issueResult = true): SshRunner {
   };
 }
 
-/** Keep the fake tunnel alive until its owner stops it. */
 function tunnelFor(order: string[]) {
   return {
     pid: 123,
@@ -57,6 +55,7 @@ function tunnelFor(order: string[]) {
 /** Return the link-auth challenge before accepting the issued key. */
 function challengedFetch(order?: string[]) {
   return async (_input: RequestInfo | URL, init?: RequestInit) => {
+    expect(init).toMatchObject({ proxy: false });
     const authed = new Headers(init?.headers).get("x-opencodex-api-key") === KEY;
     order?.push(authed ? "readyz:key" : "readyz:probe");
     return new Response(null, { status: authed ? 200 : 401 });

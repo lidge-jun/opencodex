@@ -1,3 +1,5 @@
+import { createDeltaSentinelWatch } from "./turns";
+import { M1_SCENARIOS } from "../sim/cases";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -5,31 +7,43 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { compareTraces, MAX_R04_ABORT_PROPAGATION_MS, validateScenarioInvariants } from "./comparator";
+import type { LedgerEntry } from "../schema";
+import { compareTraces, validateScenarioInvariants } from "./comparator";
 import {
-  createDeltaSentinelWatch,
   createEngineAdminToken,
-  createSentinelGateRelease,
   fetchManagementSnapshot,
   formatEngineStartupLogs,
-  type GateRelease,
-  R07C_RST_SENTINEL,
   REPO_ROOT,
   sendResponsesRequest,
   startUpstream,
 } from "./engine-runner";
-import { runNegativeControls } from "./negative-controls";
+import { ALL_LIVE_FAULTS, runLiveFaults } from "../mutate/live";
+import { describeLiveResult } from "../mutate/run-live";
+import { recordedRequest, runNegativeControls } from "./negative-controls";
+import { requireNamespace } from "../drive/network";
 import {
   computeEngineColumns,
   computeFixtureHash,
   computeHarnessHash,
   evaluateRustProvenance,
+  listHarnessFiles,
   parseCliArgs,
   resolveUpstreamSource,
 } from "./run-m1";
 import { createSseSpecParser, parseSseBytes, parseSseText } from "./sse-spec-parser";
-import { M1_SCENARIOS, type RunsJsonlRow, type ScenarioTrace } from "./types";
+import type { RunsJsonlRow, ScenarioTrace } from "./types";
 import { assertWave2Checks } from "./wave2-self-check";
+
+/** For systems without network namespaces. Passed on to the runs below. */
+const allowOpenEgress = process.argv.includes("--allow-open-egress");
+const OPEN_EGRESS = allowOpenEgress ? ["--allow-open-egress"] : [];
+
+function dispatches(scenario: string, ...targets: ("p1" | "p2")[]) {
+  return targets.map((target, i) => ({
+    seq: i + 1, scenario, target, method: "POST", path: "/" + target + "/v1/responses", ...recordedRequest({}),
+    startedAtMs: 1, aborted: false, abortedAtMs: null, completed: true, statusSent: scenario === "R08" && i === 1 ? 400 : 200,
+  }));
+}
 
 function assertSseSpecParser(): void {
   // 1. Mixed CR, LF, CRLF, split CRLF, UTF-8 multibyte + non-BMP split across 1-2 byte chunks,
@@ -116,8 +130,8 @@ function assertSseSpecParser(): void {
     ],
     upstream: {
       scenario: "R01",
-      activeResponses: 0,
-      dispatches: [],
+      activeResponses: 0, receivedRequests: 1, otherRequests: [],
+      dispatches: dispatches("R01", "p1"),
       dispatchesByTarget: { p1: 0, p2: 0 },
       gates: { r01_completion: { waiting: false, released: false } },
     },
@@ -176,8 +190,8 @@ function assertSseSpecParser(): void {
     ],
     upstream: {
       scenario: "R02",
-      activeResponses: 0,
-      dispatches: [],
+      activeResponses: 0, receivedRequests: 1, otherRequests: [],
+      dispatches: dispatches("R02", "p1"),
       dispatchesByTarget: { p1: 1, p2: 0 },
       gates: { r01_completion: { waiting: false, released: false } },
     },
@@ -193,6 +207,12 @@ function assertSseSpecParser(): void {
     validateScenarioInvariants(corruptR02Trace).some((e) => e.includes("deltaArguments")),
     "R02 must reject corrupted function_call_arguments.delta even when final arguments match",
   );
+
+  /** Replaces a turn's stream, raw and parsed together, as the runner records it. */
+  const setStream = (trace: ScenarioTrace, raw: string): void => {
+    trace.turns[0]!.rawBodyText = raw;
+    trace.turns[0]!.sse = parseSseText(raw);
+  };
 
   // 8. SSE event name mismatch must fail comparison even with identical JSON effectiveType.
   const makeR01WithEvent = (
@@ -234,8 +254,8 @@ function assertSseSpecParser(): void {
       ],
       upstream: {
         scenario: "R01",
-        activeResponses: 0,
-        dispatches: [],
+        activeResponses: 0, receivedRequests: 1, otherRequests: [],
+        dispatches: dispatches("R01", "p1"),
         dispatchesByTarget: { p1: 1, p2: 0 },
         gates: { r01_completion: { waiting: false, released: true } },
       },
@@ -342,8 +362,8 @@ function assertSseSpecParser(): void {
     ],
     upstream: {
       scenario: "R05",
-      activeResponses: 0,
-      dispatches: [],
+      activeResponses: 0, receivedRequests: 2, otherRequests: [],
+      dispatches: dispatches("R05", "p1", "p2"),
       dispatchesByTarget: { p1: 1, p2: 1 },
       gates: { r01_completion: { waiting: false, released: false } },
     },
@@ -402,8 +422,8 @@ function assertSseSpecParser(): void {
     ],
     upstream: {
       scenario: "R08",
-      activeResponses: 0,
-      dispatches: [],
+      activeResponses: 0, receivedRequests: 4, otherRequests: [],
+      dispatches: dispatches("R08", "p1", "p1", "p1", "p2"),
       dispatchesByTarget: { p1: 3, p2: 1 },
       gates: { r01_completion: { waiting: false, released: false } },
     },
@@ -446,26 +466,25 @@ function assertSseSpecParser(): void {
     ],
     upstream: {
       scenario: "R03",
-      activeResponses: 0,
+      activeResponses: 0, receivedRequests: 1, otherRequests: [],
       dispatchesByTarget: { p1: 2, p2: 0 },
       gates: { r01_completion: { waiting: false, released: false } },
       dispatches: [
-        { seq: 1, target: "p1", scenario: "R03", method: "POST", path: "/p1/v1/responses", headers: {}, body: { model: "m1", stream: true, input: [{ role: "user", content: "r03-turn-1" }], tools: [{ type: "function", name: "probe" }] }, startedAtMs: 1, aborted: false, abortedAtMs: null, completed: true, statusSent: 200 },
+        { seq: 1, target: "p1", scenario: "R03", method: "POST", path: "/p1/v1/responses", ...recordedRequest({ model: "m1", stream: true, input: [{ role: "user", content: "r03-turn-1" }], tools: [{ type: "function", name: "probe" }] }), startedAtMs: 1, aborted: false, abortedAtMs: null, completed: true, statusSent: 200 },
         {
           seq: 2,
           target: "p1",
           scenario: "R03",
           method: "POST",
           path: "/p1/v1/responses",
-          headers: {},
-          body: {
+          ...recordedRequest({
             model: "m1",
             input: [
               { role: "user", content: "r03-turn-1" },
               { type: "function_call", call_id: "call_r03_1", name: "probe", arguments: '{"q":"ok"}' },
               { type: "function_call_output", call_id: "call_r03_1", output: "{}" },
             ],
-          },
+          }),
           startedAtMs: 2,
           aborted: false,
           abortedAtMs: null,
@@ -520,7 +539,7 @@ function assertSseSpecParser(): void {
 
   // 14. P0-E2E-8 & P0-E2E-5: R07A/R07B require HTTP 200, text/event-stream, [DONE] immediately after synthetic terminal,
   //     hasTrailingTruncatedFrame===false, terminalSource==="synthetic", and R07B allows at most 1 malformed frame.
-  const makeR07ATrace = (rawSse: string, terminalSource = "synthetic"): ScenarioTrace => ({
+  const makeR07ATrace = (rawSse: string, terminalSource = "synthetic", firstDeltaBeforeRelease: boolean | null = true): ScenarioTrace => ({
     engine: "ts",
     scenario: "R07A",
     turns: [
@@ -533,7 +552,7 @@ function assertSseSpecParser(): void {
         sse: parseSseText(rawSse),
         jsonBody: null,
         rawBodyText: rawSse,
-        firstDeltaBeforeRelease: null,
+        firstDeltaBeforeRelease,
         abortedByClient: false,
         clientAbortedAtMs: null,
         abortPropagationMs: null,
@@ -541,7 +560,7 @@ function assertSseSpecParser(): void {
         elapsedMs: 1,
       },
     ],
-    upstream: { scenario: "R07A", activeResponses: 0, dispatches: [], dispatchesByTarget: { p1: 1, p2: 0 }, gates: { r01_completion: { waiting: false, released: false } } },
+    upstream: { scenario: "R07A", activeResponses: 0, receivedRequests: 1, otherRequests: [], dispatches: dispatches("R07A", "p1"), dispatchesByTarget: { p1: 1, p2: 0 }, gates: { r01_completion: { waiting: false, released: false } } },
     management: {
       activeTurnCount: 0,
       isDraining: false,
@@ -565,6 +584,12 @@ function assertSseSpecParser(): void {
     validateScenarioInvariants(makeR07ATrace(r07aGoodSse, "upstream")).some((e) => e.includes("synthetic")),
     "R07A with terminalSource !== synthetic must fail",
   );
+  for (const notGated of [false, null]) {
+    assert.ok(
+      validateScenarioInvariants(makeR07ATrace(r07aGoodSse, "synthetic", notGated)).some((e) => e.includes("firstDeltaBeforeRelease")),
+      "R07A whose close was not gated on the client receiving before-reset must fail",
+    );
+  }
 
   const makeR07BTrace = (rawSse: string): ScenarioTrace => ({
     engine: "ts",
@@ -587,7 +612,7 @@ function assertSseSpecParser(): void {
         elapsedMs: 1,
       },
     ],
-    upstream: { scenario: "R07B", activeResponses: 0, dispatches: [], dispatchesByTarget: { p1: 1, p2: 0 }, gates: { r01_completion: { waiting: false, released: false } } },
+    upstream: { scenario: "R07B", activeResponses: 0, receivedRequests: 1, otherRequests: [], dispatches: dispatches("R07B", "p1"), dispatchesByTarget: { p1: 1, p2: 0 }, gates: { r01_completion: { waiting: false, released: false } } },
     management: {
       activeTurnCount: 0,
       isDraining: false,
@@ -624,16 +649,16 @@ function assertSseSpecParser(): void {
   const r01JsonB = makeR01WithEvent("rust", "response.output_text.delta");
   const r01MutatedRaw = r01JsonB.turns[0]!.rawBodyText.replace('"status":"completed"', '"status":"completed","model":"wrong-model"');
   r01JsonB.turns[0]!.rawBodyText = r01MutatedRaw;
-  r01JsonB.turns[0]!.sse = parseSseText(r01MutatedRaw);
+  setStream(r01JsonB, r01MutatedRaw);
   assert.equal(compareTraces(r01JsonA, r01JsonB).ok, false, "full SSE JSON payload diff must catch model divergence");
 
   const r01ReqA = makeR01WithEvent("ts", "response.output_text.delta");
   const r01ReqB = makeR01WithEvent("rust", "response.output_text.delta");
   r01ReqA.upstream.dispatches = [
-    { seq: 1, target: "p1", scenario: "R01", method: "POST", path: "/p1/v1/responses", headers: { authorization: "Bearer synth-key" }, body: { model: "m1", stream: true }, startedAtMs: 1, aborted: false, abortedAtMs: null, completed: true, statusSent: 200 },
+    { seq: 1, target: "p1", scenario: "R01", method: "POST", path: "/p1/v1/responses", ...recordedRequest({ model: "m1", stream: true }, { authorization: "Bearer synth-key" }), startedAtMs: 1, aborted: false, abortedAtMs: null, completed: true, statusSent: 200 },
   ];
   r01ReqB.upstream.dispatches = [
-    { seq: 1, target: "p1", scenario: "R01", method: "POST", path: "/p1/v1/responses", headers: { authorization: "Bearer wrong-key" }, body: { model: "m1", stream: true }, startedAtMs: 1, aborted: false, abortedAtMs: null, completed: true, statusSent: 200 },
+    { seq: 1, target: "p1", scenario: "R01", method: "POST", path: "/p1/v1/responses", ...recordedRequest({ model: "m1", stream: true }, { authorization: "Bearer wrong-key" }), startedAtMs: 1, aborted: false, abortedAtMs: null, completed: true, statusSent: 200 },
   ];
   assert.equal(compareTraces(r01ReqA, r01ReqB).ok, false, "upstream request header diff must catch authorization mismatch");
 
@@ -656,18 +681,18 @@ function assertSseSpecParser(): void {
         firstDeltaBeforeRelease: null,
         abortedByClient: true,
         clientAbortedAtMs: 1000,
-        abortPropagationMs: MAX_R04_ABORT_PROPAGATION_MS + 500,
+        abortPropagationMs: 2000 + 500,
         networkError: null,
         elapsedMs: 10,
       },
     ],
     upstream: {
       scenario: "R04",
-      activeResponses: 0,
+      activeResponses: 0, receivedRequests: 1, otherRequests: [],
       dispatchesByTarget: { p1: 1, p2: 0 },
       gates: { r01_completion: { waiting: false, released: false } },
       dispatches: [
-        { seq: 1, target: "p1", scenario: "R04", method: "POST", path: "/p1/v1/responses", headers: {}, body: {}, startedAtMs: 990, aborted: true, abortedAtMs: 1000 + MAX_R04_ABORT_PROPAGATION_MS + 500, completed: false, statusSent: 200 },
+        { seq: 1, target: "p1", scenario: "R04", method: "POST", path: "/p1/v1/responses", ...recordedRequest({}), startedAtMs: 990, aborted: true, abortedAtMs: 1000 + 2000 + 500, completed: false, statusSent: 200 },
       ],
     },
     management: {
@@ -711,9 +736,9 @@ function assertSseSpecParser(): void {
     ],
     upstream: {
       scenario: "R07C",
-      activeResponses: 0,
+      activeResponses: 0, receivedRequests: 1, otherRequests: [],
       dispatches: [
-        { seq: 1, target: "p1", scenario: "R07C", method: "POST", path: "/p1/v1/responses", headers: {}, body: { model: "m1" }, startedAtMs: 1, aborted: false, abortedAtMs: null, completed: false, statusSent: 200, rstInjected },
+        { seq: 1, target: "p1", scenario: "R07C", method: "POST", path: "/p1/v1/responses", ...recordedRequest({ model: "m1" }), startedAtMs: 1, aborted: false, abortedAtMs: null, completed: false, statusSent: 200, rstInjected },
       ],
       dispatchesByTarget: { p1: 1, p2: 0 },
       gates: { r01_completion: { waiting: false, released: false } },
@@ -744,7 +769,7 @@ function assertSseSpecParser(): void {
   // The R07C RST gate opens only once the accumulated deltas complete "before-rst": an empty or
   // partial delta first must not release it, and a split sentinel releases on its last piece.
   const releaseIndex = (deltas: string[]): number | null => {
-    const watch = createDeltaSentinelWatch(R07C_RST_SENTINEL);
+    const watch = createDeltaSentinelWatch("before-rst");
     const raw =
       'event: response.created\ndata: {"type":"response.created","response":{"id":"resp_r07c"}}\n\n' +
       deltas
@@ -760,47 +785,11 @@ function assertSseSpecParser(): void {
   assert.equal(releaseIndex(["", "before"]), null, "an incomplete sentinel never releases");
   assert.equal(releaseIndex(["before-rst", "again"]), 1);
 
-  // The R07C wiring executeScenario uses: it must release the gate (and record
-  // firstDeltaBeforeRelease) only on the completing event, and the fallback must release
-  // without that record. A first-delta condition fails these checks.
-  const driveR07cRelease = (deltas: string[], runFallback: boolean) => {
-    const releasedAt: number[] = [];
-    let current = -1;
-    const gate: GateRelease = {
-      state: { attempted: false, acked: false, error: null },
-      trigger: (_abort) => {
-        gate.state.attempted = true;
-        gate.state.acked = true;
-        releasedAt.push(current);
-        return Promise.resolve();
-      },
-      isIdle: () => !gate.state.acked,
-    };
-    const wiring = createSentinelGateRelease(gate, R07C_RST_SENTINEL);
-    const raw = deltas
-      .map((d) => 'event: response.output_text.delta\ndata: ' + JSON.stringify({ type: "response.output_text.delta", delta: d }) + "\n\n")
-      .join("");
-    parseSseText(raw).events.forEach((ev, i) => {
-      current = i;
-      wiring.onEvent(ev, { abortClient: () => undefined });
-    });
-    if (runFallback) {
-      current = -2;
-      // The fake trigger runs synchronously, before onTimeout reaches its first await.
-      void wiring.fallbackReleaseAfterMs.onTimeout({ abortClient: () => undefined });
-    }
-    return { releasedAt, firstDeltaBeforeRelease: wiring.firstDeltaBeforeRelease() };
-  };
-  assert.deepEqual(driveR07cRelease(["", "bef", "ore-rst"], true), { releasedAt: [2], firstDeltaBeforeRelease: true });
-  assert.deepEqual(driveR07cRelease(["", "before-rst"], false), { releasedAt: [1], firstDeltaBeforeRelease: true });
-  assert.deepEqual(
-    driveR07cRelease(["", "before"], true),
-    { releasedAt: [-2], firstDeltaBeforeRelease: false },
-    "an incomplete sentinel is released only by the fallback, without firstDeltaBeforeRelease",
-  );
-  assert.deepEqual(driveR07cRelease([], true), { releasedAt: [-2], firstDeltaBeforeRelease: false });
+  // The simulator integration test drives a buffering relay to deadline and verifies no release.
+  assert.equal(releaseIndex([]), null);
+  assert.equal(releaseIndex(["", "bef", "ore-rst"]), 3);
 
-  // 16. Explicit runtime I/O detail normalization on response.failed (code==="upstream_reset" ONLY).
+  // 16. A runtime's own words for a reset are part of the output. Only a ledger entry can excuse them.
   const makeR07CWithErrorMsg = (engine: "ts" | "rust", code: string, message: string): ScenarioTrace => {
     const rawSse =
       'event: response.created\ndata: {"type":"response.created","response":{"id":"resp_r07c","status":"in_progress"}}\n\n' +
@@ -823,116 +812,36 @@ function assertSseSpecParser(): void {
     "Upstream stream terminated unexpectedly: ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()";
   const rustResetMsg =
     "Upstream stream terminated unexpectedly: connection reset by peer (os error 54)";
-  assert.equal(
-    compareTraces(
-      makeR07CWithErrorMsg("ts", "upstream_reset", bunResetMsg),
-      makeR07CWithErrorMsg("rust", "upstream_reset", rustResetMsg),
-    ).ok,
-    true,
-    "valid upstream_reset with distinct Bun vs Rust runtime I/O details must normalize and pass",
+  const bunReset = makeR07CWithErrorMsg("ts", "upstream_reset", bunResetMsg);
+  const rustReset = makeR07CWithErrorMsg("rust", "upstream_reset", rustResetMsg);
+  assert.equal(compareTraces(bunReset, makeR07CWithErrorMsg("rust", "upstream_reset", bunResetMsg)).ok, true);
+  const resetDiff = compareTraces(bunReset, rustReset);
+  assert.equal(resetDiff.ok, false, "different reset messages must fail without a ledger entry");
+  assert.deepEqual(
+    resetDiff.differences.map((difference) => difference.pointer),
+    ["error", "last_error"].map((field) => "/client/t1/events/2/data/response/" + field + "/message"),
   );
-  // Negative control 1: wrong prefix must NOT be normalized.
+  // Later checks move the clock, so the entries carry a fixed date.
+  const now = new Date("2027-01-10T12:00:00.000Z");
+  const resetEntries: LedgerEntry[] = ["error", "last_error"].map((field) => ({
+    v: 1, id: "reset-" + field, class: "runtime-text", cases: ["responses.r07c_mid_stream_rst"],
+    where: "/client/t1/events/-1/data/response/" + field + "/message",
+    ts: { matches: "^Upstream stream terminated unexpectedly: ECONNRESET: .{1,200}$" },
+    rust: { matches: "^Upstream stream terminated unexpectedly: .{1,60} \\(os error \\d+\\)$" },
+    reason: "The runtimes describe a TCP reset in their own words",
+    openedAt: "2027-01-01", owner: "self-check", approvedIn: "#1", expires: "2027-01-10",
+  }));
+  const withLedger = (entries: LedgerEntry[], at = now, rust = rustReset) =>
+    compareTraces(bunReset, rust, { entries, now: at, currentPhase: "phase-17", caseId: "responses.r07c_mid_stream_rst" });
+  assert.equal(withLedger(resetEntries).ok, true, "entries for both differences excuse them");
+  assert.equal(withLedger(resetEntries.slice(0, 1)).ok, false, "the unpinned difference still fails");
+  assert.equal(withLedger(resetEntries, new Date("2027-01-11T00:00:00.000Z")).ok, false, "expired entries excuse nothing");
   assert.equal(
-    compareTraces(
-      makeR07CWithErrorMsg("ts", "upstream_reset", bunResetMsg),
-      makeR07CWithErrorMsg("rust", "upstream_reset", "Socket reset: connection reset by peer"),
-    ).ok,
+    withLedger(resetEntries, now, makeR07CWithErrorMsg("rust", "upstream_reset", rustResetMsg.replace("(os error 54)", ""))).ok,
     false,
-    "upstream_reset message without exact required prefix must NOT be normalized",
-  );
-  // Negative control 2: empty detail after prefix (or bare prefix without colon/space) must NOT be normalized.
-  assert.equal(
-    compareTraces(
-      makeR07CWithErrorMsg("ts", "upstream_reset", bunResetMsg),
-      makeR07CWithErrorMsg("rust", "upstream_reset", "Upstream stream terminated unexpectedly: "),
-    ).ok,
-    false,
-    "upstream_reset message with empty detail after prefix must NOT be normalized",
-  );
-  assert.equal(
-    compareTraces(
-      makeR07CWithErrorMsg("ts", "upstream_reset", bunResetMsg),
-      makeR07CWithErrorMsg("rust", "upstream_reset", "Upstream stream terminated unexpectedly"),
-    ).ok,
-    false,
-    "upstream_reset message without trailing detail must NOT be normalized",
-  );
-  // Negative control 3: non-upstream_reset code must NOT be normalized (even with matching prefix).
-  const makeR06WithErrorMsg = (engine: "ts" | "rust", message: string): ScenarioTrace => {
-    const rawSse =
-      'event: response.created\ndata: {"type":"response.created","response":{"id":"resp_r06","status":"in_progress"}}\n\n' +
-      'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"partial"}\n\n' +
-      `event: response.failed\ndata: ${JSON.stringify({
-        type: "response.failed",
-        response: {
-          status: "failed",
-          error: { type: "server_error", code: "server_is_overloaded", message },
-          last_error: { type: "server_error", code: "server_is_overloaded", message },
-        },
-      })}\n\n` +
-      "data: [DONE]\n\n";
-    return {
-      engine,
-      scenario: "R06",
-      turns: [
-        {
-          turnIndex: 0,
-          model: "combo/ov",
-          status: 200,
-          contentType: "text/event-stream; charset=utf-8",
-          headers: { "content-type": "text/event-stream; charset=utf-8", "x-opencodex-request-id": `ocx-r06-${engine}` },
-          sse: parseSseText(rawSse),
-          jsonBody: null,
-          rawBodyText: rawSse,
-          firstDeltaBeforeRelease: null,
-          abortedByClient: false,
-          clientAbortedAtMs: null,
-          abortPropagationMs: null,
-          networkError: null,
-          elapsedMs: 1,
-        },
-      ],
-      upstream: { scenario: "R06", activeResponses: 0, dispatches: [], dispatchesByTarget: { p1: 1, p2: 0 }, gates: { r01_completion: { waiting: false, released: false } } },
-      management: {
-        activeTurnCount: 0,
-        isDraining: false,
-        logsTotal: 1,
-        logs: [{ requestId: `ocx-r06-${engine}`, status: 503, closeReason: "terminal", terminalSource: "synthetic", provider: "combo", model: "m-combo-fail", requestedModel: "combo/ov", inputTokens: null, outputTokens: null, totalTokens: null, attemptCount: 1, spendSends: 1, spendSettled: 1, spendUnresolved: 0 }],
-        usageTotals: null,
-      },
-    };
-  };
-  assert.equal(
-    compareTraces(
-      makeR06WithErrorMsg("ts", bunResetMsg),
-      makeR06WithErrorMsg("rust", rustResetMsg),
-    ).ok,
-    false,
-    "non-upstream_reset error code must NOT normalize message detail",
+    "an entry with another wording excuses nothing",
   );
 
-  // P1-E1 negative controls: secrets, panic/TODO, HTTP 401/403 (no I/O token), control chars, >256 chars, error!=last_error.
-  const forbiddenResetMsgs = [
-    "Upstream stream terminated unexpectedly: socket closed Bearer secret-tok",
-    "Upstream stream terminated unexpectedly: connection reset sk-live1234",
-    "Upstream stream terminated unexpectedly: stream panic at src/main.rs:10",
-    "Upstream stream terminated unexpectedly: TODO socket reset",
-    "Upstream stream terminated unexpectedly: connection closed token=abc",
-    "Upstream stream terminated unexpectedly: HTTP 401 Unauthorized",
-    "Upstream stream terminated unexpectedly: 403 Forbidden",
-    "Upstream stream terminated unexpectedly: socket closed\ninjected",
-    `Upstream stream terminated unexpectedly: socket ${"x".repeat(260)}`,
-  ];
-  for (const badMsg of forbiddenResetMsgs) {
-    assert.equal(
-      compareTraces(
-        makeR07CWithErrorMsg("ts", "upstream_reset", bunResetMsg),
-        makeR07CWithErrorMsg("rust", "upstream_reset", badMsg),
-      ).ok,
-      false,
-      `P1-E1: forbidden/non-IO detail must NOT normalize: ${JSON.stringify(badMsg.slice(0, 80))}`,
-    );
-  }
   // error.message !== last_error.message must NOT normalize and must fail invariant.
   const mismatchedErrorLastErrorSse =
     'event: response.created\ndata: {"type":"response.created","response":{"id":"resp_r07c","status":"in_progress"}}\n\n' +
@@ -981,7 +890,7 @@ function assertSseSpecParser(): void {
         { turnIndex: 1, model: "p1/m-fail", status: 400, contentType: "application/json", headers: { "x-opencodex-request-id": "ocx-r08-2" }, sse: null, jsonBody: { error: { type: "invalid_request_error", code: opts?.t1ErrCode ?? "invalid_request", message: "synthetic 400" } }, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, clientAbortedAtMs: null, abortPropagationMs: null, networkError: null, elapsedMs: 1 },
         { turnIndex: 2, model: "combo/ov", status: 200, contentType: "text/event-stream", headers: { "x-opencodex-request-id": "ocx-r08-3" }, sse: t2Sse, jsonBody: null, rawBodyText: "", firstDeltaBeforeRelease: null, abortedByClient: false, clientAbortedAtMs: null, abortPropagationMs: null, networkError: null, elapsedMs: 1 },
       ],
-      upstream: { scenario: "R08", activeResponses: 0, dispatches: [], dispatchesByTarget: { p1: 3, p2: 1 }, gates: { r01_completion: { waiting: false, released: false } } },
+      upstream: { scenario: "R08", activeResponses: 0, receivedRequests: 4, otherRequests: [], dispatches: dispatches("R08", "p1", "p1", "p1", "p2"), dispatchesByTarget: { p1: 3, p2: 1 }, gates: { r01_completion: { waiting: false, released: false } } },
       management: {
         activeTurnCount: 0,
         isDraining: false,
@@ -1002,14 +911,14 @@ function assertSseSpecParser(): void {
   assert.ok(validateScenarioInvariants(makeGoodR08({ t2Text: "wrong" })).some((e) => e.includes("r08-p2-ok")));
   assert.ok(validateScenarioInvariants(makeGoodR08({ t2InTokens: 1 })).some((e) => e.includes("R08 turn[2]: unexpected SSE usage")));
 
-  // CodeRabbit R2 #5: invalid/null timestamp must NOT be masked to "<ts>", while two valid timestamps match.
+  // No engine writes a clock value into these bodies, so a different created_at is a real difference.
   const tsValidA = makeR01WithEvent("ts", "response.output_text.delta");
   const tsValidB = makeR01WithEvent("rust", "response.output_text.delta");
   const tsNullB = makeR01WithEvent("rust", "response.output_text.delta");
-  tsValidA.turns[0]!.sse = parseSseText(tsValidA.turns[0]!.rawBodyText.replace('"status":"completed"', '"status":"completed","created_at":1700000001'));
-  tsValidB.turns[0]!.sse = parseSseText(tsValidB.turns[0]!.rawBodyText.replace('"status":"completed"', '"status":"completed","created_at":1700000999'));
-  tsNullB.turns[0]!.sse = parseSseText(tsNullB.turns[0]!.rawBodyText.replace('"status":"completed"', '"status":"completed","created_at":null'));
-  assert.equal(compareTraces(tsValidA, tsValidB).ok, true, "two valid numeric timestamps must compare equal");
+  setStream(tsValidA, tsValidA.turns[0]!.rawBodyText.replace('"status":"completed"', '"status":"completed","created_at":1700000001'));
+  setStream(tsValidB, tsValidB.turns[0]!.rawBodyText.replace('"status":"completed"', '"status":"completed","created_at":1700000999'));
+  setStream(tsNullB, tsNullB.turns[0]!.rawBodyText.replace('"status":"completed"', '"status":"completed","created_at":null'));
+  assert.equal(compareTraces(tsValidA, tsValidB).ok, false, "a different created_at must fail");
   assert.equal(compareTraces(tsValidA, tsNullB).ok, false, "R2 #5: null created_at must NOT be masked to <ts>");
 
   // CodeRabbit R2 #6: data: {"type":"[DONE]"} must NOT satisfy [DONE] sentinel check.
@@ -1022,11 +931,11 @@ function assertSseSpecParser(): void {
   // CodeRabbit R2 #7: SSE id: and retry: differences must fail compareTraces.
   const sseIdA = makeR01WithEvent("ts", "response.output_text.delta");
   const sseIdB = makeR01WithEvent("rust", "response.output_text.delta");
-  sseIdA.turns[0]!.sse = parseSseText(`id: cursor-a\nretry: 1000\n${sseIdA.turns[0]!.rawBodyText}`);
-  sseIdB.turns[0]!.sse = parseSseText(`id: cursor-b\nretry: 1000\n${sseIdB.turns[0]!.rawBodyText}`);
+  setStream(sseIdA, `id: cursor-a\nretry: 1000\n${sseIdA.turns[0]!.rawBodyText}`);
+  setStream(sseIdB, `id: cursor-b\nretry: 1000\n${sseIdB.turns[0]!.rawBodyText}`);
   assert.equal(compareTraces(sseIdA, sseIdB).ok, false, "R2 #7: SSE id: mismatch must fail compareTraces");
   const sseRetryB = makeR01WithEvent("rust", "response.output_text.delta");
-  sseRetryB.turns[0]!.sse = parseSseText(`id: cursor-a\nretry: 2500\n${sseRetryB.turns[0]!.rawBodyText}`);
+  setStream(sseRetryB, `id: cursor-a\nretry: 2500\n${sseRetryB.turns[0]!.rawBodyText}`);
   assert.equal(compareTraces(sseIdA, sseRetryB).ok, false, "R2 #7: SSE retry: mismatch must fail compareTraces");
 
   // CodeRabbit R2 #8: non-SSE response with failed JSON parse must compare rawBodyText.
@@ -1037,7 +946,7 @@ function assertSseSpecParser(): void {
   rawBodyB.turns[1]!.jsonBody = null;
   rawBodyB.turns[1]!.rawBodyText = "bad request";
   assert.ok(
-    compareTraces(rawBodyA, rawBodyB).mismatches.some((m) => m.includes("nonSseRawBody")),
+    compareTraces(rawBodyA, rawBodyB).mismatches.some((m) => m.includes("/client/t2/events") || m.includes("/client/t2/body")),
     "R2 #8: differing non-SSE rawBodyText when jsonBody===null must produce diff mismatch",
   );
 
@@ -1113,7 +1022,7 @@ async function assertCliAndRunnerGuards(): Promise<void> {
   assert.throws(() => parseCliArgs(["--upstream-url", "https://127.0.0.1:9999"]), /http:\/\//);
   // Rust-vs-rust must report ts="NOT_RUN".
   assert.deepEqual(computeEngineColumns("rust", "rust", "PASS", "PASS"), { tsState: "NOT_RUN", rustState: "PASS" });
-  // Default fixture hash includes scenarios.ts (differs from server.ts alone) and matches explicit default script.
+  // Default fixture hash includes case data (differs from server.ts alone) and matches explicit default script.
   const serverOnlyHash = createHash("sha256")
     .update(readFileSync(resolve(REPO_ROOT, "native/ocx-e2e/upstream/server.ts")))
     .digest("hex")
@@ -1122,9 +1031,12 @@ async function assertCliAndRunnerGuards(): Promise<void> {
   const explicitDefaultHash = computeFixtureHash(
     resolveUpstreamSource({ upstreamScript: "native/ocx-e2e/upstream/server.ts" }),
   );
-  assert.ok(defaultHash && defaultHash !== serverOnlyHash, "default fixture hash must include scenarios.ts");
+  assert.ok(defaultHash && defaultHash !== serverOnlyHash, "default fixture hash must include case data");
   assert.equal(defaultHash, explicitDefaultHash);
   assert.equal(computeHarnessHash().length, 16);
+  for (const file of ["compare/judge.ts", "drive/supervisor.ts", "known-differences.json", "rules.json", "schema/ledger.ts", "verifier/trace-view.ts"]) {
+    assert.ok(listHarnessFiles().includes("native/ocx-e2e/" + file), "harness_hash must cover " + file);
+  }
 
   // E1 / P1-E4 fail-closed provenance unit checks (40-hex candidateSha required, buildDirty !== false is STALE).
   const sha40A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -1216,7 +1128,7 @@ async function assertCliAndRunnerGuards(): Promise<void> {
     await assert.rejects(
       () =>
         fetchManagementSnapshot(
-          { kind: "ts", port, baseUrl, adminToken: "t", homeDir: "", buildSha: null, buildDirty: null, stop: async () => undefined },
+          { kind: "ts", port, baseUrl, adminToken: "t", homeDir: "", buildSha: null, buildDirty: null, stop: async () => undefined, remains: () => null },
           { pollTimeoutMs: 150 },
         ),
       /\/api\/logs/,
@@ -1269,14 +1181,14 @@ async function assertCliAndRunnerGuards(): Promise<void> {
     await assert.rejects(
       () =>
         fetchManagementSnapshot(
-          { kind: "ts", port: aliasPort, baseUrl: aliasBase, adminToken: "t", homeDir: "", buildSha: null, buildDirty: null, stop: async () => undefined },
+          { kind: "ts", port: aliasPort, baseUrl: aliasBase, adminToken: "t", homeDir: "", buildSha: null, buildDirty: null, stop: async () => undefined, remains: () => null },
           { pollTimeoutMs: 120 },
         ),
       /\/api\/usage/,
     );
     usageMode = "canonical";
     const snap = await fetchManagementSnapshot(
-      { kind: "ts", port: aliasPort, baseUrl: aliasBase, adminToken: "t", homeDir: "", buildSha: null, buildDirty: null, stop: async () => undefined },
+      { kind: "ts", port: aliasPort, baseUrl: aliasBase, adminToken: "t", homeDir: "", buildSha: null, buildDirty: null, stop: async () => undefined, remains: () => null },
       { pollTimeoutMs: 200 },
     );
     assert.equal(snap.logs[0]!.inputTokens, null, "P1-E2: snake_case input_tokens must NOT be accepted silently");
@@ -1290,13 +1202,14 @@ async function assertCliAndRunnerGuards(): Promise<void> {
   await assert.rejects(
     () =>
       startUpstream({
+        allowOpenEgress,
         upstreamCmd: `printf 'READY {"port":80,"baseUrl":"http://127.0.0.1:80@example.com"}\\n'`,
       }),
     /must not embed credentials|loopback/i,
   );
 
-  // CodeRabbit R2 #15: test-stub-upstream control validation must return 400 on null reset / unknown release gate.
-  const stubHandle = await startUpstream({ upstreamScript: "native/ocx-e2e/verifier/test-stub-upstream.ts" });
+  // CodeRabbit R2 #15: script mode control validation must return 400 on null reset / unknown release gate.
+  const stubHandle = await startUpstream({ upstreamScript: "native/ocx-e2e/upstream/server.ts", allowOpenEgress });
   try {
     const nullReset = await fetch(`${stubHandle.baseUrl}/control/reset`, {
       method: "POST",
@@ -1336,6 +1249,12 @@ function assertNegativeControls(): void {
   }
 }
 
+/** Every pull request runs a part of these, see tests/e2e-style/parity-harness-live-faults.test.ts. */
+async function assertLiveFaults(): Promise<void> {
+  const results = await runLiveFaults(ALL_LIVE_FAULTS, { allowOpenEgress }, (result) => console.log(describeLiveResult(result)));
+  assert.deepEqual(results.filter(({ problems }) => problems.length > 0).map(({ id }) => id), [], "live faults");
+}
+
 async function assertRustMissingBinaryBlocked(tmpDir: string): Promise<void> {
   const outJsonl = join(tmpDir, "rust-blocked.jsonl");
   const proc = Bun.spawn(
@@ -1352,6 +1271,7 @@ async function assertRustMissingBinaryBlocked(tmpDir: string): Promise<void> {
       outJsonl,
       "--run-id",
       "self-check-rust-blocked",
+      ...OPEN_EGRESS,
     ],
     {
       cwd: REPO_ROOT,
@@ -1410,14 +1330,13 @@ async function assertRustStaleBinaryRejected(tmpDir: string): Promise<void> {
       "rust",
       "--rust-bin",
       fakeBin,
-      "--upstream-script",
-      "native/ocx-e2e/verifier/test-stub-upstream.ts",
       "--cases",
       "R01",
       "--out-jsonl",
       outJsonl,
       "--run-id",
       "self-check-rust-stale",
+      ...OPEN_EGRESS,
     ],
     {
       cwd: REPO_ROOT,
@@ -1451,12 +1370,11 @@ async function assertTsVsTsDeterminism(tmpDir: string): Promise<void> {
       "ts",
       "--engine-b",
       "ts",
-      "--upstream-script",
-      "native/ocx-e2e/verifier/test-stub-upstream.ts",
       "--out-jsonl",
       outJsonl,
       "--run-id",
       "self-check-ts-vs-ts",
+      ...OPEN_EGRESS,
     ],
     {
       cwd: REPO_ROOT,
@@ -1493,10 +1411,12 @@ async function main(): Promise<void> {
     await assertRustMissingBinaryBlocked(tmpDir);
     await assertRustStaleBinaryRejected(tmpDir);
     await assertTsVsTsDeterminism(tmpDir);
-    console.log("\nALL SELF-CHECKS PASSED (SSE spec + NC01~NC04 + R09/R10 checks + E1 STALE + Rust BLOCKED + TS-vs-TS R01~R10 incl. R07C)");
+    await assertLiveFaults();
+    console.log("\nALL SELF-CHECKS PASSED (SSE spec + NC01~NC04 + live faults + R09/R10 checks + E1 STALE + Rust BLOCKED + TS-vs-TS R01~R10 incl. R07C)");
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
 }
 
+if (!allowOpenEgress) await requireNamespace(import.meta.path, process.argv.slice(2));
 await main();

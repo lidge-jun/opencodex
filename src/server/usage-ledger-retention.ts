@@ -1,17 +1,3 @@
-/**
- * Runtime owner for the opt-in usage-ledger size limit (#5063).
- *
- * The compactor in `src/usage/ledger-retention.ts` knows how to publish a smaller ledger safely.
- * This is the part that decides when, and -- the half #5063 was missing -- what has to be
- * discarded afterwards.
- *
- * Deleting rows from usage.jsonl invalidates three readers that do not watch the file: the
- * 2,000-entry Logs ring, which otherwise keeps serving rows the ledger no longer has; the
- * retained usage aggregate and failure projection, whose checkpoints now point past a boundary
- * that moved; and the request-history index, whose source identity has changed. A compaction
- * that skips any of them makes the dashboard disagree with the ledger, which is the disagreement
- * this batch exists to remove.
- */
 import { existsSync } from "node:fs";
 import type { OcxConfig } from "../types";
 import { usageSegmentsDir } from "../usage/ledger-layout";
@@ -88,10 +74,6 @@ export function configureUsageLedger(config: UsageLedgerSettings): void {
   installAppendHook();
 }
 
-/**
- * Start compressing in the background, or finish what an earlier run started. Does nothing for a
- * plain ledger while the setting is off.
- */
 export async function startConfiguredLedgerCompaction(isIdle: () => boolean): Promise<UsageLedgerCompaction | null> {
   if (!compressionEnabled && !existsSync(usageSegmentsDir(usageLogPath()))) return null;
   const { startUsageLedgerCompaction } = await import("./usage-ledger-compaction");

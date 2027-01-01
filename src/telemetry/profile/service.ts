@@ -18,7 +18,7 @@ import {
 } from "./state";
 import { buildProfileDay, readProfileTelemetryGate, resolveNextProfileDay } from "./sync";
 
-export type ProfileErrorCode =
+type ProfileErrorCode =
   | "telemetry_off"
   | "already_connected"
   | "deletion_pending"
@@ -49,7 +49,7 @@ export interface ProfileStatusSnapshot {
   preview: ProfileDayV1 | null;
 }
 
-export interface ProfileServiceOptions extends ProfileClientOptions {
+interface ProfileServiceOptions extends ProfileClientOptions {
   configDir?: string;
   now?: number;
   env?: Record<string, string | undefined>;
@@ -97,7 +97,7 @@ export async function buildProfileStatusSnapshot(
   return { ...base, profile: toPublicProfileState(profile), nextDay: next.day, nextDayReason: next.reason, preview };
 }
 
-export interface ConnectProfileInput {
+interface ConnectProfileInput {
   handle: unknown;
   displayName: unknown;
   avatar: unknown;
@@ -170,7 +170,7 @@ export async function connectTelemetryProfile(
   return toPublicProfileState(state);
 }
 
-export type DisconnectOutcome =
+type DisconnectOutcome =
   | { status: "deleted" }
   | { status: "not_connected" }
   | { status: "local_removed" }

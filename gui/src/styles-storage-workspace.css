@@ -1,20 +1,9 @@
-/* ============================================================================
-   storage-workspace — rail + overview/detail (providers-workspace DNA, flattened)
-   Namespace: storage-workspace-  |  widgets: stw-
-   Uses only design tokens from styles.css.
-   ============================================================================ */
-
 .main-inner:has(.storage-workspace-root) {
   max-width: 1200px;
 }
 
 .storage-workspace-root {
   display: grid;
-  /*
-    Single column, page-scrolled. The fixed-height two-pane shell meant the bucket list and
-    the detail body each owned an inner scroller with `overscroll-behavior: contain`, so the
-    wheel never reached the page and everything below the shell was unreachable.
-  */
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   width: 100%;
@@ -22,13 +11,10 @@
   align-items: start;
 }
 
-/* ── Rail ─────────────────────────────────────────────── */
-
 .storage-workspace-rail {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  /* Stacked: the seam runs underneath. */
   border-bottom: 1px solid var(--border);
   padding-bottom: var(--space-3);
   min-width: 0;
@@ -61,12 +47,10 @@
   flex-direction: column;
   gap: 2px;
   min-height: 0;
-  /* Soft cap so a long bucket list does not bury the overview; page scroll owns the rest. */
   max-height: min(14rem, 40vh);
   overflow-y: auto;
   overscroll-behavior: auto;
   scrollbar-gutter: stable;
-  /* Keep size labels ("GB") clear of the scrollbar track. */
   padding-right: 10px;
 }
 
@@ -76,7 +60,6 @@
   justify-content: center;
   gap: var(--space-0-5);
   width: 100%;
-  /* Equal row height — long labels ellipsize instead of growing the rail. */
   height: 3.25rem;
   min-height: 3.25rem;
   flex: 0 0 auto;
@@ -149,8 +132,6 @@
   color: var(--muted);
 }
 
-/* ── Main ─────────────────────────────────────────────── */
-
 .storage-workspace-main {
   display: flex;
   flex-direction: column;
@@ -167,7 +148,6 @@
 }
 
 .stw-detail-body {
-  /* Room between the toolbar divider and the bucket heading. */
   padding-top: 14px;
 }
 
@@ -235,7 +215,6 @@
   padding: 4px 0 12px;
 }
 
-/* Largest-files rows — flat list, no card-in-card */
 .stw-file-row {
   display: flex;
   align-items: center;
@@ -273,7 +252,6 @@
   color: var(--faint);
 }
 
-/* Bucket detail */
 .stw-detail {
   display: flex;
   flex-direction: column;
@@ -542,6 +520,10 @@
   line-height: var(--leading-body);
 }
 
+.storage-page-head-feedback:empty {
+  display: none;
+}
+
 .storage-page-meta {
   display: flex;
   flex-wrap: wrap;
@@ -589,7 +571,6 @@
   min-width: 0;
 }
 
-/* Stack all tab panels in one cell so height = max(panels) → no shift on switch. */
 .storage-cleanup-card__body {
   grid-area: 1 / 1;
   min-width: 0;
@@ -603,11 +584,6 @@
 
 .storage-cleanup-policy-split {
   display: grid;
-  /*
-    Single column: the side-by-side policy/manual split read as cramped against the card
-    border. Switching happens through the tab strip at the top of the card instead, so
-    each panel gets the full width.
-  */
   grid-template-columns: minmax(0, 1fr);
   gap: 12px 20px;
   align-items: start;
@@ -624,7 +600,6 @@
   gap: 8px;
   align-content: start;
   min-width: 0;
-  /* Stacked under the policy pane: the seam is a rule above it, not beside it. */
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
@@ -637,7 +612,6 @@
   color: var(--text);
 }
 
-/* Nested run-once pane: drop duplicate outer gap when titled above. */
 .storage-cleanup-manual .storage-cleanup-pane {
   gap: 8px;
 }
@@ -645,6 +619,10 @@
 .storage-cleanup-manual .storage-manual-panel__controls {
   flex-direction: column;
   align-items: stretch;
+}
+
+.storage-cleanup-manual .storage-manual-panel__controls > .btn {
+  align-self: flex-start;
 }
 
 .storage-cleanup-manual .storage-manual-panel__slider {
@@ -695,6 +673,12 @@
   flex-wrap: wrap;
 }
 
+.storage-manual-panel__presets .btn.active {
+  background: var(--ocx-accent, var(--accent));
+  color: var(--ocx-on-accent, var(--accent-ink));
+  border-color: var(--ocx-accent, var(--accent));
+}
+
 .storage-manual-panel__status {
   margin: 0;
   font-size: var(--text-sm);
@@ -703,6 +687,62 @@
 
 .storage-manual-panel__table {
   margin: 0;
+}
+
+.storage-ledger-card {
+  padding: 14px 16px;
+  display: grid;
+  gap: 10px;
+}
+
+.storage-ledger-card > .panel-title {
+  margin: 0;
+}
+
+.storage-ledger-card__kv {
+  margin: 0;
+}
+
+.storage-ledger-card__kv .stw-kv-row dt {
+  width: 140px;
+}
+
+.storage-ledger-state--warn {
+  color: var(--amber);
+  font-weight: var(--weight-medium);
+}
+
+.storage-ledger-hint {
+  font-size: var(--text-sm);
+}
+
+.storage-ledger-notice {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  font-size: var(--text-sm);
+  line-height: var(--leading-body);
+}
+
+.storage-ledger-notice--warn {
+  background: var(--amber-soft);
+  border-color: var(--amber);
+}
+
+.storage-ledger-notice--error {
+  background: var(--red-soft);
+  border-color: var(--red);
+}
+
+.storage-ledger-notice__line {
+  margin: 0;
+}
+
+.storage-ledger-notice__detail {
+  margin: 4px 0 0;
+  word-break: break-word;
 }
 
 @media (max-width: 520px) {
@@ -728,16 +768,23 @@
   .storage-policy-enable {
     align-items: flex-start;
   }
+
+  .storage-ledger-card__kv .stw-kv-row {
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .storage-ledger-card__kv .stw-kv-row dt {
+    width: auto;
+  }
+
+  .storage-ledger-card__kv .stw-kv-row dd {
+    word-break: normal;
+    overflow-wrap: break-word;
+  }
 }
 
-/* ── Responsive ───────────────────────────────────────── */
-
 @media (max-width: 768px) {
-  /*
-    The layout is single-column and page-scrolled at every width now, so this block no longer
-    switches the grid or re-introduces inner scrollers. The rail also stops sticking here:
-    on a short viewport a pinned bucket list would eat most of the screen.
-  */
   .storage-workspace-rail {
     position: static;
   }

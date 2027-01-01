@@ -116,7 +116,6 @@ interface CaseReport {
 describe.skipIf(!ENABLED)("link WebSocket Child leg: Autobahn fuzzingserver client conformance (design 3.3)"
   + (ENABLED ? "" : " [skipped: set OCX_LINK_WS_AUTOBAHN_URL and OCX_LINK_WS_AUTOBAHN_REPORTS to a running fuzzingserver]"), () => {
   test("every case lands in the class its reviewed expectation names", async () => {
-    // The server is a local fixture: a fuzzingserver anywhere else is not the recorded run.
     expect(["127.0.0.1", "localhost", "[::1]"]).toContain(new URL(BASE).hostname);
     const count = Number(await control("/getCaseCount"));
     // The 1009 rules are written for the Child's own limits: the file states them, and they must be the Child's.

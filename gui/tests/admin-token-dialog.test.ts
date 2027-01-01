@@ -1,31 +1,24 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { promptForAdminToken } from "../src/admin-token-dialog";
 import { loadLocaleCatalog } from "../src/i18n/loader";
-import { setActiveLocale } from "../src/i18n/shared";
+import { setActiveLocale } from "../src/i18n/translation-context";
 
-const globals = ["document", "window", "navigator", "localStorage", "HTMLElement"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 
 beforeEach(() => {
   setActiveLocale("en");
-  previousGlobals = Object.fromEntries(globals.map((key) => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "https://dashboard.example/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    HTMLElement: { configurable: true, value: testWindow.HTMLElement },
-  });
+  dom = installDom({ url: "https://dashboard.example/", windowGlobals: ["HTMLElement"], reactActEnvironment: false });
+  testWindow = dom.window;
 });
 
 afterEach(() => {
-  setActiveLocale("en");
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+  try {
+    setActiveLocale("en");
+  } finally {
+    dom.restore();
   }
 });
 

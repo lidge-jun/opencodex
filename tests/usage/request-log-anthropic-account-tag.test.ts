@@ -20,7 +20,7 @@ import {
   type RequestLogContext, type RequestLogEntry,
 } from "../../src/server/request-log";
 import { normalizeUsageEntryForTest, readUsageEntries, type PersistedUsageEntry } from "../../src/usage/log";
-import { summarizeUsage } from "../../src/usage/summary";
+import { summarizeUsage } from "../helpers/usage-summary";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -164,7 +164,6 @@ describe("Anthropic pool attempts carry the served account's tag", () => {
       expect(row.attempts).toHaveLength(1);
       expect(row.attempts![0]!.accountTag).toBe(tagOf(ids[0]!));
       expect(row.accountTag).toBe(tagOf(ids[0]!));
-      // The provider label still carries the same p-label: the tag adds no new identifier.
       expect(row.provider).toBe(`anthropic-${tagOf(ids[0]!)}`);
       expect(row.accountLogLabel).toBeUndefined();
       expect(row.attempts![0]!.accountLogLabel).toBeUndefined();

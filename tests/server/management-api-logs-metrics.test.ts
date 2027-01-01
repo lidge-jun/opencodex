@@ -10,13 +10,16 @@ import {
   clearRequestLogsForTests,
   evictOldestRequestLogForBudget,
   getRequestLogEntries,
+  hydrateRequestLogsFromDisk,
+  rehydrateRequestLogsAfterLedgerReplacement,
   type RequestLogEntry,
 } from "../../src/server/request-log";
+import { mergeLogDelta } from "../../gui/src/pages/log-poll";
 import type { OcxConfig } from "../../src/types";
 import { markNativeGeminiProtocol, protocolTraceForRequest } from "../../src/protocols/trace";
 import { buildRouteDecisionTrace } from "../../src/routing/trace";
 import { closeRequestHistoryIndex } from "../../src/routing/history/indexer";
-import { summarizeUsage } from "../../src/usage/summary";
+import { summarizeUsage } from "../helpers/usage-summary";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { refreshUserCostOverlays } from "../../src/usage/user-cost-overlays";
 
@@ -27,6 +30,7 @@ interface LogPollEnvelope {
   generatedAt: number;
   timeZone: string;
   total: number;
+  classifierStage?: "all" | "stage1" | "stage2";
 }
 
 async function readLogPoll(query = "", cursor?: string): Promise<LogPollEnvelope> {
@@ -92,6 +96,59 @@ function baseEntry(overrides: Partial<RequestLogEntry>): RequestLogEntry {
 }
 
 describe("GET /api/logs display metrics", () => {
+  test("classifier selectors compose before live pagination and distinguish marked from all traffic", async () => {
+    addRequestLog(baseEntry({ requestId: "one", timestamp: 1000, classifierStage: "stage1" }));
+    for (let index = 0; index < 130; index += 1) addRequestLog(baseEntry({ requestId: `ordinary-${index}`, timestamp: 1000 }));
+    addRequestLog(baseEntry({ requestId: "two", timestamp: 1000, classifierStage: "stage2" }));
+    addRequestLog(baseEntry({ requestId: "one-new", timestamp: 1000, classifierStage: "stage1" }));
+    addRequestLog(baseEntry({ requestId: "other-provider", timestamp: 1000, provider: "openai", classifierStage: "stage1" }));
+    for (const [query, expected, total] of [
+      ["classifierStage=all&provider=anthropic&limit=1", ["one-new"], 3],
+      ["classifierStage=all&provider=anthropic&limit=1&offset=1", ["two"], 3],
+      ["classifierStage=all&provider=anthropic&limit=1&offset=2", ["one"], 3],
+      ["classifierStage=stage1&provider=anthropic&tail=1", ["one-new"], 1],
+      ["classifierStage=stage2&model=claude-3-haiku-20240307", ["two"], 1],
+      ["classifierStage=stage2&status=500", [], 0],
+      ["classifierStage=all&provider=missing", [], 0],
+      ["limit=1", ["other-provider"], 134],
+    ] as const) {
+      const body = await readLogPoll(query);
+      expect(body.logs.map(row => row.requestId)).toEqual([...expected]);
+      expect(body.total).toBe(total);
+      const selector = new URLSearchParams(query).get("classifierStage");
+      if (selector === null) expect(body).not.toHaveProperty("classifierStage");
+      else expect(body.classifierStage).toBe(selector);
+    }
+    const first = await readLogPoll("classifierStage=stage1");
+    const switched = await readLogPoll("classifierStage=stage2", first.cursor);
+    expect(switched.reset).toBe(true);
+    expect(switched.logs.map(row => row.requestId)).toEqual(["two"]);
+    for (const selector of ["all", "stage1", "stage2"] as const) {
+      const query = `classifierStage=${selector}`;
+      const snapshot = await readLogPoll(query);
+      expect(snapshot.classifierStage).toBe(selector);
+      const empty = await readLogPoll(query, snapshot.cursor);
+      expect(empty.logs).toEqual([]);
+      expect(empty.classifierStage).toBe(selector);
+      addRequestLog(baseEntry({ requestId: `follow-${selector}`, classifierStage: selector === "all" ? "stage1" : selector }));
+      const appended = await readLogPoll(query, empty.cursor);
+      expect(appended.logs.map(row => row.requestId)).toEqual([`follow-${selector}`]);
+      expect(appended.classifierStage).toBe(selector);
+    }
+    const unfiltered = await readLogPoll();
+    expect(unfiltered).not.toHaveProperty("classifierStage");
+    expect(await readLogPoll("", unfiltered.cursor)).not.toHaveProperty("classifierStage");
+  });
+
+  test("live API rejects invalid or repeated classifier selectors instead of silently widening", async () => {
+    for (const selector of ["", "unknown", "STAGE1", "stage1&classifierStage=stage2", "all&classifierStage=all"]) {
+      const url = new URL(`http://localhost/api/logs?classifierStage=${selector}`);
+      const response = await handleManagementAPI(new Request(url), url, config);
+      expect(response?.status).toBe(400);
+      expect(await response!.json()).toMatchObject({ error: { code: "invalid_classifier_stage" } });
+    }
+  });
+
   test("native Gemini OAuth replay reports only the subtotal of priced attempts", async () => {
     const provider = "google-antigravity", model = "gemini-4-neon-medium";
     const usage = { inputTokens: 100, outputTokens: 10 };
@@ -199,7 +256,6 @@ describe("GET /api/logs display metrics", () => {
     expect(dto!.displayMetrics.cost.kind).toBe("value");
     expect(dto!.displayMetrics.cost.estimate.cost.total).toBeGreaterThan(0);
     expect(dto!.displayMetrics.cost.estimate.price.source).toBe("jawcode");
-    // stored entry stays clean
     expect(Object.hasOwn(getRequestLogEntries()[0]!, "displayMetrics")).toBe(false);
   });
 
@@ -306,7 +362,6 @@ describe("GET /api/logs display metrics", () => {
   });
 
   test("legacy recoverable cache row is priced, not invalid_cache_breakdown", async () => {
-    // canonical reading R=60,W=20 contradicts I=70; legacy retry recovers R=40,W=20.
     addRequestLog(baseEntry({
       usage: { inputTokens: 70, outputTokens: 10, cachedInputTokens: 60, cacheCreationInputTokens: 20 },
     }));
@@ -440,6 +495,74 @@ describe("GET /api/logs snapshot polling", () => {
       expect(getRequestLogEntries()).toEqual(rawBefore);
     } finally {
       refreshUserCostOverlays(config);
+    }
+  });
+
+  test("a full ring sends only the rows logged since the cursor and still resets for every other change", async () => {
+    const seed = (prefix: string) => () => Array.from({ length: 2000 }, (_, index) =>
+      ({ ...baseEntry({ requestId: `${prefix}-${index}`, timestamp: index + 1 }), client: "unknown" as const }));
+    const append = (count: number) => { for (let index = 0; index < count; index++) addRequestLog(baseEntry({})); };
+    expect(hydrateRequestLogsFromDisk(seed("seed"))).toBe(2000);
+    let held = await readLogPoll("limit=2000");
+    const check = async (reset: boolean, sent: number) => {
+      const poll = await readLogPoll("limit=2000", held.cursor);
+      expect({ reset: poll.reset, sent: poll.logs.length }).toEqual({ reset, sent });
+      const logs = poll.reset ? poll.logs : mergeLogDelta(held.logs, poll.logs);
+      expect(logs).toEqual((await readLogPoll("limit=2000")).logs);
+      held = { ...poll, logs };
+    };
+    append(1);
+    await check(false, 1);
+    append(3);
+    await check(false, 3);
+    await check(false, 0);
+    append(1);
+    getRequestLogEntries()[7]!.status = 500;
+    await check(true, 2000);
+    // A budget eviction can be hidden by the next append before the client polls.
+    evictOldestRequestLogForBudget();
+    append(1);
+    await check(true, 2000);
+    evictOldestRequestLogForBudget();
+    await check(true, 1999);
+    append(2);
+    await check(false, 2);
+    rehydrateRequestLogsAfterLedgerReplacement(seed("replacement"));
+    await check(true, 2000);
+  });
+
+  test("a page of the newest rows follows new ones by the same rule, filtered or not", async () => {
+    const append = (...ids: string[]) => {
+      for (const requestId of ids) addRequestLog(baseEntry({ requestId, provider: requestId.startsWith("x") ? "openai" : "anthropic" }));
+    };
+    const ids = (poll: LogPollEnvelope) => poll.logs.map(row => row.requestId);
+    append("a", "x1", "b", "c");
+    const page = await readLogPoll("limit=3");
+    const filtered = await readLogPoll("provider=anthropic&limit=3");
+    append("x2", "d");
+    const nextPage = await readLogPoll("limit=3", page.cursor);
+    expect({ reset: nextPage.reset, ids: ids(nextPage) }).toEqual({ reset: false, ids: ["x2", "d"] });
+    const nextFiltered = await readLogPoll("provider=anthropic&limit=3", filtered.cursor);
+    expect({ reset: nextFiltered.reset, ids: ids(nextFiltered) }).toEqual({ reset: false, ids: ["d"] });
+    // The row that left the filtered page was edited afterwards, so what the client holds is unproven.
+    getRequestLogEntries()[0]!.status = 500;
+    expect((await readLogPoll("provider=anthropic&limit=3", filtered.cursor)).reset).toBe(true);
+    // A burst as large as the page keeps nothing the client already has.
+    append("e", "f", "g");
+    const burst = await readLogPoll("limit=3", nextPage.cursor);
+    expect({ reset: burst.reset, ids: ids(burst) }).toEqual({ reset: true, ids: ["e", "f", "g"] });
+  });
+
+  test("a cursor whose count disagrees with its fingerprint resets the window", async () => {
+    addRequestLog(baseEntry({ requestId: "first" }));
+    addRequestLog(baseEntry({ requestId: "second" }));
+    const initial = await readLogPoll("limit=2");
+    const payload = JSON.parse(Buffer.from(initial.cursor, "base64url").toString());
+    for (const n of [0, 3]) {
+      const stale = Buffer.from(JSON.stringify({ ...payload, n })).toString("base64url");
+      const poll = await readLogPoll("limit=2", stale);
+      expect(poll.reset).toBe(true);
+      expect(poll.logs).toEqual(initial.logs);
     }
   });
 
@@ -605,13 +728,6 @@ describe("GET /api/logs credit-billed cost", () => {
   });
 });
 
-/**
- * #4057: the account label was persisted on the row and on every attempt long before anything
- * could read it back. `requestLogDto` carries it only because it spreads the entry — the sibling
- * projection `requestLogEntryFromPersistedUsage` rebuilds field by field and warns in its own
- * comment that a field missing there never reaches usage.jsonl. These assertions pin the served
- * contract so a future field-by-field rewrite of the DTO cannot drop the label silently.
- */
 describe("GET /api/logs account identity", () => {
   beforeEach(() => clearRequestLogsForTests());
 
@@ -635,8 +751,6 @@ describe("GET /api/logs account identity", () => {
       .toEqual(["main", "p3f9a1"]);
     expect(all.logs.find(row => row.requestId === "unlabelled-row")!.accountLogLabel).toBeUndefined();
 
-    // The pool row is reachable through the account that REFUSED it as well as the one that
-    // served it, which is what makes the filter usable for quota debugging.
     expect((await readLogPoll("account=main")).logs.map(row => row.requestId)).toEqual(["main-row", "pool-row"]);
     expect((await readLogPoll("account=p3f9a1")).logs.map(row => row.requestId)).toEqual(["pool-row"]);
     expect((await readLogPoll("account=p000000")).logs).toEqual([]);
@@ -667,15 +781,11 @@ describe("estimated decode rate (#4038)", () => {
     const [dto] = await readLogs();
     // 240 tokens over the 8s AFTER the first token.
     expect(dto!.displayMetrics.decodeTokPerSecond).toEqual({ kind: "value", value: 30, estimated: true, timingBasis: "legacy-post-visible-output" });
-    // The e2e rate still divides by the whole 10s: 24. This metric is additive, not a correction.
     expect(dto!.displayMetrics.tokPerSecond).toEqual({ kind: "value", value: 24, estimated: false });
-    // Derived at response time only, exactly like the metrics beside it.
     expect(Object.hasOwn(getRequestLogEntries()[0]!, "displayMetrics")).toBe(false);
   });
 
   test("is always marked estimated, even on a long, clean window", async () => {
-    // Proxy TTFT is when the first byte reached the PROXY, never the provider's generation
-    // start, so no window length makes this an exact measurement.
     addRequestLog(baseEntry({
       durationMs: 60_000,
       firstOutputMs: 1_000,
@@ -701,7 +811,6 @@ describe("estimated decode rate (#4038)", () => {
       reason: "decode_window_too_short",
     });
     expect(JSON.stringify(dto!.displayMetrics.decodeTokPerSecond)).not.toContain("4800");
-    // The end-to-end rate is unaffected and still reported.
     expect(dto!.displayMetrics.tokPerSecond.kind).toBe("value");
   });
 
@@ -749,8 +858,6 @@ describe("estimated decode rate (#4038)", () => {
   });
 
   test("each attempt measures its own window; the parent never borrows one", async () => {
-    // requestLogDto maps attempts separately on purpose. Copying a child's firstOutputMs onto the
-    // parent would report a window the parent never had.
     clearRequestLogsForTests();
     addRequestLog(baseEntry({
       durationMs: 20_000,
@@ -776,7 +883,7 @@ describe("estimated decode rate (#4038)", () => {
     // there — firstOutputMs does survive into a persisted-usage row — so the exclusion is a
     // scope decision rather than a correctness one, and it has to be asserted or it silently
     // reverses the first time someone touches the DTO.
-    const { requestLogDto } = await import("../../src/server/management/shared");
+    const { requestLogDto } = await import("../../src/server/management/request-log-dto");
     const entry = baseEntry({
       durationMs: 10_000,
       firstOutputMs: 2_000,
@@ -794,18 +901,14 @@ describe("estimated decode rate (#4038)", () => {
     const history = requestLogDto(entry, { includeDecodeRate: false }) as Record<string, any>;
     expect(Object.hasOwn(history.displayMetrics, "decodeTokPerSecond")).toBe(false);
     expect(Object.hasOwn(history.attempts[0].displayMetrics, "decodeTokPerSecond")).toBe(false);
-    // Everything else the endpoint already returned is untouched.
     expect(history.displayMetrics.tokPerSecond.kind).toBe("value");
     expect(history.displayMetrics.cost).toBeDefined();
 
-    // The default is still to include it, so /api/logs is unaffected by the opt-out existing.
     const logs = requestLogDto(entry) as Record<string, any>;
     expect(logs.displayMetrics.decodeTokPerSecond).toEqual({ kind: "value", value: 30, estimated: true, timingBasis: "legacy-post-visible-output" });
   });
 
   test("the request-history route actually passes the opt-out", async () => {
-    // The DTO assertion above proves the flag works; this proves the endpoint uses it. Without
-    // it, a correct flag and a route that never sets it would both look fine.
     const source = await Bun.file("src/server/management/request-history-routes.ts").text();
     const calls = [...source.matchAll(/requestLogDto\(/g)];
     expect(calls.length).toBeGreaterThan(0);
@@ -813,16 +916,6 @@ describe("estimated decode rate (#4038)", () => {
   });
 });
 
-/**
- * #8452 review — billing basis versus estimate provenance.
- *
- * `costResult` derived its `estimateReasons` from the row and from `estimate.price`, but a credit
- * charge never used that price. The result was a credit total carrying `cache_detail_missing`,
- * `expected_price_overlay` and `priority_lower_bound`, and the Logs detail panel printed
- * `>= credits x price` for an amount that is exact. These cases drive the production DTO with
- * `estimate.price` populated the way the estimator populates it, so the test fails on the reason
- * list the panel actually renders rather than on a hand-built estimate.
- */
 describe("GET /api/logs credit billing provenance", () => {
   const xaiCreditConfig = {
     port: 0,
@@ -855,7 +948,6 @@ describe("GET /api/logs credit billing provenance", () => {
     expect(cost.estimate.billing).toEqual({ source: "provider-credits", providerCredits: 2, creditPriceUsd: 0.04 });
     expect(cost.estimate.cost.total).toBeCloseTo(0.08, 9);
     expect(cost.estimate.priorityLowerBound).toBeUndefined();
-    // `usage_estimated` is a statement about the row's own usage reading, and it is still true.
     expect(cost.estimateReasons).toContain("usage_estimated");
     // The rest were derived from a token price the charge never used.
     expect(cost.estimateReasons).not.toContain("cache_detail_missing");
@@ -951,9 +1043,6 @@ describe("GET /api/logs credit billing provenance", () => {
   });
 
   test("a provider price overlay is token provenance, so a credit charge does not claim it", async () => {
-    // `provider_cost_overlay` says the amount came from `providers.<name>.modelCosts`. A credit
-    // charge resolved those rates on the way in and then billed `credits x price` instead, so
-    // naming the overlay would point an operator at a setting that did not produce the total.
     refreshUserCostOverlays({
       port: 0,
       providers: {

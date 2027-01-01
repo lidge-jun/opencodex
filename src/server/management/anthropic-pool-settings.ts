@@ -5,6 +5,8 @@ import { rawAnthropicAccountPool, resolveAnthropicAccountPoolConfig } from "../.
 import { readConfigFileSnapshot, validateConfigCandidate } from "../../config/diagnostics";
 import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { mutatePersistedConfig } from "../../config";
+import { throwNewerVersionRefusal } from "../../config/persisted-mutation";
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { reconcileLiveStateStores } from "../../lib/state-store-registrations";
 import { jsonResponse } from "../auth-cors";
 
@@ -19,7 +21,7 @@ export function writeAnthropicPoolSettings(config: OcxConfig, instance: Anthropi
 }
 
 /**
- * Both Anthropic writers share publication-aware recovery from the atomic mutation owner.
+ * Both Anthropic instances use publication-aware recovery from the atomic mutation owner.
  * Recovery covers only the durable write. Once the file holds the new value, a stale live row
  * or a failed reconcile is reported as saved with the fixed bookkeeping warning, never a 500.
  */
@@ -47,9 +49,12 @@ export function persistAnthropicPoolPatch(
       }
       return patch(target);
     });
+    throwNewerVersionRefusal(saved);
     if (saved.status === "unavailable") return unknown();
     durable = saved.value;
   } catch (error) {
+    // Refused before anything was written, so the state is known.
+    if (isConfigWriteRefusal(error)) throw error;
     const persisted = readConfigFileSnapshot();
     if (persisted.diagnostics.source !== "file" || persisted.raw === undefined) return unknown();
     // File reads may salvage hand edits; recovery success requires a strict, authoritative document.

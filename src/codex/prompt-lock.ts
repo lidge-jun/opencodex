@@ -1,26 +1,3 @@
-/**
- * prompt-lock.ts — advisory cross-process lock for prompt-layer mutations.
- *
- * An in-process mutex only serialises browser tabs behind one service. A CLI
- * invocation, a second service, or a stale process can all reach the same
- * files, so the lock lives on disk.
- *
- * STALE TAKEOVER IS A RENAME, NOT AN UNLINK. Naive breaking is racy: A judges
- * the lock stale, B removes it and acquires its own, then A unlinks *B's live
- * lock* and both proceed. Unlinking a path you did not verify is the bug. Here
- * the contender renames the observed stale lock to a token-quarantined name —
- * a serialized operation under a short, unique per-process reservation. The
- * reservation covers observation through creation: rename alone cannot stop
- * an old observation from moving a successor's live lock.
- *
- * RELEASE ONLY DELETES A LOCK WHOSE TOKEN IS STILL OURS. A mismatch means we
- * were superseded, and deleting it would hand the critical section to two
- * writers at once.
- *
- * This does NOT cover Codex, which knows nothing about our lock. That residual
- * is handled by the per-target byte checks in the write path, and the rename
- * window itself is documented as irreducible from user space.
- */
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { checkEntry, guarded, type Entry } from "./prompt-lock-evidence";
@@ -55,9 +32,11 @@ export type AcquireResult =
 export interface LockDeps extends Partial<OwnerDeps> {
   isProcessAlive: (pid: number) => boolean | undefined;
   now: () => number;
+  /** How long a dead owner's lock is respected. Default {@link STALE_AFTER_MS}. */
+  staleAfterMs?: number;
   onClaimInitialized?: () => void;
 }
-const defaultDeps: LockDeps = { ...ownerDefaults, now: () => Date.now() };
+export const defaultDeps: LockDeps = { ...ownerDefaults, now: () => Date.now() };
 
 function readRecord(path: string, platform: NodeJS.Platform): LockRecord | null {
   try {
@@ -115,7 +94,7 @@ function acquireReserved(path: string, token: string, deps: OwnerDeps & LockDeps
   const state = ownerState(previous, deps);
   if (state === "unsafe") return { ok: false, error: "unsafe", detail: path };
   if (state !== "dead" || !previous || !Number.isFinite(previous.acquiredAt)
-    || deps.now() - previous.acquiredAt <= STALE_AFTER_MS) return { ok: false, error: "locked" };
+    || deps.now() - previous.acquiredAt < (deps.staleAfterMs ?? STALE_AFTER_MS + 1)) return { ok: false, error: "locked" };
 
   // The reservation excludes cooperating writers; fence external replacements
   // and parent retargets again on every sharing-error retry.
@@ -146,10 +125,6 @@ function acquireReserved(path: string, token: string, deps: OwnerDeps & LockDeps
   return { ok: true, handle: { path, token } };
 }
 
-/**
- * Release. Deletes nothing unless the on-disk token is still ours; returns false
- * when we were superseded, which the caller surfaces as `write_superseded`.
- */
 export function release(handle: LockHandle): boolean {
   try {
     const deps = ownerDefaults;

@@ -23,34 +23,14 @@
  *   bun scripts/structure-ssot.ts            # report findings, exit 1 on failure
  *   bun scripts/structure-ssot.ts --fix      # rewrite structure/INDEX.md from the manifest
  */
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { withoutGitRepositoryEnv } from "./git-repository-env";
+import type { Manifest } from "./lib/structure-manifest";
+
+export type { Manifest } from "./lib/structure-manifest";
 
 const BT = "\u0060";
-
-export type Manifest = {
-  version: number;
-  sizeBudgetLines: number;
-  generatedPaths: string[];
-  absentPaths: { path: string; reason: string }[];
-  tiers: { id: number; name: string; purpose: string }[];
-  docs: { path: string; tier: number; title: string; scope: string; documents: string[] }[];
-  contracts?: {
-    version: 1;
-    entries: {
-      id: string;
-      owner: { document: string; anchor: string };
-      dependents: string[];
-    }[];
-  };
-  grace: {
-    undocumentedSourceAreas: { path: string; reason: string }[];
-    unboundInvariants: { id: string; reason: string }[];
-    oversizeDocs: string[];
-    staleRefs: string[];
-  };
-};
 
 const GENERATED_DOCS = ["INDEX.md"];
 const RULE_DOCS = ["AGENTS.md"];
@@ -65,8 +45,26 @@ const HISTORICAL_ROOTS = ["src", "tests", "gui", "scripts", "docs", "docs-site",
 const toPosix = (p: string) => p.split("\\").join("/");
 const trimSlash = (p: string) => p.replace(/\/+$/, "");
 
-/** Parse and validate the manifest, so a malformed file is an actionable failure, not a stack trace. */
-export function loadManifest(raw: string): { manifest: Manifest } | { error: string } {
+/**
+ * The area a `documents` entry stands for. Ownership is per directory, so a file inside one counts
+ * as its directory and may be moved, merged or deleted there without a manifest edit. Top-level
+ * modules such as `src/router.ts` and files at the repository root are areas of their own.
+ */
+export function documentedArea(entry: string): string {
+  if (entry.endsWith("/")) return entry;
+  const slash = entry.lastIndexOf("/");
+  return slash === -1 || entry.slice(0, slash) === "src" ? entry : entry.slice(0, slash + 1);
+}
+
+/**
+ * Parse and validate the manifest, so a malformed file is an actionable failure, not a stack trace.
+ * `readDocFile` returns the body of a `docFiles` entry, or undefined when that file does not exist.
+ * `docSources` names, for each entry of `manifest.docs`, the file under structure/ that holds it.
+ */
+export function loadManifest(
+  raw: string,
+  readDocFile: (file: string) => string | undefined = () => undefined,
+): { manifest: Manifest; docSources: string[] } | { error: string } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -86,15 +84,74 @@ export function loadManifest(raw: string): { manifest: Manifest } | { error: str
     });
   }
   if (!isArray(m.tiers)) problems.push("tiers must be an array");
-  if (!isArray(m.docs)) problems.push("docs must be an array");
-  else {
-    m.docs.forEach((doc, i) => {
-      if (typeof doc?.path !== "string") problems.push("docs[" + i + "].path must be a string");
-      if (typeof doc?.tier !== "number") problems.push("docs[" + i + "].tier must be a number");
-      if (typeof doc?.title !== "string") problems.push("docs[" + i + "].title must be a string");
-      if (typeof doc?.scope !== "string") problems.push("docs[" + i + "].scope must be a string");
-      if (!isArray(doc?.documents)) problems.push("docs[" + i + "].documents must be an array");
-    });
+  // Each doc entry is validated under the name of the file it came from, so a problem in a doc file
+  // points at that file instead of at an index into the combined list.
+  const docs: { label: string; source: string; doc: Manifest["docs"][number] }[] = [];
+  if (m.docs === undefined && m.docFiles === undefined) problems.push("docs must be an array");
+  if (m.docs !== undefined && m.docFiles !== undefined) {
+    problems.push("docs and docFiles both hold doc entries; keep every entry in the files docFiles lists");
+  }
+  if (m.docs !== undefined) {
+    if (!isArray(m.docs)) problems.push("docs must be an array");
+    else m.docs.forEach((doc, i) => docs.push({ label: "docs[" + i + "]", source: "manifest.json", doc }));
+  }
+  const docFileTiers: { file: string; tiers: unknown[] }[] = [];
+  if (m.docFiles !== undefined) {
+    if (!isArray(m.docFiles)) problems.push("docFiles must be an array");
+    else {
+      m.docFiles.forEach((file, i) => {
+        if (typeof file !== "string") {
+          problems.push("docFiles[" + i + "] must be a string");
+          return;
+        }
+        // A doc file is a JSON file directly under structure/manifest/, so an entry can neither read
+        // outside that folder nor hand the reader something that is not a doc map.
+        if (!/^manifest\/[^/\\]+\.json$/.test(file)) {
+          problems.push("docFiles[" + i + "] must name a .json file directly under structure/manifest/, not " + file);
+          return;
+        }
+        const body = readDocFile(file);
+        if (body === undefined) {
+          problems.push("docFiles lists structure/" + file + " but the file is missing");
+          return;
+        }
+        let entries: unknown;
+        try {
+          entries = JSON.parse(body);
+        } catch (cause) {
+          problems.push("structure/" + file + " is not valid JSON: " + (cause as Error).message);
+          return;
+        }
+        if (!isArray(entries)) problems.push("structure/" + file + " must be an array of docs");
+        else {
+          (entries as Manifest["docs"]).forEach((doc, j) => docs.push({ label: file + "[" + j + "]", source: file, doc }));
+          docFileTiers.push({ file, tiers: [...new Set((entries as Manifest["docs"]).map((doc) => doc?.tier))] });
+        }
+      });
+    }
+  }
+  // One tier per doc file, and the files in the order of `tiers`, so a tier's reading order lives in
+  // exactly one place. An unknown tier is reported per doc; an empty file holds no tier to order.
+  const tierOrder = isArray(m.tiers) ? m.tiers.map((tier) => tier?.id) : [];
+  let previousTierPosition = -1;
+  for (const { file, tiers } of docFileTiers) {
+    if (tiers.length > 1) {
+      problems.push("structure/" + file + " holds tiers " + tiers.join(", ") + "; a doc file holds one tier");
+      continue;
+    }
+    const position = tierOrder.indexOf(tiers[0] as number);
+    if (position === -1) continue;
+    if (position <= previousTierPosition) {
+      problems.push("structure/" + file + " holds tier " + tiers[0] + ", which does not come after the tier of the doc file listed before it; list docFiles in tier order");
+    }
+    previousTierPosition = position;
+  }
+  for (const { label, doc } of docs) {
+    if (typeof doc?.path !== "string") problems.push(label + ".path must be a string");
+    if (typeof doc?.tier !== "number") problems.push(label + ".tier must be a number");
+    if (typeof doc?.title !== "string") problems.push(label + ".title must be a string");
+    if (typeof doc?.scope !== "string") problems.push(label + ".scope must be a string");
+    if (!isArray(doc?.documents)) problems.push(label + ".documents must be an array");
   }
   if (m.contracts !== undefined) {
     if (typeof m.contracts !== "object" || m.contracts === null || isArray(m.contracts)) {
@@ -150,7 +207,22 @@ export function loadManifest(raw: string): { manifest: Manifest } | { error: str
     }
   }
   if (problems.length > 0) return { error: "structure/manifest.json is malformed: " + problems.join("; ") };
-  return { manifest: parsed as Manifest };
+  return {
+    manifest: { ...(parsed as Manifest), docs: docs.map((entry) => entry.doc) },
+    docSources: docs.map((entry) => entry.source),
+  };
+}
+
+/** Load structure/manifest.json together with the doc files it lists, which are read relative to structure/. */
+export function readManifest(repoRoot: string): ReturnType<typeof loadManifest> {
+  const structureDir = join(repoRoot, "structure");
+  const manifestPath = join(structureDir, "manifest.json");
+  if (!existsSync(manifestPath)) return { error: "structure/manifest.json is missing" };
+  return loadManifest(readFileSync(manifestPath, "utf8"), (file) => {
+    const docFile = join(structureDir, file);
+    // A directory under a doc file's name is as absent as no entry at all; reading it would throw.
+    return statSync(docFile, { throwIfNoEntry: false })?.isFile() ? readFileSync(docFile, "utf8") : undefined;
+  });
 }
 
 function listMarkdown(dir: string, root: string, out: string[] = []): string[] {
@@ -218,79 +290,51 @@ function headingAnchors(body: string): Set<string> {
 }
 
 export function renderIndex(manifest: Manifest): string {
-  const lines: string[] = [];
-  lines.push("# opencodex Structure Index");
-  lines.push("");
-  lines.push("This folder is the maintainer source of truth for the current system shape. Public user workflows");
-  lines.push("belong in " + BT + "docs-site/" + BT + ". Development work is recorded in " + BT + "devlog/" + BT + " units — " + BT + "_plan/" + BT + " while open,");
-  lines.push(BT + "_fin/" + BT + " once closed.");
-  lines.push("");
-  lines.push(
-    "Generated from " + BT + "structure/manifest.json" + BT + " by " + BT + "bun run structure:index" + BT + ". Do not edit by hand; " +
-      BT + "bun run structure:check" + BT + " fails when this file and the manifest disagree. The rules for changing anything",
-  );
-  lines.push("in this folder are in [" + BT + "AGENTS.md" + BT + "](AGENTS.md).");
-  lines.push("");
-  lines.push("## Reading order");
+  const link = (path: string) => "[`" + path + "`](" + path + ")";
+  const lines = [
+    "# opencodex Structure Index", "",
+    "This folder is the maintainer source of truth for the current system shape. Public user workflows",
+    "belong in `docs-site/`. Development work is recorded in `devlog/` units — `_plan/` while open,",
+    "`_fin/` once closed.", "",
+    "Generated from `structure/manifest.json` and the doc files it lists by `bun run structure:index`" +
+      ". Do not edit by hand; `bun run structure:check` fails when this file and the manifest disagree. The rules for",
+    "changing anything in this folder are in [`AGENTS.md`](AGENTS.md).", "", "## Reading order",
+  ];
   for (const tier of manifest.tiers) {
     const docs = manifest.docs.filter((d) => d.tier === tier.id);
-    if (docs.length === 0) continue;
-    lines.push("");
-    lines.push("### Tier " + tier.id + " — " + tier.name);
-    lines.push("");
-    lines.push(tier.purpose);
-    lines.push("");
-    lines.push("| Doc | Scope |");
-    lines.push("| --- | --- |");
-    for (const doc of docs) lines.push("| [" + BT + doc.path + BT + "](" + doc.path + ") | " + doc.scope + " |");
+    if (!docs.length) continue;
+    lines.push("", "### Tier " + tier.id + " — " + tier.name, "", tier.purpose, "", "| Doc | Scope |", "| --- | --- |");
+    for (const doc of docs) lines.push("| " + link(doc.path) + " | " + doc.scope + " |");
   }
-  lines.push("");
-  lines.push("## Which doc describes which source");
-  lines.push("");
-  lines.push("A source area can be described by more than one doc, because these docs are organised by topic and");
-  lines.push(BT + "src/" + BT + " is organised by module. Changing an area requires review of every listed document. Edit only the documents whose local explanation changes; named cross-cutting authorities and dependents are listed below.");
-  lines.push("");
-  lines.push("| Source path | Described by |");
-  lines.push("| --- | --- |");
+  lines.push("", "## Which doc describes which source", "",
+    "A source area can be described by more than one doc, because these docs are organised by topic and",
+    "`src/` is organised by module. Changing an area requires review of every listed document. Edit only the documents whose local explanation changes; named cross-cutting authorities and dependents are listed below.",
+    "", "| Source path | Described by |", "| --- | --- |");
   const byPath = new Map<string, string[]>();
   for (const doc of manifest.docs) {
-    for (const area of doc.documents) byPath.set(area, [...(byPath.get(area) ?? []), doc.path]);
+    for (const area of new Set(doc.documents.map(documentedArea))) byPath.set(area, [...(byPath.get(area) ?? []), doc.path]);
   }
   for (const area of [...byPath.keys()].sort()) {
-    const docs = byPath.get(area)!.map((d) => "[" + BT + d + BT + "](" + d + ")").join("<br>");
-    lines.push("| " + BT + area + BT + " | " + docs + " |");
+    lines.push("| `" + area + "` | " + byPath.get(area)!.map(link).join("<br>") + " |");
   }
-  lines.push("");
-  lines.push("### Not described by any doc");
-  lines.push("");
-  lines.push("| Source path | Why |");
-  lines.push("| --- | --- |");
+  lines.push("", "Areas are directories and top-level modules. To find the documents that name one file, search this folder for its path.",
+    "", "### Not described by any doc", "", "| Source path | Why |", "| --- | --- |");
   for (const row of [...manifest.grace.undocumentedSourceAreas].sort((a, b) => a.path.localeCompare(b.path))) {
     lines.push("| " + BT + row.path + BT + " | " + row.reason + " |");
   }
-  lines.push("");
   if (manifest.contracts?.entries.length) {
-    lines.push("## Cross-cutting contracts");
-    lines.push("");
-    lines.push("Source review remains defined by the source-to-doc map above. This registry names each authoritative statement and the documents that review it. Link validation proves declared topology, not behavioral correctness.");
-    lines.push("");
-    lines.push("| Contract | Authority | Review dependents |");
-    lines.push("| --- | --- | --- |");
+    lines.push("", "## Cross-cutting contracts", "",
+      "Source review remains defined by the source-to-doc map above. This registry names each authoritative statement and the documents that review it. Link validation proves declared topology, not behavioral correctness.",
+      "", "| Contract | Authority | Review dependents |", "| --- | --- | --- |");
     for (const contract of [...manifest.contracts.entries].sort((a, b) => a.id.localeCompare(b.id))) {
       const owner = contract.owner.document + "#" + contract.owner.anchor;
-      const dependents = [...contract.dependents]
-        .sort((a, b) => a.localeCompare(b))
-        .map((document) => "[" + BT + document + BT + "](" + document + ")")
-        .join("<br>") || "—";
-      lines.push("| " + BT + contract.id + BT + " | [" + BT + owner + BT + "](" + owner + ") | " + dependents + " |");
+      const dependents = [...contract.dependents].sort((a, b) => a.localeCompare(b)).map(link).join("<br>") || "—";
+      lines.push("| `" + contract.id + "` | " + link(owner) + " | " + dependents + " |");
     }
-    lines.push("");
   }
-  lines.push("## Decision records");
-  lines.push("");
-  lines.push("Superseded reasoning lives in " + BT + "decisions/" + BT + " as numbered records. A doc states the contract that holds now and");
-  lines.push("links the record that explains why; it never carries the reasoning inline.");
-  lines.push("");
+  lines.push("", "## Decision records", "",
+    "Superseded reasoning lives in `decisions/` as numbered records. A doc states the contract that holds now and",
+    "links the record that explains why; it never carries the reasoning inline.", "");
   return lines.join("\n") + "\n";
 }
 
@@ -299,11 +343,10 @@ export function runStructureChecks(repoRoot: string): string[] {
   const failures: string[] = [];
   const fail = (message: string) => failures.push(message);
 
-  const manifestPath = join(structureDir, "manifest.json");
-  if (!existsSync(manifestPath)) return ["structure/manifest.json is missing"];
-  const loaded = loadManifest(readFileSync(manifestPath, "utf8"));
+  const loaded = readManifest(repoRoot);
   if ("error" in loaded) return [loaded.error];
   const manifest = loaded.manifest;
+  const docSources = loaded.docSources;
 
   const tracked = trackedPaths(repoRoot);
   const trackedLower = new Map<string, string>();
@@ -335,12 +378,33 @@ export function runStructureChecks(repoRoot: string): string[] {
   const declared = manifest.docs.map((d) => d.path);
 
   // 1. doc map parity
-  for (const p of sotOnDisk) if (!declared.includes(p)) fail("structure/" + p + " is not listed in manifest.json");
-  for (const p of declared) if (!sotOnDisk.includes(p)) fail("manifest.json lists structure/" + p + " but the file is missing");
-  const seenDoc = new Set<string>();
-  for (const p of declared) {
-    if (seenDoc.has(p)) fail("manifest.json lists structure/" + p + " twice");
-    seenDoc.add(p);
+  for (const p of sotOnDisk) if (!declared.includes(p)) fail("structure/" + p + " is not listed in structure/manifest.json or its doc files");
+  // Every message about an entry names the file holding it, which is a tier file once docFiles is used.
+  declared.forEach((p, i) => {
+    if (!sotOnDisk.includes(p)) fail("structure/" + docSources[i] + " lists structure/" + p + " but the file is missing");
+  });
+  const firstSource = new Map<string, string>();
+  declared.forEach((p, i) => {
+    const first = firstSource.get(p);
+    if (first !== undefined) fail("structure/" + p + " is listed twice: first in structure/" + first + ", again in structure/" + docSources[i]);
+    else firstSource.set(p, docSources[i]!);
+  });
+  // A tier file docFiles does not list holds entries the gate never reads.
+  const docFileDir = join(structureDir, "manifest");
+  // A tier file docFiles lists is read from disk, so an untracked one would pass here and be
+  // missing from a clean checkout; it is held to the same index-first rule as any other path.
+  for (const file of manifest.docFiles ?? []) {
+    const real = pathIsReal("structure/" + file);
+    if (real === "missing") fail("structure/manifest.json lists structure/" + file + " in docFiles, but git does not track it");
+    else if (real !== "ok") fail("structure/manifest.json lists structure/" + file + " in docFiles, but git tracks it as " + real);
+  }
+  if (existsSync(docFileDir)) {
+    for (const entry of readdirSync(docFileDir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+      if (!(manifest.docFiles ?? []).includes("manifest/" + entry.name)) {
+        fail("structure/manifest/" + entry.name + " is not listed in docFiles, so its doc entries are never read");
+      }
+    }
   }
   for (const doc of manifest.docs) {
     if (!manifest.tiers.some((t) => t.id === doc.tier)) fail("structure/" + doc.path + " claims unknown tier " + doc.tier);
@@ -381,10 +445,7 @@ export function runStructureChecks(repoRoot: string): string[] {
         if (!isRecord) fail("structure/" + rel + " carries inline decision-log reasoning; move it to decisions/ and link the record");
       }
     }
-    let m: RegExpExecArray | null;
-    linkRe.lastIndex = 0;
-    while ((m = linkRe.exec(body))) {
-      const target = m[1];
+    for (const [, target] of body.matchAll(linkRe)) {
       if (/^(?:https?|mailto):/.test(target)) continue;
       const [file, fragment] = target.split("#");
       // A fragment-only link points at this same document; it still has to name a real heading.
@@ -410,9 +471,8 @@ export function runStructureChecks(repoRoot: string): string[] {
     }
     // A decision record describes a PAST state, so its prose is not held against the present tree.
     if (isRecord) continue;
-    pathRe.lastIndex = 0;
-    while ((m = pathRe.exec(body))) {
-      const named = trimSlash(m[1]);
+    for (const [, token] of body.matchAll(pathRe)) {
+      const named = trimSlash(token);
       // Only tokens rooted at a real top-level entry are paths; the rest are ordinary code spans.
       if (!rootEntries.has(named.split("/")[0]!)) continue;
       if (manifest.generatedPaths.some((g) => named === trimSlash(g) || named.startsWith(trimSlash(g) + "/"))) continue;
@@ -456,21 +516,13 @@ export function runStructureChecks(repoRoot: string): string[] {
       }
       const dependentAbs = join(structureDir, dependent);
       const body = withoutFences(readFileSync(dependentAbs, "utf8"));
-      let linked = false;
-      let hit: RegExpExecArray | null;
-      linkRe.lastIndex = 0;
-      while ((hit = linkRe.exec(body))) {
-        const separator = hit[1].indexOf("#");
-        if (separator === -1) continue;
-        const file = hit[1].slice(0, separator);
-        const fragment = hit[1].slice(separator + 1);
+      const linked = [...body.matchAll(linkRe)].some(([, target]) => {
+        const separator = target.indexOf("#");
+        if (separator === -1 || target.slice(separator + 1) !== contract.owner.anchor) return false;
+        const file = target.slice(0, separator);
         const resolved = file === "" ? dependentAbs : resolve(dirname(dependentAbs), file);
-        const target = toPosix(relative(structureDir, resolved));
-        if (target === owner && fragment === contract.owner.anchor) {
-          linked = true;
-          break;
-        }
-      }
+        return toPosix(relative(structureDir, resolved)) === owner;
+      });
       if (!linked) {
         fail("contract " + contract.id + " dependent structure/" + dependent + " does not link " + owner + "#" + contract.owner.anchor);
       }
@@ -528,12 +580,9 @@ export function runStructureChecks(repoRoot: string): string[] {
     let current: { id: string; text: string } | null = null;
     for (const line of body.split("\n")) {
       const start = /^-\s+\*\*(INV-[A-Z0-9-]+)\*\*/.exec(line);
-      if (start) {
+      if (/^-\s/.test(line)) {
         if (current) blocks.push(current);
-        current = { id: start[1], text: line };
-      } else if (/^-\s/.test(line)) {
-        if (current) blocks.push(current);
-        current = null;
+        current = start ? { id: start[1], text: line } : null;
       } else if (current) current.text += "\n" + line;
     }
     if (current) blocks.push(current);
@@ -574,29 +623,21 @@ export function runStructureChecks(repoRoot: string): string[] {
   }
 
   // 7. source-to-doc map
-  const described = new Map<string, string[]>();
-  // What a doc actually names, so a manifest claim cannot invent coverage the prose does not have.
-  const namedByDoc = new Map<string, string[]>();
+  const described = new Set<string>();
   for (const doc of manifest.docs) {
     const abs = join(structureDir, doc.path);
-    if (!existsSync(abs)) continue;
-    const body = withoutFences(readFileSync(abs, "utf8"));
-    const found: string[] = [];
-    const re = new RegExp(pathRe.source, "g");
-    let hit: RegExpExecArray | null;
-    while ((hit = re.exec(body))) found.push(hit[1]);
-    namedByDoc.set(doc.path, found);
-  }
-  for (const doc of manifest.docs) {
+    const body = existsSync(abs) ? withoutFences(readFileSync(abs, "utf8")) : "";
+    const names = Array.from(body.matchAll(pathRe), (match) => match[1]);
     const own = new Set<string>();
-    for (const area of doc.documents) {
-      if (own.has(area)) fail("structure/" + doc.path + " lists " + area + " twice");
-      own.add(area);
-      described.set(area, [...(described.get(area) ?? []), doc.path]);
+    for (const entry of doc.documents) {
+      if (own.has(entry)) fail("structure/" + doc.path + " lists " + entry + " twice");
+      own.add(entry);
+    }
+    for (const area of new Set(doc.documents.map(documentedArea))) {
+      described.add(area);
       const verdict = pathIsReal(area);
       if (verdict === "missing") fail("structure/" + doc.path + " claims " + area + ", which this tree does not have");
       else if (verdict !== "ok") fail("structure/" + doc.path + " claims " + area + ", but the tracked path is " + verdict);
-      const names = namedByDoc.get(doc.path) ?? [];
       if (!names.some((n) => n === area || n === trimSlash(area) || n.startsWith(area))) {
         fail("structure/" + doc.path + " claims " + area + " but never names it or a path in it");
       }
@@ -649,7 +690,7 @@ export function runStructureChecks(repoRoot: string): string[] {
  * ever ran. Validation failure is an actionable schema diagnostic and leaves INDEX.md untouched.
  */
 export function writeGeneratedIndex(repoRoot: string): { wrote: true } | { error: string } {
-  const loaded = loadManifest(readFileSync(join(repoRoot, "structure", "manifest.json"), "utf8"));
+  const loaded = readManifest(repoRoot);
   if ("error" in loaded) return { error: loaded.error };
   writeFileSync(join(repoRoot, "structure", "INDEX.md"), renderIndex(loaded.manifest), "utf8");
   return { wrote: true };

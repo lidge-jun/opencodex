@@ -24,9 +24,8 @@ description: opencodex 進行身分驗證並與 LLM 供應商通訊的所有方�
 
 ### Providers 總覽的池容量
 
-對 Codex 登入的 Pool 模式，Providers 總覽會顯示依設定權重估算的**池已使用容量**，而不是把任一帳號
-當成 provider 總量。同一列也會顯示目前有效帳號的原始配額百分比，讓你能區分 pool estimate 與新請求
-實際會使用的帳號。
+Codex 登入使用 Pool 模式時，Providers 總覽會依各帳號設定的權重，估算整個帳號池的剩餘容量百分比。
+同一列也會顯示下一筆請求所用帳號的剩餘配額。
 
 當 reset 資訊可用時，總覽會顯示下一次重置時間，以及預期可恢復的容量，格式為
 `+N% pool capacity`。**Incomplete coverage**（不完整覆蓋）代表至少一個 pool 帳號無法安全納入估算，
@@ -118,6 +117,19 @@ ocx logout <provider>
 | `devin` | `devin` | `https://server.codeium.com` | 實驗性的非官方 Cognition/Devin 橋接。登入會先匯入已安裝 Devin CLI 已持有的憑證（`devin auth login` 會把 `devin-session-token` 寫入它自己的 `credentials.toml`）；沒有則開啟 Auth0 瀏覽器頁面，再以 `RegisterUser` 將貼上的權杖換成長期 API 金鑰。`ocx login devin-cli` 仍作為已棄用別名可用。模型清單依帳號透過 `GetCascadeModelConfigs` 即時取得，串流僅走 Connect-RPC 上的 `runTurn` 路徑。預設不在儀表板預設集內，需手動啟用。 |
 | `dsh-account` | `dsh-account` | `https://api.deepseek.com/anthropic` | 實驗性優先匯入帳號提供者，複用已安裝並登入的 DeepSeek Harness (DSH) Desktop 帳號。在使用者明確匯入時嚴格以唯讀方式讀取 `~/.dsh/.credentials.yaml` 憑據。獨立於 DeepSeek API Key 計費。 |
 | `github-copilot` | `openai-chat` | `https://api.githubcopilot.com` | 實驗性。GitHub device flow + `copilot_internal` exchange（VS Code OAuth client）。需要有效 Copilot 訂閱；不是官方第三方 API。 |
+
+
+### 資料落地版 GitHub Enterprise Cloud 上的 GitHub Copilot
+
+預設 `github.com` 登入流程維持不變。對於 `octocorp.ghe.com` 等資料落地租用戶，請在登入前於 `github-copilot` 提供者設定不含協定的主機名稱：
+
+```sh
+ocx provider add github-copilot --github-copilot-host octocorp.ghe.com
+ocx provider edit github-copilot --github-copilot-host octocorp.ghe.com
+ocx login github-copilot
+```
+
+僅接受 `github.com`、省略或單一 `<tenant>.ghe.com` 主機名稱；GitHub Enterprise Server 與任意主機皆會被拒絕。登入與權杖更新使用 `https://<tenant>.ghe.com`，帳戶與權杖交換使用 `https://api.<tenant>.ghe.com`，模型探索與推論僅使用租用戶的 `copilot-api.<tenant>.ghe.com`（或 `copilot-proxy.<tenant>.ghe.com`）。租用戶外的端點會被拒絕，不會回退至公開 Copilot 主機；每筆儲存的憑證保留其簽發時的主機。`--github-copilot-host -` 可清除設定。
 
 Google Antigravity 帳戶與供應商的配額查詢（包括模型清單備援）使用固定的 Google 計量端點。這些目標支援透明 Fake-IP DNS，同時保留 TLS 驗證、重新導向拒絕與私有位址檢查。自訂 base URL 只改變模型請求，不改變配額目標；`NO_PROXY` 仍使用直連政策。
 
@@ -264,7 +276,7 @@ database 並移除目前的 WAL、SHM 與 journal sidecar，再發布先前的 s
 
 ## 3. API 金鑰目錄
 
-opencodex 內建 126 個 preset：102 個 key-based、18 個 OAuth、5 個 local，以及 1 個預設 ChatGPT-forward
+opencodex 內建 132 個 preset：107 個 key-based、19 個 OAuth、5 個 local，以及 1 個預設 ChatGPT-forward
 preset。儀表板的 **Add provider** picker 會開啟 key provider 的 dashboard、驗證金鑰並儲存；驗證方式
 依 provider 而異。主要條目如下。
 
@@ -487,8 +499,8 @@ provider-wide parallel tool call 或 OpenAI `reasoning_effort`。可在
 使用 `authMode: "key"`，且 base URL 為 canonical `https://api.a6api.com` 或
 `https://api.a6api.com/v1` 的 custom `openai-chat` provider，會在 dashboard 與
 `ocx account refresh <provider>` 顯示 A6API credit meter。provider 名稱可自訂；偵測依據 canonical HTTPS
-endpoint。meter 會使用帳號的 hard credit limit，把 A6API token unit 換算成 USD，並顯示已使用百分比與
-剩餘 credit。Token 到期不會顯示為 quota reset，因為到期不代表 credit 會補充。
+endpoint。系統會依帳號的 hard credit limit 將 A6API token unit 換算成 USD，儀表板則顯示
+剩餘額度及其占總額度的百分比。Token 到期不會顯示為 quota reset，因為到期不代表 credit 會補充。
 
 ```json
 {
@@ -631,10 +643,16 @@ opencodex 會以明確的錯誤拒絕結構化輸出請求（`text.format`），
 
 ## Providers 總覽的速率限制
 
-Providers 總覽的 **Rate limits** 區段會在 provider 有使用量／billing endpoint 時，顯示從該 endpoint
-refresh 的即時 utilization bar。bar 代表特定 window（5 小時、weekly、monthly 或 provider-specific）
-已消耗的比例。
+Providers 總覽的**速率限制**區段會顯示每個時段的剩餘配額，包括 5 小時、每週、每月及供應商自訂的時段。
+顯示 `剩餘 100%` 時，長條是滿的。隨著用量增加，長條會逐漸縮短，配額用盡時會變空並顯示 `剩餘 0%`。
+如果供應商提供用量或帳務查詢端點，系統會從該端點更新資料。
 
 具有 live probe 的 provider：OpenAI/Codex、Anthropic、xAI、Cursor、Kimi、Google Antigravity、
-OpenRouter、DeepSeek、ClinePass、Z.AI、MiniMax、Moonshot、Venice、Synthetic、DeepInfra、Neuralwatt，
+OpenRouter、DeepSeek、ClinePass、Z.AI、MiniMax、Moonshot、Venice、Vercel AI Gateway、Synthetic、DeepInfra、Neuralwatt，
 以及任何由 a6api 或 Abliteration 支援的 custom provider。
+
+**Vercel AI Gateway。** 使用 `https://ai-gateway.vercel.sh/v1` 時，OpenCodex 會從 `/v1/credits` 讀取 Token Pass 配額及付費餘額。
+5 小時時段尚未開始時，會顯示完整額度，開始後才會顯示重設時間。其他長度的時段會另列顯示。
+若已知每月總額，或可從 5 小時額度推算總額，則顯示每月剩餘百分比。若方案沒有時段限制，也未提供每月總額，則以美元顯示每月剩餘額度。
+付費餘額大於零時會另列顯示美元金額，不顯示百分比。更換金鑰後，OpenCodex 會捨棄舊金鑰的讀數。
+這些資料僅供參考，不影響路由、金鑰選擇或請求頻率。即使 Token Pass 額度用盡，Codex Desktop 仍會檢查該路由是否有啟用的金鑰。

@@ -31,9 +31,6 @@ describe("generic source-preserving YAML fragment mutation", () => {
     expect(patched).toEndWith("# tail\n");
   });
 
-  // #4260: the DSH toggle wrote nothing and blamed comments or formatting. Both
-  // shapes below are what a DSH-managed file looks like before any provider
-  // exists, and neither contains a comment.
   test("adopts an empty providers container, whether block or inline", () => {
     const expected = {
       "llm-pi-ai": { providers: { opencodex: VALUE } },
@@ -48,7 +45,6 @@ describe("generic source-preserving YAML fragment mutation", () => {
       const patched = upsert(source, expected);
       expect(patched, label).not.toBeNull();
       expect(Bun.YAML.parse(patched!), label).toEqual(expected);
-      // The untouched sibling keeps its own bytes.
       expect(patched, label).toContain("ui-theme:\n  preference: system\n");
       expect(yamlFragmentUnsupportedStyle(source, DSH_PATH), label).toBe(false);
     }
@@ -150,6 +146,148 @@ describe("generic source-preserving YAML fragment mutation", () => {
       "  providers:",
       "    later-user-provider:",
       "      api: openai-completions # keep",
+      "",
+    ].join("\n"));
+  });
+
+  test("remove keeps a user-owned empty container when its last child is removed", () => {
+    const source = [
+      "llm-pi-ai:",
+      "  config:",
+      "    providers:",
+      "      opencodex:",
+      "        api: openai-responses",
+      "ui-theme:",
+      "  preference: system",
+      "",
+    ].join("\n");
+    const expected = {
+      "llm-pi-ai": { config: { providers: {} } },
+      "ui-theme": { preference: "system" },
+    };
+    const removed = patchYamlFragmentSource(source, [...DSH_PATH.slice(0, 1), "config", ...DSH_PATH.slice(1)], {
+      kind: "remove",
+      createdContainers: [],
+    }, expected);
+    expect(removed).toBe([
+      "llm-pi-ai:",
+      "  config:",
+      "    providers: {}",
+      "ui-theme:",
+      "  preference: system",
+      "",
+    ].join("\n"));
+  });
+
+  test("remove preserves a comment on a user-owned emptied parent header and stays re-enablable", () => {
+    const configPath = [...DSH_PATH.slice(0, 1), "config", ...DSH_PATH.slice(1)];
+    const source = [
+      "llm-pi-ai:",
+      "  config:",
+      "    providers: # keep",
+      "      opencodex:",
+      "        api: openai-responses",
+      "ui-theme:",
+      "  preference: system",
+      "",
+    ].join("\n");
+    const removedExpected = {
+      "llm-pi-ai": { config: { providers: {} } },
+      "ui-theme": { preference: "system" },
+    };
+    const removed = patchYamlFragmentSource(source, configPath, {
+      kind: "remove",
+      createdContainers: [],
+    }, removedExpected);
+    expect(removed).toBe([
+      "llm-pi-ai:",
+      "  config:",
+      "    providers: {} # keep",
+      "ui-theme:",
+      "  preference: system",
+      "",
+    ].join("\n"));
+
+    // Commented empty inline map must still be recognized as expandable (not unsupported-style)
+    // and restore the header comment when expanded back to block form on the next enable.
+    expect(yamlFragmentUnsupportedStyle(removed!, configPath)).toBe(false);
+    const reenabledExpected = {
+      "llm-pi-ai": { config: { providers: { opencodex: VALUE } } },
+      "ui-theme": { preference: "system" },
+    };
+    const reenabled = patchYamlFragmentSource(removed!, configPath, {
+      kind: "upsert",
+      value: VALUE,
+    }, reenabledExpected);
+    expect(reenabled).toBe([
+      "llm-pi-ai:",
+      "  config:",
+      "    providers: # keep",
+      "      opencodex:",
+      "        api: openai-responses",
+      '        baseURL: "http://127.0.0.1:10100/v1"',
+      "ui-theme:",
+      "  preference: system",
+      "",
+    ].join("\n"));
+
+    // Protection against deleting commented containers remains intact.
+    const keepCommented = patchYamlFragmentSource(source, configPath, {
+      kind: "remove",
+      createdContainers: ["llm-pi-ai\0config\0providers"],
+    }, removedExpected);
+    expect(keepCommented).toBe(removed);
+  });
+
+  test("remove preserves an indented comment under an emptied parent and allows re-enable", () => {
+    const configPath = [...DSH_PATH.slice(0, 1), "config", ...DSH_PATH.slice(1)];
+    const source = [
+      "llm-pi-ai:",
+      "  config:",
+      "    providers:",
+      "      # my other provider, off for now",
+      "      opencodex:",
+      "        api: openai-responses",
+      "ui-theme:",
+      "  preference: system",
+      "",
+    ].join("\n");
+    const removedExpected = {
+      "llm-pi-ai": { config: { providers: {} } },
+      "ui-theme": { preference: "system" },
+    };
+    const removed = patchYamlFragmentSource(source, configPath, {
+      kind: "remove",
+      createdContainers: ["llm-pi-ai\0config\0providers"],
+    }, removedExpected);
+    expect(removed).toBe([
+      "llm-pi-ai:",
+      "  config:",
+      "    providers: {}",
+      "      # my other provider, off for now",
+      "ui-theme:",
+      "  preference: system",
+      "",
+    ].join("\n"));
+
+    const reenabledExpected = {
+      "llm-pi-ai": { config: { providers: { opencodex: VALUE } } },
+      "ui-theme": { preference: "system" },
+    };
+    const reenabled = patchYamlFragmentSource(removed!, configPath, {
+      kind: "upsert",
+      value: VALUE,
+    }, reenabledExpected);
+    expect(reenabled).toBe([
+      "llm-pi-ai:",
+      "  config:",
+      "    providers:",
+      "      opencodex:",
+      "        api: openai-responses",
+      '        baseURL: "http://127.0.0.1:10100/v1"',
+      "      # my other provider, off for now",
+      "ui-theme:",
+      "  preference: system",
       "",
     ].join("\n"));
   });

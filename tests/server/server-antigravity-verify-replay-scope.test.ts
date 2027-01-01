@@ -78,13 +78,11 @@ describe("verify rotation reasoning replay scope", () => {
     expect(lookupReplayThoughtSignature("call_verify_ab", parsed._reasoningReplayScope)).toBe(SIG);
     const aIdentity = { ...parsed._reasoningReplayScope!.current! };
 
-    // Account A served this conversation before the refusal.
     commitReasoningReplayServingIdentity(parsed._reasoningReplayScope);
 
     bind(parsed, provider, "account-b", "generation-b");
     // The replay scope now belongs to B: A's signature is not served here.
     expect(lookupReplayThoughtSignature("call_verify_ab", parsed._reasoningReplayScope)).toBeUndefined();
-    // The store itself is intact: A still resolves under A's identity (switch, not wipe).
     expect(lookupReplayThoughtSignature("call_verify_ab", {
       ...parsed._reasoningReplayScope!,
       current: aIdentity,

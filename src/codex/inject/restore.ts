@@ -1,7 +1,12 @@
 import { existsSync, lstatSync, readFileSync, rmdirSync, statSync, unlinkSync } from "node:fs";
-import { atomicWriteFileNoFollowUnclaimed } from "../../config/atomic-write";
+import { atomicWriteFileNoFollowUnclaimed, resolveWriteTarget } from "../../config/atomic-write";
+import { catalogReadOnlyRepairFor } from "../../lib/codex-catalog-read-only";
 import { restoreApprovedCodexProviders } from "../provider-routing";
-import { beginCodexWriteSection, cleanExternalProviderJournal, publishCodexArtifact } from "./config-write-section";
+import { settleCodexChange, settledCodexChange, stuckCodexEvidence } from "../change-record";
+import { journalIsMissing } from "../journal-file";
+import { beginCodexRestore, closeInterruptedCodexRestore, endCodexRestore, interruptedCodexRestore, interruptedCodexRestoreId, noteCodexConfigRestored, undoCodexRestore, type CodexRestoreOperation } from "../restore-record";
+import { hasUnmarkedOcxProviderTable } from "./provider-table";
+import { beginCodexWriteSection, cleanExternalProviderJournal, closeSettledCodexChange, publishCodexArtifact, removeJournalUnderOtherProvider, settleInterruptedCodexChange } from "./config-write-section";
 import { assertCodexHomeOwner, codexHomeIsAbsent, codexHomeOwnerBlocksCompensation, CodexHomeOwnerRefusal, type CodexHomeOwnerRefusalReason } from "../codex-home-owner";
 import { loadConfig, withConfigMutationLockSync } from "../../config";
 import { StopRestoreOwnershipError } from "../../client/restore-ownership";
@@ -9,7 +14,7 @@ import { withHistoryWriteSerialization } from "../history-lock";
 import { shouldSyncCodexOnStart } from "../desired-state";
 import { siblingOfLivePort, siblingSkipMessage } from "../sibling-start";
 import { withCatalogWriteSerialization } from "../catalog-write-serialization";
-import { restoreCodexCatalogWithPermit } from "../catalog/sync";
+import { restoreCodexCatalogWithPermit } from "../catalog/restore";
 import { readCodexCatalogPath } from "../catalog/parsing";
 import { notifyCatalogPublication } from "../catalog/publication-observer";
 import { withCodexWriteLock, CodexWriteLockSkipped } from "../codex-write-lock";
@@ -31,6 +36,7 @@ import {
   resolveEffectiveUserIdentity,
 } from "../user-identity";
 import {
+  finishBeforeExternalRestore,
   journaledInjectedCatalogPath,
   JOURNAL_PATH, removeJournal,
   releaseJournalHomeBinding,
@@ -58,13 +64,20 @@ import {
   hasUnboundCodexCatalog,
   readCodexCatalogBinding,
   sameCodexCatalogPath,
+  samePath,
   tomlString,
 } from "../paths";
 import {
   acquireConfigWriteLock,
+  assertConfigWriteDestination,
+  configDigest,
   releaseConfigWriteLock,
-  configWriteLockFailureMessage, withConfigWriteLockHeld,
-  ConfigWriteContentChanged,
+  configWriteLockFailureMessage,
+  withConfigWriteLockHeld,
+  ConfigWriteContentChanged, retryHint,
+  CONFIG_WRITE_LOCKED_MESSAGE,
+  CONFIG_WRITE_LOCK_WAIT_MS,
+  ConfigWriteLockRefusal,
 } from "../config-write-lock";
 import type { LockHandle } from "../config-write-lock";
 import { shouldInjectApiAuthHeader } from "../loopback-target";
@@ -141,6 +154,8 @@ export interface CodexRestoreCatalogResult {
   kept: number;
   path: string | null;
   message: string;
+  /** Stop may retry contention only before the catalog callback starts. */
+  retryable?: boolean;
 }
 
 export interface CodexRestoreHistoryResult {
@@ -259,7 +274,7 @@ export function finishApprovedProviderRestore(result: CodexNativeRestoreResult, 
     if (error instanceof CodexHomeOwnerRefusal) throw error;
     const message = `Approved Codex provider URL restoration failed: ${error instanceof Error ? error.message : String(error)}`;
     return { ...result, success: false, message: `${result.message} ${message}`, artifacts: {
-      ...result.artifacts, config: { ...result.artifacts.config, state: "failed", action: "failed", message },
+      ...result.artifacts, config: { ...result.artifacts.config, state: "failed", action: "failed", message, ...retryHint(error) },
     } };
   }
   const message = "Approved Codex provider URLs restored; identity, other settings and history preserved.";
@@ -271,30 +286,42 @@ export function finishApprovedProviderRestore(result: CodexNativeRestoreResult, 
   } };
 }
 
-function externalProviderRestoreResult(activeProvider: string, options: RestoreConfigOptions & { revalidateDesiredState?: boolean }): CodexNativeRestoreResult {
+/** "heldLock" is the config lock of a caller that waited for it. Without one every step here tries the lock once. */
+function externalProviderRestoreResult(activeProvider: string, options: RestoreConfigOptions & { revalidateDesiredState?: boolean }, heldLock?: LockHandle): CodexNativeRestoreResult {
   const message = `External Codex provider ${tomlString(activeProvider)} preserved; no native restore was needed.`;
   const marker = defaultCodexCatalogPathForConfig(activeCodexConfigPath()) + ".preserved-hub";
   let catalog: CodexRestoreCatalogResult | undefined;
   let journalFailure: string | undefined;
-  if (options.stopping) {
-    guardedRestoreWrite(options, () => cleanExternalProviderJournal());
-  } else {
-    try {
-      const locked = withConfigWriteLockHeld(CODEX_CONFIG_PATH, undefined, held => {
+  // A restore can have died while this waited for the lock, and what is finished below is that one.
+  if (heldLock) options.settlesRestore = interruptedCodexRestoreId();
+  try {
+    // The journal can hold the only copy of what an interrupted connection or restore was replacing, so that goes back first.
+    journalFailure = finishBeforeExternalRestore(() => guardedRestoreWrite(options, () => {}), heldLock) ?? undefined;
+    if (heldLock) options.finishes = settledCodexChange();
+    if (options.stopping) {
+      if (!journalFailure) journalFailure = guardedRestoreWrite(options, () => cleanExternalProviderJournal(undefined, heldLock)) ?? undefined;
+    } else if (!journalFailure) {
+      const locked = withConfigWriteLockHeld(CODEX_CONFIG_PATH, heldLock, held => {
         beginCodexWriteSection(held);
         if (currentExternalCodexModelProvider() !== activeProvider) throw new Error("Codex provider changed during restore.");
         if (existsSync(marker)) catalog = restoreCodexCatalogArtifact(options.revalidateDesiredState === true, null, undefined, options, true);
-        if (catalog?.state !== "failed" && !existsSync(marker)) guardedRestoreWrite(options, () =>
-          publishCodexArtifact(JOURNAL_PATH, held, (_path, hooks) => {
-            removeJournal(hooks);
-            if (existsSync(JOURNAL_PATH)) throw new Error("Journal removal did not complete.");
-          }));
+        if (catalog?.state !== "failed" && !existsSync(marker)) guardedRestoreWrite(options, () => {
+          const needed = removeJournalUnderOtherProvider(held);
+          if (needed) throw new Error(needed);
+          if (!journalIsMissing()) throw new Error("Journal removal did not complete.");
+        });
       });
       if (!locked.ok) journalFailure = configWriteLockFailureMessage(locked);
-    } catch (error) {
-      if (error instanceof CodexHomeOwnerRefusal || error instanceof StopRestoreOwnershipError) throw error;
-      journalFailure = error instanceof Error ? error.message : String(error);
     }
+  } catch (error) {
+    if (error instanceof CodexHomeOwnerRefusal || error instanceof StopRestoreOwnershipError
+      || (options.stopping && !(error instanceof ConfigWriteContentChanged))) throw error;
+    journalFailure = error instanceof Error ? error.message : String(error);
+  }
+  if (options.stopping && journalFailure) {
+    // A stop does not fail over it. The evidence stays, and so does the report.
+    options.finishes = options.settlesRestore = null;
+    journalFailure = undefined;
   }
   return {
     success: !journalFailure && catalog?.state !== "failed",
@@ -407,7 +434,7 @@ function historyPreflightRefusalEnvelope(historyError: string): CodexNativeResto
  * translates it into the separate question the restore actually needs answered: may
  * OpenCodex routing come out of `config.toml`, and what has to stay if it does.
  */
-export type RestoreHistoryDisposition =
+type RestoreHistoryDisposition =
   | { kind: "proceed" }
   | { kind: "stand-down"; retainProviderTable: boolean }
   | { kind: "refuse"; reason: string };
@@ -430,14 +457,80 @@ export function resolveRestoreHistoryDisposition(
 export interface RestoreConfigOptions {
   /** A stop restores local routing while preserving the catalog served to remote hub clients. */
   stopping?: boolean;
+  /** Async stop shares one delay budget between config and catalog lock contention. */
+  waitForCatalogRetry?: () => Promise<boolean>;
   /** Strip `[model_providers.opencodex]` too, accepting that tagged threads stop opening. */
   removeProviderTable?: boolean;
   /** Synchronous caller policy and exclusion, repeated at every async restore write boundary. */
   withWriteGuard?: <T>(write: () => T) => T;
+  /** The caller settles the catalog itself, as a client disconnect does with the one from before the connection. */
+  leaveCatalog?: boolean;
+  /** An interrupted connection was undone before it replaced the profile, or its evidence was set aside. */
+  keepProfile?: boolean;
+  /** The interrupted connection this restore takes out. One that dies while it waits for its later steps is not its own. */
+  finishes?: string | null;
+  /** The same for an interrupted restore that a home of another provider needs no restore for. */
+  settlesRestore?: string | null;
+  /** The catalog to restore, read under the config lock once an interrupted connection was settled. */
+  catalogPath?: string;
+  /** Set by the entry points below, so overlapping restores keep their records apart. */
+  operation?: CodexRestoreOperation;
 }
 
 function guardedRestoreWrite<T>(options: RestoreConfigOptions, write: () => T): T {
   return options.withWriteGuard ? options.withWriteGuard(write) : write();
+}
+
+/** After the files were put back. A record that cannot be written now must not hide why the restore failed. */
+function undoRestoreRecord(options: RestoreConfigOptions): void {
+  if (!options.operation) return;
+  try { undoCodexRestore(options.operation); } catch (error) {
+    console.warn(`[codex] the record of a restore that was taken back could not be closed yet: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/**
+ * Settle an interrupted connection before the restore decides anything, and refuse when nobody can tell what it wrote.
+ * False: somebody else has the config lock. The journal is not settled then, so nothing may be read from it yet.
+ */
+function settleBeforeRestore(options: RestoreConfigOptions, held?: LockHandle): boolean {
+  // Under another provider a stop leaves what it cannot finish, and does not fail over it. See externalProviderRestoreResult.
+  if (options.stopping && !held && currentExternalCodexModelProvider()) { options.settlesRestore = interruptedCodexRestoreId(); return true; }
+  let state: ReturnType<typeof settleInterruptedCodexChange>;
+  try {
+    state = held ? settleCodexChange(held) : settleInterruptedCodexChange(write => guardedRestoreWrite(options, write));
+  } catch (error) {
+    if (!(error instanceof ConfigWriteLockRefusal)) throw error;
+    throw new CodexRestoreRefusal({ state: "failed", changed: false, action: "failed", retryable: error.retryable, message: error.message });
+  }
+  const stuck = stuckCodexEvidence(held !== undefined);
+  if (stuck) throw new CodexRestoreRefusal({ state: "failed", changed: false, action: "failed", message: stuck });
+  if (state === "busy") return false;
+  if (state === "settled" && journalIsMissing()) options.keepProfile = true;
+  options.finishes = settledCodexChange();
+  if (held) options.catalogPath = catalogToRestore();
+  else options.settlesRestore = interruptedCodexRestoreId();
+  return true;
+}
+
+const configLockBusy = (): CodexRestoreRefusal =>
+  new CodexRestoreRefusal({ state: "failed", changed: false, action: "failed", retryable: true, message: CONFIG_WRITE_LOCKED_MESSAGE });
+
+/** The same for a caller that can wait. The lock can be held by this process, so waiting must not block it. */
+async function settleBeforeRestoreAsync(options: RestoreConfigOptions): Promise<void> {
+  const deadline = performance.now() + CONFIG_WRITE_LOCK_WAIT_MS;
+  while (!settleBeforeRestore(options)) {
+    if (performance.now() >= deadline) throw configLockBusy();
+    await Bun.sleep(25);
+  }
+}
+
+/**
+ * Read before the config half: a successful journal restore DELETES the journal, and restoring the config can drop
+ * `model_catalog_json`. Either one would hide the routed catalog we actually wrote (#1798).
+ */
+function catalogToRestore(): string {
+  return journaledInjectedCatalogPath() ?? interruptedCodexRestore()?.catalogPath ?? readCodexCatalogPath();
 }
 
 interface PendingCatalogRestore {
@@ -447,9 +540,44 @@ interface PendingCatalogRestore {
 }
 
 /** Compared under catalog serialization so another Hub publication cannot replace the file mid-restore. */
-function catalogVersion(path: string): string | undefined {
+function catalogVersion(path: string, mode: "marker" | "retry" | "repair" = "marker"): string | undefined {
   const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-  return file?.isFile() ? [file.dev, file.ino, file.birthtimeNs, file.ctimeNs, file.mtimeNs, file.size].join("/") : undefined;
+  if (mode !== "marker" && file && !file.isFile()) throw new Error("Cannot verify the catalog retry target.");
+  if (!file?.isFile()) return;
+  // Clearing the Windows read-only attribute advances ctime before the second rename.
+  // For this one repair path, compare the exact bytes as well as identity, size and mtime.
+  const revision = mode === "repair" ? Bun.SHA256.hash(readFileSync(path), "hex") : file.ctimeNs;
+  return [file.dev, file.ino, file.birthtimeNs, revision, file.mtimeNs, file.size].join("/");
+}
+
+/** A field-level restore retains its unbound journal. Only the same post-restore state can retry. */
+function captureCatalogRetryGuard(path: string): ((held: LockHandle) => void) | undefined {
+  const stamp = (file: string) => {
+    const version = catalogVersion(file, "retry");
+    return version && version + "/" + configDigest(readFileSync(file, "utf8"));
+  };
+  try {
+    const home = getCodexHome();
+    const configPath = activeCodexConfigPath();
+    const configTarget = resolveWriteTarget(configPath);
+    const config = stamp(configTarget);
+    const journal = stamp(JOURNAL_PATH);
+    const repair = catalogReadOnlyRepairFor(path);
+    const mode = repair?.platform === "win32" && repair.isReadOnly(path) ? "repair" : "retry";
+    const catalog = catalogVersion(path, mode);
+    return held => {
+      const currentTarget = assertConfigWriteDestination(CODEX_CONFIG_PATH, held);
+      assertCodexHomeOwner(home);
+      if (getCodexHome() !== home || activeCodexConfigPath() !== configPath ||
+          !samePath(currentTarget, configTarget) || catalogVersion(path, mode) !== catalog ||
+          stamp(JOURNAL_PATH) !== journal || currentExternalCodexModelProvider() || stamp(currentTarget) !== config) {
+        throw new Error("Codex routing or catalog changed while waiting. Catalog restoration was stopped.");
+      }
+    };
+  } catch {
+    // Missing evidence must not turn a transient lock into authorization to write later.
+    return undefined;
+  }
 }
 
 function removePreservationMarker(path: string): void {
@@ -492,7 +620,7 @@ function finishPendingCatalog(pending: PendingCatalogRestore, options: RestoreCo
   guardedRestoreWrite(options, () => publishCodexArtifact(JOURNAL_PATH, held, (_path, hooks) => {
     if (!pending.completeJournal) return releaseJournalHomeBinding(hooks);
     removeJournal(hooks);
-    if (existsSync(JOURNAL_PATH)) throw new Error("Journal removal did not complete.");
+    if (!journalIsMissing()) throw new Error("Journal removal did not complete.");
   }));
 }
 
@@ -515,14 +643,16 @@ function restoreCodexConfigInline(
    * shared write lock. Splitting it let a foreign write land between the pieces
    * and left preimage compensation replaying over bytes that writer committed.
    */
-  const execute = (held: LockHandle, cleanup?: PendingCatalogRestore) => {
-    const { result, preImages } = guardedRestoreWrite(options, () => {
+  const execute = (held: LockHandle) => {
+    const { result, preImages, cleanup } = guardedRestoreWrite(options, () => {
       beginCodexWriteSection(held);
       assertCodexHomeOwner(getCodexHome());
       beforeRestoreConfigForTests?.(kind);
       assertCodexHomeOwner(getCodexHome());
+      settleBeforeRestore(options, held);
+      const cleanup = heldConfigWriteLock ? coordinatedCleanup : pendingCatalogRestore(options);
       const preImages = captureCodexPreImages();
-      return { preImages, result: restoreCodexConfigInlineImpl(kind, options, held, cleanup) };
+      return { preImages, cleanup, result: restoreCodexConfigInlineImpl(kind, options, held, cleanup) };
     });
     let outcome = result;
     if (!heldConfigWriteLock && cleanup && result.state !== "failed") {
@@ -536,14 +666,15 @@ function restoreCodexConfigInline(
         outcome = pendingCatalogFailure(error, cleanup);
       }
     }
+    if (!heldConfigWriteLock && outcome.state !== "failed" && options.operation) noteCodexConfigRestored(options.operation);
     if (outcome.state === "failed") guardedRestoreWrite(options, () => {
       const compensated = restoreCodexPreImages(preImages, held);
       if (!compensated.complete) throw new CodexPartialWriteError(compensated.unrestored);
+      undoRestoreRecord(options);
     });
     return outcome;
   };
-  const locked = withConfigWriteLockHeld(CODEX_CONFIG_PATH, heldConfigWriteLock, held => heldConfigWriteLock
-    ? execute(held, coordinatedCleanup) : execute(held, pendingCatalogRestore(options)));
+  const locked = withConfigWriteLockHeld(CODEX_CONFIG_PATH, heldConfigWriteLock, execute);
   if (!locked.ok) {
     // Nothing was captured or written — there is nothing to compensate.
     return {
@@ -577,7 +708,10 @@ function restoreCodexConfigInlineImpl(
     // The one caller that must not capture is the explicit removal flag: it is the user
     // accepting that tagged conversations stop opening.
     const capturedBlock = options.removeProviderTable === true ? null : readOcxProviderTableBlock();
-    const journal = restoreJournalState({ heldConfigWriteLock, deferRemoval: !!pending });
+    const unfinished = beginCodexRestore(heldConfigWriteLock, options.operation ?? {}, { catalogPath: journaledInjectedCatalogPath(), providerTable: capturedBlock });
+    const keepUnmarkedTable = unfinished !== null && options.removeProviderTable !== true
+      && existsSync(CODEX_CONFIG_PATH) && hasUnmarkedOcxProviderTable(readFileSync(CODEX_CONFIG_PATH, "utf-8"));
+    const journal = restoreJournalState({ heldConfigWriteLock, deferRemoval: !!pending, undoable: true });
     if (journal.ownershipRefusal) throw new CodexHomeOwnerRefusal(journal.ownershipRefusal);
     if (journal.lockUnsafe) return { state: "failed", changed: false, action: "failed", retryable: false, message: journal.lockUnsafe };
     if (journal.lockBusy) {
@@ -594,6 +728,13 @@ function restoreCodexConfigInlineImpl(
         message: "Codex journal recovery was not verified; current configuration files and the journal were preserved. Run ocx doctor to compare each file with its journal baseline.",
       };
     }
+    if (journal.journalRetained) {
+      // Whatever was written is put back like after every other failure here.
+      return {
+        state: "failed", changed: false, action: "failed", retryable: true,
+        message: `Codex was not restored, because its journal could not be removed (${JOURNAL_PATH}). Check who may write there and which program has it open, then run ocx restore again.`,
+      };
+    }
     if (journal.profileRestoreFailed) {
       return {
         state: "failed", changed: false, action: "failed",
@@ -604,10 +745,10 @@ function restoreCodexConfigInlineImpl(
     const restored = journal.configRestored
       ? { success: true, message: "Codex config restored from opencodex journal.", retainedProviderTable: undefined as string[] | undefined }
       : removeCodexConfig({
-          preserveProfile: journal.profileRestored || journal.profileChanged,
+          preserveProfile: journal.profileRestored || journal.profileChanged || unfinished?.keepProfile === true || options.keepProfile === true,
           // The history question was resolved above; hand the answer down rather than making
           // the transform re-derive it, which refused the explicit-removal path outright.
-          historyDisposition: disposition.kind === "stand-down"
+          historyDisposition: keepUnmarkedTable ? "stand-down-retain" : disposition.kind === "stand-down"
             ? disposition.retainProviderTable ? "stand-down-retain" : "stand-down-remove"
             : "refuse-on-any",
           heldConfigWriteLock,
@@ -638,6 +779,10 @@ function restoreCodexConfigInlineImpl(
         publishCodexArtifact(JOURNAL_PATH, heldConfigWriteLock, (_path, hooks) => releaseJournalHomeBinding(hooks));
       }
     }
+    // Printed and not put back: without the earlier process nobody knows whether a person deleted it.
+    if (restored.success && retainedLines === null && unfinished?.providerTable && disposition.kind === "stand-down" && disposition.retainProviderTable) {
+      restored.message += ` Conversations tagged opencodex need this table, which the interrupted restore did not leave in config.toml. Add it yourself to open them:\n${unfinished.providerTable}`;
+    }
     if (restored.success && retainedLines !== null) {
       return {
         state: "partial",
@@ -667,7 +812,7 @@ function restoreCodexConfigInlineImpl(
     if (error instanceof CodexHomeOwnerRefusal) throw error;
     return {
       state: "failed", changed: false, action: "failed", message: error instanceof Error ? error.message : String(error),
-      ...(error instanceof ConfigWriteContentChanged ? { retryable: true } : {}),
+      ...(error instanceof ConfigWriteContentChanged ? retryHint(error) : {}),
     };
   }
 }
@@ -685,11 +830,20 @@ function restoreCodexCatalogArtifact(
   additional: CodexRestoreConfigResult["restoredJournalCatalog"],
   options: RestoreConfigOptions = {},
   markerOnly = false,
+  validateRetry?: () => void,
 ): CodexRestoreCatalogResult {
+  if (options.leaveCatalog) {
+    return { state: "skipped", changed: false, removed: 0, kept: 0, path: null, message: "The Codex catalog was left to the caller." };
+  }
   const owningCodexHome = getCodexHome();
+  const failurePath = options.stopping ? journaledCatalogPath ?? DEFAULT_CATALOG_PATH : DEFAULT_CATALOG_PATH;
+  let cleanupStarted = false;
   let progress = { changed: (additional?.removed ?? 0) > 0, removed: additional?.removed ?? 0, kept: additional?.kept ?? 0 };
   try {
     const restored = withCatalogWriteSerialization(owningCodexHome, permit => guardedRestoreWrite(options, () => {
+      // SQLite can report busy at COMMIT, after the file changes have taken effect.
+      cleanupStarted = true;
+      validateRetry?.();
       // A retained model_catalog_json still feeds native Codex after routing is removed.
       // Preserve only the unbound hub catalog that /v1/catalog needs across restarts.
       const defaultPath = defaultCodexCatalogPathForConfig(activeCodexConfigPath());
@@ -736,13 +890,14 @@ function restoreCodexCatalogArtifact(
         return additional ? { ...result, removed: result.removed + additional.removed, kept: result.kept + additional.kept } : result;
       }
       if (markerOnly) return "superseded" as const;
-      const result = restoreCodexCatalogWithPermit(permit, owningCodexHome, journaledCatalogPath);
+      const result = restoreCodexCatalogWithPermit(permit, owningCodexHome, journaledCatalogPath, false, validateRetry);
       progress = { changed: result.removed > 0, removed: result.removed, kept: result.kept };
       return result;
     }), { intent: "restore", writer: "codex-restore" });
     if (restored.kind === "unavailable") {
       return {
-        state: "failed", ...progress, path: DEFAULT_CATALOG_PATH,
+        state: "failed", ...progress, path: failurePath,
+        ...(options.stopping && restored.reason === "busy" ? { retryable: !cleanupStarted } : {}),
         message: `Codex catalog could not be restored: ${restored.reason}.`,
       };
     }
@@ -766,7 +921,7 @@ function restoreCodexCatalogArtifact(
   } catch (error) {
     if (error instanceof CodexHomeOwnerRefusal || error instanceof StopRestoreOwnershipError) throw error;
     return {
-      state: "failed", ...progress, path: DEFAULT_CATALOG_PATH,
+      state: "failed", ...progress, path: failurePath,
       message: error instanceof Error ? error.message : String(error),
     };
   }
@@ -788,16 +943,28 @@ export async function restoreNativeCodexAsync(
   if (codexHomeIsAbsent(getCodexHome())) return skippedRestoreEnvelope(true, "Codex config not found; no native restore was needed.");
   const sibling = siblingRestoreSkip();
   if (sibling) return sibling;
+  let success = false;
+  const operation: CodexRestoreOperation = {};
+  options = { ...options, operation };
   try {
     assertCodexHomeOwner(getCodexHome());
+    await settleBeforeRestoreAsync(options);
     const result = await restoreNativeCodexAsyncImpl(options);
-    return guardedRestoreWrite(options, () => finishApprovedProviderRestore(result, options.revalidateDesiredState));
+    const finished = guardedRestoreWrite(options, () => finishApprovedProviderRestore(result, options.revalidateDesiredState));
+    success = finished.success;
+    if (success && finished.externalProvider) closeInterruptedCodexRestore(options.settlesRestore ?? null);
+    if (success && (finished.externalProvider || finished.artifacts.config.state !== "skipped")) closeSettledCodexChange(options.finishes);
+    return finished;
   } catch (error) {
-    if (error instanceof CatalogRestoreReenabled) return error.result();
+    if (error instanceof CatalogRestoreReenabled) {
+      success = true; // the files are done, and what is left of it is not wanted any more
+      closeSettledCodexChange(options.finishes);
+      return error.result();
+    }
     if (error instanceof CodexHomeOwnerRefusal) return homeOwnerRestoreRefusal(error);
     if (!(error instanceof CodexRestoreRefusal)) throw error;
     return failedConfigRestoreEnvelope(error.config);
-  }
+  } finally { endCodexRestore(operation, success); }
 }
 
 async function restoreNativeCodexAsyncImpl(
@@ -808,7 +975,13 @@ async function restoreNativeCodexAsyncImpl(
     // External-provider courtesy: only the stale journal is removed. The
     // history worker must not launch — it would turn a read-mostly courtesy
     // result into a history mutation on a home we do not own.
-    return externalProviderRestoreResult(activeProvider, options);
+    // The lock is waited for once, here. When it stays taken, the steps below find that out and say so.
+    const configLock = await acquireConfigWriteLock(CODEX_CONFIG_PATH);
+    try {
+      // Another provider, or none, can have been chosen while this waited. With none the restore goes on below.
+      const provider = configLock.ok ? currentExternalCodexModelProvider() : activeProvider;
+      if (provider) return externalProviderRestoreResult(provider, options, configLock.ok ? configLock.handle : undefined);
+    } finally { if (configLock.ok) releaseConfigWriteLock(configLock.handle); }
   }
 
   // `restore` normally honours a human request even when an unrelated
@@ -835,11 +1008,11 @@ async function restoreNativeCodexAsyncImpl(
     integrationRecord: () => readIntegrationRecord(),
   });
 
-  // Captured before the config half: a successful journal restore DELETES the journal, and
-  // restoring the config can drop `model_catalog_json`. Either one would hide the routed
-  // catalog we actually wrote (#1798).
-  const injectedPath = journaledInjectedCatalogPath();
-  const journaledCatalogPath = injectedPath ?? readCodexCatalogPath();
+  const catalogBefore = catalogToRestore();
+  // The same for a coordinator without a row, which an interrupted first connection leaves: it cannot get one over the
+  // routing that is about to go. The config lock alone still excludes every writer, as in the synchronous restore.
+  const restoreUncoordinated = () => restoreCodexConfigInline("legacy-uncoordinated", options);
+  let routedWithoutRow = false;
   let config: CodexRestoreConfigResult;
   let transitionReceipt: { nativeGeneration: number; currentTxId: string } | undefined;
 
@@ -863,7 +1036,6 @@ async function restoreNativeCodexAsyncImpl(
     // The restore has no candidate bytes to witness; freshness comes from the
     // filesystem reads and the desired-state re-read performed under the lock.
     const witness = { authoritySnapshotId: "codex-native-restore" };
-    const pending = pendingCatalogRestore(options);
     let rollback: ReturnType<typeof captureCodexPreImages> | undefined;
     const coordinated = await withCodexWriteLock(
       {
@@ -873,6 +1045,7 @@ async function restoreNativeCodexAsyncImpl(
           if (!rollback || codexHomeOwnerBlocksCompensation(getCodexHome(), error)) return;
           const compensated = restoreCodexPreImages(rollback, configLock.handle);
           if (!compensated.complete) throw new CodexPartialWriteError(compensated.unrestored);
+          undoRestoreRecord(options);
         },
         admitted: witness,
         readAdmissionUnderLock: () => witness,
@@ -899,6 +1072,8 @@ async function restoreNativeCodexAsyncImpl(
             `The Codex transition could not be published: ${published.kind}.`,
           );
         }
+        settleBeforeRestore(options, configLock.handle);
+        const pending = pendingCatalogRestore(options);
         const preImages = captureCodexPreImages();
         rollback = preImages;
         let restored: CodexRestoreConfigResult;
@@ -910,10 +1085,12 @@ async function restoreNativeCodexAsyncImpl(
           if (codexHomeOwnerBlocksCompensation(getCodexHome(), error)) throw error;
           const compensated = restoreCodexPreImages(preImages, configLock.handle);
           if (!compensated.complete) throw new CodexPartialWriteError(compensated.unrestored);
+          undoRestoreRecord(options);
           throw error;
         }
         return {
           config: restored,
+          pending,
           preImages,
           receipt: {
             nativeGeneration: ctx.expectation.nativeAfter,
@@ -924,6 +1101,7 @@ async function restoreNativeCodexAsyncImpl(
     );
     if (coordinated.status === "skipped") return desiredEnabledRestoreSkip();
     if (coordinated.status !== "acquired") {
+      routedWithoutRow = coordinated.status === "refused" && coordinated.routedWithoutRow === true;
       config = {
         state: "failed",
         changed: false,
@@ -938,6 +1116,7 @@ async function restoreNativeCodexAsyncImpl(
         coordinated.value.receipt.currentTxId,
       ));
       config = coordinated.value.config;
+      const { pending } = coordinated.value;
       transitionReceipt = coordinated.value.receipt;
       if (pending) {
         try {
@@ -947,9 +1126,14 @@ async function restoreNativeCodexAsyncImpl(
           config = pendingCatalogFailure(error, pending, config);
         }
       }
+      if (config.state !== "failed" && options.operation) noteCodexConfigRestored(options.operation);
     }
     } finally {
       releaseConfigWriteLock(configLock.handle);
+    }
+    if (routedWithoutRow) {
+      if (options.revalidateDesiredState && shouldSyncCodexOnStart(loadConfig())) return desiredEnabledRestoreSkip();
+      config = restoreUncoordinated();
     }
   } else {
     // Legacy-uncoordinated (or unresolvable) homes keep the unserialized path
@@ -958,12 +1142,33 @@ async function restoreNativeCodexAsyncImpl(
     if (options.revalidateDesiredState && shouldSyncCodexOnStart(loadConfig())) {
       return desiredEnabledRestoreSkip();
     }
-    config = restoreCodexConfigInline(eligibility.kind, options);
+    config = restoreUncoordinated();
   }
 
   if (config.state === "failed") return failedConfigRestoreEnvelope(config);
+  const journaledCatalogPath = options.catalogPath ?? catalogBefore;
+  // A competing writer can replace the file before the first busy result reaches us.
+  const validateRetry = options.stopping && options.waitForCatalogRetry
+    ? captureCatalogRetryGuard(journaledCatalogPath) : undefined;
   guardedRestoreWrite(options, () => notifyCatalogPublication({ kind: "native-released", path: journaledCatalogPath }));
-  const catalog = restoreCodexCatalogArtifact(options.revalidateDesiredState === true, journaledCatalogPath, config.restoredJournalCatalog, options);
+  const restoreHome = getCodexHome();
+  const restoreCatalog = (validate?: () => void) => restoreCodexCatalogArtifact(
+    options.revalidateDesiredState === true, journaledCatalogPath, config.restoredJournalCatalog, options, false, validate,
+  );
+  let catalog = restoreCatalog();
+  while (catalog.retryable && validateRetry && await options.waitForCatalogRetry?.()) {
+    if (getCodexHome() !== restoreHome || codexHomeIsAbsent(restoreHome) || siblingRestoreSkip()) break;
+    guardedRestoreWrite(options, () => assertCodexHomeOwner(restoreHome));
+    // Reacquire in config -> catalog order. Do not hold either lock over a delay.
+    const retry = withConfigWriteLockHeld(CODEX_CONFIG_PATH, undefined, held =>
+      restoreCatalog(() => validateRetry(held)));
+    if (!retry.ok) {
+      if (retry.error === "locked") continue;
+      catalog = { ...catalog, retryable: false, message: configWriteLockFailureMessage(retry) };
+      break;
+    }
+    catalog = retry.value;
+  }
   if (catalog.state === "failed") return failedCatalogRestoreEnvelope(config, catalog);
   // Catalog failures are artifact results; a caller-policy refusal must also stop later work.
   guardedRestoreWrite(options, () => {});
@@ -1044,16 +1249,28 @@ export function restoreNativeCodex(
   if (codexHomeIsAbsent(getCodexHome())) return skippedRestoreEnvelope(true, "Codex config not found; no native restore was needed.");
   const sibling = siblingRestoreSkip();
   if (sibling) return sibling;
+  let success = false;
+  const operation: CodexRestoreOperation = {};
+  options = { ...options, operation };
   try {
     assertCodexHomeOwner(getCodexHome());
+    if (!settleBeforeRestore(options)) throw configLockBusy();
     const result = restoreNativeCodexImpl(options);
-    return guardedRestoreWrite(options, () => finishApprovedProviderRestore(result, options.revalidateDesiredState));
+    const finished = guardedRestoreWrite(options, () => finishApprovedProviderRestore(result, options.revalidateDesiredState));
+    success = finished.success;
+    if (success && finished.externalProvider) closeInterruptedCodexRestore(options.settlesRestore ?? null);
+    if (success && (finished.externalProvider || finished.artifacts.config.state !== "skipped")) closeSettledCodexChange(options.finishes);
+    return finished;
   } catch (error) {
     if (error instanceof CodexRestoreRefusal) return failedConfigRestoreEnvelope(error.config);
-    if (error instanceof CatalogRestoreReenabled) return error.result();
+    if (error instanceof CatalogRestoreReenabled) {
+      success = true; // the files are done, and what is left of it is not wanted any more
+      closeSettledCodexChange(options.finishes);
+      return error.result();
+    }
     if (error instanceof CodexHomeOwnerRefusal) return homeOwnerRestoreRefusal(error);
     throw error;
-  }
+  } finally { endCodexRestore(operation, success); }
 }
 
 function restoreNativeCodexImpl(
@@ -1069,13 +1286,10 @@ function restoreNativeCodexImpl(
   const disposition = resolveRestoreHistoryDisposition(options.removeProviderTable);
   if (disposition.kind === "refuse") return historyPreflightRefusalEnvelope(disposition.reason);
   const historyStandsDown = disposition.kind === "stand-down";
-  // Captured before the config half: a successful journal restore DELETES the journal, and
-  // restoring the config can drop `model_catalog_json`. Either one would hide the routed
-  // catalog we actually wrote (#1798).
-  const injectedPath = journaledInjectedCatalogPath();
-  const journaledCatalogPath = injectedPath ?? readCodexCatalogPath();
+  const catalogBefore = catalogToRestore();
   const config = restoreCodexConfigInline("sync", options);
   if (config.state === "failed") return failedConfigRestoreEnvelope(config);
+  const journaledCatalogPath = options.catalogPath ?? catalogBefore;
   guardedRestoreWrite(options, () => notifyCatalogPublication({ kind: "native-released", path: journaledCatalogPath }));
   // Same mid-transaction pagination re-check as the async path.
   const historyStoodDown = historyStandsDown

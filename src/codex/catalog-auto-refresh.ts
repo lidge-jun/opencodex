@@ -1,23 +1,4 @@
 /**
- * Default-on periodic catalog refresh so newly released models appear without a
- * manual `ocx sync` (issue #3630).
- *
- * This is load-bearing, not a convenience. The served model set is otherwise
- * only rewritten by an explicit sync, a management mutation, or startup
- * convergence, so an overnight provider release stays invisible until someone
- * happens to run one of those. The overnight case is the whole reason the
- * scheduler exists.
- *
- * Shape follows src/quota/reset-poller.ts: a module-singleton unref'd interval
- * whose config gate lives in the callee, so toggling `enabled` or changing the
- * cadence takes effect on the next tick without a restart (the rationale
- * spelled out at src/oauth/token-guardian.ts:276). Importing this module at
- * startup must cost nothing — src/server/background-lifecycle.ts loads it
- * statically — so the config barrel, the admission snapshot, and the
- * convergence funnel are all dynamic import()s inside the tick.
- */
-
-/**
  * Keep these numeric literals aligned with CATALOG_AUTO_REFRESH_* in src/config.ts.
  * They cannot be imported from there: this module is a static edge from
  * background-lifecycle, and the config barrel is a heavy import reserved for the tick.
@@ -68,28 +49,67 @@ let generation = 0;
 /** Keys the last drift heal found missing, and whether this process already warned about one. */
 let lastHealMissingKeys: readonly string[] = [];
 let healReported = false;
-/** setInterval does not skip a firing while the previous callback is still awaiting. */
 let inFlight = false;
 
-/** Refreshes already-connected clients after a changed catalog; owned by the server lifecycle. */
+type ConfigInvalidated = (ownerCurrent: () => boolean) => void;
 export type CatalogChangedClientFanout =
-  (isCurrent: () => boolean) => Promise<ReadonlyArray<{ readonly ok: boolean }>>;
-let clientFanout: CatalogChangedClientFanout | null = null;
+  (isCurrent: () => boolean, invalidated?: ConfigInvalidated) => Promise<ReadonlyArray<{ readonly ok: boolean }>>;
+let clientFanout: { deliver: CatalogChangedClientFanout; revision: number } | null = null;
 export function setCatalogAutoRefreshClientFanout(fanout: CatalogChangedClientFanout | null): void {
-  clientFanout = fanout;
+  clientFanout = fanout && { deliver: fanout, revision: 0 };
+  if (savedChangeTimer) clearTimeout(savedChangeTimer);
+  savedChangeTimer = null;
 }
-/**
- * Notified after a tick committed a changed catalog. Owned by the link Child-ops scheduler, which registers only while
- * this Home has links, so a Home without links pays one null check. Synchronous and fire-and-forget: the scheduler
- * debounces and does its own work later.
- */
+/** One dashboard action can save several times; the clients are written once, after the last one. */
+const SAVED_CHANGE_DELAY_MS = 500;
+let savedChangeTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Bring connected clients up to date. Never rejects. */
+async function deliverToClients(current: () => boolean, invalidated?: ConfigInvalidated): Promise<void> {
+  const fanout = clientFanout?.deliver;
+  if (!fanout) return;
+  try {
+    const failed = (await fanout(current, invalidated)).filter(result => !result.ok).length;
+    // Outcomes can contain private paths and reasons; only the failure count leaves this hook.
+    if (current() && failed > 0) console.warn(`[catalog-auto-refresh] ${failed} client integration(s) were not refreshed; ocx sync retries them`);
+  } catch {
+    if (current()) console.warn("[catalog-auto-refresh] client integrations were not refreshed; ocx sync retries them");
+  }
+}
+
+function scheduleSavedDelivery(current: () => boolean, deliver: () => Promise<void>): void {
+  if (savedChangeTimer) clearTimeout(savedChangeTimer);
+  savedChangeTimer = setTimeout(() => {
+    savedChangeTimer = null;
+    if (current()) void deliver();
+  }, SAVED_CHANGE_DELAY_MS);
+  savedChangeTimer.unref?.();
+}
+
+/** A save can finish after the next server registers the same delivery function. */
+export function captureClientRefreshAfterSave(): () => void {
+  const owner = clientFanout;
+  return () => {
+    if (!owner || clientFanout !== owner) return;
+    const revision = ++owner.revision;
+    const current = () => clientFanout === owner && owner.revision === revision;
+    scheduleSavedDelivery(current, async () => {
+      let ownerCurrent: (() => boolean) | undefined;
+      await deliverToClients(current, check => { ownerCurrent = check; });
+      const stillOwned = ownerCurrent;
+      if (!stillOwned || !current() || !stillOwned()) return;
+      const retryCurrent = () => current() && stillOwned();
+      scheduleSavedDelivery(retryCurrent, () => deliverToClients(retryCurrent));
+    });
+  };
+}
+
 export type CatalogChangedLinkFanout = () => void;
 let linkFanout: CatalogChangedLinkFanout | null = null;
 export function setCatalogAutoRefreshLinkFanout(fanout: CatalogChangedLinkFanout | null): void {
   linkFanout = fanout;
 }
 
-/** Read only a regular file, with a byte limit even if it grows after the stat. */
 function readBoundedRegularFile(path: string, maxBytes: number): string | null {
   let fd: number | undefined;
   try {
@@ -251,10 +271,6 @@ async function tick(): Promise<void> {
     // and the unref'd timer is left running so flipping the minutes back on is
     // picked up without a process restart.
     if (configured === 0) return;
-    // Hubs refresh their own Pool roster independently of local-client ownership. A sibling
-    // still leaves discovery to the live owner. Other unmanaged installs refresh only the
-    // OpenCodex provider roster, unless they opted into convergence, which gathers it itself.
-    // A connected client is left out: its models come from its Home.
     const { shouldSyncCodexOnStart } = await import("./desired-state");
     const { siblingOfLivePort } = await import("./sibling-start");
     const codexManaged = shouldSyncCodexOnStart(config);
@@ -283,7 +299,7 @@ async function tick(): Promise<void> {
     if (ownProviderRefresh) {
       // The discovery path of GET /api/models: it refreshes provider caches and applies the
       // new-model policy. Stop here, because everything below can write CODEX_HOME.
-      const { fetchAllModels } = await import("../server/management/shared");
+      const { fetchAllModels } = await import("../server/management/model-discovery");
       if (entryGeneration !== generation) return;
       await fetchAllModels(config, {
         isCurrent: () => entryGeneration === generation,
@@ -291,11 +307,8 @@ async function tick(): Promise<void> {
       });
       return;
     }
-    // Config-surface healing precedes catalog work: a desktop app rewrite that stripped the
-    // injected routing keys leaves the catalog file untouched, so the converge below would
-    // report "no change" while Codex serves its native model picker. Re-injecting through the
-    // standard sync rewrites the keys, re-journals the baseline, and only runs when the
-    // integration is on and this install is allowed to manage its local client.
+    // A person decides about an unclear interruption first. Until then no tick writes a Codex file. What is above writes none.
+    if ((await import("./change-record")).automaticCodexWriteSkip()) return;
     const heal = await healCodexConfigDrift(config, entryGeneration);
     if (entryGeneration !== generation) return;
     if (heal === "healed") {
@@ -318,19 +331,18 @@ async function tick(): Promise<void> {
     // A stop or restart landed while the funnel was loading: the result belongs to a
     // generation that no longer owns the timer, so it must not publish.
     if (entryGeneration !== generation) return;
+    const { automaticCodexWriteSkip } = await import("./change-record");
     const converge = createManagementConvergeCodex(config, {
-      beforeCommit: hubDiscovery
-        ? () => {
-          const current = loadConfig();
-          return entryGeneration === generation && current.catalogAutoRefresh?.enabled === true
-            && isCatalogAutoRefreshEnabled(current);
-        }
-        : undefined,
+      beforeCommit: () => {
+        if (automaticCodexWriteSkip()) return false;
+        if (!hubDiscovery) return true;
+        const current = loadConfig();
+        return entryGeneration === generation && current.catalogAutoRefresh?.enabled === true
+          && isCatalogAutoRefreshEnabled(current);
+      },
     });
     const outcome = await converge(createCatalogConvergeRequest({ deadlineMs: TICK_DEADLINE_MS }));
     if (entryGeneration !== generation) return;
-    // createManagementConvergeCodex always projects catalog-only. Any other kind is a
-    // funnel contract break, not something this scheduler should re-classify.
     if (outcome.kind !== "catalog-only") return;
     const { recordCatalogAutoRefreshOutcome, lastCatalogAutoRefreshOutcome } = await import("./catalog-refresh-status");
     const reloadRequired = (outcome.changed || lastCatalogAutoRefreshOutcome()?.reloadRequired === true)
@@ -344,17 +356,7 @@ async function tick(): Promise<void> {
         ? "[catalog-auto-refresh] served model set changed; running Codex sessions keep the old list until restarted (ocx sync --restart-codex)"
         : "[catalog-auto-refresh] served model set changed");
     }
-    const fanout = clientFanout;
-    if (outcome.changed && fanout) {
-      const current = () => entryGeneration === generation;
-      try {
-        const failed = (await fanout(current)).filter(result => !result.ok).length;
-        // Outcomes can contain private paths and reasons; only the failure count leaves this hook.
-        if (current() && failed > 0) console.warn(`[catalog-auto-refresh] ${failed} client integration(s) were not refreshed; ocx sync retries them`);
-      } catch {
-        if (current()) console.warn("[catalog-auto-refresh] client integrations were not refreshed; ocx sync retries them");
-      }
-    }
+    if (outcome.changed) await deliverToClients(() => entryGeneration === generation);
   } catch {
     // A failed refresh is not an error worth surfacing: the next tick tries again.
   } finally {
@@ -413,15 +415,7 @@ export function isCatalogAutoRefreshRunning(): boolean {
   return timer !== null;
 }
 
-/**
- * Adopt the operator's configured cadence at startup.
- *
- * The caller starts the scheduler synchronously with the default interval, because
- * resolving the config here would mean a static edge to ../config from a module
- * background-lifecycle imports at load time. Resolving it through import() keeps
- * that edge dynamic, at the cost of the timer running at the default for the few
- * microtasks before this settles.
- */
+/** Adopt the operator's configured cadence at startup. */
 export async function syncCatalogAutoRefreshCadence(): Promise<void> {
   const entryGeneration = generation;
   const { loadConfig, resolveCatalogAutoRefreshIntervalMs } = await import("../config");

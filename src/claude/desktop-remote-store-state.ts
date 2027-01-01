@@ -7,8 +7,8 @@ export type DesktopStoreResult =
       baselineKind?: "known" | "standard_fallback";
       restoration?: "owned_projection" | "standard_fallback" | "selection_preserved";
       retainedForeignData?: boolean; restartRequired: boolean; path?: string; fingerprint?: string }
-  | { ok: false; changed: boolean; reason: "busy" | "conflict" | "unsafe" | "recovery_required" | "cleanup_pending" | "desired_disabled" };
-export type StoreReason = Extract<DesktopStoreResult, { ok: false }>["reason"];
+  | { ok: false; changed: boolean; reason: "busy" | "conflict" | "unsafe" | "recovery_required" | "cleanup_pending" | "desired_disabled" | "client_writers_disabled" };
+type StoreReason = Extract<DesktopStoreResult, { ok: false }>["reason"];
 export class DesktopStoreError extends Error {
   constructor(readonly reason: StoreReason) { super(`desktop_store_${reason}`); }
 }
@@ -55,7 +55,7 @@ export function mergeProjection(current: Record<string, unknown>, owned: Project
   return { ...Object.fromEntries(Object.entries(current).filter(([k]) => !OPENCODEX_DESKTOP_PROFILE_KEYS.has(k))), ...owned };
 }
 export function sameOwner(a: DesktopRemoteOwner, b: DesktopRemoteOwner): boolean { return canonical(a) === canonical(b); }
-export function exact(value: Record<string, unknown>, keys: string[]): void {
+function exact(value: Record<string, unknown>, keys: string[]): void {
   if (Object.keys(value).some(k => !keys.includes(k))) throw new DesktopStoreError("unsafe");
 }
 export function origin(value: unknown): string {
@@ -74,7 +74,7 @@ export function parseOwner(value: unknown): DesktopRemoteOwner {
     || origin(value.serverUrl) !== value.serverUrl) throw new DesktopStoreError("unsafe");
   return value as DesktopRemoteOwner;
 }
-export function isHash(value: unknown): value is string { return typeof value === "string" && /^[a-f0-9]{64}$/.test(value); }
+function isHash(value: unknown): value is string { return typeof value === "string" && /^[a-f0-9]{64}$/.test(value); }
 export function parseState(value: unknown): StoreState {
   if (!isRecord(value)) throw new DesktopStoreError("unsafe");
   exact(value, ["version", "owner", "home", "library", "targetId", "baselineRef", "baselineHash", "baselineKind", "phase", "lastProjectionHash", "tokenFingerprint", "pending"]);

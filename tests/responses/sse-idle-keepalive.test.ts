@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { withSseIdleKeepalive, type SseKeepaliveClock } from "../../src/lib/sse-idle-keepalive";
+import { setSseIdleKeepaliveMsForTests, SSE_IDLE_KEEPALIVE_MS, withSseIdleKeepalive, type SseKeepaliveClock } from "../../src/lib/sse-idle-keepalive";
 
 class FakeClock implements SseKeepaliveClock {
   time = 0;
@@ -26,9 +26,23 @@ const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve();
 // Bun skips the finally of a case that times out, so the servers and homes are released here.
 let releaseServerCase: (() => Promise<void>) | undefined;
 afterEach(async () => {
+  setSseIdleKeepaliveMsForTests(null);
   const release = releaseServerCase;
   releaseServerCase = undefined;
   await release?.();
+});
+
+test("the default interval is 15 seconds", async () => {
+  expect(SSE_IDLE_KEEPALIVE_MS).toBe(15_000);
+  const clock = new FakeClock();
+  const reader = withSseIdleKeepalive(new ReadableStream<Uint8Array>(), { clock }).getReader();
+  const read = reader.read();
+  await flush();
+  await clock.advance(14_999);
+  expect(clock.timers.size).toBe(1);
+  await clock.advance(1);
+  expect(dec.decode((await read).value)).toBe(": opencodex keepalive\n\n");
+  await reader.cancel();
 });
 
 test("idle comments preserve bytes, reset on data, and reuse one pending read", async () => {
@@ -111,6 +125,7 @@ test("close, error and cancel clear an armed timer", async () => {
 });
 
 test("translated Chat route sends a comment while the Responses upstream is silent", async () => {
+  setSseIdleKeepaliveMsForTests(200);
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
@@ -175,6 +190,7 @@ test("translated Chat route sends a comment while the Responses upstream is sile
 }, 45_000);
 
 test("Responses passthrough sends idle comments after response.created", async () => {
+  setSseIdleKeepaliveMsForTests(200);
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");

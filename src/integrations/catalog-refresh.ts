@@ -8,12 +8,15 @@ import {
   type OwnedIntegrationRefreshInput,
   type OwnedIntegrationRefreshOutcome,
 } from "./owned-refresh";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 const CATALOG_REFRESH_CLIENTS: readonly IntegrationClientId[] = [
-  "mcode", "pi", "aside", "raycast", "omo", "cline", "commandcode", "dsh", "droid",
+  "mcode", "pi", "aside", "raycast", "omo", "cline", "commandcode", "dsh", "dsh-tui", "droid",
   "opencode", "kilo", "qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "gentle-shell", "hermes", "t3code",
   "github-copilot-app",
   "github-copilot",
+  // No model list, but the endpoint moves with the port.
+  "gemini-cli",
 ];
 
 const CATALOG_REFRESH_EXCLUSIONS = {
@@ -29,15 +32,34 @@ export function catalogRefreshClientIds(mode: keyof typeof CATALOG_REFRESH_EXCLU
   return CATALOG_REFRESH_CLIENTS.filter(clientId => !excluded.includes(clientId));
 }
 
-/** Refresh only previously connected clients; a refused file never blocks its peers. */
+let backgroundRefresh: Promise<unknown> = Promise.resolve();
+const requestedRefreshes = new Set<Promise<unknown>>();
+
+/**
+ * Refresh only previously connected clients; a refused file never blocks its peers. A background and a
+ * requested refresh wait for each other, or the later one skips a busy client. Two requested ones do not.
+ */
 export async function refreshOwnedCatalogIntegrations(
+  ...args: Parameters<typeof refreshOwnedNow>
+): Promise<OwnedIntegrationRefreshOutcome[]> {
+  if (args[2]?.refreshOnly) {
+    const run = Promise.allSettled([backgroundRefresh, ...requestedRefreshes]).then(() => refreshOwnedNow(...args));
+    backgroundRefresh = run.catch(() => {});
+    return run;
+  }
+  const run = backgroundRefresh.then(() => refreshOwnedNow(...args));
+  requestedRefreshes.add(run);
+  try { return await run; } finally { requestedRefreshes.delete(run); }
+}
+
+async function refreshOwnedNow(
   input: Omit<OwnedIntegrationRefreshInput, "clientId">,
   clientIds: readonly IntegrationClientId[] = catalogRefreshClientIds("catalog"),
   options: { refreshOnly?: boolean; admit?: () => boolean } = {},
 ): Promise<OwnedIntegrationRefreshOutcome[]> {
   // Client files are shared with the live proxy a sibling instance runs beside; their entries
   // point at the owner's port, and refreshing them here would re-point them at this one.
-  if (siblingOfLivePort() !== null) return [];
+  if (siblingOfLivePort() !== null || clientWriteRefusal() !== null) return [];
   let models: Promise<readonly ExportModel[]> | undefined;
   const loadModels = () => models ??= Promise.resolve().then(() =>
     typeof input.models === "function" ? input.models() : input.models);

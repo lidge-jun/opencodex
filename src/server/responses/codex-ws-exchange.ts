@@ -25,7 +25,7 @@ import { UPGRADE_DEADLINE_MS, CODEX_WS_LIVENESS_PING_INTERVAL_MS, CODEX_WS_RESPO
   markCodexWsSocketDeath, codexWsWrapperStatus, isCodexWsTerminalEvent, type CodexWsFailureStage, type CodexWsStageRecord,
   type CodexWsTerminalEvent, codexWsPreOutputRefusalStatus, isEmptyCodexWsLifecycleEvent, isCodexWsMetadataNotice,
   codexWsFrameResponseIds,
-  codexWsFrameHasValidStreamId, codexWsValidRefusalLaneId,
+  codexWsFrameHasNoOutput, codexWsFrameHasValidStreamId, codexWsValidRefusalLaneId,
   markCodexWsPreOutputRefusal, responsesFrameIsReplayUnsafe, type CodexWsPreOutputRefusalHold } from "./codex-ws-wire";
 import { wireElapsedMs, type AttemptWsFallback, type AttemptWsFrame } from "../../usage/attempt-wire";
 import { markAttemptWire } from "./attempt-wire-marks";
@@ -42,10 +42,6 @@ interface ExchangeOptions {
   sseFallback: typeof globalThis.fetch;
   onQuota?: CodexWsQuotaObserver;
   beforeDispatch?: (headers: Headers) => void;
-  /**
-   * Physical-send admission, handed the frame text that actually leaves on this send: the delta
-   * frame for an incremental send, the full create for its cache-miss recovery (#8453 replay guard).
-   */
   onPhysicalDispatch?: (frameText: string) => void;
   /** A separate post-send signal. A local send failure may still fall back to HTTP. */
   onFrameSent?: (serviceTier: unknown, model?: unknown) => void;
@@ -110,14 +106,9 @@ function rejectionHeaders(source: Record<string, unknown>, prelude: Headers, con
   }
 }
 
-/**
- * Carry #3740's refused-create status back to the HTTP recovery path. Codex's
- * responses_websocket.rs accepts status/status_code and scalar header values;
- * unlike its native client, this relay converts only precommit 4xx. Returning a
- * post-send 5xx or fetch rejection could cause the outer retry wrapper to resend.
- * The one 5xx exception is the opt-in pre-output refusal below (#6969): a structured upstream
- * refusal with nothing relayed but empty lifecycle frames, which the caller may replay.
- */
+// Carry #3740's refused-create status back to the HTTP recovery path. Codex's responses_websocket.rs
+// accepts status/status_code and scalar header values; unlike its native client, this relay converts
+// only precommit 4xx.
 function wrappedRejectionResponse(payload: Record<string, unknown>, prelude: Headers, context: ResponseMetadataContext): Response | null {
   if (payload.type !== "error" || payload.stream_id !== undefined) return null;
   // The native typed wrapper has one aliased field, not two competing statuses.
@@ -140,15 +131,13 @@ function declaredReplayVeto(headers: unknown): boolean {
     && (value === false || value === REPLAY_REFUSAL_NO_RETRY_VALUE));
 }
 
-/** Inspect the original cache-miss envelope before dropping fields in HTTP projection. */
-function cacheMissReplayRefusal(payload: Record<string, unknown>, preludeVeto: boolean) {
+function continuationReplayRefusal(payload: Record<string, unknown>, preludeVeto: boolean) {
   const { refusalCode, explicitVeto } = replayRefusalVerdict(payload);
   const veto = explicitVeto || preludeVeto || declaredReplayVeto(payload.headers);
   const code = refusalCode ?? (veto ? UPSTREAM_RESPONSE_REFUSED_CODE : undefined);
   return code && { code, explicitVeto: veto };
 }
 
-/** The client-facing error of a pre-output refusal projection, from the refusal's own error object. */
 function refusalErrorBody(source: unknown): Record<string, string> {
   const error = record(source) ? source : {};
   return {
@@ -240,8 +229,6 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
     let pingTimer: ReturnType<typeof setTimeout> | undefined;
     let inboundAtLastTick = 0;
     let silentIntervals = 0;
-    // The resolved 200, retained so a later body failure can replace its
-    // success-shaped stage record with the failure-shaped one (#4191).
     let committedResponse: Response | null = null;
     // #6969: the pre-output refusal hold. While it is open, empty lifecycle frames are queued on the
     // not-yet-exposed stream without resolving it. Every settle other than an eligible refusal
@@ -380,11 +367,6 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       startCommittedLiveness();
     };
 
-    /**
-     * Open the hold at the first empty lifecycle frame: freeze the prelude and bound the wait by
-     * both the hold's own maximum and its absolute end. False when no time is left, so the frame
-     * commits exactly as it would without the hold.
-     */
     const beginHold = (): boolean => {
       if (heldHeaders) return true;
       if (!metadata || !preOutputRefusalHold) return false;
@@ -499,10 +481,6 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         const stage = failureStage();
         markCodexWsStage(failureResponse, stageRecord(stage.requestBytes));
         markWsWire(failureResponse);
-        // #4191: a socket that died under the send is the one settle the dispatch may replace,
-        // once, and only under the operator's `retryOnReset` grant. Native steering and injection
-        // are left out: their channel may already have sent continuation frames on this socket, so
-        // the create frame alone no longer describes the turn.
         if (socketDied && !nativeControl) markCodexWsSocketDeath(failureResponse, stage);
         markCodexWsPreludeProjection(failureResponse);
         resolve(failureResponse);
@@ -592,14 +570,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         return;
       }
       if (!responseCommitted && metadata && !deferredCommit) {
-        // Sent, unacknowledged. The proxy's own connect deadline is an origin-silence
-        // verdict and settles like one; a caller abort is the caller's decision, so the
-        // exchange rejects with that reason and disposing the socket cancels the turn.
-        // Both arrive on the same composite signal (fetchWithHeaderTimeout joins the
-        // caller's controller with its own), so the reason is the only discriminator: the
-        // deadline aborts with a TimeoutError DOMException, and every caller abort in this
-        // process (upstream.abort() in core.ts) carries the default AbortError. A future
-        // proxy-side deadline that aborts with TimeoutError would still be honestly a 504.
+        // Sent, unacknowledged.
         if ((reason as { name?: unknown } | null)?.name === "TimeoutError") {
           failStream(`codex websocket response did not start before the connect deadline${codexWsFailureDetail(failureStage())}`, 504);
           return;
@@ -663,8 +634,6 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
           const prepareControl = (frame: Record<string, unknown>) => {
             let outgoing = frame;
             if (frame.type === "response.create") {
-              // Parse the opening create once. Keep identity and tools pinned as
-              // validated generation overrides accumulate across successors.
               continuationBase ??= JSON.parse(frameText) as Record<string, unknown>;
               outgoing = nativeControl.kind === "steering"
                 ? mergeSteeringContinuation(continuationBase, frame)
@@ -776,8 +745,6 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       if (!metadata) commitResponse();
       else if (!responseCommitted && !terminal) {
         armSilence();
-        // Probe now, not one interval in: the path can die seconds after the send, before a
-        // held commit, and the committed check needs a pong from before that.
         sendPing();
         if (!terminal) schedulePing();
       }
@@ -786,7 +753,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
     const onMessage = (event: MessageEvent) => {
       if (!controller || terminal) return;
       if (recoveryAdmissionPending) {
-        failStream("codex websocket received data during cache-miss recovery admission");
+        failStream("codex websocket received data during continuation recovery admission");
         return;
       }
       noteCooldownActivity();
@@ -812,7 +779,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       const normalized = normalizeResponsesWsRelayEvent(text, (refusalEligible || incrementalPlan?.delta) && sent && !responseCommitted
         ? payload => { replayUnsafe = responsesFrameIsReplayUnsafe(payload); }
         : undefined);
-      // Seal the turn on an in-frame veto before any successor or cache-miss resend is considered.
+      // Seal the turn on an in-frame veto before any successor or continuation resend is considered.
       if (normalized) {
         if (!recordUpstreamReplayVerdict(normalized.payload, admission.turn)
           && declaredReplayVeto(normalized.payload.headers)) sealTurnReplay("header-veto", admission.turn);
@@ -864,20 +831,26 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         // An authoritative refusal before any response activity means the synthesized ID was
         // not accepted. The retained full create belongs to this exchange's admitted caller.
         // Never replay caller-owned IDs, committed output, foreign identities or unknown sends.
-        const cacheMissStatus = codexWsWrapperStatus(normalized.payload);
-        const explicitWrappedRefusal = type === "error" && cacheMissStatus !== undefined
-          && cacheMissStatus >= 400 && cacheMissStatus <= 499;
+        const wrapperStatus = codexWsWrapperStatus(normalized.payload);
+        const explicitWrappedRefusal = type === "error" && wrapperStatus !== undefined
+          && wrapperStatus >= 400 && wrapperStatus <= 499;
         // A first application frame proves transport recovery only after correlation accepts it
-        // and no explicit refusal owns the exchange's outcome. Cache-miss recovery waits for the
+        // and no explicit refusal owns the exchange's outcome. Continuation recovery waits for the
         // replacement frame's first application response instead of counting the refusal probe.
-        const cacheMiss = incrementalPlan?.delta && sent && !responseCommitted && !deferredCommit && relayedEvents === 0
+        const error = record(normalized.payload.error) ? normalized.payload.error : undefined;
+        const missingContinuation = error?.code === "previous_response_not_found"
+          && ((!Object.hasOwn(normalized.payload, "status") && !Object.hasOwn(normalized.payload, "status_code"))
+            || (wrapperStatus !== undefined && wrapperStatus >= 400 && wrapperStatus < 500));
+        const unsupportedPersistedContext = wrapperStatus === 400 && error?.type === "invalid_request_error"
+          && error.code === "unsupported_persisted_item_context" && error.param === "previous_response_id"
+          && (normalized.payload.code === undefined || normalized.payload.code === error.code)
+          && codexWsFrameHasNoOutput(normalized.payload);
+        const continuationRefused = incrementalPlan?.delta && sent && !responseCommitted && !deferredCommit && relayedEvents === 0
           && type === "error" && normalized.payload.stream_id === undefined
           && normalized.payload.response_id === undefined
-          && record(normalized.payload.error) && normalized.payload.error.code === "previous_response_not_found"
-          && ((!Object.hasOwn(normalized.payload, "status") && !Object.hasOwn(normalized.payload, "status_code"))
-            || (cacheMissStatus !== undefined && cacheMissStatus >= 400 && cacheMissStatus < 500));
-        if (cacheMiss) {
-          const refusal = cacheMissReplayRefusal(normalized.payload, preludeReplayVeto);
+          && (missingContinuation || unsupportedPersistedContext);
+        if (continuationRefused) {
+          const refusal = continuationReplayRefusal(normalized.payload, preludeReplayVeto);
           if (refusal) {
             settle({ kind: "neutral", closeCode: numericCloseCode(), stage: "protocol-refusal" });
             terminal = true;
@@ -886,20 +859,19 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
             session.dispose();
             const projection = projectReplayRefusal(refusal.code, refusal.explicitVeto);
             const declared = normalized.payload.headers;
-            const rejection = cacheMissStatus === 429
+            const rejection = wrapperStatus === 429
               ? new Response(projection.body, { status: 429, headers: rejectionHeaders(
                 record(declared) ? declared : {}, metadata?.snapshot() ?? new Headers(), metadataContext,
               ) })
               : retainReplayRefusal(projection);
-            if (cacheMissStatus === 429) rejection.headers.set(REPLAY_REFUSAL_NO_RETRY_HEADER, REPLAY_REFUSAL_NO_RETRY_VALUE);
+            if (wrapperStatus === 429) rejection.headers.set(REPLAY_REFUSAL_NO_RETRY_HEADER, REPLAY_REFUSAL_NO_RETRY_VALUE);
             noteTerminalEvent(type, normalized.payload);
             markWsRejection(rejection);
             resolve(rejection);
             return;
           }
         }
-        if (cacheMiss && incrementalPlan && normalized.payload.response === undefined) {
-          // The initial delta's cache-miss refusal is not transport recovery success.
+        if (continuationRefused && incrementalPlan && normalized.payload.response === undefined) {
           frameText = incrementalPlan.fullFrameText;
           incrementalPlan = { ...incrementalPlan, frameText, delta: false, sentBytes: incrementalPlan.fullBytes };
           if (signal?.aborted) { onAbort(); return; }
@@ -940,9 +912,9 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
               cleanup();
               session.dispose();
               try { controller.close(); } catch { /* unused stream already closed */ }
-              const rejection = wrappedRejectionResponse({ type: "error", status: cacheMissStatus ?? 400,
+              const rejection = wrappedRejectionResponse({ type: "error", status: wrapperStatus ?? 400,
                 error: normalized.payload.error, headers: normalized.payload.headers }, metadata?.snapshot() ?? new Headers(), metadataContext);
-              if (!rejection) throw new Error("Invalid cache-miss refusal");
+              if (!rejection) throw new Error("Invalid continuation refusal");
               noteTerminalEvent(type, normalized.payload);
               markWsRejection(rejection);
               resolve(rejection);

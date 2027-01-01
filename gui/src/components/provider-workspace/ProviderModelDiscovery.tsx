@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { IconRefresh } from "../../icons";
 
 interface ArrivalRow { id: string; at: string; state?: string }
@@ -35,10 +35,6 @@ function formatArrivalTime(at: string): string {
   return Number.isFinite(time) ? new Date(time).toLocaleString() : at;
 }
 
-/**
- * Manual "discover now" for one provider plus its recent arrivals. Sits under the
- * "Discover models from provider" setting, and only while that setting is on.
- */
 export default function ProviderModelDiscovery({ apiBase, provider }: { apiBase: string; provider: string }) {
   const t = useT();
   const [recent, setRecent] = useState<ArrivalRow[]>([]);

@@ -1,13 +1,11 @@
-/**
- * Pure view-model helpers for the Combos workspace.
- * No network — transforms GET /api/combos rows into rail groups + attention.
- */
-
+import { normalizeJevQuotaTiers } from "../../src/combos/jev-quota-config";
+import { type ComboPolicies, comboPolicyPatch, invalidReprobe, parseComboPolicies } from "./combo-policies";
 import { SUPPORTED_NATIVE_OPENAI_SLUGS } from "../../src/codex/catalog/native-models";
 import { PROVIDER_QUOTA_MAX_AGE_MS } from "../../src/providers/quota-types";
 import { normalizeJevSessionPin, type JevSessionPinConfig } from "../../src/combos/jev-session-pin-config";
 import { isComboSpeedTiers, type OcxComboSpeedTier } from "../../src/types/combo-speed-tier";
-import type { TKey } from "./i18n/shared";
+import { isJevCostTier, type JevCostTier } from "../../src/combos/jev-decision-contract";
+import type { TKey } from "./i18n/translation-context";
 import {
   CANONICAL_JEV_DECISION_PROVIDER,
   JEV_DECISION_TIMEOUT_MAX_MS,
@@ -18,8 +16,6 @@ import {
   jevDecisionMethod,
   jevDecisionModelForbidden,
 } from "./jev-decision-service";
-
-export { SUPPORTED_NATIVE_OPENAI_SLUGS };
 
 export type ComboStrategy = "failover" | "round-robin" | "random" | "least-used" | "reset-window" | "jev";
 export type ComboEffort = "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
@@ -72,11 +68,7 @@ export const JEV_DECISION_ISSUE_LABEL_KEYS: Record<JevDecisionIssue, TKey> = {
   model: "cws.jev.decisionIssue.model",
 };
 
-
-/**
- * Intersection of advertised effort ladders for picker availability.
- * Unknown ladders are wildcards here only; runtime injection remains fail-closed.
- */
+// Unknown ladders are wildcards here only; runtime injection remains fail-closed.
 export function intersectComboEfforts(
   targets: readonly ComboTarget[],
   modelEfforts: ReadonlyMap<string, readonly string[] | undefined>,
@@ -106,8 +98,23 @@ export function intersectComboEfforts(
   return COMBO_EFFORTS.filter((effort) => commonSet.has(effort));
 }
 
+/** Adaptive union combines the advertised ladders. Strict mode always intersects. */
+export function comboDefaultEfforts(
+  draft: Pick<ComboItem, "targets" | "reasoningEffortMode" | "capabilityPolicy">,
+  modelEfforts: ReadonlyMap<string, readonly string[] | undefined>,
+): ComboEffort[] {
+  if (draft.capabilityPolicy !== "union" || draft.reasoningEffortMode !== "adaptive") {
+    return intersectComboEfforts(draft.targets, modelEfforts, draft.reasoningEffortMode);
+  }
+  const available = new Set(draft.targets.flatMap(target =>
+    modelEfforts.get(`${target.provider.trim()}/${target.model.trim()}`) ?? []));
+  return COMBO_EFFORTS.filter(effort => available.has(effort));
+}
+
 export interface ComboTarget {
   metered?: boolean;
+  lastResort?: boolean;
+  costTier?: JevCostTier | null;
   provider: string;
   model: string;
   weight?: number;
@@ -120,17 +127,19 @@ export interface ComboTarget {
   clientKey?: string;
 }
 
-export type ComboQuotaState = "available" | "exhausted" | "unknown";
+type ComboQuotaState = "available" | "exhausted" | "unknown";
 export type ProviderQuotaStates = Readonly<Record<string, ComboQuotaState>>;
 
 /** Matches the management endpoint's bounded last-good quota lifetime. */
-export const COMBO_QUOTA_MAX_AGE_MS = PROVIDER_QUOTA_MAX_AGE_MS;
+const COMBO_QUOTA_MAX_AGE_MS = PROVIDER_QUOTA_MAX_AGE_MS;
 
 let comboTargetKeySeq = 0;
 
 export function newComboTarget(partial: Partial<ComboTarget> = {}): ComboTarget {
   return {
     ...(partial.metered !== undefined ? { metered: partial.metered } : {}),
+    ...(partial.lastResort !== undefined ? { lastResort: partial.lastResort } : {}),
+    ...(partial.costTier !== undefined ? { costTier: partial.costTier } : {}),
     provider: partial.provider ?? "",
     model: partial.model ?? "",
     ...(partial.weight !== undefined ? { weight: partial.weight } : {}),
@@ -150,11 +159,10 @@ export function withTargetSpeedRules(targets: readonly ComboTarget[], enabled: b
 
 export function retargetComboTarget(target: ComboTarget, selector: Pick<ComboTarget, "provider" | "model">): ComboTarget {
   if (target.provider === selector.provider && target.model === selector.model) return target;
-  const { reasoningEfforts: _reasoningEfforts, speedTiers, modelProfile: _modelProfile, ...rest } = target;
+  const { reasoningEfforts: _reasoningEfforts, speedTiers, modelProfile: _modelProfile, lastResort: _lastResort, costTier: _costTier, ...rest } = target;
   // Speed permission belongs to the old destination. An explicit rule stays in standard-only mode.
   return { ...rest, ...selector, ...(speedTiers !== undefined ? { speedTiers: [] } : {}) };
 }
-
 
 function normalizeImageInput(value: unknown): "auto" | "disabled" {
   return value === "disabled" ? "disabled" : "auto";
@@ -164,7 +172,7 @@ function normalizeReasoningEffortMode(value: unknown): "strict" | "adaptive" {
   return value === "adaptive" ? "adaptive" : "strict";
 }
 
-export interface ComboItem {
+export interface ComboItem extends ComboPolicies {
   id: string;
   revision?: string;
   /** Wire id shown to clients, e.g. combo/free */
@@ -175,14 +183,14 @@ export interface ComboItem {
   nativeAlias: boolean;
   /** Display-only catalog label used by native aliases. */
   displayName: string | null;
+  description?: string | null;
   strategy: ComboStrategy;
   stickyLimit: number;
   defaultEffort: ComboEffort | null;
+  cooldownMs?: number;
+  waitForCooldownMs?: number;
+  defaultEffortMode?: "fallback" | "force";
   imageInput?: "auto" | "disabled";
-  /**
-   * Picker-ladder policy. `adaptive` lets targets that advertise no effort control drop
-   * out of the intersection instead of emptying it for the whole group.
-   */
   reasoningEffortMode?: "strict" | "adaptive";
   /** `jev` only: self-hosted decision provider id; null/omitted = canonical TypeSafe JEV. */
   decisionProvider?: string | null;
@@ -198,13 +206,13 @@ export interface ComboItem {
   targets: ComboTarget[];
 }
 
-export interface ComboSections {
+interface ComboSections {
   failover: ComboItem[];
   roundRobin: ComboItem[];
   other: ComboItem[];
 }
 
-export interface ComboAttentionItem {
+interface ComboAttentionItem {
   id: string;
   model: string;
   reason: "few-targets" | "empty-targets" | "catalog-omitted" | "all-targets-exhausted";
@@ -212,7 +220,7 @@ export interface ComboAttentionItem {
 
 export const COMBO_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 /** One optional "/" segment, each segment id-shaped — mirrors src/combos/types.ts. */
-export const COMBO_ALIAS_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}(\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,63})?$/;
+const COMBO_ALIAS_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}(\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,63})?$/;
 const NATIVE_OPENAI_FAMILY_RE = /^(?:gpt-|o1-|o3-|o4-|codex-)/;
 
 export function isValidComboId(id: string): boolean {
@@ -255,25 +263,25 @@ function normalizeAlias(raw: unknown): string | null {
   return typeof raw === "string" && raw.trim() ? raw.trim() : null;
 }
 
-export function normalizeStrategy(raw: unknown): ComboStrategy {
+function normalizeStrategy(raw: unknown): ComboStrategy {
   return typeof raw === "string" && COMBO_STRATEGY_SET.has(raw)
     ? raw as ComboStrategy
     : "failover";
 }
 
-export function normalizeStickyLimit(raw: unknown): number {
+function normalizeStickyLimit(raw: unknown): number {
   return typeof raw === "number" && Number.isInteger(raw) && raw >= 1 && raw <= 100
     ? raw
     : 1;
 }
 
-export function normalizeDefaultEffort(raw: unknown): ComboEffort | null {
+function normalizeDefaultEffort(raw: unknown): ComboEffort | null {
   return typeof raw === "string" && (COMBO_EFFORTS as string[]).includes(raw)
     ? (raw as ComboEffort)
     : null;
 }
 
-export function normalizeWeight(raw: unknown): number | undefined {
+function normalizeWeight(raw: unknown): number | undefined {
   return typeof raw === "number" && Number.isInteger(raw) && raw >= 1 && raw <= 10000
     ? raw
     : undefined;
@@ -318,6 +326,8 @@ export function parseComboList(payload: unknown): ComboItem[] {
         provider,
         model,
         ...(tr.metered === true ? { metered: true } : {}),
+        ...(tr.lastResort === true ? { lastResort: true } : {}),
+        ...(isJevCostTier(tr.costTier) ? { costTier: tr.costTier } : {}),
         ...(weight !== undefined ? { weight } : {}),
         ...(reasoningEfforts !== undefined ? { reasoningEfforts } : {}),
         ...(speedTiers !== undefined ? { speedTiers } : {}),
@@ -340,9 +350,16 @@ export function parseComboList(payload: unknown): ComboItem[] {
       ...(r.quotaOnlyFallback === true ? { quotaOnlyFallback: true } : {}),
       ...(r.preserveFallbackModel === true ? { preserveFallbackModel: true } : {}),
       displayName: normalizeAlias(r.displayName),
+      description: typeof r.description === "string" ? r.description : null,
       strategy: normalizeStrategy(r.strategy),
+      ...parseComboPolicies(r),
       stickyLimit: normalizeStickyLimit(r.stickyLimit),
       defaultEffort: normalizeDefaultEffort(r.defaultEffort),
+      ...(typeof r.cooldownMs === "number" && Number.isInteger(r.cooldownMs) && r.cooldownMs >= 1 && r.cooldownMs <= 600_000
+        ? { cooldownMs: r.cooldownMs } : {}),
+      ...(typeof r.waitForCooldownMs === "number" && Number.isInteger(r.waitForCooldownMs) && r.waitForCooldownMs >= 0 && r.waitForCooldownMs <= 600_000
+        ? { waitForCooldownMs: r.waitForCooldownMs } : {}),
+      ...(r.defaultEffortMode === "force" ? { defaultEffortMode: "force" as const } : {}),
       imageInput: normalizeImageInput(r.imageInput),
       reasoningEffortMode: normalizeReasoningEffortMode(r.reasoningEffortMode),
       // Sparse like the wire: only a JEV combo that names a service or deadline carries them.
@@ -441,10 +458,6 @@ export function providerQuotaStatesFromReports(
   return states;
 }
 
-/**
- * A combo is exhausted only when it has at least one configured, enabled,
- * complete target and every such target has known exhausted quota evidence.
- */
 export function comboQuotaState(
   targets: readonly ComboTarget[],
   providerQuotaStates: ProviderQuotaStates,
@@ -521,12 +534,17 @@ export function draftEquals(a: ComboItem, b: ComboItem): boolean {
     || a.alias !== b.alias
     || a.nativeAlias !== b.nativeAlias
     || a.displayName !== b.displayName
+    || a.description !== b.description
     || a.strategy !== b.strategy
+    || Object.keys(comboPolicyPatch(a, b)).length > 0
     || Boolean(a.allowMeteredTargets) !== Boolean(b.allowMeteredTargets)
     || (a.strategy === "failover" && (Boolean(a.quotaOnlyFallback) !== Boolean(b.quotaOnlyFallback)
       || Boolean(a.preserveFallbackModel) !== Boolean(b.preserveFallbackModel)))
     || a.stickyLimit !== b.stickyLimit
     || a.defaultEffort !== b.defaultEffort
+    || (a.cooldownMs ?? null) !== (b.cooldownMs ?? null)
+    || (a.waitForCooldownMs ?? 0) !== (b.waitForCooldownMs ?? 0)
+    || (a.defaultEffortMode ?? "fallback") !== (b.defaultEffortMode ?? "fallback")
     || (a.imageInput ?? "auto") !== (b.imageInput ?? "auto")
     || (a.reasoningEffortMode ?? "strict") !== (b.reasoningEffortMode ?? "strict")
     // Only JEV sends these; another strategy keeps them in the draft for a switch back.
@@ -545,6 +563,8 @@ export function draftEquals(a: ComboItem, b: ComboItem): boolean {
     return t.provider === o.provider
       && t.model === o.model
       && Boolean(t.metered) === Boolean(o.metered)
+      && Boolean(t.lastResort) === Boolean(o.lastResort)
+      && (t.costTier ?? null) === (o.costTier ?? null)
       && (t.weight ?? 1) === (o.weight ?? 1)
       && targetReasoningEffortsEqual(t, o)
       && targetSpeedTiersEqual(t, o)
@@ -557,13 +577,6 @@ export function toPutBody(
   options: {
     renameFrom?: string;
     visionSidecarTargets?: Array<{ provider: string; model: string }>;
-    /**
-     * The combo as stored when this edit began, or null for a new combo. The server keeps an
-     * omitted target `metered`, `allowMeteredTargets`, `quotaOnlyFallback` or
-     * `preserveFallbackModel` and clears an explicit false, so only the settings that differ
-     * from `stored` are sent. Without it none are sent, and a stale editor cannot restore a
-     * value the CLI or API changed in the meantime.
-     */
     stored?: ComboItem | null;
     /** Create only: the server refuses when a combo with this id exists. */
     ifAbsent?: true;
@@ -574,7 +587,7 @@ export function toPutBody(
   ifAbsent?: true;
   renameFrom?: string;
   visionSidecarTargets?: Array<{ provider: string; model: string }>;
-  combo: {
+  combo: ComboPolicies & {
     targets: ComboTarget[];
     strategy: ComboStrategy;
     stickyLimit?: number;
@@ -587,6 +600,10 @@ export function toPutBody(
     quotaOnlyFallback?: boolean;
     preserveFallbackModel?: boolean;
     displayName?: string;
+    description?: string;
+    cooldownMs?: number;
+    waitForCooldownMs?: number;
+    defaultEffortMode?: "force";
     decisionProvider?: string | null;
     decisionModel?: string | null;
     decisionTimeoutMs?: number | null;
@@ -601,6 +618,10 @@ export function toPutBody(
   // The server carries an omitted flag over per target, matched on trimmed provider+model.
   const storedMetered = new Map(stored?.targets.map(target =>
     [`${target.provider.trim()}/${target.model.trim()}`, target.metered]));
+  const storedLastResort = new Map(stored?.targets.map(target =>
+    [`${target.provider.trim()}/${target.model.trim()}`, target.lastResort]));
+  const storedCostTier = new Map(stored?.targets.map(target =>
+    [`${target.provider.trim()}/${target.model.trim()}`, target.costTier]));
   return {
     id: item.id.trim(),
     ...(stored?.revision !== undefined ? { ifRevision: stored.revision } : {}),
@@ -608,12 +629,15 @@ export function toPutBody(
     ...(options.renameFrom ? { renameFrom: options.renameFrom } : {}),
     ...(options.visionSidecarTargets?.length ? { visionSidecarTargets: options.visionSidecarTargets } : {}),
     combo: {
+      ...comboPolicyPatch(item, stored),
       targets: item.targets.map((target) => ({
         provider: target.provider.trim(),
         model: target.model.trim(),
         ...(changed(target.metered, storedMetered.get(`${target.provider.trim()}/${target.model.trim()}`))
           ? { metered: Boolean(target.metered) }
           : {}),
+        ...(target.lastResort ? { lastResort: true } : storedLastResort.get(`${target.provider.trim()}/${target.model.trim()}`) ? { lastResort: false } : {}),
+        ...(target.costTier ? { costTier: target.costTier } : storedCostTier.get(`${target.provider.trim()}/${target.model.trim()}`) !== undefined ? { costTier: null } : {}),
         ...(weighted ? { weight: target.weight ?? 1 } : {}),
         ...(target.reasoningEfforts !== undefined
           ? { reasoningEfforts: [...target.reasoningEfforts] }
@@ -643,10 +667,15 @@ export function toPutBody(
       ...(item.alias && item.alias.trim() ? { alias: item.alias.trim() } : {}),
       ...(item.nativeAlias ? { nativeAlias: true } : {}),
       ...(item.displayName && item.displayName.trim() ? { displayName: item.displayName.trim() } : {}),
-      // JEV only: explicit null selects the default, since the server keeps an omitted field.
-      // Other strategies omit both; the server drops stored values and rejects sent ones.
-      // One normalized model value drives both selectors, so a blank model input cannot send
-      // provider null and model null together and silently select TypeSafe.
+      // The page does not edit these, and the server keeps them on an update that omits them. A new
+      // combo has no stored row to keep them from, so recreating a removed one has to send them.
+      ...(stored === null ? {
+        ...(item.description?.trim() ? { description: item.description.trim() } : {}),
+        ...(item.cooldownMs !== undefined ? { cooldownMs: item.cooldownMs } : {}),
+        ...(item.waitForCooldownMs ? { waitForCooldownMs: item.waitForCooldownMs } : {}),
+        // The server refuses "force" without an effort to force.
+        ...(item.defaultEffortMode === "force" && item.defaultEffort !== null ? { defaultEffortMode: "force" as const } : {}),
+      } : {}),
       ...(item.strategy === "jev"
         ? {
             decisionProvider: item.decisionModel?.trim() ? null : normalizeDecisionProvider(item.decisionProvider),
@@ -680,6 +709,8 @@ export type ComboDraftError =
   | "invalidWeight"
   | "invalidReasoningEfforts"
   | "invalidModelProfile"
+  | "invalidReprobe"
+  | "invalidQuotaTiers"
   | "invalidDecisionTimeout"
   | "invalidSessionPin"
   | "invalidDecisionProvider"
@@ -765,6 +796,10 @@ export function validateComboDraft(
     }
   }
 
+  if (invalidReprobe(item.cooldownReprobe)) return "invalidReprobe";
+  if (item.strategy === "jev" && item.decisionQuotaTiers != null && !normalizeJevQuotaTiers(item.decisionQuotaTiers)) {
+    return "invalidQuotaTiers";
+  }
   if (item.strategy === "jev" && item.sessionPin != null && !normalizeJevSessionPin(item.sessionPin)) {
     return "invalidSessionPin";
   }
@@ -798,6 +833,7 @@ export function emptyDraft(id = ""): ComboItem {
     alias: null,
     nativeAlias: false,
     displayName: null,
+    description: null,
     strategy: "failover",
     stickyLimit: 1,
     defaultEffort: null,
@@ -826,6 +862,7 @@ export function jevAutoDraft(
     alias: "jev-auto",
     nativeAlias: false,
     displayName: null,
+    description: null,
     strategy: "jev",
     stickyLimit: 1,
     defaultEffort: null,
@@ -846,7 +883,7 @@ export function jevDecisionProviderIssue(
   return jevDecisionRowIssue(Object.hasOwn(providers, id) ? providers[id] : undefined);
 }
 
-export interface JevDecisionServiceOption {
+interface JevDecisionServiceOption {
   /** Provider id written to `decisionProvider`; null selects canonical TypeSafe JEV. */
   id: string | null;
   baseUrl?: string;
@@ -854,12 +891,6 @@ export interface JevDecisionServiceOption {
   issue?: JevDecisionIssue;
 }
 
-/**
- * Decision services a JEV combo may name: canonical TypeSafe first, then every configured
- * `adapter: "jev-decision"` row except `jev` itself, each annotated with any usability issue.
- * A stored id that is not a decision row stays listed so opening the editor never silently
- * rewrites it.
- */
 export function jevDecisionServiceOptions(
   providers: readonly (JevDecisionRow & { name: string })[],
   current?: string | null,

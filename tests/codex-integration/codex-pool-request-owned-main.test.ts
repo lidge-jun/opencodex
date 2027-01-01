@@ -1,4 +1,4 @@
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import {
   clearCodexUpstreamHealth,
   clearThreadAccountMap,
@@ -33,7 +33,7 @@ function saveTestCredential(id: string): void {
   saveCodexAccountCredential(id, {
     accessToken: `access-${id}`,
     refreshToken: `refresh-${id}`,
-    expiresAt: Date.now() + 5 * 60_000,
+    expiresAt: Date.now() + 60 * 60_000,
     chatgptAccountId: `acct-${id}`,
   });
 }
@@ -250,8 +250,6 @@ describe("selection order across rotation strategies", () => {
       updateAccountQuota(MAIN_CODEX_ACCOUNT_ID, 5);
       const reboundAt = Date.now();
 
-      // The bound account crossed its threshold and the request-owned main is the strictly
-      // cooler candidate — the promoteActiveCodexAccount(cooler) site.
       expect(resolveCodexAccountForThreadDetailed(threadId, config, reboundAt, "shared", requestOwnedMain))
         .toMatchObject({ status: "selected", accountId: MAIN_CODEX_ACCOUNT_ID,
           affinity: { move: "rebound", reason: "quota_headroom" } });
@@ -305,8 +303,6 @@ describe("selection order across rotation strategies", () => {
       recordCodexUpstreamOutcome(config, "a", 503, { now: start });
       recordCodexUpstreamOutcome(config, "a", 503, { now: start });
 
-      // The streak detours this request onto the request-owned main — the coolest eligible
-      // account — while the binding itself stays on "a".
       expect(resolveCodexAccountForThreadDetailed(threadId, config, start, "shared", requestOwnedMain))
         .toMatchObject({ status: "selected", accountId: MAIN_CODEX_ACCOUNT_ID,
           affinity: { move: "detour", reason: "transient" } });

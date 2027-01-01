@@ -25,8 +25,6 @@ describe("responses parser — malformed content blocks", () => {
   });
 
   test("a user text block with a non-string text is dropped, not leaked as an object", () => {
-    // Previously collapsed to `parts[0].text`, making the whole message content
-    // the raw object (`{a: 1}`), which is neither a string nor an array.
     expect(userContent([{ type: "input_text", text: { a: 1 } }])).toEqual([]);
   });
 
@@ -36,15 +34,12 @@ describe("responses parser — malformed content blocks", () => {
   });
 
   test("a system message with a malformed block does not crash the parser", () => {
-    // parseRequest flattens system content inline, so an undefined return threw here.
     expect(() => parseRequest(inputOf("system", [{ type: "input_text" }]))).not.toThrow();
     const parsed = parseRequest(inputOf("system", [{ type: "input_text" }]));
     expect(parsed.context.systemPrompt ?? []).toEqual([]);
   });
 
   test("a non-array content container does not crash the parser", () => {
-    // The catch-all can also retain a `content` that is not an array at all; the block loop
-    // would throw ("{} is not iterable") before any per-block guard runs.
     for (const container of [{ type: "input_text", text: "x" }, 42, true]) {
       expect(() => userContent(container)).not.toThrow();
       expect(userContent(container)).toEqual([]);
@@ -106,7 +101,6 @@ describe("responses parser — malformed content blocks", () => {
     // A bare filename is not a file resource in the Responses schema, so it is omitted.
     expect(userContent([{ type: "input_file", filename: "report.pdf" }])).toEqual([]);
     expect(userContent([{ type: "input_file", file_data: "ZmlsZQ==" }])).toBe("[file: inline data]");
-    // filename + file_data is the documented Base64 form: name the file, never inline the bytes.
     expect(userContent([{ type: "input_file", filename: "report.pdf", file_data: "ZmlsZQ==" }]))
       .toBe("[file: report.pdf]");
     expect(userContent([{
@@ -126,8 +120,6 @@ describe("responses parser — malformed content blocks", () => {
   });
 
   test("adapters build a request from malformed input instead of throwing", async () => {
-    // Feed reference-less malformed image/file blocks so both repair branches actually run;
-    // a missing input_text alone never exercises the image/file paths.
     const parsed = parseRequest(inputOf("user", [
       { type: "input_text" },
       { type: "input_image" },

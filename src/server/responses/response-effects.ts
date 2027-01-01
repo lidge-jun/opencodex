@@ -68,14 +68,8 @@ export function createResponsesEffects(
       : merged;
   };
 
-  // Remote compaction v2 on a ROUTED model: Codex sent `compaction_trigger` and requires exactly
-  // one `{type:"compaction"}` output item (codex-rs compact_remote_v2.rs). Passthrough handles it
-  // natively upstream; here the routed model summarizes without sidecar execution, and the
-  // bridge appends the synthetic compaction item (src/responses/compaction.ts).
-  // A Responses-shaped wire does not imply support for Codex's private
-  // `compaction_trigger` item — only the canonical ChatGPT backend speaks that
-  // contract. An API-key gateway would receive the trigger, answer with an ordinary
-  // message, and leave Codex fataling on a missing compaction item (#422).
+  // Remote compaction v2 on a ROUTED model: Codex sent `compaction_trigger` and requires exactly one
+  // `{type:"compaction"}` output item (codex-rs compact_remote_v2.rs).
   const commitReasoningReplayServingRoute = (outboundHeaders?: HeadersInit): void => {
     commitReasoningReplayServingIdentity(parsed._reasoningReplayScope);
     if (parsed._nativeReasoningMint) parsed._nativeReasoningMint.owner = parsed._nativeReasoningBoundOwner;
@@ -91,7 +85,7 @@ export function createResponsesEffects(
   };
   if (routedCompaction && preserveCompactionPrefix && parsed._summaryCheckpointNote) {
     // The ordinary request after a checkpoint ends its system prompt with this note (parser.ts).
-    // Repeat it so Anthropic reads that request's cached prefix; the appended summary prompt below,
+    // Repeat it so the provider reads that request's cached prefix; the appended summary prompt below,
     // not this note, decides that the turn summarizes and does not continue (#7307).
     const systemPrompt = parsed.context.systemPrompt ?? [];
     parsed.context.proxySystemPrompt = [...(parsed.context.proxySystemPrompt ?? []),

@@ -1,13 +1,3 @@
-/**
- * #3761: the Codex App always declares the hosted web_search tool, and the KEY-auth Responses
- * passthrough relayed that declaration as though the destination executed it. Ollama Cloud GLM
- * does not, so it answered with a plain function_call named web_search that nothing ran, and the
- * undeclared-tool guard ended the turn.
- *
- * These pin the opt-in bridge: OFF reproduces the reported abort, ON removes the call from the
- * client stream and continues the conversation upstream, and an unrelated undeclared tool still
- * fails closed through the bridged stream.
- */
 import { describe, expect, test } from "bun:test";
 import {
   appendBridgeSearchTurn,
@@ -258,7 +248,6 @@ describe("planPassthroughWebSearchBridge arming", () => {
       providerFixture({ enabled: true, backend: "exa" }, gateway),
       { providerName: "gateway", isPassthrough: true, stream: true, auth: { exaApiKey: "exa-canary" } },
     )?.backend).toBe("exa");
-    // A named backend does not borrow a different credential.
     expect(planPassthroughWebSearchBridge(
       parsedFixture(),
       providerFixture({ enabled: true, backend: "exa" }, gateway),
@@ -426,9 +415,6 @@ describe("webSearchBridge.endpoint destination policy", () => {
   });
 });
 
-// The refusal disarms the bridge without an error, which is what keeps the key unspent. That
-// silence broke a real configuration: a provider keyed under a CUSTOM name pointing at loopback
-// used to arm, and only the registry ids are local by default. The operator has to be told once.
 describe("a refused endpoint tells the operator once", () => {
   const gateway = { baseUrl: "https://gateway.example/v1" };
 
@@ -456,7 +442,6 @@ describe("a refused endpoint tells the operator once", () => {
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain("my-ollama");
     expect(warnings[0]).toContain("allowPrivateNetwork");
-    // The destination itself never reaches the log.
     expect(warnings[0]).not.toContain("127.0.0.1");
     expect(warnings[0]).not.toContain("/api/web_search");
   });
@@ -648,7 +633,6 @@ describe("the bridged client stream", () => {
     const body = await new Response(stream).text();
     const events = clientEvents(body);
 
-    // The call Codex cannot execute never reaches it; the hosted cell does.
     expect(body).not.toContain("\"name\":\"web_search\"");
     expect(body).not.toContain("\"type\":\"function_call\"");
     const added = events.find(event =>
@@ -673,7 +657,6 @@ describe("the bridged client stream", () => {
     expect(doneItem.sources).toEqual([{ url: "https://example.test/rel", title: "Releases" }]);
     expect(executed).toEqual([["opencodex release"]]);
 
-    // The second upstream body carries the executed call and its result.
     expect(sent).toHaveLength(1);
     const continuation = JSON.parse(sent[0]!) as { input: Record<string, unknown>[]; stream: boolean };
     expect(continuation.stream).toBe(true);
@@ -952,7 +935,6 @@ describe("the bridged client stream", () => {
     const body = await new Response(stream).text();
     const events = clientEvents(body);
 
-    // No search is billed and nothing goes back upstream, same as the incomplete case.
     expect(executes).toBe(0);
     expect(sent).toEqual([]);
 
@@ -1499,7 +1481,6 @@ describe("the reported turn, end to end through handleResponses", () => {
     expect(result.body).not.toContain("\"name\":\"web_search\"");
     expect(result.body).toContain("The current release is 2.50.0.");
 
-    // The search result reached the SECOND upstream body as a native tool result.
     expect(result.outbound).toHaveLength(2);
     expect(result.destinations).toEqual([
       { url: "https://ollama.com/v1/responses", authorization: "Bearer fixture-key" },

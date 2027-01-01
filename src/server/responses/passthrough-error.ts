@@ -33,28 +33,7 @@ function isCyberPolicyBody(body: string): boolean {
   return false;
 }
 
-/**
- * Passthrough adapters historically relayed upstream non-2xx bodies verbatim.
- * Codex maps an *empty* body to the literal client string "Unknown error"
- * (UnexpectedResponseError) — issue #452. Only empty bodies need wrapping.
- *
- * Non-empty bodies (including ChatGPT `{detail: ...}` account-model 400s and
- * HTML/text errors) must keep their original bytes and headers so pool-retry
- * activation and client diagnostics stay honest.
- *
- * Retry-After is validated independently of the body path:
- * - valid upstream values are preserved
- * - missing/malformed values are replaced when resolveClientRetryAfter yields a value
- * - malformed/expired values are removed when the resolver returns undefined
- *   (e.g. quota-exhausted 429s must not keep junk headers or get the synthetic "2")
- * - a replay refusal this proxy wrote gets none and keeps none: the whole point of the
- *   refusal is that the turn may already be running, and the synthetic default for a
- *   retryable 429 is a direct instruction to the client to send it a second time
- *
- * A refusal also leaves with the shared no-retry header and the in-process marker, so the
- * verdict survives this re-wrap as a property of the response rather than as a status a later
- * reader would have to guess from.
- */
+/** Passthrough adapters historically relayed upstream non-2xx bodies verbatim. */
 export function formatPassthroughUpstreamError(
   status: number,
   bodyText: string,

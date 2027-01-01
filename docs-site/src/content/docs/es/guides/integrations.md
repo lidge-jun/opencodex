@@ -3,7 +3,7 @@ title: "Integraciones"
 description: "Conectar opencodex a OpenCode, Pi, Gentle Shell, OMP, Hermes, OpenClaw, Kimi Code, gjc, DeepSeek Harness, MiniMax Code, ZCode, Prime Agent, Aside, Raycast, omo, Qoder, Cline CLI, Kilo, Command Code, Factory Droid y T3 Code desde el panel — un interruptor por cliente, con una copia de seguridad tomada antes de cada escritura."
 ---
 
-La página **Conectar** escribe el bloque de proveedor de opencodex en el archivo de configuración del cliente y permite retirarlo. Cada cliente de la tabla tiene su propio interruptor:
+La página **Enrutamiento** escribe el bloque de proveedor de opencodex en el archivo de configuración del cliente y permite retirarlo. Cada cliente de la tabla tiene su propio interruptor:
 
 | Cliente | Archivo de configuración | Formato | Cuando el cambio entra en vigor | Credenciales |
 |---|---|---|---|---|
@@ -15,7 +15,8 @@ La página **Conectar** escribe el bloque de proveedor de opencodex en el archiv
 | OpenClaw | `~/.openclaw/openclaw.json` | JSON5 | inmediatamente, en una puerta de enlace en ejecución | `OPENCODEX_OPENCLAW_API_KEY` |
 | Kimi Code | `~/.kimi-code/config.toml` | TOML | en el reinicio, o `/reload` | marcador de posición loopback |
 | gjc | `~/.gjc/agent/models.yml` | YAML | nuevas sesiones, o cuando abres `/model` |marcador de posición de bucle de retroceso no secreto |
-| DeepSeek Harness (DSH) | `$DSH_HOME/profiles/desktop/cordis.patch.yml` (por defecto `~/.dsh/profiles/desktop/cordis.patch.yml` ); `$DSH_HOME/settings.yaml` hasta que DSH Desktop cree ese perfil | YAML | recarga caliente | marcador de posición portador de bucle de retorno no secreto |
+| DeepSeek Harness Desktop (`dsh`) | `$DSH_HOME/profiles/desktop/cordis.patch.yml` (por defecto `~/.dsh/profiles/desktop/cordis.patch.yml`) | YAML | recarga caliente | marcador de posición portador de bucle de retorno no secreto |
+| DeepSeek Harness TUI (`dsh-tui`) | `$DSH_HOME/profiles/dsh-tui/cordis.patch.yml` (por defecto `~/.dsh/profiles/dsh-tui/cordis.patch.yml`) | YAML | recarga caliente | marcador de posición portador de bucle de retorno no secreto |
 | MiniMax Code | `~/.minimax/config.yaml` | YAML | nuevas sesiones, o después de abrir el selector de modelos | marcador de posición loopback |
 | Prime Agent | `~/.prime/agent/models.json` | JSON | Nuevas sesiones | marcador de posición loopback |
 | ZCode | `~/.zcode/v2/provider_config.json` (schemaVersion 1); retroceso legado: `~/.zcode/v2/config.json` | JSON | al reiniciar | marcador de posición loopback |
@@ -32,6 +33,7 @@ La página **Conectar** escribe el bloque de proveedor de opencodex en el archiv
 | Factory Droid | `~/.factory/settings.json` ( `%USERPROFILE%\.factory\settings.json` en Windows) | JSON | inmediatamente a través de la observación de archivos | ninguno: bucle local sin clave |
 | T3 Code | `$T3CODE_HOME/userdata/settings.json` (por defecto `~/.t3/userdata/settings.json`) | JSON | inmediatamente — T3 Code observa el archivo | marcador loopback no secreto |
 | GitHub Copilot Desktop App | `~/.copilot/data.db` | SQLite | vuelve a abrir la aplicación si el selector no se ha actualizado | ninguna — loopback sin clave |
+| [Gemini CLI](/guides/integrations/#gemini-cli) | `~/.gemini/.env` + `settings.json` (`GEMINI_CLI_HOME`) | dotenv + JSON | en el próximo inicio | marcador de loopback o la clave que ya exista |
 
 Consulta la [guía de configuración de GitHub Copilot Desktop App](/es/guides/github-copilot-app/) para conocer los requisitos de la base de datos y la protección de sesiones.
 
@@ -41,7 +43,7 @@ Desde la CLI, `ocx integration client enable|disable --client <id>` cambia solo 
 
 ## Gentle Shell
 
-Elija **Conectar → Gentle Shell**, o utilice los mismos comandos de integración administrada:
+Elija **Enrutamiento → Gentle Shell**, o utilice los mismos comandos de integración administrada:
 
 ```bash
 ocx export --client gentle-shell --json
@@ -53,9 +55,21 @@ Gentle Shell tiene un destino separado y un historial de reversión de Pi. Solo 
 
 El `home` guardado en `~/.gentle-shell/config.json` selecciona el destino. Gana una ruta personalizada guardada; el modo aislado/por defecto usa `GENTLE_SHELL_HOME` o `~/.gentle-shell/agent`. `GENTLE_SHELL_CONFIG` selecciona una configuración de lanzador alternativa. Estas variables de entorno deben establecerse en el **Proceso OpenCodex**, no solo en un shell posterior. Los selectores deben ser rutas absolutas; las rutas literales `~` y relativas se niegan. Las banderas `gentle-shell --home` únicas no pueden ser descubiertas por un proxy de fondo.
 
-El modo de enlace o un aliasing de inicio Pi se niega con un remedio de integración Pi; use **Conectar → Pi** para ese archivo compartido en su lugar. OpenCodex no cambia las preferencias del lanzador. Se rechaza una configuración de lanzador ilegible/insegura; la configuración malformada JSON vuelve a ser aislada, coincidiendo con el lanzador. Si mueves una casa conectada, desactívala usando sus selectores originales antes de volver a conectar la nueva. Reinicie Gentle Shell después de una actualización de catálogo. Esta integración conserva la política de exportación de Pi solo loopback y no almacena ninguna clave API real.
+El modo de enlace o un aliasing de inicio Pi se niega con un remedio de integración Pi; use **Enrutamiento → Pi** para ese archivo compartido en su lugar. OpenCodex no cambia las preferencias del lanzador. Se rechaza una configuración de lanzador ilegible/insegura; la configuración malformada JSON vuelve a ser aislada, coincidiendo con el lanzador. Si mueves una casa conectada, desactívala usando sus selectores originales antes de volver a conectar la nueva. Reinicie Gentle Shell después de una actualización de catálogo. Esta integración conserva la política de exportación de Pi solo loopback y no almacena ninguna clave API real.
 
 "omo" nombra tres productos que comparten la carpeta `~/.omo`. La pestaña **omo** administra el omo basado en Pi (el motor senpi) a través de `~/.omo/agent/models.json`, como en la tabla anterior. El omo basado en Codex (LazyCodex) tiene su propia sección en la misma pestaña, mostrada solo cuando se detecta LazyCodex, descrita en [omo ( Codex / LazyCodex) modelos de rol](#omo-codex--lazycodex-role-models). OpenCode-based omo (oh-my-opencode) mantiene su propia configuración bajo OpenCode; opencodex no lo lee ni lo escribe.
+
+Si la pestaña **omo** indica que falta la CLI, revisa primero el directorio del agente. Su valor predeterminado es
+`~/.omo/agent`. Si defines `OMO_CODING_AGENT_DIR`, `SENPI_CODING_AGENT_DIR` o
+`PI_CODING_AGENT_DIR` (en ese orden de prioridad), usa la misma ruta absoluta en la shell
+y en el proxy. Evita `~` porque los clientes pueden resolverlo de forma distinta. Reinicia el proxy después de
+cambiar su entorno.
+
+Cuando las rutas coincidan, ejecuta `omo --help` como el usuario que ejecuta opencodex y luego actualiza la pestaña.
+El lanzador puede responder a `omo --version` antes de que el motor cree el directorio que comprueba OpenCodex.
+Comprueba la ruta resuelta con `ocx integration client status --client omo --json`.
+Un resultado con `installed: true` y `state: "absent"` significa que se encontró el directorio del motor
+y que el bloque de proveedor administrado está ausente. Habilita la ruta si deseas añadirlo.
 
 El bloque administrado de omo basado en Pi usa Chat (`api: "openai-completions"`) de forma predeterminada. Chat descarta el razonamiento del paso anterior entre llamadas a herramientas, algo que se nota en los bucles largos de omo. Para que la habilitación y cada actualización escriban el protocolo Responses, añade esta clave al archivo de configuración de opencodex; no está disponible en el dashboard:
 
@@ -63,15 +77,15 @@ El bloque administrado de omo basado en Pi usa Chat (`api: "openai-completions"`
 { "omoClientExport": { "api": "openai-responses" } }
 ```
 
-Reinicia el proxy para cargar el archivo editado (`ocx service restart` si usa un servicio, o `ocx stop` y después `ocx start`). A continuación, actualiza la integración desde **Conectar → omo** en el dashboard. Actualizar por sí solo utiliza la configuración del proxy en ejecución; no vuelve a leer el archivo.
+Reinicia el proxy para cargar el archivo editado (`ocx service restart` si usa un servicio, o `ocx stop` y después `ocx start`). A continuación, actualiza la integración desde **Enrutamiento → omo** en el dashboard. Actualizar por sí solo utiliza la configuración del proxy en ejecución; no vuelve a leer el archivo.
 
-Este ajuste solo afecta a omo. Pi, Gentle Shell y los demás clientes con formato de Pi conservan `openai-completions`. Para volver a Chat, elimina la clave, reinicia el proxy del mismo modo y actualiza **Conectar → omo**. Se ignoran los valores desconocidos. opencodex sigue administrando únicamente `providers.opencodex` en `~/.omo/agent/models.json`; los demás proveedores de ese archivo se conservan.
+Este ajuste solo afecta a omo. Pi, Gentle Shell y los demás clientes con formato de Pi conservan `openai-completions`. Para volver a Chat, elimina la clave, reinicia el proxy del mismo modo y actualiza **Enrutamiento → omo**. Se ignoran los valores desconocidos. opencodex sigue administrando únicamente `providers.opencodex` en `~/.omo/agent/models.json`; los demás proveedores de ese archivo se conservan.
 
 <a id="qoder-cn-and-workbuddy-editions"></a>
 
 ### Qoder CN y ediciones de WorkBuddy
 
-En **Conectar**, habilita **Qoder CN**, **WorkBuddy (CN)** o **WorkBuddy AI** y elige un modelo
+En **Enrutamiento**, habilita **Qoder CN**, **WorkBuddy (CN)** o **WorkBuddy AI** y elige un modelo
 OpenCodex en el selector de modelos personalizados del cliente. El proxy debe seguir en ejecución.
 La primera habilitación guarda una instantánea. Deshabilitar solo retira lo generado por OpenCodex;
 Deshacer restaura la instantánea. Los modelos y ajustes ajenos se conservan. Estas conexiones son
@@ -179,9 +193,21 @@ Los modelos GJC con una escalera de razonamiento-esfuerzo compatible exportan `r
 
 La integración administrada de OpenCode controla dos bloques: `provider.opencodex` (OpenCode V1) y `providers.opencodex` (OpenCode V2). Ambos incluyen los mismos esfuerzos de razonamiento y valores predeterminados declarados por modelo. El bloque heredado usa un mapa de variantes y las opciones del modelo; V2 usa la configuración del modelo y un array nativo de variantes. Los dos se escriben y mantienen sincronizados, identifican los mismos proveedores y modelos, y OpenCode V2 los combina en una sola entrada. Aplicar, Actualizar, Desactivar y Restaurar actúan sobre ambos bloques. Los demás proveedores, agentes, atajos de teclado y entradas MCP se conservan.
 
-Ambos fragmentos se construyen a partir de los metadatos del modelo canónico efectivo, al igual que la exportación de Kilo y el lanzador `ocx opencode`. Una anulación explícita personalizada siempre gana, y una escalera que se vacía permanece vacía; una escalera de razonamiento o predeterminada nunca se inventa para un modelo que no declara ninguno. Un límite de contexto autorizado se lleva con un presupuesto de salida al lado: un valor de salida conocido - explícito o de metadatos de catálogo - gana, de lo contrario el esquema requerido 32000 reserva sujeta al contexto, y sin un contexto autorizado se omite todo el bloque de límite. Las capacidades, escalas de esfuerzo, valores predeterminados y un límite de entrada opcional aparecen solo cuando se conocen; el objeto de capacidades nativas del bloque V2 requiere un valor de herramientas conocido, por lo que cuando se desconoce el soporte de la herramienta se omite por completo en lugar de escribirse parcialmente, y la modalidad heredada permanece. Tampoco añade un esfuerzo seleccionable. Las variantes seleccionables anulan el valor predeterminado por modelo: `none` incluido, que se ofrece solo cuando la escalera declarada del propio modelo lo contiene. Sea lo que sea que el cliente seleccione, la política de razonamiento ascendente del proxy aún rige la solicitud que la abandona.
+Ambos fragmentos se construyen a partir de los metadatos del modelo canónico efectivo, al igual que la exportación de Kilo y el lanzador `ocx opencode`. Una anulación explícita personalizada siempre gana, y una escalera que se vacía permanece vacía; una escalera de razonamiento o predeterminada nunca se inventa para un modelo que no declara ninguno. Un límite de contexto autorizado se lleva con un presupuesto de salida al lado: un valor de salida conocido - explícito o de metadatos de catálogo - gana, de lo contrario se usa `min(context, max(32000, min(defaultMaxOutputTokens, floor(context / 2))))`, sin exceder el contexto, y sin un contexto autorizado se omite todo el bloque de límite. Las capacidades, escalas de esfuerzo, valores predeterminados y un límite de entrada opcional aparecen solo cuando se conocen; el objeto de capacidades nativas del bloque V2 requiere un valor de herramientas conocido, por lo que cuando se desconoce el soporte de la herramienta se omite por completo en lugar de escribirse parcialmente, y la modalidad heredada permanece. Tampoco añade un esfuerzo seleccionable. Las variantes seleccionables anulan el valor predeterminado por modelo: `none` incluido, que se ofrece solo cuando la escalera declarada del propio modelo lo contiene. Sea lo que sea que el cliente seleccione, la política de razonamiento ascendente del proxy aún rige la solicitud que la abandona.
 
-El soporte de DSH administrado tiene un piso de compatibilidad de **DSH 0.1.0-rc.6**. DSH 0.1.7+ lee las rutas del proveedor desde `[id=llm-pi-ai].config.providers.opencodex` en el parche de perfil de escritorio, `$DSH_HOME/profiles/desktop/cordis.patch.yml`, que recarga DSH en caliente. OpenCodex escribe esa fila cuando existe el perfil de escritorio y su parche. Si existe `$DSH_HOME/profiles/desktop/package.json` pero falta `cordis.patch.yml`, Aplicar se niega: cree `cordis.patch.yml` que contiene `[]` (el parche vacío que DSH escribe para un nuevo perfil), luego habilite la integración nuevamente. Solo cuando no hay perfil de Escritorio, OpenCodex usa `llm-pi-ai.providers.opencodex` en `$DSH_HOME/settings.yaml`. OpenCodex solo posee ese fragmento de proveedor: Aplicarlo y Actualizarlo, Desactivarlo lo elimina y Restaurar devuelve una instantánea grabada. Estas operaciones no cambian el modelo predeterminado del usuario o el proveedor nativo `deepseek-official`. La integración DSH administrada es actualmente solo loopback y nunca escribe una credencial real. Con el proxy en ejecución, la sincronización explícita y la actualización en segundo plano del catálogo actualizan el bloque de DSH ya conectado.
+**DeepSeek Harness (DSH)**
+
+Las integraciones requieren **DSH 0.1.0-rc.6** o posterior. Elija `dsh` para Desktop o `dsh-tui` para la TUI. DSH 0.1.7+ recarga en caliente `[id=llm-pi-ai].config.providers.opencodex` desde el archivo `cordis.patch.yml` de cada perfil. Puede activar y actualizar los perfiles por separado.
+
+Si falta el parche, Desktop comprueba si existe `profiles/desktop/package.json` en `$DSH_HOME`. La TUI también comprueba ese archivo, `profiles/dsh-tui/package.json` y el parche de Desktop. Si la TUI no puede confirmar que faltan todos, Aplicar rechaza la configuración antigua. Inicie la aplicación correspondiente una vez. Si aún falta el parche en el perfil, cree allí `cordis.patch.yml` con el contenido `[]`.
+
+Si faltan el parche y el manifiesto de Desktop, Desktop puede usar `llm-pi-ai.providers.opencodex` en `$DSH_HOME/settings.yaml`. La TUI solo usa `$DSH_HOME/settings.yaml` si ninguno de los dos perfiles tiene parche ni manifiesto. Al desactivar la integración, puede quedar un mapa vacío `providers: {}` en ese archivo. Solo una integración a la vez puede administrar el bloque compartido. Si la otra intenta usar ese bloque, indica un conflicto (`conflict`).
+
+Si aparece el parche y la integración aún administra el bloque de `settings.yaml`, Aplicar devuelve `superseded_store`. Desactive la integración propietaria. Active el perfil solo si se eliminó el bloque. Si aparece `conflict` o `unsafe`, deténgase y revise el archivo indicado. Si DSH ya importó el bloque al perfil, revise la entrada antes de asumir su gestión.
+
+Si eliminó el bloque a mano, el panel puede mostrar la integración desactivada aunque OpenCodex aún registre al propietario. Resuelva primero cualquier cambio interrumpido. Ejecute `ocx client off dsh` si el propietario es Desktop u `ocx client off dsh-tui` si es la TUI. Active la otra integración solo si el comando se completa correctamente. Use la ruta original de `DSH_HOME`, incluido cualquier enlace de directorio, para liberar un registro o finalizar un cambio interrumpido.
+
+Aplicar y Actualizar solo editan el bloque YAML administrado. Aplicar y Actualizar conservan el modelo predeterminado y `deepseek-official`. Restaurar sustituye todo el archivo. Si el archivo cambió, Restaurar pide confirmación y guarda una copia antes de sustituirlo. Pueden perderse cambios posteriores. Ambas integraciones solo usan loopback y nunca escriben credenciales reales. Con el proxy en ejecución, la sincronización explícita y la actualización en segundo plano del catálogo actualizan los bloques de DSH ya conectados.
 
 MiniMax Code sigue `MINIMAX_DATA_DIR`, luego `MAVIS_DATA_DIR`, antes de caer de nuevo a `~/.minimax`. Su bloque administrado posee solo `custom_provider.opencodex`. No cambia `defaultModel`, la fuente de credenciales MiniMax seleccionada o el inicio de sesión MiniMax del usuario. Elija una entrada `custom_provider:opencodex/<provider/model>` en MCode después de conectarla. La actualización de la integración también actualiza las ventanas de contexto autorizadas por modelo y las opciones de esfuerzo de razonamiento; se omiten las capacidades desconocidas y se conserva el esfuerzo actual de MCode.
 
@@ -191,7 +217,7 @@ Aside mantiene un catálogo de modelos separado para cada perfil registrado, inc
 
 Una advertencia específica de Aside: la aplicación en ejecución reescribe el propio `models.json`, por lo que se cierra y vuelve a abrir completamente Aside después de aplicar, de la misma manera que Claude Desktop necesita un reinicio. El bloque de Aside es solo loopback y nunca lleva una credencial real. El bloque generado establece `compat.supportsDeveloperRole` en `false`, de modo que el agente envía su indicación de sistema como `system`; varios servicios compatibles con OpenAI rechazan `developer` con un 400.
 
-La integración administrada de Raycast soporta **macOS y Windows**. Custom Providers es una característica **Raycast Pro**: en un plan gratuito, el archivo todavía está escrito, pero `ocx integration client status --client raycast` y la página **Conectar** informan una advertencia, porque Raycast no lo leerá. En macOS o Windows, abra Raycast → Ajustes → AI → **Revelar proveedores Config** una vez que exista la carpeta `ai`. En estas plataformas compatibles, opencodex utiliza esa carpeta como su señal de instalación e informa que el cliente no está instalado hasta que existe. Linux no es compatible, incluso si la carpeta existe.
+La integración administrada de Raycast soporta **macOS y Windows**. Custom Providers es una característica **Raycast Pro**: en un plan gratuito, el archivo todavía está escrito, pero `ocx integration client status --client raycast` y la página **Enrutamiento** informan una advertencia, porque Raycast no lo leerá. En macOS o Windows, abra Raycast → Ajustes → AI → **Revelar proveedores Config** una vez que exista la carpeta `ai`. En estas plataformas compatibles, opencodex utiliza esa carpeta como su señal de instalación e informa que el cliente no está instalado hasta que existe. Linux no es compatible, incluso si la carpeta existe.
 
 El campo de estado `aiDirPresent` informa solo si existe `~/.config/raycast/ai`, independientemente de si la aplicación Raycast está instalada o si la plataforma es compatible. No prueba que Raycast esté instalado o sea utilizable. El CLI imprime `plan` en una línea separada y agrega la instrucción de configuración macOS / Windows cuando `aiDirPresent` es falso; `--json` preserva el estado en bruto, incluyendo el bloque anidado `raycast`. Raycast lee `~/.config/raycast/ai/providers.yaml` en macOS y Windows por igual y no honra `XDG_CONFIG_HOME`, por lo que ese camino no es reubicable.
 
@@ -220,6 +246,25 @@ Estos deben ser **Caminos absolutos** o comenzar con `~`. Se rechaza uno relativ
 
 opencodex lee esto desde su propio entorno. Si su puerta de enlace se ejecuta con un perfil o una casa reubicada, inicie opencodex con el mismo conjunto de variables, o seguirá correctamente una instalación diferente.
 
+## Orca
+
+En Windows x64, si ejecutas OpenCodex desde npm o el código fuente, abre **Ruta → Orca** o la tarjeta **Orca** junto a Codex. Termina el trabajo pendiente y cierra Orca por completo. Elige el ajuste del proxy y pulsa **Abrir Orca**. El cambio se aplica la próxima vez que uses este botón. Las sesiones activas se mantienen.
+
+Si el panel no puede leer la configuración, pulsa **Reintentar** en la tarjeta o en la pestaña. Así vuelves a consultarla sin modificarla ni abrir Orca.
+
+Orca y el panel actualizan el uso en momentos distintos. Actualiza el uso de Codex en Orca antes de comparar el mismo intervalo. Si Orca indica un uso del 20 %, queda un 80 % de la cuota.
+
+Si Orca estaba abierto durante una actualización de OpenCodex, termina el trabajo pendiente, cierra Orca por completo y pulsa **Abrir Orca** para usar el nuevo ejecutable.
+
+Al pulsar **Abrir Orca**, OpenCodex usa su propio Bun para crear un ejecutable privado en `<OPENCODEX_HOME>/orca-launcher/`. Reserva unos 350 MB de espacio libre durante la sustitución. La versión de OpenCodex distribuida como ejecutable independiente comparte la ruta de Codex.
+
+Elige el equipo local en el menú de uso. Los equipos remotos muestran su propio uso.
+
+- **Activado** dirige los chats de Codex integrados en Orca a través de OpenCodex. El panel de la cuenta predeterminada muestra el uso de GPT ponderado por capacidad para los intervalos de cinco horas y semanales con datos recientes. No hay una hora de reinicio común. Si faltan datos recientes, se conserva el valor de la cuenta. El plan, los créditos de reinicio y las restricciones siguen siendo los de la cuenta.
+- **Desactivado** conecta directamente con ChatGPT y muestra el uso de la cuenta predeterminada aunque la ruta de Codex esté activada.
+
+Se requiere el panel local en modo independiente, las instalaciones estándar de Orca y Codex de npm por usuario y el proveedor predeterminado de ChatGPT. Al abrir Orca de otra forma, se usa el [directorio de Codex](/es/guides/codex-integration/) que elige Orca. **Comparte con Codex** indica que el lanzador no está disponible. No se modifican archivos de Orca, accesos directos ni ajustes globales. Este modo no cubre hosts remotos, WSL ni proveedores personalizados. Las solicitudes identificadas como procedentes de Orca figuran en **Uso** y **Registros**.
+
 <a id="the-other-five-surfaces-are-not-switches"></a>
 
 ## Las otras cinco superficies no son interruptores
@@ -236,10 +281,29 @@ Cada escritura exitosa toma una instantánea de su archivo *primero*, por lo que
 - **Restaurar este punto...** aparece en operaciones anteriores, o cuando el archivo cambió después de esa operación. Restaurar a través de tal cambio pide una segunda vez antes de reemplazar sus ediciones más recientes, y también las respalda, para que la propia restauración también se pueda deshacer.
 - Se mantienen 10 copias de seguridad por cliente. Más allá de eso, los archivos de instantáneas más antiguos se eliminan y sus filas de historia leen **La copia de seguridad expiró**.
 
-Desactivar elimina únicamente las entradas que opencodex registró como propias. Si el archivo se ha modificado después, el resultado depende de si esas entradas siguen intactas y del formato del archivo. En las configuraciones JSON estricto (OpenCode y Pi), una edición **junto a** nuestro bloque, como añadir un servidor MCP o un proveedor propio, se muestra como **Actualización necesaria**: al actualizar, se conservan esas entradas, aunque puede normalizarse el formato. La excepción son los valores que JSON no puede reescribir con exactitud: un número no finito como `1e999`, uno que se redondearía al reescribirlo (un entero muy grande o un número tan pequeño que se convertiría en cero), `-0`, una clave repetida en un objeto o un anidamiento de más de 1000 niveles. En esos casos, el interruptor se bloquea para evitar cambios o pérdidas silenciosas.
-**OMP, DSH, Hermes y Kimi Code** también conservan las ediciones ajenas al bloque: sus escritores modifican únicamente los rangos de proveedor que administran, byte a byte, sin reescribir el resto del archivo. En los demás formatos que admiten comentarios (OpenClaw, gjc, MiniMax Code y Raycast: JSON5 reescrito como documento completo, o YAML genérico sin preservación del original), o si se han editado las propias entradas administradas, el interruptor se bloquea y la desactivación se rechaza. El bloque administrado permanece en el archivo; opencodex no intenta adivinar qué cambios pertenecen al usuario.
+Desactivar elimina únicamente las entradas que opencodex registró como propias. Si el archivo se ha modificado después, el resultado depende de si esas entradas siguen intactas y del formato del archivo. En las configuraciones JSON estricto (como Pi), una edición **junto a** nuestro bloque, como añadir un servidor MCP o un proveedor propio, se muestra como **Actualización necesaria**: al actualizar, se conservan esas entradas, aunque puede normalizarse el formato. La excepción son los valores que JSON no puede reescribir con exactitud: un número no finito como `1e999`, uno que se redondearía al reescribirlo (un entero muy grande o un número tan pequeño que se convertiría en cero), `-0`, una clave repetida en un objeto o un anidamiento de más de 1000 niveles. En esos casos, el interruptor se bloquea para evitar cambios o pérdidas silenciosas.
+**OpenCode, OpenClaw, OMP, DSH, Hermes, Kimi Code y Gemini CLI** también conservan las ediciones ajenas al bloque: sus escritores modifican únicamente los rangos de proveedor que administran, byte a byte, sin reescribir el resto del archivo. En los demás formatos que admiten comentarios (gjc, MiniMax Code y Raycast: YAML genérico sin preservación del original), o si se han editado las propias entradas administradas, el interruptor se bloquea y la desactivación se rechaza. El bloque administrado permanece en el archivo; opencodex no intenta adivinar qué cambios pertenecen al usuario.
+
+Gemini CLI es la excepción. Aunque cambies uno de los tres ajustes mientras está conectado, puedes apagar el interruptor: tu ajuste se conserva y solo se quitan las demás entradas de opencodex. Inícialo con `gemini -m <provider>/<model>`. En un proyecto con su propio `.env` o en una carpeta en la que Gemini CLI no confía, esta conexión no se usa. La configuración y los límites están en la [sección de Gemini CLI en inglés](/guides/integrations/#gemini-cli).
 
 Esa cerradura ya no es un callejón sin salida. Un cliente en conflicto muestra **Sustituir** al lado de su interruptor, tanto en la tarjeta de visión general como en la propia página del cliente. Reemplaza lo que contiene nuestra configuración con el bloque opencodex que escribiría, y pregunta primero: el diálogo nombra el archivo, dice lo que se pierde y señala la instantánea que permite deshacer el reemplazo. El switch en sí permanece bloqueado, porque el switch no puede saber qué ediciones pretende mantener, solo usted puede decirlo. Nada más está relajado: un archivo que no podemos analizar, o uno cuya estructura no podemos razonar, todavía se niega.
+
+<a id="interrupted-changes"></a>
+
+## Cambios interrumpidos
+
+Si opencodex se cierra a la fuerza o el equipo se queda sin corriente mientras modifica la configuración de un cliente, queda un registro de ese cambio en la carpeta `integrations` del directorio de configuración de opencodex. El siguiente `ocx start`, el siguiente cambio en ese cliente o `ocx uninstall` lo usa para completar o deshacer el cambio. Se conservan las ediciones que hayas hecho en el archivo entretanto.
+
+`ocx uninstall` se detiene antes de borrar el directorio de configuración de opencodex cuando no puede resolver ese cambio, porque el registro puede ser la única prueba de que un bloque del archivo del cliente procede de opencodex. En ese momento el servicio y el proxy pueden estar ya detenidos y eliminados. El mensaje indica el cliente, el motivo y, cuando hace falta, el registro.
+
+| Motivo en el mensaje | Qué hacer |
+| --- | --- |
+| Falta el directorio del cliente (**is missing**) | Vuelve a conectar la unidad o restaura el directorio y ejecuta `ocx uninstall` otra vez. Solo si el cliente se ha eliminado definitivamente, borra el registro que indica el mensaje y repite el comando. Si el directorio reaparece después, tendrás que quitar tú mismo el bloque de opencodex. |
+| Lo escribió una versión más reciente (**a newer opencodex version wrote it**) | Instala esa versión o una posterior y ejecuta `ocx uninstall` con ella. No borres el registro: una versión anterior no puede saber qué hizo el cambio. |
+| La configuración actual no nombra ese archivo (**is not a file this configuration names**) | Vuelve a definir la variable que se usó para el cambio, por ejemplo `CLINE_DIR` u `OPENCODE_CONFIG`, o permite escribir en el directorio. Después ejecuta `ocx uninstall` otra vez. |
+| `integration_mutation_busy` | Otro proceso está modificando el cliente. Espera a que termine y ejecuta `ocx uninstall` otra vez. |
+
+Un registro contiene copias de la configuración del cliente y puede incluir credenciales, así que no lo compartas. Un registro dañado se conserva junto a los demás con `.corrupt` al final del nombre y no detiene nada. Cline es la excepción, porque su cambio abarca dos archivos: un registro dañado, o una edición de uno de los archivos después de la interrupción, detiene la desinstalación. Cierra Cline y sigue el mensaje.
 
 <a id="hermes-session-affinity"></a>
 
@@ -249,7 +313,7 @@ El bloque generado `providers.opencodex` incluye `session_affinity_header: sessi
 
 Utilice una versión de Hermes compatible con [Opciones de solicitud por proveedor](https://hermes-agent.nousresearch.com/docs/user-guide/configuring-models#per-provider-request-options). Las versiones anteriores pueden ignorar o descartar la opción; una configuración válida por sí sola no prueba que Hermes envíe el encabezado. El aislamiento de la conversación, el linaje de compactación y las solicitudes auxiliares / infantiles siguen la semántica de afinidad de Hermes. Esta configuración no garantiza una tasa de éxito de caché particular.
 
-Para una integración administrada existente, abra **Conectar → Hermes**, revise **Aplicar** y confirme la actualización. Hasta entonces, muestra **Actualización necesaria** y la actualización implícita del catálogo lo deja sin cambios, incluida su lista de modelos. Leer la página no actualiza la configuración. Después de aplicar, la actualización normal del catálogo se reanuda y conserva la configuración; **Sustituir** también lo incluye.
+Para una integración administrada existente, abra **Enrutamiento → Hermes**, revise **Aplicar** y confirme la actualización. Hasta entonces, muestra **Actualización necesaria** y la actualización implícita del catálogo lo deja sin cambios, incluida su lista de modelos. Leer la página no actualiza la configuración. Después de aplicar, la actualización normal del catálogo se reanuda y conserva la configuración; **Sustituir** también lo incluye.
 
 Si ya agregó exactamente `session_affinity_header: session-id` dentro del bloque administrado, Apply puede adoptarlo cuando todas las demás configuraciones administradas aún coincidan con el registro de propiedad. Esta es la estrecha excepción a la regla de conflicto anterior: otras ediciones, un nombre de encabezado diferente o un bloque sin un registro de propiedad coincidente aún requieren resolución de conflictos. La configuración y los comentarios YAML no relacionados permanecen intactos, y el flujo de trabajo de instantánea y restauración existente se aplica a la actualización.
 
@@ -259,7 +323,7 @@ Si ya agregó exactamente `session_affinity_header: session-id` dentro del bloqu
 
 El proveedor de Hermes exportado envía `extra_headers.originator: hermes` a OpenCodex.
 Si ya tienes una integración con el perfil predeterminado, revisa y aplica la actualización
-en **Conectar → Hermes**. Si usas un perfil con nombre, aplica el cambio en la página de ese perfil.
+en **Enrutamiento → Hermes**. Si usas un perfil con nombre, aplica el cambio en la página de ese perfil.
 Las solicitudes identificadas como **Hermes Agent** aparecen en el filtro y el desglose por aplicación
 de **Uso**, así como en los registros de solicitudes.
 
@@ -273,13 +337,13 @@ y cada perfil creado con `hermes profile create <name>` utiliza
 `<Hermes home>/profiles/<name>/config.yaml`. Consulta la
 [guía de perfiles de Hermes](https://hermes-agent.nousresearch.com/docs/user-guide/profiles).
 
-Cuando existen perfiles con nombre, **Conectar → Hermes** muestra cada uno con su estado. Selecciona
+Cuando existen perfiles con nombre, **Enrutamiento → Hermes** muestra cada uno con su estado. Selecciona
 un perfil para aplicar, desactivar, reemplazar o restaurar OpenCodex solo en ese perfil. Cada uno
 conserva sus propias copias de seguridad e historial de restauración; los demás no cambian. Cada perfil
 conserva su `model.default` y los otros proveedores: OpenCodex solo añade `providers.opencodex`.
 Si no hay perfiles con nombre, la página funciona como antes y modifica el perfil predeterminado.
 
-Los cambios de catálogo y `ocx sync` solo actualizan automáticamente el perfil predeterminado resuelto desde el entorno del proxy en ejecución, incluido `HERMES_HOME`. Los perfiles con nombre conservan su catálogo anterior. Tras cambiar la selección de modelos, abre **Conectar → Hermes**, selecciona cada perfil que muestre **Actualización necesaria**, revisa los cambios y confirma **Aplicar**. La CLI no ofrece un selector de perfiles con nombre.
+Los cambios de catálogo y `ocx sync` solo actualizan automáticamente el perfil predeterminado resuelto desde el entorno del proxy en ejecución, incluido `HERMES_HOME`. Los perfiles con nombre conservan su catálogo anterior. Tras cambiar la selección de modelos, abre **Enrutamiento → Hermes**, selecciona cada perfil que muestre **Actualización necesaria**, revisa los cambios y confirma **Aplicar**. La CLI no ofrece un selector de perfiles con nombre.
 
 Si el catálogo no cambió, editar comentarios o ajustes fuera de `providers.opencodex` mantiene el estado **Actualizado** y no modifica ni el archivo ni la referencia de propiedad guardada. Si hay un catálogo pendiente, la actualización automática rechaza cualquier archivo Hermes editado desde el último Aplicar, incluidas esas ediciones ajenas al bloque. Cuando aparezca **Actualización necesaria**, revisa y aplica el catálogo pendiente para reanudar las actualizaciones automáticas. Aplicar un catálogo sin cambios no hace nada ni acepta una nueva referencia del archivo.
 
@@ -312,11 +376,13 @@ Si una ruta administrada generada no puede representarse de forma segura, ese cl
 
 **Los archivos de configuración administrados están limitados a 4 MiB (4,194,304 bytes UTF-8).** El lector de integración compartida rechaza los archivos más grandes como inseguros para leer, y el escritor rechaza una configuración combinada que excede el mismo límite con `write_failed`, dejando la configuración original sin cambios. El marcador de recuperación de Cline también tiene este límite; incluye el contenido de antes y después de ambos archivos más metadatos, por lo que Cline puede alcanzar el límite incluso cuando cada archivo individual es menor de 4 MiB.
 
-Realice una copia de seguridad de la configuración del cliente usted mismo, luego elimine las entradas innecesarias o reduzca la lista de modelos exportados antes de volver a intentar. **Sustituir** no pasa el límite. Si la configuración debe permanecer más grande, adminístrela manualmente en lugar de usar el interruptor Conectar.
+Realice una copia de seguridad de la configuración del cliente usted mismo, luego elimine las entradas innecesarias o reduzca la lista de modelos exportados antes de volver a intentar. **Sustituir** no pasa el límite. Si la configuración debe permanecer más grande, adminístrela manualmente en lugar de usar el interruptor de Enrutamiento.
+
+**Estos archivos deben ser texto UTF-8.** Un archivo con otra codificación, por ejemplo un `.env` con un comentario guardado en una página de códigos de Windows, no se modifica. Conectar, reemplazar, desconectar y restaurar se rechazan, y el mensaje indica el archivo. Guárdelo como UTF-8 en su editor y vuelva a intentarlo.
 
 Para GitHub Copilot Desktop App, el límite de 4 MiB se aplica a las filas serializadas del proveedor y los modelos gestionados, no al tamaño de `data.db`. No reduzcas la base de datos para cumplir este límite.
 
-**El formato generalmente no se conserva.** La aplicación analiza una configuración y la vuelve a escribir, por lo que JSON y JSON5 pueden reformatearse y los comentarios en JSON5 se pierden. OMP, DSH, Hermes y Kimi Code son las excepciones: OMP y Hermes parche sólo `providers.opencodex`. DSH corrige solo `[id=llm-pi-ai].config.providers.opencodex` en el parche de perfil de escritorio, o `llm-pi-ai.providers.opencodex` en `settings.yaml` cuando no hay perfil de escritorio. Sus redactores de YAML conservan comentarios de proveedores no relacionados y formatean byte por byte. Si ese rango de fuente exacto no se puede identificar de manera segura, la operación se niega. El escritor de Kimi Code reemplaza solo sus propias tablas `[providers.opencodex]` y `[models."opencodex/…"]` en `config.toml`, conserva los comentarios y las tablas `[[hooks]]`, y se niega si esas tablas están escritas de otra forma. Para otros clientes, utilice Restaurar cuando necesite los bytes de archivo anteriores: la instantánea es una copia literal.
+**El formato generalmente no se conserva.** La aplicación analiza una configuración y la vuelve a escribir, por lo que JSON puede reformatearse. OpenCode, OpenClaw, OMP, DSH, Hermes, Kimi Code y Gemini CLI son las excepciones. En OpenCode, OpenClaw y Gemini CLI solo cambian las entradas que administra opencodex, y se conservan los comentarios y el orden de las claves. OMP y Hermes parche sólo `providers.opencodex`. DSH solo modifica `[id=llm-pi-ai].config.providers.opencodex` en el parche del perfil seleccionado o `llm-pi-ai.providers.opencodex` en el archivo heredado `settings.yaml`. Sus redactores de YAML conservan comentarios de proveedores no relacionados y formatean byte por byte. Si ese rango de fuente exacto no se puede identificar de manera segura, la operación se niega. El escritor de Kimi Code reemplaza solo sus propias tablas `[providers.opencodex]` y `[models."opencodex/…"]` en `config.toml`, conserva los comentarios y las tablas `[[hooks]]`, y se niega si esas tablas están escritas de otra forma. Para otros clientes, utilice Restaurar cuando necesite los bytes de archivo anteriores: la instantánea es una copia literal.
 
 GitHub Copilot Desktop App es una excepción: Deshacer solo restaura las filas gestionadas del proveedor y los modelos. Para recuperar toda la base de datos, haz una copia de seguridad de SQLite por separado.
 
@@ -466,7 +532,7 @@ Una vez conectados, `ocx sync` y `POST /api/sync` actualizan los catálogos admi
 
 Los bloques ausentes, modificados fuera de OpenCodex o inseguros no se alteran, ni tampoco los bloques administrados que hayas eliminado manualmente. Un perfil Aside habilitado tiene una excepción: si existe su directorio de cuenta y nunca tuvo un bloque administrado, la sincronización puede crear el primero si la ranura está vacía. Una conexión Aside previa habilita este comportamiento de forma predeterminada para todos los perfiles registrados. No se crean directorios de cuenta ausentes ni se sustituyen bloques manuales. Una actualización rechazada o superpuesta se informa por cliente. Inicia una sesión nueva de Pi, OpenCode o Kilo, o cierra Aside por completo y vuelve a abrirlo para que cargue el archivo actualizado. La actualización de Aside requiere un [proxy en ejecución compatible](#aside-profile-controls).
 
-Si Models informa **"Selección de modelo guardada"** junto con una advertencia de actualización del cliente, la selección ya está guardada; no se pudieron actualizar uno o más archivos de cliente. La advertencia nombra al cliente afectado y al perfil de Aside, cuando corresponda, y explica el rechazo. Abra **Conectar** para inspeccionar ese cliente o perfil antes de comenzar una nueva sesión. Resuelva el problema reportado, luego vuelva a intentar `ocx sync`; una operación de superposición debe terminar primero. Si la advertencia incluye una ruta de respaldo o dice que la recuperación no terminó, inspeccione ese estado de recuperación antes de volver a intentarlo. Una selección exitosa guardar solo no confirma la recuperación de archivo de cliente.
+Si Models informa **"Selección de modelo guardada"** junto con una advertencia de actualización del cliente, la selección ya está guardada; no se pudieron actualizar uno o más archivos de cliente. La advertencia nombra al cliente afectado y al perfil de Aside, cuando corresponda, y explica el rechazo. Abra **Enrutamiento** para inspeccionar ese cliente o perfil antes de comenzar una nueva sesión. Resuelva el problema reportado, luego vuelva a intentar `ocx sync`; una operación de superposición debe terminar primero. Si la advertencia incluye una ruta de respaldo o dice que la recuperación no terminó, inspeccione ese estado de recuperación antes de volver a intentarlo. Una selección exitosa guardar solo no confirma la recuperación de archivo de cliente.
 
 La plataforma separada MiniMax CLI (`mmx`) no es una integración de archivos. Sus comandos de texto usan el punto final compatible con MiniMax de Anthropic, por lo que OpenCodex proporciona un lanzador aislado de credenciales y solo loopback:
 
@@ -551,7 +617,7 @@ Después de habilitar, reinicie Cline y seleccione OpenCodex, o inicie con `clin
 
 `CLINE_PROVIDER_SETTINGS_PATH` anula el archivo principal. De lo contrario, `CLINE_DATA_DIR` selecciona el directorio de datos, luego `CLINE_DIR` selecciona la raíz, luego se usa `~/.cline`. El archivo de modelo es siempre `models.json` junto al archivo de proveedor seleccionado. Las anulaciones deben ser absolutas o comenzar con `~`. El comando Mirror-local Cline `--config` traza con `CLINE_PROVIDER_SETTINGS_PATH` cuando se inicia OpenCodex. Se rechaza una ruta primaria llamada `models.json` porque los archivos deben ser distintos.
 
-Cada reemplazo de archivos es atómico, pero ninguna operación del sistema de archivos reemplaza a ambos simultáneamente. Una operación de diario captura ambos archivos originales; un error de escritura o contabilidad compensa ambos. Una operación interrumpida conserva un registro de recuperación privado. Informes de estado de recuperación incompleta como inseguro, y la siguiente mutación explícita se recupera sólo si ni el archivo ni su propiedad tiene una edición no relacionada. Si la recuperación se niega, preservar los archivos y la ruta de recuperación reportada por la operación; resolver el conflicto antes de volver a intentar.
+Cada reemplazo de archivos es atómico, pero ninguna operación del sistema de archivos reemplaza a ambos simultáneamente. Una operación de diario captura ambos archivos originales; un error de escritura o contabilidad compensa ambos. Una operación interrumpida conserva un registro de recuperación privado. El estado muestra la recuperación incompleta como «Recuperando», y **Reintentar** o la siguiente mutación explícita se recupera sólo si ni el archivo ni su propiedad tiene una edición no relacionada. Si la recuperación se niega, preservar los archivos y la ruta de recuperación reportada por la operación; resolver el conflicto antes de volver a intentar.
 
 Deshacer restaura **ambas cadenas de bytes originales**, incluyendo un archivo que originalmente no existía. Las ediciones después de la operación requieren el `--confirm-drift` explícito existente; primero se realiza una copia de seguridad del par editado. Una entrada OpenCodex ocupada requiere la opción `--overwrite-conflict` existente. Deshabilitar elimina las dos entradas administradas; no restaura una entrada externa anterior. Usa Deshacer para eso. La retención y caducidad de instantáneas siguen las mismas reglas que otras integraciones.
 
@@ -570,7 +636,7 @@ Usa el interruptor del panel o `ocx integration client enable --client github-co
 Cuando LazyCodex está instalado, la pestaña omo muestra una sección **omo (Codex / LazyCodex)** debajo de los controles omo basados en Pi, enumerando cada función de agente Codex que se encuentra en `$CODEX_HOME/agents/*.toml`, con el modelo al que está anclado cada uno. Codex ejecuta un rol en ese pin sin importar qué modelo pida el padre, así que aquí es donde se decide realmente el modelo de un rol. LazyCodex cuenta como instalado cuando el plugin `omo@sisyphuslabs` Codex está habilitado en `$CODEX_HOME/config.toml` y una copia instalada bajo `$CODEX_HOME/plugins/cache/sisyphuslabs/omo/` contiene su manifiesto de plugin o `lazycodex-install.json`. Una carpeta `~/.omo` por sí sola no cuenta, porque el omo basado en Pi también lo crea. Sin LazyCodex, la sección está oculta y la línea de comandos informa que no está instalada. Elija un modelo y un esfuerzo de razonamiento en una fila y presione Guardar. Una fila cuyo rol no tiene un modelo fijado puede guardar solo el esfuerzo de razonamiento; el rol sigue heredando su modelo:
 
 - opencodex actualiza solo las claves raíz `model = "..."` y `model_reasoning_effort = "..."` del archivo de ese rol. Las clavijas que faltan se insertan cerca de la parte superior. La elección de **Heredar el esfuerzo**, disponible en cada fila, envía `"effort": null` para borrar el pin de esfuerzo, eliminando su línea y el comentario final. Las instrucciones del papel, otros comentarios y otras claves se dejan exactamente como estaban.
-- El modelo está escrito a `[codex].agents.<role>.model` en `~/.omo/omo.jsonc`, que LazyCodex 5.1.1 y posteriores leen, y un esfuerzo cambiado LazyCodex soporta va a `[codex].agents.<role>.reasoning` en la misma entrada. Si ese archivo no existe, no se crea. Si contiene comentarios, se deja sin tocar, porque guardarlos los eliminaría; la pestaña lo dice y puede establecer el valor allí a mano. Los symlinks y archivos no regulares son rechazados; en macOS y Linux, una FIFO es rechazada sin esperar a un escritor. Un espejo omitido no deshace el archivo de rol guardado.
+- El modelo está escrito a `[codex].agents.<role>.model` en `~/.omo/omo.jsonc`, que LazyCodex 5.1.1 y posteriores leen, y un esfuerzo cambiado LazyCodex soporta va a `[codex].agents.<role>.reasoning` en la misma entrada. Si ese archivo no existe, no se crea. Al guardar solo cambian esos valores en el texto del archivo, así que sus comentarios, el orden de las claves y el formato se conservan. Si el archivo no es válido, repite la clave que se cambia o tiene un comentario entre el nombre y el valor de una clave que se debe quitar, se deja como está y se avisa; en ese caso, edite la entrada a mano. Los symlinks y archivos no regulares son rechazados; en macOS y Linux, una FIFO es rechazada sin esperar a un escritor. Un espejo omitido no deshace el archivo de rol guardado.
 
 Si el archivo de rol guardado tiene éxito pero la escritura omo.jsonc falla, el botón de la fila se convierte en **Reintentar omo.jsonc**, que reenvía la misma opción de esfuerzo, incluyendo un borrado **Heredar el esfuerzo** (`null`). Hasta que ese reintento tenga éxito, una solicitud posterior de Guardar o Asignación automática para el rol que deja el esfuerzo solo lleva consigo la elección pendiente; un esfuerzo explícitamente elegido toma su lugar.
 
@@ -614,6 +680,8 @@ Artificial Analysis rechaza redirecciones HTTP, lee como máximo diez páginas y
 
 Cada propuesta muestra el modelo, el nivel, el esfuerzo de razonamiento, una razón de una línea y lo que lo movería hacia arriba o hacia abajo. Un papel que el modelo no podría dimensionar claramente se muestra como no dimensionado, con la razón, y no se puede aplicar. No se escribe nada hasta que presione Aplicar en una fila o Aplicar todo. La aplicación utiliza el mismo guardar como picking a mano. Cada rol de tamaño cuyo modelo elegido tiene una escalera de esfuerzo no vacía recibe una propuesta de esfuerzo, y Aplicar o `--apply` inserta o reemplaza su valor `model_reasoning_effort`. El esfuerzo se coloca en los propios niveles del modelo elegido: su más bajo, su predeterminado, uno por encima del predeterminado o su más alto. Una escalera vacía no da ninguna propuesta de esfuerzo (`proposedEffort: null`); Aplicar omite `effort` y deja cualquier pin de esfuerzo existente como estaba. Una propuesta nula nunca borra un alfiler.
 
+**Aplicar todo** cuenta los archivos de rol guardados. Si no se pudo actualizar `omo.jsonc` para un rol, el panel mantiene visible el aviso de ese rol aunque el siguiente se guarde correctamente.
+
 ```bash
 ocx agent roles suggest
 ocx agent roles suggest --model xai/grok-4.5 --apply
@@ -621,24 +689,9 @@ ocx agent roles suggest --model xai/grok-4.5 --apply
 
 La CLI admite con `--apply` hasta 50 roles modificados en un único lote de historial. Si la operación es mayor, la rechaza antes de actualizar ningún rol: revisa la propuesta y aplica decisiones individuales con `ocx agent roles set`. Si se interrumpe, informa de las escrituras confirmadas y de la solicitud sin confirmar, y conserva las escrituras anteriores. Consulta el [contrato de aplicación y recuperación de la CLI](/es/reference/cli/agents/) antes de reintentar.
 
-Debajo de la tabla, **Historial de cambios** muestra los cambios más recientes escritos al guardar,
-aplicar una asignación automática o ejecutar `ocx agent roles set`, del más nuevo al más antiguo,
-en lotes completos y hasta un máximo de 50. Así, una operación Aplicar todo aparece con todos los
-roles que escribió o no aparece: se muestran el modelo y el esfuerzo de cada rol antes y después.
-Cada Aplicar todo cuenta como una entrada. **Restaurar** recupera los valores anteriores mediante
-el mismo guardado, de modo que la restauración también queda registrada. Guardar nunca elimina
-un modelo fijado: un rol que antes no tenía uno conserva su modelo actual y solo recupera el esfuerzo.
-El historial se guarda en `integrations/codex-agent-roles.jsonl`, dentro del directorio de configuración
-de opencodex, con un límite de 256 KiB y 1000 filas; se eliminan los lotes completos más antiguos.
-La compactación busca reducirlo a 128 KiB y conserva una restauración junto con su lote de origen
-completo si ambos caben en los dos límites, descartando otros lotes anteriores para hacer espacio.
-El historial puede caducar con escrituras posteriores. Antes de añadir entradas, el escritor captura
-el historial acotado para que una restauración no expulse su propio origen al alcanzar el límite.
-El centro de restauración de la tarjeta omo descrito antes solo sigue `~/.omo/agent/models.json`.
-Cada cambio registra el directorio de Codex donde se hizo; solo se muestran y restauran los cambios
-del directorio actual. Al cambiar `CODEX_HOME`, la lista empieza vacía y se rechaza restaurar desde
-el historial de otro directorio. Si no se puede leer el archivo, la sección lo indica en lugar de
-mostrar la lista, y la tabla de roles sigue funcionando.
+El **Centro de restauración** reúne las operaciones de `models.json` y los cambios de roles del `CODEX_HOME` actual. Despliega una entrada para ver sus archivos. La ruta muestra los campos modificados cuando se puede verificar el resultado. Cada lote indica los modelos y esfuerzos de todos los roles y los cambios registrados en `omo.jsonc`. La entrada más reciente de cada historial está protegida. Eliminar una entrada anterior no modifica la configuración.
+
+Revisa la vista previa. Cada historial usa la primera operación conservada a partir del momento seleccionado. Si no hay ninguna, los archivos correspondientes quedan intactos. Si un rol no tenía un modelo fijado, se elimina la fijación. Primero se restaura la ruta y después los roles. Si falla el segundo paso, comprueba los archivos de roles y usa **Deshacer models.json** si está disponible. Si no aparece, busca la restauración de la ruta correspondiente y comprueba la vista previa antes de deshacerla. La entrada más reciente puede ser de otra operación. Si la restauración conjunta necesita un punto de roles eliminado, se bloquea. El registro `integrations/codex-agent-roles.jsonl` conserva hasta 256 KiB y 1000 filas. No se pueden restaurar puntos incompletos.
 
 ## Kilo
 
@@ -692,7 +745,7 @@ ocx export --client commandcode --out ./providers.json
 
 Ejecute Droid una vez para crear `~/.factory`, luego habilite explícitamente esta integración con `ocx integration client enable --client droid`. OpenCodex agrega solo `customModels` entradas documentadas a su `settings.json` personal, utilizando un punto final Chat Completions local sin llave. Elija una fila del selector `/model` de Droid. Deshabilitar elimina las filas administradas; Deshacer restaura el archivo guardado exacto. Otros ajustes y modelos personalizados siguen siendo suyos. Si Droid normaliza una fila `customModels` agregando `id` o `index`, OpenCodex ignora esos dos campos de cliente al verificar la propiedad, por lo que los valores predeterminados de razonamiento guardados permanecen disponibles.
 
-Abra **Conectar → Factory Droid** (`/#integrations/droid`) para establecer un razonamiento predeterminado para cada modelo conectado. Elija entre los esfuerzos compatibles del modelo, revise los cambios y luego confirme. **Sin valores predeterminados** borra la configuración de borrador de ese modelo; use **Guardar / revisar cambios** y confirme para aplicar la eliminación. Los modelos sin una lista de esfuerzo declarada muestran que no hay ningún valor predeterminado disponible.
+Abra **Enrutamiento → Factory Droid** (`/#integrations/droid`) para establecer un razonamiento predeterminado para cada modelo conectado. Elija entre los esfuerzos compatibles del modelo, revise los cambios y luego confirme. **Sin valores predeterminados** borra la configuración de borrador de ese modelo; use **Guardar / revisar cambios** y confirme para aplicar la eliminación. Los modelos sin una lista de esfuerzo declarada muestran que no hay ningún valor predeterminado disponible.
 
 El CLI admite los mismos valores predeterminados en Droid apply/overwrite. Por ejemplo, reemplace el modelo ficticio de abajo con un ID conectado exacto y esfuerzo soportado:
 
@@ -736,7 +789,7 @@ Droid también lee el legado `config.json` y el local `settings.local.json`. Res
 
 **Command Code Desktop necesita su propio inicio de sesión.** Comprueba `~/.commandcode/auth.json` o `COMMAND_CODE_API_KEY` antes de mostrar un espacio de trabajo; sin ellos se queda en login. Inicia sesión allí o con `cmd login` una vez. OpenCodex nunca escribe `auth.json`: contiene credenciales reales de Command Code y otros proveedores. Activar, aplicar, reemplazar, refrescar catálogo o desactivar solo administra `providers.json` y deja ese almacén idéntico byte a byte, sin escribir el placeholder en él.
 
-T3 Code recibe IDs `provider/model` exactos y la escala declarada de esfuerzo, para elegirla y crear subagentes. Si la vista previa no tiene catálogo cargado, **Cargar catálogo y reintentar** lo lee por la carga ordinaria de la lista, no por una vista previa que lo recopile, y vuelve a pedir el plan. Aside aplica el mismo flujo a un perfil cada vez; un plan no cubre varios archivos independientes. Un conflicto abre **Conectar → Aside → Elegir perfil**; **Sincronizar todos los perfiles** es otra acción masiva sin un plan combinado.
+T3 Code recibe IDs `provider/model` exactos y la escala declarada de esfuerzo, para elegirla y crear subagentes. Si la vista previa no tiene catálogo cargado, **Cargar catálogo y reintentar** lo lee por la carga ordinaria de la lista, no por una vista previa que lo recopile, y vuelve a pedir el plan. Aside aplica el mismo flujo a un perfil cada vez; un plan no cubre varios archivos independientes. Un conflicto abre **Enrutamiento → Aside → Elegir perfil**; **Sincronizar todos los perfiles** es otra acción masiva sin un plan combinado.
 
 <a id="antigravity-app-and-agy-cli"></a>
 

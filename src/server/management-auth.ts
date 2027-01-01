@@ -62,7 +62,7 @@ import {
 import { forgetEphemeralSecretPath, forgetHardenedSecretPath, hardenSecretDir, hardenSecretPath } from "../lib/windows-secret-acl";
 import type { OcxConfig } from "../types";
 import {
-  isDataPlaneAdmissionSecret,
+  isConfiguredDataPlaneSecret,
 } from "./auth-cors";
 import {
   authorizeGuiSessionRequest,
@@ -79,8 +79,6 @@ import { authorizationCredential } from "../lib/authorization-scheme";
 import { authorizeDesktopSession, desktopSessionAuthorized } from "./gui-desktop-authorization";
 import { HUB_RELAY_TOKEN_PREFIX } from "../remote/hub-management-relay";
 import { admitHubRelayRead } from "./hub-relay-auth";
-
-export type { GuiSessionBootstrap, GuiSessionRequestContext } from "./gui-session";
 
 const LOCAL_READ_REPLAY_LIMIT = 256;
 const consumedLocalReadCapabilities = new Map<string, number>();
@@ -225,7 +223,7 @@ function createTokenFile(path: string): string {
 }
 
 function ready(token: string, source: "environment" | "file", config: OcxConfig): ManagementAuthState {
-  if (isDataPlaneAdmissionSecret(token, config)) {
+  if (isConfiguredDataPlaneSecret(token, config)) {
     return fail("management credential conflicts with a data-plane credential");
   }
   return { available: true, token, source, sessions: new Map(), pairingGrants: new Map() };
@@ -269,7 +267,6 @@ export function issueGuiSession(
   return resumeGuiDevice(req, config, state, context?.now) ?? issueGuiSessionFromState(req, config, state, context);
 }
 
-/** Returns the recorded issuance for the session that authorized this request. */
 export function managementSessionIssuance(
   req: Request,
   state: ManagementAuthState,

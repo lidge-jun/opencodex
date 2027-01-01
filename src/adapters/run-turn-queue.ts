@@ -5,73 +5,23 @@ type QueueReader = (result: IteratorResult<AdapterEvent>) => void;
 
 export const PREFLIGHT_HEARTBEAT_RETAIN_LIMIT = 16;
 
-/**
- * Coalescing threshold for adjacent text/thinking deltas buffered with no
- * waiting reader (UTF-16 code units). This is a merge-size ceiling; the two
- * retention budgets below are what bound memory.
- */
+/** Coalescing threshold for adjacent text/thinking deltas buffered with no waiting reader (UTF-16 code units). */
 export const COALESCE_MAX_CHUNK_LENGTH = 64 * 1024;
 
-/**
- * Retained-string budget for the WHOLE queue, in UTF-16 code units.
- *
- * This bounds what the queue is holding at one moment, not how much a turn
- * streams: every dequeue gives its charge back, so a long healthy stream with a
- * consumer attached never accumulates and is never capped by total length.
- *
- * 32 MiB is deliberately far above any single legitimate burst. A synchronous
- * producer can legally fill the queue before its consumer is scheduled — the
- * image loop does exactly that with over a million one-character deltas, which
- * coalesce into roughly 1.2 MB of retained text — so a budget near that size
- * aborts healthy turns rather than stalled ones. The previous effective bound
- * was the 1024-event cap times the 64 KiB merge ceiling, so 64 MiB; this halves
- * it while leaving that legitimate burst an order of magnitude of headroom.
- */
+/** Retained-string budget for the WHOLE queue, in UTF-16 code units. */
 export const DEFAULT_MAX_BACKLOG_CODE_UNITS = 32 * 1024 * 1024;
 
-/**
- * Retained-string budget for ONE queued event, in UTF-16 code units.
- *
- * Separate from the aggregate on purpose, because the two describe different
- * failures. Passing the aggregate means the consumer is not keeping up. Passing
- * this one means a single event is malformed or unbounded, which stays true
- * however empty the queue is, so it must be refused even with the whole
- * aggregate free. They also report different terminal messages, so an operator
- * reading the turn's error learns which happened.
- *
- * Like the aggregate, this governs what the queue RETAINS. An event handed
- * straight to a waiting consumer is never held here, so neither budget applies
- * to it: refusing it would abort a turn over memory this queue does not own,
- * and the consumer's own per-event bound governs that payload instead.
- */
+/** Retained-string budget for ONE queued event, in UTF-16 code units. */
 export const DEFAULT_MAX_EVENT_CODE_UNITS = 8 * 1024 * 1024;
 
 const BACKLOG_EXCEEDED_MESSAGE = "consumer stalled: adapter event backlog exceeded — turn aborted";
 const EVENT_TOO_LARGE_MESSAGE = "adapter event exceeds the single-event retained-string budget — turn aborted";
 
-/**
- * Bound on how far the retention measure walks into one event. AdapterEvent is
- * a plain-data union, but two of its members carry open provider-shaped bags
- * (`providerState`, `usage.rawUsage`) whose depth no type here controls. The
- * ceilings keep a single push O(1)-ish rather than O(whatever an adapter
- * attached), and under-counting a pathological object is the safe direction:
- * the event-count cap still bounds how many of them can be retained.
- */
+/** Bound on how far the retention measure walks into one event. */
 const RETENTION_MAX_DEPTH = 8;
 const RETENTION_MAX_NODES = 4096;
 
-/**
- * Retained UTF-16 code units carried by one event's string payload.
- *
- * Measured by walking own enumerable properties rather than by naming each
- * variant's string fields: a hand-written per-variant table is exhaustive over
- * a union, so adding an event type on one branch while a consumer lands on
- * another produces a measure that silently stops counting the new payload.
- * The walk is the derived answer and needs no update when the union grows.
- *
- * `type` is skipped because it is the discriminant, identical for every event
- * of a kind and not payload anyone is buffering.
- */
+/** Retained UTF-16 code units carried by one event's string payload. */
 export function retainedEventCodeUnits(event: AdapterEvent): number {
   // Defensive: this measures values an adapter produced. A malformed emission
   // has to become a terminal event, not a TypeError thrown out of push() with
@@ -109,22 +59,12 @@ function positiveBudget(value: number | undefined, fallback: number, name: strin
 }
 
 export interface AdapterEventQueue {
-  /**
-   * Returns true when the event was merged into the buffered tail instead of
-   * becoming its own retained item. A caller that charges a memory budget for
-   * what the queue holds needs that distinction: a merged delta costs only its
-   * appended payload, while a new item costs a whole serialized event.
-   */
+  /** Returns true when the event was merged into the buffered tail instead of becoming its own retained item. */
   push(event: AdapterEvent): boolean;
   close(): void;
   stream(): AsyncIterable<AdapterEvent>;
   collect(): Promise<AdapterEvent[]>;
-  /**
-   * Retained string payload the queue is currently holding, in UTF-16 code
-   * units. Exposed so a caller — and a regression — can assert the counter
-   * returns to zero on every terminal path instead of inferring it from an
-   * abort that happened to fire.
-   */
+  /** Retained string payload the queue is currently holding, in UTF-16 code units. */
   retainedCodeUnits(): number;
 }
 
@@ -167,14 +107,7 @@ export const DEFAULT_MAX_REASONING_EVENTS = 65_536;
  */
 export const DEFAULT_MAX_REASONING_HOLD_MS = 1_000;
 
-/**
- * Classifies an adapter terminal event that reached an output token limit before producing output.
- *
- * When an upstream candidate exhausts its max output token budget without emitting any text or tool
- * calls, this classifies the event as an HTTP 502 `zero_output_token_limit` error so combo failover
- * can attempt a backup target. Candidate cooling is request-local (`comboFailureCooldownScope` returns
- * "none") because the failure is specific to the requested token limit rather than provider unhealthiness.
- */
+/** Classifies an adapter terminal event that reached an output token limit before producing output. */
 export function classifyZeroOutputTokenLimit(
   event: AdapterEvent,
   options?: { allowCompactionWithContent?: boolean },
@@ -360,13 +293,7 @@ export function createAdapterEventQueue(opts?: {
   onBacklogExceeded?: () => void;
 }): AdapterEventQueue {
   const queued: AdapterEvent[] = [];
-  /**
-   * What each queued item was charged, in lockstep with `queued`. Releasing the
-   * recorded charge rather than re-measuring is what makes the accounting exact
-   * on every path: a merge, a terminal record admitted past the budget and a
-   * plain event all give back precisely what they took, so the counter cannot
-   * drift positive (a leak) or negative (a budget the next turn gets for free).
-   */
+  /** What each queued item was charged, in lockstep with `queued`. */
   const charged: number[] = [];
   const readers: QueueReader[] = [];
   const maxBacklog = opts?.maxBacklog ?? 1_024;
@@ -375,24 +302,11 @@ export function createAdapterEventQueue(opts?: {
   let retained = 0;
   let closed = false;
 
-  // Merge an incoming delta into the buffered tail when no reader is waiting.
-  // The event cap counts events, not tokens, so a detached or briefly stalled
-  // consumer (e.g. a Codex app mid-reconnect whose disconnect Bun has not yet
-  // delivered) used to hit it within seconds of token-granular streaming and
-  // abort a healthy turn. Adjacent same-phase text deltas, adjacent thinking
-  // deltas, and consecutive heartbeats carry no ordering information between
-  // themselves, so merging them preserves every consumer contract while making
-  // the cap approximate buffered items again.
-  // Pushed objects may be retained by adapters, so the tail is REPLACED with
-  // a fresh object — never mutated (alias safety). Returning the replacement
-  // instead of installing it lets push price the merge before committing to it.
   const planTailMerge = (tail: AdapterEvent, event: AdapterEvent): AdapterEvent | null => {
     if (event.type === "heartbeat") {
       if (tail.type !== "heartbeat") return null;
-      // Heartbeats carry no ordering between themselves, but the replay-unsafe
-      // marker is not ordering — it is a latch. Dropping the incoming event
-      // would discard the only record that Cursor already performed a local
-      // side effect, and preflight would then permit an OAuth replay of it.
+      // Heartbeats carry no ordering between themselves, but the replay-unsafe marker is not ordering —
+      // it is a latch.
       if (event.replayUnsafe !== true && event.preflightReady !== true) return tail;
       return {
         type: "heartbeat",
@@ -411,12 +325,7 @@ export function createAdapterEventQueue(opts?: {
     return null;
   };
 
-  /**
-   * Record why the turn is ending and close. The terminal error is admitted
-   * past both budgets — refusing to retain the explanation of a refusal would
-   * leave the consumer with a silent truncation — but it is charged like any
-   * other item so the counter stays exact through the final drain.
-   */
+  /** Record why the turn is ending and close. */
   const abortWith = (message: string): false => {
     opts?.onBacklogExceeded?.();
     const terminal: AdapterEvent = { type: "error", message };

@@ -1,0 +1,101 @@
+{
+  "description": "Texts and what an export makes of them. Read by goat2-secret-redaction and by @goat2/client.",
+  "cases": [
+    {
+      "text": "phone 00008140-001A2B3C4D5E001E left",
+      "scrubbed": "phone [DEVICE_1] left"
+    },
+    {
+      "text": "simulator 7f48c86f-2ed9-4006-9172-0d77f2046f44 is gone",
+      "scrubbed": "simulator [DEVICE_1] is gone"
+    },
+    {
+      "text": "7F48C86F-2ED9-4006-9172-0D77F2046F44",
+      "scrubbed": "[DEVICE_1]"
+    },
+    {
+      "text": "thread 7f48c86f-2ed9-4006-9172-0d77f2046f44",
+      "scrubbed": "thread 7f48c86f-2ed9-4006-9172-0d77f2046f44"
+    },
+    {
+      "text": "connect 192.168.1.24:8443 refused",
+      "scrubbed": "connect [IP_1]:8443 refused"
+    },
+    {
+      "text": "127.0.0.1:80 and ::1 stay",
+      "scrubbed": "127.0.0.1:80 and ::1 stay"
+    },
+    {
+      "text": "dial tcp [fe80::1c3e:aff:fe12:9b%en0]:443: refused",
+      "scrubbed": "dial tcp [IP_1]:443: refused"
+    },
+    {
+      "text": "no route to dead:beef::cafe",
+      "scrubbed": "no route to [IP_1]"
+    },
+    {
+      "text": "std::f32::consts and a::b",
+      "scrubbed": "std::f32::consts and a::b"
+    },
+    {
+      "text": "bssid a4:83:e7:12:9b:0c, again a483e7129b0c",
+      "scrubbed": "bssid [MAC_1], again [MAC_1]"
+    },
+    {
+      "text": "userId: alice, chat 98765",
+      "scrubbed": "userId: [PERSON_1], chat [CHAT_1]"
+    },
+    {
+      "text": "chat_id=-1001234567890",
+      "scrubbed": "chat_id=[CHAT_1]"
+    },
+    {
+      "text": "user_id: null, chat_id is required",
+      "scrubbed": "user_id: null, chat_id is required"
+    },
+    {
+      "text": "write to 821012345678@s.whatsapp.net or +821012345678",
+      "scrubbed": "write to [CHAT_1] or [PERSON_1]"
+    },
+    {
+      "text": "ask C01ABCDEF23 at 12:30:45 on 2026-12-27",
+      "scrubbed": "ask [CHAT_1] at 12:30:45 on 2026-12-27"
+    },
+    {
+      "text": "deviceId: Some(abcxyz987654) left",
+      "scrubbed": "deviceId: Some([DEVICE_1]) left"
+    },
+    {
+      "text": "station aabb.ccdd.eeff and a483.e712.9b0c",
+      "scrubbed": "station [MAC_1] and [MAC_2]"
+    },
+    {
+      "text": "sizes 1234.5678.9012 stay",
+      "scrubbed": "sizes 1234.5678.9012 stay"
+    },
+    {
+      "text": "phone 00008140-001A2B3C4D5E001E left, then 4D5E001E and …001E",
+      "scrubbed": "phone [DEVICE_1] left, then [DEVICE_1] and …[DEVICE_1]"
+    },
+    {
+      "text": "…001E is phone 00008140-001A2B3C4D5E001E",
+      "scrubbed": "…[DEVICE_1] is phone [DEVICE_1]"
+    },
+    {
+      "text": "peer ::ffff:192.168.1.24 left",
+      "scrubbed": "peer [IP_1] left"
+    },
+    {
+      "text": "dial [::ffff:192.168.1.24]:443",
+      "scrubbed": "dial [IP_1]:443"
+    },
+    {
+      "text": "::ffff:127.0.0.1 stays",
+      "scrubbed": "::ffff:127.0.0.1 stays"
+    },
+    {
+      "text": "userId: alice, then alice left",
+      "scrubbed": "userId: [PERSON_1], then [PERSON_1] left"
+    }
+  ]
+}

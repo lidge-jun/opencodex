@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { TFn } from "../src/i18n/shared";
+import type { TFn } from "../src/i18n/translation-context";
 import { groupDashboardModels } from "../src/pages/use-dashboard-data";
 import { formatProviderDisplayName, providerIconSrc } from "../src/provider-icons";
 

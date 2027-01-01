@@ -21,9 +21,8 @@ export interface BoundedReadTestSeam {
   onRead?: (requestedBytes: number, bytesRead: number, totalBytesRead: number) => void;
 }
 
-export type NativeMainAuthReadMode = "plain" | "bounded" | "local-bounded";
+type NativeMainAuthReadMode = "plain" | "bounded" | "local-bounded";
 
-/** Reads the raw bytes of a native-main login file. Throws the error of the underlying read unchanged. */
 export function readNativeMainAuthBytes(path: string, mode: NativeMainAuthReadMode, limit?: number): Buffer {
   if (mode === "plain") return readFileSync(path);
   if (mode === "bounded") return readBounded(path, limit ?? MAX_AUTH_BYTES);
@@ -34,12 +33,6 @@ export function nativeAuthStatStamp(value: BigIntStats): string {
   return `${value.dev}:${value.ino}:${value.size}:${value.mtimeNs}:${value.ctimeNs}`;
 }
 
-/**
- * Plain read bracketed by a stat before and after (#7345 retention). The identity is the file's
- * dev/ino when both stats name the same file, and null when it was replaced during the read. The
- * bytes still come from the plain path read, so read-count oracles observe it. Throws the error of
- * either stat or the read unchanged: a file removed right after the read is missing, not a login.
- */
 export function readNativeMainAuthBytesWithIdentity(path: string): { bytes: Buffer; identity: { dev: bigint; ino: bigint } | null } {
   const before = statSync(path, { bigint: true });
   const bytes = readNativeMainAuthBytes(path, "plain");
@@ -48,7 +41,6 @@ export function readNativeMainAuthBytesWithIdentity(path: string): { bytes: Buff
   return { bytes, identity: same ? { dev: after.dev, ino: after.ino } : null };
 }
 
-/** Reads with a stat before and after, as the desktop identity reader did. */
 export function readNativeMainAuthBytesStable(path: string, maxBytes: bigint): { bytes: Buffer; stat: BigIntStats } {
   const before = statSync(path, { bigint: true });
   if (before.size > maxBytes) throw new Error('Unexpected native auth size');

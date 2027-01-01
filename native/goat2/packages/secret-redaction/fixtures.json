@@ -1,0 +1,1633 @@
+{
+  "$comment": "Shared fixtures for packages/secret-redaction/rules.json. Both engines (src/index.ts via vitest, crates/goat2-secret-redaction via cargo test) must produce exactly these outputs.",
+  "overlapPrefixes": ["ref2-5555-4444-3337", "ref2-5555-4444-3336", "ref2-4111-1111-1111-1111", "aaaaaaaa-bbbb-cccc-dddd-411111111111"],
+  "overlapCards": ["4111 1111 1111 1111", "5555 5555 5555 4444", "4111-1111-1111-1111", "4111111111111111"],
+  "fields": [
+    {
+      "field": {
+        "type": "password"
+      },
+      "sensitive": true
+    },
+    {
+      "field": {
+        "type": "PASSWORD"
+      },
+      "sensitive": true
+    },
+    {
+      "field": {
+        "type": "text",
+        "autocomplete": "username"
+      },
+      "sensitive": false
+    },
+    {
+      "field": {
+        "type": "text",
+        "autocomplete": "one-time-code"
+      },
+      "sensitive": true
+    },
+    {
+      "field": {
+        "type": "text",
+        "autocomplete": "section-pay billing CC-NUMBER"
+      },
+      "sensitive": true
+    },
+    {
+      "field": {
+        "type": "text",
+        "autocomplete": "cc-name"
+      },
+      "sensitive": false
+    },
+    {
+      "field": {
+        "type": "email",
+        "name": "email"
+      },
+      "sensitive": false
+    },
+    {
+      "field": {
+        "type": "text",
+        "name": "api_key"
+      },
+      "sensitive": true
+    },
+    {
+      "field": {
+        "type": "text",
+        "id": "otpInput"
+      },
+      "sensitive": true
+    },
+    {
+      "field": {
+        "type": "text",
+        "name": "oneTimeCode"
+      },
+      "sensitive": true
+    },
+    {
+      "field": {
+        "type": "text",
+        "id": "one_time_code"
+      },
+      "sensitive": true
+    },
+    {
+      "field": {
+        "type": "text",
+        "name": "one-time-passcode"
+      },
+      "sensitive": true
+    },
+    {
+      "field": {
+        "type": "text",
+        "name": "oneTimeOffer"
+      },
+      "sensitive": false
+    },
+    {
+      "field": {
+        "type": "text",
+        "name": "author"
+      },
+      "sensitive": false
+    },
+    {
+      "field": {
+        "type": "text",
+        "name": "auth"
+      },
+      "sensitive": true
+    },
+    {
+      "field": {},
+      "sensitive": false
+    },
+    {
+      "field": {
+        "type": "text",
+        "name": "paſſword"
+      },
+      "sensitive": false
+    },
+    {
+      "field": {
+        "type": "text",
+        "name": "PASSWORD"
+      },
+      "sensitive": true
+    },
+    {
+      "field": {
+        "type": "checkbox",
+        "name": "show_password"
+      },
+      "sensitive": false
+    },
+    {
+      "field": {
+        "type": "checkbox",
+        "id": "auto_auth",
+        "autocomplete": "current-password"
+      },
+      "sensitive": false
+    },
+    {
+      "field": {
+        "type": "CHECKBOX",
+        "name": "secret_toggle"
+      },
+      "sensitive": false
+    },
+    {
+      "field": {
+        "type": "radio",
+        "name": "auth"
+      },
+      "sensitive": false
+    },
+    {
+      "field": {
+        "type": "button",
+        "name": "reset_password"
+      },
+      "sensitive": false
+    },
+    {
+      "field": {
+        "type": "submit",
+        "name": "password_submit"
+      },
+      "sensitive": false
+    },
+    {
+      "field": {
+        "type": "reset",
+        "id": "token_reset"
+      },
+      "sensitive": false
+    },
+    {
+      "field": {
+        "type": "image",
+        "name": "password_icon"
+      },
+      "sensitive": false
+    },
+    {
+      "field": {
+        "type": "range",
+        "name": "token_limit"
+      },
+      "sensitive": false
+    },
+    {
+      "field": {
+        "type": "color",
+        "name": "token_color"
+      },
+      "sensitive": false
+    },
+    {
+      "field": {
+        "type": "file",
+        "name": "secret_upload"
+      },
+      "sensitive": false
+    },
+    {
+      "field": {
+        "type": "hidden",
+        "name": "csrf"
+      },
+      "sensitive": true
+    }
+  ],
+  "texts": [
+    {
+      "input": "{\"oneTimeCode\": \"482913\", \"zone\": \"a\"}",
+      "output": "{\"oneTimeCode\": \"[REDACTED]\", \"zone\": \"a\"}"
+    },
+    {"input": "--password=4111 1111 1111 1111", "output": "--password=[REDACTED]"},
+    {"input": "sk-4111111111111111TAILsecret", "output": "[REDACTED]"},
+    {"input": "--password=4111111111111111TAILsecret", "output": "--password=[REDACTED]"},
+    {"input": "?token=4111111111111111TAILsecret", "output": "?token=[REDACTED]"},
+    {"input": "🔑 --password=4111 1111 1111 1111 and ?%74oken=4111 1111 1111 1111&next=ok", "output": "🔑 --password=[REDACTED] and ?%74oken=[REDACTED]&next=ok"},
+    {"input": "{\"token\":4111 1111 1111 1111}", "output": "{\"token\":\"[REDACTED]\"}"},
+    {"input": "{\"token\":\"?secret=4111 1111 1111 1111\",\"keep\":\"ok\"}", "output": "{\"token\":\"[REDACTED]\",\"keep\":\"ok\"}"},
+    {"input": "?token=acct_aaaa4111111111111111aaaaaaaaaaaa&keep=acct_aaaa4111111111111111aaaaaaaaaaaa", "output": "?token=[REDACTED]&keep=acct_aaaa4111111111111111aaaaaaaaaaaa"},
+    {"input": "AKIA12345678901234564111111111111111", "output": "[REDACTED][REDACTED]"},
+    {"input": "ref2-5555-4444-3337 4111 1111 1111 1111", "output": "ref2-[REDACTED]"},
+    {"input": "aaaaaaaa-bbbb-cccc-dddd-411111111111 4111 1111 1111 1111", "output": "aaaaaaaa-bbbb-cccc-dddd-411111111111 [REDACTED]"},
+    {"input": "visa2-4111111111111111 4111111111111111", "output": "visa2-[REDACTED] [REDACTED]"},
+    {"input": "visa2-4111111111111111, 4111111111111111", "output": "visa2-[REDACTED], [REDACTED]"},
+    {"input": "visa2-4111111111111111\n4111111111111111", "output": "visa2-[REDACTED]\n[REDACTED]"},
+    {"input": "visa2-4111111111111111 4111111111111112", "output": "visa2-[REDACTED] 4111111111111112"},
+    {"input": "visa2-4111111111111111, 4111111111111112", "output": "visa2-[REDACTED], 4111111111111112"},
+    {"input": "visa2-4111111111111111\n4111111111111112", "output": "visa2-[REDACTED]\n4111111111111112"},
+    {"input": "visa2-4111111111111112 4111111111111111", "output": "visa2-4111111111111112 [REDACTED]"},
+    {"input": "visa2-4111111111111112, 4111111111111111", "output": "visa2-4111111111111112, [REDACTED]"},
+    {"input": "visa2-4111111111111112\n4111111111111111", "output": "visa2-4111111111111112\n[REDACTED]"},
+    {"input": "visa2-4111111111111112 4111111111111112", "output": "visa2-4111111111111112 4111111111111112"},
+    {"input": "visa2-4111111111111112, 4111111111111112", "output": "visa2-4111111111111112, 4111111111111112"},
+    {"input": "visa2-4111111111111112\n4111111111111112", "output": "visa2-4111111111111112\n4111111111111112"},
+    {"input": "visa2-4111111111111111 4111 1111 1111 1111", "output": "visa2-[REDACTED] [REDACTED]"},
+    {"input": "visa2-4111111111111111, 4111 1111 1111 1111", "output": "visa2-[REDACTED], [REDACTED]"},
+    {"input": "visa2-4111111111111111\n4111 1111 1111 1111", "output": "visa2-[REDACTED]\n[REDACTED]"},
+    {"input": "visa2-4111111111111111 4111 1111 1111 1112", "output": "visa2-[REDACTED] 4111 1111 1111 1112"},
+    {"input": "visa2-4111111111111111, 4111 1111 1111 1112", "output": "visa2-[REDACTED], 4111 1111 1111 1112"},
+    {"input": "visa2-4111111111111111\n4111 1111 1111 1112", "output": "visa2-[REDACTED]\n4111 1111 1111 1112"},
+    {"input": "visa2-4111111111111112 4111 1111 1111 1111", "output": "visa2-4111111111111112 [REDACTED]"},
+    {"input": "visa2-4111111111111112, 4111 1111 1111 1111", "output": "visa2-4111111111111112, [REDACTED]"},
+    {"input": "visa2-4111111111111112\n4111 1111 1111 1111", "output": "visa2-4111111111111112\n[REDACTED]"},
+    {"input": "visa2-4111111111111112 4111 1111 1111 1112", "output": "visa2-4111111111111112 4111 1111 1111 1112"},
+    {"input": "visa2-4111111111111112, 4111 1111 1111 1112", "output": "visa2-4111111111111112, 4111 1111 1111 1112"},
+    {"input": "visa2-4111111111111112\n4111 1111 1111 1112", "output": "visa2-4111111111111112\n4111 1111 1111 1112"},
+    {"input": "visa2-4111111111111111 4111-1111-1111-1111", "output": "visa2-[REDACTED] [REDACTED]"},
+    {"input": "visa2-4111111111111111, 4111-1111-1111-1111", "output": "visa2-[REDACTED], [REDACTED]"},
+    {"input": "visa2-4111111111111111\n4111-1111-1111-1111", "output": "visa2-[REDACTED]\n[REDACTED]"},
+    {"input": "visa2-4111111111111111 4111-1111-1111-1112", "output": "visa2-[REDACTED] 4111-1111-1111-1112"},
+    {"input": "visa2-4111111111111111, 4111-1111-1111-1112", "output": "visa2-[REDACTED], 4111-1111-1111-1112"},
+    {"input": "visa2-4111111111111111\n4111-1111-1111-1112", "output": "visa2-[REDACTED]\n4111-1111-1111-1112"},
+    {"input": "visa2-4111111111111112 4111-1111-1111-1111", "output": "visa2-4111111111111112 [REDACTED]"},
+    {"input": "visa2-4111111111111112, 4111-1111-1111-1111", "output": "visa2-4111111111111112, [REDACTED]"},
+    {"input": "visa2-4111111111111112\n4111-1111-1111-1111", "output": "visa2-4111111111111112\n[REDACTED]"},
+    {"input": "visa2-4111111111111112 4111-1111-1111-1112", "output": "visa2-4111111111111112 4111-1111-1111-1112"},
+    {"input": "visa2-4111111111111112, 4111-1111-1111-1112", "output": "visa2-4111111111111112, 4111-1111-1111-1112"},
+    {"input": "visa2-4111111111111112\n4111-1111-1111-1112", "output": "visa2-4111111111111112\n4111-1111-1111-1112"},
+    {"input": "visa2-4111 1111 1111 1111 4111111111111111", "output": "visa2-[REDACTED] [REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1111, 4111111111111111", "output": "visa2-[REDACTED], [REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1111\n4111111111111111", "output": "visa2-[REDACTED]\n[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1111 4111111111111112", "output": "visa2-[REDACTED] 4111111111111112"},
+    {"input": "visa2-4111 1111 1111 1111, 4111111111111112", "output": "visa2-[REDACTED], 4111111111111112"},
+    {"input": "visa2-4111 1111 1111 1111\n4111111111111112", "output": "visa2-[REDACTED]\n4111111111111112"},
+    {"input": "visa2-4111 1111 1111 1112 4111111111111111", "output": "visa2-4111 1111 1111 1112 [REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1112, 4111111111111111", "output": "visa2-4111 1111 1111 1112, [REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1112\n4111111111111111", "output": "visa2-4111 1111 1111 1112\n[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1112 4111111111111112", "output": "visa2-4111 1111 1111 1112 4111111111111112"},
+    {"input": "visa2-4111 1111 1111 1112, 4111111111111112", "output": "visa2-4111 1111 1111 1112, 4111111111111112"},
+    {"input": "visa2-4111 1111 1111 1112\n4111111111111112", "output": "visa2-4111 1111 1111 1112\n4111111111111112"},
+    {"input": "visa2-4111 1111 1111 1111 4111 1111 1111 1111", "output": "visa2-[REDACTED] [REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1111, 4111 1111 1111 1111", "output": "visa2-[REDACTED], [REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1111\n4111 1111 1111 1111", "output": "visa2-[REDACTED]\n[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1111 4111 1111 1111 1112", "output": "visa2-[REDACTED] 4111 1111 1111 1112"},
+    {"input": "visa2-4111 1111 1111 1111, 4111 1111 1111 1112", "output": "visa2-[REDACTED], 4111 1111 1111 1112"},
+    {"input": "visa2-4111 1111 1111 1111\n4111 1111 1111 1112", "output": "visa2-[REDACTED]\n4111 1111 1111 1112"},
+    {"input": "visa2-4111 1111 1111 1112 4111 1111 1111 1111", "output": "visa2-4111 1111 1111 1112 [REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1112, 4111 1111 1111 1111", "output": "visa2-4111 1111 1111 1112, [REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1112\n4111 1111 1111 1111", "output": "visa2-4111 1111 1111 1112\n[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1112 4111 1111 1111 1112", "output": "visa2-4111 1111 1111 1112 4111 1111 1111 1112"},
+    {"input": "visa2-4111 1111 1111 1112, 4111 1111 1111 1112", "output": "visa2-4111 1111 1111 1112, 4111 1111 1111 1112"},
+    {"input": "visa2-4111 1111 1111 1112\n4111 1111 1111 1112", "output": "visa2-4111 1111 1111 1112\n4111 1111 1111 1112"},
+    {"input": "visa2-4111 1111 1111 1111 4111-1111-1111-1111", "output": "visa2-[REDACTED] [REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1111, 4111-1111-1111-1111", "output": "visa2-[REDACTED], [REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1111\n4111-1111-1111-1111", "output": "visa2-[REDACTED]\n[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1111 4111-1111-1111-1112", "output": "visa2-[REDACTED] 4111-1111-1111-1112"},
+    {"input": "visa2-4111 1111 1111 1111, 4111-1111-1111-1112", "output": "visa2-[REDACTED], 4111-1111-1111-1112"},
+    {"input": "visa2-4111 1111 1111 1111\n4111-1111-1111-1112", "output": "visa2-[REDACTED]\n4111-1111-1111-1112"},
+    {"input": "visa2-4111 1111 1111 1112 4111-1111-1111-1111", "output": "visa2-4111 1111 1111 1112 [REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1112, 4111-1111-1111-1111", "output": "visa2-4111 1111 1111 1112, [REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1112\n4111-1111-1111-1111", "output": "visa2-4111 1111 1111 1112\n[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1112 4111-1111-1111-1112", "output": "visa2-4111 1111 1111 1112 4111-1111-1111-1112"},
+    {"input": "visa2-4111 1111 1111 1112, 4111-1111-1111-1112", "output": "visa2-4111 1111 1111 1112, 4111-1111-1111-1112"},
+    {"input": "visa2-4111 1111 1111 1112\n4111-1111-1111-1112", "output": "visa2-4111 1111 1111 1112\n4111-1111-1111-1112"},
+    {"input": "visa2-4111-1111-1111-1111 4111111111111111", "output": "visa2-[REDACTED] [REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1111, 4111111111111111", "output": "visa2-[REDACTED], [REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1111\n4111111111111111", "output": "visa2-[REDACTED]\n[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1111 4111111111111112", "output": "visa2-[REDACTED] 4111111111111112"},
+    {"input": "visa2-4111-1111-1111-1111, 4111111111111112", "output": "visa2-[REDACTED], 4111111111111112"},
+    {"input": "visa2-4111-1111-1111-1111\n4111111111111112", "output": "visa2-[REDACTED]\n4111111111111112"},
+    {"input": "visa2-4111-1111-1111-1112 4111111111111111", "output": "visa2-4111-1111-1111-1112 [REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1112, 4111111111111111", "output": "visa2-4111-1111-1111-1112, [REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1112\n4111111111111111", "output": "visa2-4111-1111-1111-1112\n[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1112 4111111111111112", "output": "visa2-4111-1111-1111-1112 4111111111111112"},
+    {"input": "visa2-4111-1111-1111-1112, 4111111111111112", "output": "visa2-4111-1111-1111-1112, 4111111111111112"},
+    {"input": "visa2-4111-1111-1111-1112\n4111111111111112", "output": "visa2-4111-1111-1111-1112\n4111111111111112"},
+    {"input": "visa2-4111-1111-1111-1111 4111 1111 1111 1111", "output": "visa2-[REDACTED] [REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1111, 4111 1111 1111 1111", "output": "visa2-[REDACTED], [REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1111\n4111 1111 1111 1111", "output": "visa2-[REDACTED]\n[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1111 4111 1111 1111 1112", "output": "visa2-[REDACTED] 4111 1111 1111 1112"},
+    {"input": "visa2-4111-1111-1111-1111, 4111 1111 1111 1112", "output": "visa2-[REDACTED], 4111 1111 1111 1112"},
+    {"input": "visa2-4111-1111-1111-1111\n4111 1111 1111 1112", "output": "visa2-[REDACTED]\n4111 1111 1111 1112"},
+    {"input": "visa2-4111-1111-1111-1112 4111 1111 1111 1111", "output": "visa2-4111-1111-1111-1112 [REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1112, 4111 1111 1111 1111", "output": "visa2-4111-1111-1111-1112, [REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1112\n4111 1111 1111 1111", "output": "visa2-4111-1111-1111-1112\n[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1112 4111 1111 1111 1112", "output": "visa2-4111-1111-1111-1112 4111 1111 1111 1112"},
+    {"input": "visa2-4111-1111-1111-1112, 4111 1111 1111 1112", "output": "visa2-4111-1111-1111-1112, 4111 1111 1111 1112"},
+    {"input": "visa2-4111-1111-1111-1112\n4111 1111 1111 1112", "output": "visa2-4111-1111-1111-1112\n4111 1111 1111 1112"},
+    {"input": "visa2-4111-1111-1111-1111 4111-1111-1111-1111", "output": "visa2-[REDACTED] [REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1111, 4111-1111-1111-1111", "output": "visa2-[REDACTED], [REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1111\n4111-1111-1111-1111", "output": "visa2-[REDACTED]\n[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1111 4111-1111-1111-1112", "output": "visa2-[REDACTED] 4111-1111-1111-1112"},
+    {"input": "visa2-4111-1111-1111-1111, 4111-1111-1111-1112", "output": "visa2-[REDACTED], 4111-1111-1111-1112"},
+    {"input": "visa2-4111-1111-1111-1111\n4111-1111-1111-1112", "output": "visa2-[REDACTED]\n4111-1111-1111-1112"},
+    {"input": "visa2-4111-1111-1111-1112 4111-1111-1111-1111", "output": "visa2-4111-1111-1111-1112 [REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1112, 4111-1111-1111-1111", "output": "visa2-4111-1111-1111-1112, [REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1112\n4111-1111-1111-1111", "output": "visa2-4111-1111-1111-1112\n[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1112 4111-1111-1111-1112", "output": "visa2-4111-1111-1111-1112 4111-1111-1111-1112"},
+    {"input": "visa2-4111-1111-1111-1112, 4111-1111-1111-1112", "output": "visa2-4111-1111-1111-1112, 4111-1111-1111-1112"},
+    {"input": "visa2-4111-1111-1111-1112\n4111-1111-1111-1112", "output": "visa2-4111-1111-1111-1112\n4111-1111-1111-1112"},
+    {"input": "visa2-4111111111111111ref2-4111111111111111", "output": "visa2-[REDACTED]ref2-[REDACTED]"},
+    {"input": "visa2-4111111111111111 ref2-4111111111111111", "output": "visa2-[REDACTED] ref2-[REDACTED]"},
+    {"input": "visa2-4111111111111111, ref2-4111111111111111", "output": "visa2-[REDACTED], ref2-[REDACTED]"},
+    {"input": "visa2-4111111111111111\nref2-4111111111111111", "output": "visa2-[REDACTED]\nref2-[REDACTED]"},
+    {"input": "visa2-4111111111111111ref2-4111111111111112", "output": "visa2-[REDACTED]ref2-4111111111111112"},
+    {"input": "visa2-4111111111111111 ref2-4111111111111112", "output": "visa2-[REDACTED] ref2-4111111111111112"},
+    {"input": "visa2-4111111111111111, ref2-4111111111111112", "output": "visa2-[REDACTED], ref2-4111111111111112"},
+    {"input": "visa2-4111111111111111\nref2-4111111111111112", "output": "visa2-[REDACTED]\nref2-4111111111111112"},
+    {"input": "visa2-4111111111111112ref2-4111111111111111", "output": "visa2-4111111111111112ref2-[REDACTED]"},
+    {"input": "visa2-4111111111111112 ref2-4111111111111111", "output": "visa2-4111111111111112 ref2-[REDACTED]"},
+    {"input": "visa2-4111111111111112, ref2-4111111111111111", "output": "visa2-4111111111111112, ref2-[REDACTED]"},
+    {"input": "visa2-4111111111111112\nref2-4111111111111111", "output": "visa2-4111111111111112\nref2-[REDACTED]"},
+    {"input": "visa2-4111111111111112ref2-4111111111111112", "output": "visa2-4111111111111112ref2-4111111111111112"},
+    {"input": "visa2-4111111111111112 ref2-4111111111111112", "output": "visa2-4111111111111112 ref2-4111111111111112"},
+    {"input": "visa2-4111111111111112, ref2-4111111111111112", "output": "visa2-4111111111111112, ref2-4111111111111112"},
+    {"input": "visa2-4111111111111112\nref2-4111111111111112", "output": "visa2-4111111111111112\nref2-4111111111111112"},
+    {"input": "visa2-4111111111111111ref2-4111 1111 1111 1111", "output": "visa2-[REDACTED]ref2-[REDACTED]"},
+    {"input": "visa2-4111111111111111 ref2-4111 1111 1111 1111", "output": "visa2-[REDACTED] ref2-[REDACTED]"},
+    {"input": "visa2-4111111111111111, ref2-4111 1111 1111 1111", "output": "visa2-[REDACTED], ref2-[REDACTED]"},
+    {"input": "visa2-4111111111111111\nref2-4111 1111 1111 1111", "output": "visa2-[REDACTED]\nref2-[REDACTED]"},
+    {"input": "visa2-4111111111111111ref2-4111 1111 1111 1112", "output": "visa2-[REDACTED]ref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111111111111111 ref2-4111 1111 1111 1112", "output": "visa2-[REDACTED] ref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111111111111111, ref2-4111 1111 1111 1112", "output": "visa2-[REDACTED], ref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111111111111111\nref2-4111 1111 1111 1112", "output": "visa2-[REDACTED]\nref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111111111111112ref2-4111 1111 1111 1111", "output": "visa2-4111111111111112ref2-[REDACTED]"},
+    {"input": "visa2-4111111111111112 ref2-4111 1111 1111 1111", "output": "visa2-4111111111111112 ref2-[REDACTED]"},
+    {"input": "visa2-4111111111111112, ref2-4111 1111 1111 1111", "output": "visa2-4111111111111112, ref2-[REDACTED]"},
+    {"input": "visa2-4111111111111112\nref2-4111 1111 1111 1111", "output": "visa2-4111111111111112\nref2-[REDACTED]"},
+    {"input": "visa2-4111111111111112ref2-4111 1111 1111 1112", "output": "visa2-4111111111111112ref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111111111111112 ref2-4111 1111 1111 1112", "output": "visa2-4111111111111112 ref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111111111111112, ref2-4111 1111 1111 1112", "output": "visa2-4111111111111112, ref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111111111111112\nref2-4111 1111 1111 1112", "output": "visa2-4111111111111112\nref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111111111111111ref2-4111-1111-1111-1111", "output": "visa2-[REDACTED]ref2-[REDACTED]"},
+    {"input": "visa2-4111111111111111 ref2-4111-1111-1111-1111", "output": "visa2-[REDACTED] ref2-[REDACTED]"},
+    {"input": "visa2-4111111111111111, ref2-4111-1111-1111-1111", "output": "visa2-[REDACTED], ref2-[REDACTED]"},
+    {"input": "visa2-4111111111111111\nref2-4111-1111-1111-1111", "output": "visa2-[REDACTED]\nref2-[REDACTED]"},
+    {"input": "visa2-4111111111111111ref2-4111-1111-1111-1112", "output": "visa2-[REDACTED]ref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111111111111111 ref2-4111-1111-1111-1112", "output": "visa2-[REDACTED] ref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111111111111111, ref2-4111-1111-1111-1112", "output": "visa2-[REDACTED], ref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111111111111111\nref2-4111-1111-1111-1112", "output": "visa2-[REDACTED]\nref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111111111111112ref2-4111-1111-1111-1111", "output": "visa2-4111111111111112ref2-[REDACTED]"},
+    {"input": "visa2-4111111111111112 ref2-4111-1111-1111-1111", "output": "visa2-4111111111111112 ref2-[REDACTED]"},
+    {"input": "visa2-4111111111111112, ref2-4111-1111-1111-1111", "output": "visa2-4111111111111112, ref2-[REDACTED]"},
+    {"input": "visa2-4111111111111112\nref2-4111-1111-1111-1111", "output": "visa2-4111111111111112\nref2-[REDACTED]"},
+    {"input": "visa2-4111111111111112ref2-4111-1111-1111-1112", "output": "visa2-4111111111111112ref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111111111111112 ref2-4111-1111-1111-1112", "output": "visa2-4111111111111112 ref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111111111111112, ref2-4111-1111-1111-1112", "output": "visa2-4111111111111112, ref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111111111111112\nref2-4111-1111-1111-1112", "output": "visa2-4111111111111112\nref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111 1111 1111 1111ref2-4111111111111111", "output": "visa2-[REDACTED]ref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1111 ref2-4111111111111111", "output": "visa2-[REDACTED] ref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1111, ref2-4111111111111111", "output": "visa2-[REDACTED], ref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1111\nref2-4111111111111111", "output": "visa2-[REDACTED]\nref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1111ref2-4111111111111112", "output": "visa2-[REDACTED]ref2-4111111111111112"},
+    {"input": "visa2-4111 1111 1111 1111 ref2-4111111111111112", "output": "visa2-[REDACTED] ref2-4111111111111112"},
+    {"input": "visa2-4111 1111 1111 1111, ref2-4111111111111112", "output": "visa2-[REDACTED], ref2-4111111111111112"},
+    {"input": "visa2-4111 1111 1111 1111\nref2-4111111111111112", "output": "visa2-[REDACTED]\nref2-4111111111111112"},
+    {"input": "visa2-4111 1111 1111 1112ref2-4111111111111111", "output": "visa2-4111 1111 1111 1112ref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1112 ref2-4111111111111111", "output": "visa2-4111 1111 1111 1112 ref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1112, ref2-4111111111111111", "output": "visa2-4111 1111 1111 1112, ref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1112\nref2-4111111111111111", "output": "visa2-4111 1111 1111 1112\nref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1112ref2-4111111111111112", "output": "visa2-4111 1111 1111 1112ref2-4111111111111112"},
+    {"input": "visa2-4111 1111 1111 1112 ref2-4111111111111112", "output": "visa2-4111 1111 1111 1112 ref2-4111111111111112"},
+    {"input": "visa2-4111 1111 1111 1112, ref2-4111111111111112", "output": "visa2-4111 1111 1111 1112, ref2-4111111111111112"},
+    {"input": "visa2-4111 1111 1111 1112\nref2-4111111111111112", "output": "visa2-4111 1111 1111 1112\nref2-4111111111111112"},
+    {"input": "visa2-4111 1111 1111 1111ref2-4111 1111 1111 1111", "output": "visa2-[REDACTED]ref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1111 ref2-4111 1111 1111 1111", "output": "visa2-[REDACTED] ref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1111, ref2-4111 1111 1111 1111", "output": "visa2-[REDACTED], ref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1111\nref2-4111 1111 1111 1111", "output": "visa2-[REDACTED]\nref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1111ref2-4111 1111 1111 1112", "output": "visa2-[REDACTED]ref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111 1111 1111 1111 ref2-4111 1111 1111 1112", "output": "visa2-[REDACTED] ref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111 1111 1111 1111, ref2-4111 1111 1111 1112", "output": "visa2-[REDACTED], ref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111 1111 1111 1111\nref2-4111 1111 1111 1112", "output": "visa2-[REDACTED]\nref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111 1111 1111 1112ref2-4111 1111 1111 1111", "output": "visa2-4111 1111 1111 1112ref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1112 ref2-4111 1111 1111 1111", "output": "visa2-4111 1111 1111 1112 ref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1112, ref2-4111 1111 1111 1111", "output": "visa2-4111 1111 1111 1112, ref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1112\nref2-4111 1111 1111 1111", "output": "visa2-4111 1111 1111 1112\nref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1112ref2-4111 1111 1111 1112", "output": "visa2-4111 1111 1111 1112ref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111 1111 1111 1112 ref2-4111 1111 1111 1112", "output": "visa2-4111 1111 1111 1112 ref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111 1111 1111 1112, ref2-4111 1111 1111 1112", "output": "visa2-4111 1111 1111 1112, ref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111 1111 1111 1112\nref2-4111 1111 1111 1112", "output": "visa2-4111 1111 1111 1112\nref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111 1111 1111 1111ref2-4111-1111-1111-1111", "output": "visa2-[REDACTED]ref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1111 ref2-4111-1111-1111-1111", "output": "visa2-[REDACTED] ref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1111, ref2-4111-1111-1111-1111", "output": "visa2-[REDACTED], ref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1111\nref2-4111-1111-1111-1111", "output": "visa2-[REDACTED]\nref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1111ref2-4111-1111-1111-1112", "output": "visa2-[REDACTED]ref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111 1111 1111 1111 ref2-4111-1111-1111-1112", "output": "visa2-[REDACTED] ref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111 1111 1111 1111, ref2-4111-1111-1111-1112", "output": "visa2-[REDACTED], ref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111 1111 1111 1111\nref2-4111-1111-1111-1112", "output": "visa2-[REDACTED]\nref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111 1111 1111 1112ref2-4111-1111-1111-1111", "output": "visa2-4111 1111 1111 1112ref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1112 ref2-4111-1111-1111-1111", "output": "visa2-4111 1111 1111 1112 ref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1112, ref2-4111-1111-1111-1111", "output": "visa2-4111 1111 1111 1112, ref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1112\nref2-4111-1111-1111-1111", "output": "visa2-4111 1111 1111 1112\nref2-[REDACTED]"},
+    {"input": "visa2-4111 1111 1111 1112ref2-4111-1111-1111-1112", "output": "visa2-4111 1111 1111 1112ref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111 1111 1111 1112 ref2-4111-1111-1111-1112", "output": "visa2-4111 1111 1111 1112 ref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111 1111 1111 1112, ref2-4111-1111-1111-1112", "output": "visa2-4111 1111 1111 1112, ref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111 1111 1111 1112\nref2-4111-1111-1111-1112", "output": "visa2-4111 1111 1111 1112\nref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111-1111-1111-1111ref2-4111111111111111", "output": "visa2-[REDACTED]ref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1111 ref2-4111111111111111", "output": "visa2-[REDACTED] ref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1111, ref2-4111111111111111", "output": "visa2-[REDACTED], ref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1111\nref2-4111111111111111", "output": "visa2-[REDACTED]\nref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1111ref2-4111111111111112", "output": "visa2-[REDACTED]ref2-4111111111111112"},
+    {"input": "visa2-4111-1111-1111-1111 ref2-4111111111111112", "output": "visa2-[REDACTED] ref2-4111111111111112"},
+    {"input": "visa2-4111-1111-1111-1111, ref2-4111111111111112", "output": "visa2-[REDACTED], ref2-4111111111111112"},
+    {"input": "visa2-4111-1111-1111-1111\nref2-4111111111111112", "output": "visa2-[REDACTED]\nref2-4111111111111112"},
+    {"input": "visa2-4111-1111-1111-1112ref2-4111111111111111", "output": "visa2-4111-1111-1111-1112ref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1112 ref2-4111111111111111", "output": "visa2-4111-1111-1111-1112 ref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1112, ref2-4111111111111111", "output": "visa2-4111-1111-1111-1112, ref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1112\nref2-4111111111111111", "output": "visa2-4111-1111-1111-1112\nref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1112ref2-4111111111111112", "output": "visa2-4111-1111-1111-1112ref2-4111111111111112"},
+    {"input": "visa2-4111-1111-1111-1112 ref2-4111111111111112", "output": "visa2-4111-1111-1111-1112 ref2-4111111111111112"},
+    {"input": "visa2-4111-1111-1111-1112, ref2-4111111111111112", "output": "visa2-4111-1111-1111-1112, ref2-4111111111111112"},
+    {"input": "visa2-4111-1111-1111-1112\nref2-4111111111111112", "output": "visa2-4111-1111-1111-1112\nref2-4111111111111112"},
+    {"input": "visa2-4111-1111-1111-1111ref2-4111 1111 1111 1111", "output": "visa2-[REDACTED]ref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1111 ref2-4111 1111 1111 1111", "output": "visa2-[REDACTED] ref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1111, ref2-4111 1111 1111 1111", "output": "visa2-[REDACTED], ref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1111\nref2-4111 1111 1111 1111", "output": "visa2-[REDACTED]\nref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1111ref2-4111 1111 1111 1112", "output": "visa2-[REDACTED]ref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111-1111-1111-1111 ref2-4111 1111 1111 1112", "output": "visa2-[REDACTED] ref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111-1111-1111-1111, ref2-4111 1111 1111 1112", "output": "visa2-[REDACTED], ref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111-1111-1111-1111\nref2-4111 1111 1111 1112", "output": "visa2-[REDACTED]\nref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111-1111-1111-1112ref2-4111 1111 1111 1111", "output": "visa2-4111-1111-1111-1112ref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1112 ref2-4111 1111 1111 1111", "output": "visa2-4111-1111-1111-1112 ref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1112, ref2-4111 1111 1111 1111", "output": "visa2-4111-1111-1111-1112, ref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1112\nref2-4111 1111 1111 1111", "output": "visa2-4111-1111-1111-1112\nref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1112ref2-4111 1111 1111 1112", "output": "visa2-4111-1111-1111-1112ref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111-1111-1111-1112 ref2-4111 1111 1111 1112", "output": "visa2-4111-1111-1111-1112 ref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111-1111-1111-1112, ref2-4111 1111 1111 1112", "output": "visa2-4111-1111-1111-1112, ref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111-1111-1111-1112\nref2-4111 1111 1111 1112", "output": "visa2-4111-1111-1111-1112\nref2-4111 1111 1111 1112"},
+    {"input": "visa2-4111-1111-1111-1111ref2-4111-1111-1111-1111", "output": "visa2-[REDACTED]ref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1111 ref2-4111-1111-1111-1111", "output": "visa2-[REDACTED] ref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1111, ref2-4111-1111-1111-1111", "output": "visa2-[REDACTED], ref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1111\nref2-4111-1111-1111-1111", "output": "visa2-[REDACTED]\nref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1111ref2-4111-1111-1111-1112", "output": "visa2-[REDACTED]ref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111-1111-1111-1111 ref2-4111-1111-1111-1112", "output": "visa2-[REDACTED] ref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111-1111-1111-1111, ref2-4111-1111-1111-1112", "output": "visa2-[REDACTED], ref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111-1111-1111-1111\nref2-4111-1111-1111-1112", "output": "visa2-[REDACTED]\nref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111-1111-1111-1112ref2-4111-1111-1111-1111", "output": "visa2-4111-1111-1111-1112ref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1112 ref2-4111-1111-1111-1111", "output": "visa2-4111-1111-1111-1112 ref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1112, ref2-4111-1111-1111-1111", "output": "visa2-4111-1111-1111-1112, ref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1112\nref2-4111-1111-1111-1111", "output": "visa2-4111-1111-1111-1112\nref2-[REDACTED]"},
+    {"input": "visa2-4111-1111-1111-1112ref2-4111-1111-1111-1112", "output": "visa2-4111-1111-1111-1112ref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111-1111-1111-1112 ref2-4111-1111-1111-1112", "output": "visa2-4111-1111-1111-1112 ref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111-1111-1111-1112, ref2-4111-1111-1111-1112", "output": "visa2-4111-1111-1111-1112, ref2-4111-1111-1111-1112"},
+    {"input": "visa2-4111-1111-1111-1112\nref2-4111-1111-1111-1112", "output": "visa2-4111-1111-1111-1112\nref2-4111-1111-1111-1112"},
+    { "input": "visa2-4111-1111-1111-1111-0000ref2-4111111111111111", "output": "visa2-4111-1111-1111-1111-0000ref2-[REDACTED]" },
+    { "input": "visa2-4111 1111 1111 1111 4111 1111 1111 1111", "output": "visa2-[REDACTED] [REDACTED]" },
+    { "input": "run run_bb7d9b0a222f46e6b546081116631202 not found", "output": "run run_bb7d9b0a222f46e6b546081116631202 not found" },
+    { "input": "acct_aaaa4111111111111111aaaaaaaaaaaa", "output": "acct_aaaa4111111111111111aaaaaaaaaaaa" },
+    { "input": "acct_aaaa4111111141118111aaaaaaaaaaaa", "output": "acct_aaaa4111111141118111aaaaaaaaaaaa" },
+    { "input": "run_4111111111114008aaaaaaaaaaaaaaaa", "output": "run_4111111111114008aaaaaaaaaaaaaaaa" },
+    { "input": "run_4111111111114008caaaaaaaaaaaaaaa", "output": "run_4111111111114008caaaaaaaaaaaaaaa" },
+    { "input": "visa2-41111111111111120000ref2-4111111111111111ref3-4111111111111111", "output": "visa2-41111111111111120000ref2-[REDACTED]ref3-[REDACTED]" },
+    { "input": "visa2-41111111111111120000ref2-41111111111111120000ref3-4111111111111111", "output": "visa2-41111111111111120000ref2-41111111111111120000ref3-[REDACTED]" },
+    { "input": "x-run_bb7d9b0a222f46e6b546081116631202", "output": "x-run_bb7d9b0a222f46e6b[REDACTED]" },
+    { "input": "id aaaa4111-1111-1111-1111-aaaaaaaaaaaa done", "output": "id aaaa4111-1111-1111-1111-aaaaaaaaaaaa done" },
+    { "input": "(aaaa4111-1111-1111-1111-aaaaaaaaaaaa) 4111111111111111", "output": "(aaaa4111-1111-1111-1111-aaaaaaaaaaaa) [REDACTED]" },
+    { "input": "visa2-4111111111111111", "output": "visa2-[REDACTED]" },
+    { "input": "feature26040x-6553882273889237", "output": "feature26040x-[REDACTED]" },
+    { "input": "x4111111111111111ref2-4111111111111112", "output": "x[REDACTED]ref2-4111111111111112" },
+    { "input": "x4111111111111112ref2-4111111111111111", "output": "x4111111111111112ref2-[REDACTED]" },
+    { "input": "visa2-4111111111111111ref2-4111111111111112", "output": "visa2-[REDACTED]ref2-4111111111111112" },
+    { "input": "visa2-4111111111111112ref2-4111111111111111", "output": "visa2-4111111111111112ref2-[REDACTED]" },
+    { "input": "visa2-4111111111111111ref2-4111111111111111", "output": "visa2-[REDACTED]ref2-[REDACTED]" },
+    { "input": "(visa2-4111111111111112ref2-4111111111111111ref3-4111111111111112)", "output": "(visa2-4111111111111112ref2-[REDACTED]ref3-4111111111111112)" },
+    { "input": "visa2-4111111111111112 ref2-4111111111111111", "output": "visa2-4111111111111112 ref2-[REDACTED]" },
+    { "input": "(visa2-4111111111111111) visa2-4111111111111112", "output": "(visa2-[REDACTED]) visa2-4111111111111112" },
+    { "input": "1234-4111111111111111 2visa2-4111111111111111", "output": "1234-4111111111111111 2visa2-4111111111111111" },
+    { "input": "Payment 4111 1111 1111 1111 is due", "output": "Payment [REDACTED] is due" },
+    { "input": "bot_aaaa4111111111111111aaaaaaaaaaaa", "output": "bot_aaaa4111111111111111aaaaaaaaaaaa" },
+    { "input": "goat-aaaaaaaa-4111111111111111", "output": "goat-aaaaaaaa-[REDACTED]" },
+    { "input": "pre-goat-aaaaaaaa-4111111111111111 goat-aaaaaaaa-4111111111111111_suffix", "output": "pre-goat-aaaaaaaa-[REDACTED] goat-aaaaaaaa-[REDACTED]_suffix" },
+    { "input": "goat/aaaaaaaa-4111111111111111", "output": "goat/aaaaaaaa-[REDACTED]" },
+    { "input": "goat-aaaaaaa-4111111111111111", "output": "goat-aaaaaaa-[REDACTED]" },
+    { "input": "goat-aaaaaaaa-4111111111111111x", "output": "goat-aaaaaaaa-[REDACTED]x" },
+    { "input": "goat-AAAAaaaa-4111111111111111", "output": "goat-AAAAaaaa-[REDACTED]" },
+    { "input": "Bot_aaaa4111111111111111aaaaaaaaaaaa", "output": "Bot_aaaa[REDACTED]aaaaaaaaaaaa" },
+    { "input": "x4111111111111111 4111111111111111x", "output": "x[REDACTED] [REDACTED]x" },
+    { "input": "4111-1111-1111-1111 and 4111 1111 1111 1111", "output": "[REDACTED] and [REDACTED]" },
+    {
+      "input": "plain prose stays",
+      "output": "plain prose stays"
+    },
+    {
+      "input": "Authorization: Bearer abc.def.ghi\nAccept: */*",
+      "output": "Authorization: [REDACTED]\nAccept: */*"
+    },
+    {
+      "input": "  cookie: a=1; b=2",
+      "output": "  cookie: [REDACTED]"
+    },
+    {
+      "input": "{\"access_token\": \"tok-123\", \"name\": \"Jun\"}",
+      "output": "{\"access_token\": \"[REDACTED]\", \"name\": \"Jun\"}"
+    },
+    {
+      "input": "{\"password\":\"p\\\"q\"}",
+      "output": "{\"password\":\"[REDACTED]\"}"
+    },
+    {
+      "input": "GET /cb?code=1&access_token=abc123&state=x",
+      "output": "GET /cb?code=1&access_token=[REDACTED]&state=x"
+    },
+    {
+      "input": "See Basic usage and Bearer of bad news",
+      "output": "See Basic usage and Bearer of bad news"
+    },
+    {
+      "input": "curl -H 'x: Bearer abcdefgh12345678'",
+      "output": "curl -H 'x: Bearer [REDACTED]'"
+    },
+    {
+      "input": "id eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl end",
+      "output": "id [REDACTED] end"
+    },
+    {
+      "input": "key=sk-proj-ABCDEFGHIJKLMNOP1234",
+      "output": "key=[REDACTED]"
+    },
+    {
+      "input": "risk-assessment-for-everyone",
+      "output": "risk-assessment-for-everyone"
+    },
+    {
+      "input": "token ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ012345 ok",
+      "output": "token [REDACTED] ok"
+    },
+    {
+      "input": "xoxb-1234567890-abcdef",
+      "output": "[REDACTED]"
+    },
+    {
+      "input": "AKIAABCDEFGHIJKLMNOP",
+      "output": "[REDACTED]"
+    },
+    {
+      "input": "card 4111 1111 1111 1111 exp",
+      "output": "card [REDACTED] exp"
+    },
+    {
+      "input": "order 1234567890 and phone 010-1234-5678",
+      "output": "order 1234567890 and phone 010-1234-5678"
+    },
+    {
+      "input": "two 4012888888881881,5555555555554444.",
+      "output": "two [REDACTED],[REDACTED]."
+    },
+    {
+      "input": "한글 사이 4111111111111111 카드",
+      "output": "한글 사이 [REDACTED] 카드"
+    },
+    {
+      "input": "Accept: x\r\nCookie: a=1\r\nHost: y",
+      "output": "Accept: x\r\nCookie: [REDACTED]\r\nHost: y"
+    },
+    {
+      "input": "url?session=abc def",
+      "output": "url?session=[REDACTED] def"
+    },
+    {
+      "input": "4111111111111111 4111111111111111",
+      "output": "[REDACTED] [REDACTED]"
+    },
+    {
+      "input": "4111 1111 1111 1111 4111 1111 1111 1111",
+      "output": "[REDACTED] [REDACTED]"
+    },
+    {
+      "input": "amex 3782 822463 10005.",
+      "output": "amex [REDACTED]."
+    },
+    {
+      "input": "card 4111-1111-1111-1112 is not valid",
+      "output": "card 4111-1111-1111-1112 is not valid"
+    },
+    {
+      "input": "id=000000000000 and 1234567890123",
+      "output": "id=000000000000 and 1234567890123"
+    },
+    {
+      "input": "ref 41111111111111110000 is too long",
+      "output": "ref 41111111111111110000 is too long"
+    },
+    {
+      "input": "{\"password\":\n\" hunter2\"}",
+      "output": "{\"password\":\n\"[REDACTED]\"}"
+    },
+    {
+      "input": "{\n  \"token\" :\r\n  \"abc\"\n}",
+      "output": "{\n  \"token\" :\r\n  \"[REDACTED]\"\n}"
+    },
+    {
+      "input": "/p?view=summary;token=supersecret;x=1",
+      "output": "/p?view=summary;token=[REDACTED];x=1"
+    },
+    {
+      "input": "/p?%74oken=abc123&a=b",
+      "output": "/p?%74oken=[REDACTED]&a=b"
+    },
+    {
+      "input": "/p?%E2%9C%93=ok",
+      "output": "/p?%E2%9C%93=ok"
+    },
+    {
+      "input": "x\rAuthorization: secret",
+      "output": "x\rAuthorization: [REDACTED]"
+    },
+    {
+      "input": "Cookie: a=1\nCookie: b=2",
+      "output": "Cookie: [REDACTED]\nCookie: [REDACTED]"
+    },
+    {
+      "input": "{\"paſſword\": \"x\"}",
+      "output": "{\"paſſword\": \"x\"}"
+    },
+    {
+      "input": "cards 1111 1111 1111 1111 4111 1111 1111 1111 end",
+      "output": "cards 1111 1111 1111 1111 [REDACTED] end"
+    },
+    {
+      "input": "1111111111111111 4111111111111111",
+      "output": "1111111111111111 [REDACTED]"
+    },
+    {
+      "input": "4111111111111111 4111111111111111",
+      "output": "[REDACTED] [REDACTED]"
+    },
+    {
+      "input": "41111111111111111111 is too long",
+      "output": "41111111111111111111 is too long"
+    },
+    {
+      "input": "{\"pass\\u0077ord\":\"swordfish\"}",
+      "output": "{\"pass\\u0077ord\":\"[REDACTED]\"}"
+    },
+    {
+      "input": "{\"\\u0061pi_key\": \"k-1\", \"n\\u00e4me\": \"x\"}",
+      "output": "{\"\\u0061pi_key\": \"[REDACTED]\", \"n\\u00e4me\": \"x\"}"
+    },
+    {
+      "input": "{\"to\\\"ken\":\"v\"}",
+      "output": "{\"to\\\"ken\":\"v\"}"
+    },
+    {
+      "input": "{\"otp\":123456}",
+      "output": "{\"otp\":\"[REDACTED]\"}"
+    },
+    {
+      "input": "{\"pin\": 1, \"cvv\": -0.5e3, \"count\": 7}",
+      "output": "{\"pin\": 1, \"cvv\": \"[REDACTED]\", \"count\": 7}"
+    },
+    {
+      "input": "GET /x?a?token=abc&b=1",
+      "output": "GET /x?a?token=[REDACTED]&b=1"
+    },
+    {
+      "input": "commit 0123456789abcdef0123456789abcdef01234567 merged",
+      "output": "commit 0123456789abcdef0123456789abcdef01234567 merged"
+    },
+    {
+      "input": "turn 4111111111111111-1234 failed",
+      "output": "turn 4111111111111111-1234 failed"
+    },
+    {
+      "input": "item-4111111111111111 failed",
+      "output": "item-[REDACTED] failed"
+    },
+    {
+      "input": "card 4111-1111-1111-1111, exp 12/31",
+      "output": "card [REDACTED], exp 12/31"
+    },
+    {
+      "input": "card-4111111111111111",
+      "output": "card-[REDACTED]"
+    },
+    {
+      "input": "4111111111111111-exp 12/31",
+      "output": "[REDACTED]-exp 12/31"
+    },
+    {
+      "input": "id 1234-4111111111111111 x",
+      "output": "id 1234-4111111111111111 x"
+    },
+    {
+      "input": "-4111111111111111",
+      "output": "-[REDACTED]"
+    },
+    {
+      "input": "--4111111111111111 x",
+      "output": "--[REDACTED] x"
+    },
+    {
+      "input": "ubuntu  4242  0.3  1.2 /opt/cursor/exec-daemon --port 50051 --auth-token cxd_9fK2mQ7xLp4vR8sT1uWz3yA6bC0dE5gH --pty-auth-token=ptyk_7Hq2Lm9Xc4Vb1Nn8Zz3Ss6Dd0Ff5Gg2 --trace-auth-token \"trk_1Aa2Bb3Cc4Dd5Ee6Ff7Gg8Hh9Ii0Jj\" --trace-endpoint https://api2.cursor.sh/v1/traces --log-level info",
+      "output": "ubuntu  4242  0.3  1.2 /opt/cursor/exec-daemon --port 50051 --auth-token [REDACTED] --pty-auth-token=[REDACTED] --trace-auth-token [REDACTED] --trace-endpoint https://api2.cursor.sh/v1/traces --log-level info"
+    },
+    {
+      "input": "run --api-key AKfake1234567890 --secret=s3cr3tvalue --password 'two words' -v",
+      "output": "run --api-key [REDACTED] --secret=[REDACTED] --password [REDACTED] -v"
+    },
+    {
+      "input": "tool --client_secret abc123def --access-key=XYZ987 --private-key /dev/null",
+      "output": "tool --client_secret [REDACTED] --access-key=[REDACTED] --private-key [REDACTED]"
+    },
+    {
+      "input": "keep --token-file /etc/goat/token --author Jun --tokens 5 --bearer-token-env-var GOAT_MCP_TOKEN",
+      "output": "keep --token-file /etc/goat/token --author Jun --tokens 5 --bearer-token-env-var GOAT_MCP_TOKEN"
+    },
+    {
+      "input": "curl -H 'Authorization: Bearer abcdefgh12345678' https://x.example",
+      "output": "curl -H 'Authorization: Bearer [REDACTED]' https://x.example"
+    },
+    {
+      "input": "CMD --TOKEN abc\tnext",
+      "output": "CMD --TOKEN [REDACTED]\tnext"
+    },
+    {
+      "inputParts": ["gl", "pat-", "1234567890abcdefghij"],
+      "output": "[REDACTED]"
+    },
+    {
+      "inputParts": ["https://oauth2:", "gl", "pat-", "1234567890abcdefghij.01.123456789@gitlab.com/org/repo.git"],
+      "output": "https://oauth2:[REDACTED]@gitlab.com/org/repo.git"
+    },
+    {
+      "inputParts": ["deploy ", "gl", "dt-", "1234567890abcdefghij."],
+      "output": "deploy [REDACTED]."
+    },
+    {
+      "inputParts": ["runner ", "gl", "rt-", "1234567890abcdefghij ok"],
+      "output": "runner [REDACTED] ok"
+    },
+    {
+      "inputParts": ["ci ", "gl", "cbt-", "64_1234567890abcdefghij ok"],
+      "output": "ci [REDACTED] ok"
+    },
+    {
+      "inputParts": ["oauth ", "gl", "oas-", "1234567890abcdefghij ok"],
+      "output": "oauth [REDACTED] ok"
+    },
+    {
+      "inputParts": ["trigger ", "gl", "ptt-", "1234567890abcdefghij ok"],
+      "output": "trigger [REDACTED] ok"
+    },
+    {
+      "inputParts": ["foo_", "gl", "pat-", "1234567890abcdefghij and ", "gl", "pat-", "short"],
+      "outputParts": ["foo_", "gl", "pat-", "1234567890abcdefghij and ", "gl", "pat-", "short"]
+    },
+    {
+      "inputParts": ["key ", "xa", "i-", "AbCdEfGhIjKlMnOpQrSt123456 ok"],
+      "output": "key [REDACTED] ok"
+    },
+    {
+      "inputParts": ["goat-", "xa", "i-prompt-12345678901234567890 and ", "xa", "i-short"],
+      "outputParts": ["goat-", "xa", "i-prompt-12345678901234567890 and ", "xa", "i-short"]
+    },
+    {
+      "inputParts": ["https://generativelanguage.googleapis.com/v1/models?key=", "AI", "za", "SyDaGmWKa4JsXZ-HjUFqISLan0912345678"],
+      "output": "https://generativelanguage.googleapis.com/v1/models?key=[REDACTED]"
+    },
+    {
+      "inputParts": ["oauth ", "ya", "29.", "a0AfH6SMBxYz1234567890abcdef."],
+      "output": "oauth [REDACTED]."
+    },
+    {
+      "inputParts": ["oauth ", "ya", "29.", "c.b0AXv0zTP1234567890abcdef done"],
+      "output": "oauth [REDACTED] done"
+    },
+    {
+      "inputParts": ["AI", "zaShort and ", "ya", "29.short"],
+      "outputParts": ["AI", "zaShort and ", "ya", "29.short"]
+    },
+    {
+      "inputParts": ["xa", "pp-", "1-A0123456789-1234567890123-abcdef0123456789"],
+      "output": "[REDACTED]"
+    },
+    {
+      "inputParts": ["xo", "xe.", "xo", "xp-", "1-MyToken1234567890abcdef"],
+      "output": "[REDACTED]"
+    },
+    {
+      "inputParts": ["xo", "xe.", "xo", "xb-", "1-MyToken1234567890abcdef"],
+      "output": "[REDACTED]"
+    },
+    {
+      "inputParts": ["xo", "xe-", "1-MyRefresh1234567890abcdef"],
+      "output": "[REDACTED]"
+    },
+    {
+      "inputParts": ["xo", "xc-", "1234567890-1234567890-abcdef123456"],
+      "output": "[REDACTED]"
+    },
+    {
+      "inputParts": ["App-Level Token (", "xa", "pp-) and Bot Token (", "xo", "xb-)"],
+      "outputParts": ["App-Level Token (", "xa", "pp-) and Bot Token (", "xo", "xb-)"]
+    },
+    {
+      "inputParts": ["client ", "goat", "_mcp_", "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcde ok"],
+      "output": "client [REDACTED] ok"
+    },
+    {
+      "inputParts": ["share https://share.goat.example/s/", "g2", "s1.", "ey", "J2IjoxfQ.dGVzdHNpZ25hdHVyZQ."],
+      "output": "share https://share.goat.example/s/[REDACTED]."
+    },
+    {
+      "inputParts": ["g2", "s1.", "a.b"],
+      "output": "[REDACTED]"
+    },
+    {
+      "inputParts": [
+        "tools ",
+        "goat",
+        "_mcp_server_list ",
+        "goat",
+        "_mcp_server_status ",
+        "goat",
+        "_mcp_approval_boundary and ",
+        "g2",
+        "s1.<payload>.<tag>"
+      ],
+      "outputParts": [
+        "tools ",
+        "goat",
+        "_mcp_server_list ",
+        "goat",
+        "_mcp_server_status ",
+        "goat",
+        "_mcp_approval_boundary and ",
+        "g2",
+        "s1.<payload>.<tag>"
+      ]
+    },
+    {
+      "inputParts": [
+        "key:\n-----BE",
+        "GIN RSA PRI",
+        "VATE KEY-----\nMIIEpAIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7Mhg\n9w0BAQEFAASCBKgwggSkAgEAAoIBAQC7o4==\n-----EN",
+        "D RSA PRI",
+        "VATE KEY-----\ndone"
+      ],
+      "output": "key:\n[REDACTED]\ndone"
+    },
+    {
+      "inputParts": [
+        "-----BE",
+        "GIN OPENSSH PRI",
+        "VATE KEY-----\r\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ==\r\n-----EN",
+        "D OPENSSH PRI",
+        "VATE KEY-----"
+      ],
+      "output": "[REDACTED]"
+    },
+    {
+      "inputParts": [
+        "-----BE",
+        "GIN RSA PRI",
+        "VATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF\n\nMIIEpAIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7Mhg==\n-----EN",
+        "D RSA PRI",
+        "VATE KEY-----"
+      ],
+      "output": "[REDACTED]"
+    },
+    {
+      "inputParts": [
+        "-----BE",
+        "GIN ENCRYPTED PRI",
+        "VATE KEY-----\nMIIFLTBXBgkqhkiG9w0BBQ0wSjApBgkqhkiG9w0BBQwwHAQIp0==\n-----EN",
+        "D ENCRYPTED PRI",
+        "VATE KEY-----"
+      ],
+      "output": "[REDACTED]"
+    },
+    {
+      "inputParts": [
+        "-----BE",
+        "GIN PGP PRI",
+        "VATE KEY BLOCK-----\nVersion: GnuPG v2\n\nlQOYBGN1234BCAD0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7Mhg==\n-----EN",
+        "D PGP PRI",
+        "VATE KEY BLOCK-----"
+      ],
+      "output": "[REDACTED]"
+    },
+    {
+      "inputParts": [
+        "{\"content\":\"-----BE",
+        "GIN PRI",
+        "VATE KEY-----\\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\\n-----EN",
+        "D PRI",
+        "VATE KEY-----\"}"
+      ],
+      "output": "{\"content\":\"[REDACTED]\"}"
+    },
+    {
+      "inputParts": [
+        "truncated:\n-----BE",
+        "GIN EC PRI",
+        "VATE KEY-----\nMHcCAQEEIP6rG4k9L2m8N0pQ3rS5tU7vW9xY1zA2bC4dE6fG8hI0\nNextLine"
+      ],
+      "output": "truncated:\n[REDACTED]\nNextLine"
+    },
+    {
+      "inputParts": [
+        "Missing -----BE",
+        "GIN PRI",
+        "VATE KEY-----\nAborting"
+      ],
+      "output": "Missing [REDACTED]\nAborting"
+    },
+    {
+      "inputParts": [
+        "-----BE",
+        "GIN CERTIFICATE-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA\n-----EN",
+        "D CERTIFICATE-----"
+      ],
+      "outputParts": [
+        "-----BE",
+        "GIN CERTIFICATE-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA\n-----EN",
+        "D CERTIFICATE-----"
+      ]
+    },
+    {
+      "inputParts": [
+        "-----BE",
+        "GIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA\n-----EN",
+        "D PUBLIC KEY-----"
+      ],
+      "outputParts": [
+        "-----BE",
+        "GIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA\n-----EN",
+        "D PUBLIC KEY-----"
+      ]
+    },
+    {
+      "inputParts": ["sts ", "AS", "IA", "IOSFODNN7EXAMPLE ok"],
+      "output": "sts [REDACTED] ok"
+    },
+    {
+      "inputParts": ["stripe ", "sk", "_live_", "1234567890abcdefghij1234 and ", "rk", "_live_", "1234567890abcdefghij1234"],
+      "output": "stripe [REDACTED] and [REDACTED]"
+    },
+    {
+      "inputParts": ["hf ", "h", "f_", "AbCdEfGhIjKlMnOpQrStUvWxYz12345678 ok"],
+      "output": "hf [REDACTED] ok"
+    },
+    {
+      "inputParts": ["npm ", "np", "m_", "AbCdEfGhIjKlMnOpQrStUvWxYz1234567890 ok"],
+      "output": "npm [REDACTED] ok"
+    },
+    {
+      "inputParts": ["pypi ", "py", "pi-", "AgEIcHlwaS5vcmcCJDEyMzQ1Njc4OTBhYmNkZWY ok"],
+      "output": "pypi [REDACTED] ok"
+    },
+    {
+      "inputParts": ["groq ", "gs", "k_", "AbCdEfGhIjKlMnOpQrStUvWxYz1234567890abcdef ok"],
+      "output": "groq [REDACTED] ok"
+    },
+    {
+      "inputParts": ["pplx ", "pp", "lx-", "AbCdEfGhIjKlMnOpQrStUvWxYz1234567890abcdef ok"],
+      "output": "pplx [REDACTED] ok"
+    },
+    {
+      "inputParts": ["linear ", "lin", "_api_", "AbCdEfGhIjKlMnOpQrStUvWxYz1234567890 ok"],
+      "output": "linear [REDACTED] ok"
+    },
+    {
+      "inputParts": [
+        "AS",
+        "IA_PACIFIC_REGION_2026 ",
+        "np",
+        "m_config_offline ",
+        "np",
+        "m_registry_base_url ",
+        "h",
+        "f_model_cache_directory_path ",
+        "sk",
+        "_test_",
+        "1234567890abcdefghij1234"
+      ],
+      "outputParts": [
+        "AS",
+        "IA_PACIFIC_REGION_2026 ",
+        "np",
+        "m_config_offline ",
+        "np",
+        "m_registry_base_url ",
+        "h",
+        "f_model_cache_directory_path ",
+        "sk",
+        "_test_",
+        "1234567890abcdefghij1234"
+      ]
+    },
+    {
+      "input": "sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 uuid 550e8400-e29b-41d4-a716-446655440000 b64 SGVsbG8gd29ybGQgdGhpcyBpcyBhIG5vcm1hbCBiYXNlNjQgc25pcHBldA==",
+      "output": "sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 uuid 550e8400-e29b-41d4-a716-446655440000 b64 SGVsbG8gd29ybGQgdGhpcyBpcyBhIG5vcm1hbCBiYXNlNjQgc25pcHBldA=="
+    },
+    {
+      "input": "commit 14e02aa2709acf407392575350327f7038e75c1f on main",
+      "output": "commit 14e02aa2709acf407392575350327f7038e75c1f on main"
+    },
+    {
+      "input": "{\"path\":\"report.json\",\"sha256\":\"5fb145794ec41f86babdbf09253de7f53ac5502283109486d898af8f0406e4fc\"}",
+      "output": "{\"path\":\"report.json\",\"sha256\":\"5fb145794ec41f86babdbf09253de7f53ac5502283109486d898af8f0406e4fc\"}"
+    },
+    {
+      "input": "sha256:5FB145794EC41F86BABDBF09253DE7F53AC5502283109486D898AF8F0406E4FC",
+      "output": "sha256:5FB145794EC41F86BABDBF09253DE7F53AC5502283109486D898AF8F0406E4FC"
+    },
+    {
+      "input": "blobs/sha256-5fb145794ec41f86babdbf09253de7f53ac5502283109486d898af8f0406e4fc.json",
+      "output": "blobs/sha256-5fb145794ec41f86babdbf09253de7f53ac5502283109486d898af8f0406e4fc.json"
+    },
+    {
+      "input": "integrity 8db37e7adf9c7a34a0c909d9f07ed1003353a2144447944f30033090435509aae4a4ab049f3ed8bd140dda9c963432df and b0c51024aee512998459844268b53ce57ebf57c934858cd9ec88f209bf3fcd39599c011ee52d1d390a71291ff0234786e80c8319f982d4a41dc36cd7b77eb545",
+      "output": "integrity 8db37e7adf9c7a34a0c909d9f07ed1003353a2144447944f30033090435509aae4a4ab049f3ed8bd140dda9c963432df and b0c51024aee512998459844268b53ce57ebf57c934858cd9ec88f209bf3fcd39599c011ee52d1d390a71291ff0234786e80c8319f982d4a41dc36cd7b77eb545"
+    },
+    {
+      "input": "4111111111111111FFFFFFFFFFFFFFFFFFFFFFFF",
+      "output": "[REDACTED]FFFFFFFFFFFFFFFFFFFFFFFF"
+    },
+    {
+      "input": "ffffffffffffffffffffffff4111111111111111",
+      "output": "ffffffffffffffffffffffff[REDACTED]"
+    },
+    {
+      "input": "4761739001010119D22122011143804400000FFF",
+      "output": "[REDACTED]D22122011143804400000FFF"
+    },
+    {
+      "input": "4111111111111111FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF",
+      "output": "[REDACTED]FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"
+    },
+    {
+      "input": "ffffffffffffffffffffffffffffffffffffffffffffffff4111111111111111",
+      "output": "ffffffffffffffffffffffffffffffffffffffffffffffff[REDACTED]"
+    },
+    {
+      "input": "4761739001010119D22122011143804400000FFFFFFFFFFFFFFFFFFFFFFFFFFF",
+      "output": "[REDACTED]D22122011143804400000FFFFFFFFFFFFFFFFFFFFFFFFFFF"
+    },
+    {
+      "input": "4111111111111111FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF",
+      "output": "[REDACTED]FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"
+    },
+    {
+      "input": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff4111111111111111",
+      "output": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff[REDACTED]"
+    },
+    {
+      "input": "4761739001010119D22122011143804400000FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF",
+      "output": "[REDACTED]D22122011143804400000FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"
+    },
+    {
+      "input": "4111111111111111FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF",
+      "output": "[REDACTED]FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"
+    },
+    {
+      "input": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff4111111111111111",
+      "output": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff[REDACTED]"
+    },
+    {
+      "input": "4761739001010119D22122011143804400000FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF",
+      "output": "[REDACTED]D22122011143804400000FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"
+    },
+    {
+      "input": "ab4111111111111111ccccccccccccccccccccccccccccccccccccccccccccc",
+      "output": "ab[REDACTED]ccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    {
+      "input": "ab4111111111111111ccccccccccccccccccccccccccccccccccccccccccccccc",
+      "output": "ab[REDACTED]ccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    {
+      "input": "aB4111111111111111cccccccccccccccccccccccccccccccccccccccccccccc",
+      "output": "aB[REDACTED]cccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    {
+      "input": "ag4111111111111111cccccccccccccccccccccccccccccccccccccccccccccc",
+      "output": "ag[REDACTED]cccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    {
+      "input": "ab 4111111111111111 ccccccccccccccccccccccccccccccccccccccccccccc",
+      "output": "ab [REDACTED] ccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    {
+      "input": "curl -H 'x: bearer abcdefgh12345678'",
+      "output": "curl -H 'x: bearer [REDACTED]'"
+    },
+    {
+      "input": "curl -H 'x: BEARER abcdefghijklmnop'",
+      "output": "curl -H 'x: BEARER [REDACTED]'"
+    },
+    {
+      "input": "curl -H 'x: Basic dXNlcjpwYXNz'",
+      "output": "curl -H 'x: Basic [REDACTED]'"
+    },
+    {
+      "input": "curl -H 'x: basic dXNlcjpwYXNz'",
+      "output": "curl -H 'x: basic [REDACTED]'"
+    },
+    {
+      "input": "curl -H 'x: BASIC YWJjZGVmZ2g='",
+      "output": "curl -H 'x: BASIC [REDACTED]'"
+    },
+    {
+      "input": "curl -H 'x: basic abcdefgh12345678'",
+      "output": "curl -H 'x: basic [REDACTED]'"
+    },
+    {
+      "input": "In Basic Information and basic implementation or basic configuration",
+      "output": "In Basic Information and basic implementation or basic configuration"
+    },
+    {
+      "inputParts": ["jwe ", "ey", "JhbGciOiJSU0EtT0FFUCIsImVuYyI6IkEyNTZHQ00ifQ.OKOawDo13gRp2ojaHV7L.48V1_ALb6US04U3b.5eym8TW_c8SuK0lt.XFBoMYUZodetZdvTiFvSkQ end"],
+      "output": "jwe [REDACTED] end"
+    },
+    {
+      "inputParts": ["jwe ", "ey", "JhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..48V1_ALb6US04U3b.5eym8TW_c8SuK0lt.XFBoMYUZodetZdvTiFvSkQ."],
+      "output": "jwe [REDACTED]."
+    },
+    {
+      "inputParts": ["ey", "JhbGciOiJkaXIifQ..iv.ct.tag"],
+      "output": "[REDACTED]"
+    },
+    {
+      "inputParts": ["id ", "ey", "JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl. Done."],
+      "output": "id [REDACTED]. Done."
+    },
+    {
+      "inputParts": ["ey", "Jaaaaa.."],
+      "outputParts": ["ey", "Jaaaaa.."]
+    },
+    {
+      "input": "https://example.test/search?aid=1&token=[REDACTED]",
+      "output": "https://example.test/search?aid=1&token=[REDACTED]"
+    },
+    {
+      "input": "https://example.test/search?aid=1&token=%5BREDACTED%5D",
+      "output": "https://example.test/search?aid=1&token=%5BREDACTED%5D"
+    },
+    {
+      "input": "https://example.test/search?aid=1&token=[REDACTED]leaked_tail",
+      "output": "https://example.test/search?aid=1&token=[REDACTED]"
+    },
+    {
+      "input": "https://alice:s3cr3tpass@example.com/v1/items?a=1",
+      "output": "https://alice:[REDACTED]@example.com/v1/items?a=1"
+    },
+    {
+      "input": "postgres://db_admin:my_pg_pw_99@db.internal:5432/prod",
+      "output": "postgres://db_admin:[REDACTED]@db.internal:5432/prod"
+    },
+    {
+      "input": "redis://:redis_secret_token@[::1]:6379/0",
+      "output": "redis://:[REDACTED]@[::1]:6379/0"
+    },
+    {
+      "input": "DATABASE_URL=postgresql://app:p%40ssword@10.0.0.5:5432/app",
+      "output": "DATABASE_URL=postgresql://app:[REDACTED]@10.0.0.5:5432/app"
+    },
+    {
+      "input": "ssh://git@github.com/org/repo.git and https://example.com:8080/user@example.com",
+      "output": "ssh://git@github.com/org/repo.git and https://example.com:8080/user@example.com"
+    },
+    {
+      "input": "https://a:pass1@one.example,https://b:pass2@two.example",
+      "output": "https://a:[REDACTED]@one.example,https://b:[REDACTED]@two.example"
+    },
+    {
+      "input": "token=supersecret123 secret=my_val_456 password=hunter2",
+      "output": "token=[REDACTED] secret=[REDACTED] password=[REDACTED]"
+    },
+    {
+      "input": "OPENAI_API_KEY=plain_api_secret accessToken=tok_999 clientSecret='two words' auth_token=\"quoted val\"",
+      "output": "OPENAI_API_KEY=[REDACTED] accessToken=[REDACTED] clientSecret='[REDACTED]' auth_token=\"[REDACTED]\""
+    },
+    {
+      "input": "keep token_file=/etc/goat/token tokens=5 bearer_token_env_var=GOAT_MCP_TOKEN key=value token=\"\" secret=''",
+      "output": "keep token_file=/etc/goat/token tokens=5 bearer_token_env_var=GOAT_MCP_TOKEN key=value token=\"\" secret=''"
+    },
+    {
+      "inputParts": ["token=abc-", "sk", "-proj-ABCDEFGHIJKLMNOP1234"],
+      "output": "token=[REDACTED]"
+    },
+    {
+      "inputParts": ["token=pre-", "AK", "IA1234567890123456 and secret=pre:", "gh", "p_ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"],
+      "output": "token=[REDACTED] and secret=[REDACTED]"
+    },
+    {
+      "inputParts": ["Bearer pre-", "gh", "p_ABCDEFGHIJKLMNOPQRSTUVWXYZ012345 ok"],
+      "output": "Bearer [REDACTED] ok"
+    },
+    {
+      "inputParts": ["https://alice:pre-", "sk", "-proj-ABCDEFGHIJKLMNOP1234@example.com/v1"],
+      "output": "https://alice:[REDACTED]@example.com/v1"
+    },
+    {
+      "input": "token=pre-4111 1111 1111 1111 done",
+      "output": "token=[REDACTED] done"
+    },
+    {
+      "inputParts": ["Set token=abc-", "sk", "-proj-ABCDEFGHIJKLMNOP1234. Next."],
+      "output": "Set token=[REDACTED]. Next."
+    },
+    {
+      "inputParts": ["Use token=", "ey", "JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl. Done."],
+      "output": "Use token=[REDACTED]. Done."
+    },
+    {
+      "inputParts": [
+        "Authorization: -----BE",
+        "GIN PRI",
+        "VATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n-----EN",
+        "D PRI",
+        "VATE KEY-----\ndone"
+      ],
+      "output": "Authorization: [REDACTED]\ndone"
+    },
+    {
+      "inputParts": [
+        "token=-----BE",
+        "GIN PRI",
+        "VATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n-----EN",
+        "D PRI",
+        "VATE KEY-----"
+      ],
+      "output": "token=[REDACTED]"
+    },
+    {
+      "inputParts": [
+        "-----BE",
+        "GIN PRI",
+        "VATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n-----EN",
+        "D PRI",
+        "VATE KEY-----",
+        "sk",
+        "-proj-ABCDEFGHIJKLMNOP1234"
+      ],
+      "output": "[REDACTED][REDACTED]"
+    },
+    {
+      "inputParts": [
+        "-----BE",
+        "GIN PRI",
+        "VATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n-----EN",
+        "D PRI",
+        "VATE KEY-----token=supersecret123"
+      ],
+      "output": "[REDACTED]token=[REDACTED]"
+    },
+    {
+      "inputParts": [
+        "{\"secret\":\"prefix -----BE",
+        "GIN PRI",
+        "VATE KEY-----\\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\\n-----EN",
+        "D PRI",
+        "VATE KEY----- suffix\"}"
+      ],
+      "output": "{\"secret\":\"[REDACTED]\"}"
+    },
+    {
+      "input": "[token=abc123] (secret=xyz789) {password=hunter2}",
+      "output": "[token=[REDACTED]] (secret=[REDACTED]) {password=[REDACTED]}"
+    },
+    {
+      "inputParts": [
+        "-----BE",
+        "GIN PRI",
+        "VATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n-----EN",
+        "D PRI",
+        "VATE KEY-----Authorization: -----BE",
+        "GIN PRI",
+        "VATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n-----EN",
+        "D PRI",
+        "VATE KEY-----"
+      ],
+      "output": "[REDACTED]Authorization: [REDACTED]"
+    },
+    {
+      "inputParts": [
+        "-----BE",
+        "GIN PRI",
+        "VATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n-----EN",
+        "D PRI",
+        "VATE KEY-----https://alice:s3cr3t@example.com/v1"
+      ],
+      "output": "[REDACTED]https://alice:[REDACTED]@example.com/v1"
+    },
+    {
+      "input": "http://localhost:8080,https://alice:supersecret@real.com",
+      "output": "http://localhost:8080,https://alice:[REDACTED]@real.com"
+    },
+    {
+      "input": "[http://localhost:8080](https://alice:supersecret@real.com)",
+      "output": "[http://localhost:8080](https://alice:[REDACTED]@real.com)"
+    },
+    {
+      "input": "proxy=http://localhost:8080&url=https://alice:supersecret@real.com",
+      "output": "proxy=http://localhost:8080&url=https://alice:[REDACTED]@real.com"
+    },
+    {
+      "input": "http://localhost:8080:https://alice:supersecret@real.com",
+      "output": "http://localhost:8080:https://alice:[REDACTED]@real.com"
+    },
+    {
+      "input": "http://localhost:8080,alice@example.com and http://example.com,mailto:alice@example.com",
+      "output": "http://localhost:8080,alice@example.com and http://example.com,mailto:alice@example.com"
+    },
+    {
+      "input": "{\"cmd\": \"export OPENAI_API_KEY=\\\"plain_api_secret\\\"\"}",
+      "output": "{\"cmd\": \"export OPENAI_API_KEY=\\\"[REDACTED]\\\"\"}"
+    },
+    {
+      "input": "{\"cmd\": \"export OPENAI_API_KEY=\\\"unclosed_secret\"}",
+      "output": "{\"cmd\": \"export OPENAI_API_KEY=\\\"[REDACTED]\"}"
+    },
+    {
+      "input": "{\"cmd\": \"echo token=\"} and {\"cmd\": \"token=\", \"other\": \"val\"}",
+      "output": "{\"cmd\": \"echo token=\"} and {\"cmd\": \"token=\", \"other\": \"val\"}"
+    },
+    {
+      "input": "token=\"unclosed_secret_value",
+      "output": "token=\"[REDACTED]"
+    },
+    {
+      "input": "token='unclosed_secret_value",
+      "output": "token='[REDACTED]"
+    },
+    {
+      "input": "SECRET_KEY=django_secret_123 JWT_SECRET_KEY=\"jwt_sec_456\"",
+      "output": "SECRET_KEY=[REDACTED] JWT_SECRET_KEY=\"[REDACTED]\""
+    },
+    {
+      "inputParts": [
+        "-----BE",
+        "GIN PRI",
+        "VATE KEY-----Authorization: x"
+      ],
+      "output": "[REDACTED]Authorization: x"
+    },
+    {
+      "inputParts": [
+        "AK",
+        "IA1234567890123456",
+        "sk",
+        "-proj-ABCDEFGHIJKLMNOP1234"
+      ],
+      "output": "[REDACTED][REDACTED]"
+    },
+    {
+      "inputParts": [
+        "AK",
+        "IA1234567890123456",
+        "h",
+        "f_AbCdEfGhIjKlMnOpQrStUvWxYz12345678"
+      ],
+      "output": "[REDACTED][REDACTED]"
+    },
+    {
+      "inputParts": [
+        "4111111111111111",
+        "sk",
+        "-proj-ABCDEFGHIJKLMNOP1234"
+      ],
+      "output": "[REDACTED][REDACTED]"
+    },
+    {
+      "input": "{\"cmd\": \"token=\" } and {\"cmd\": \"token=\" , \"other\": \"val\"} and [\"token=\" ]",
+      "output": "{\"cmd\": \"token=\" } and {\"cmd\": \"token=\" , \"other\": \"val\"} and [\"token=\" ]"
+    },
+    {
+      "input": "format!(\"token=\") console.log(\"password=\"); const a = \"token=\" + v; const b = 'token=' + v; if (x.startsWith(\"token=\")) return; echo \"set token=\" && echo \"ok\" && echo 'set token=' && echo 'ok'",
+      "output": "format!(\"token=\") console.log(\"password=\"); const a = \"token=\" + v; const b = 'token=' + v; if (x.startsWith(\"token=\")) return; echo \"set token=\" && echo \"ok\" && echo 'set token=' && echo 'ok'"
+    },
+    {
+      "input": "{\"cmd\": \"console.log(\\\"token=\\\")\"} and {\"cmd\": \"OPENAI_API_KEY=\\\"plain_api_secret\\\"\"}",
+      "output": "{\"cmd\": \"console.log(\\\"token=\\\")\"} and {\"cmd\": \"OPENAI_API_KEY=\\\"[REDACTED]\\\"\"}"
+    },
+    {
+      "input": "password=\",secret123\" password=\"}secret123\" password=',secret123'",
+      "output": "password=\"[REDACTED]\" password=\"[REDACTED]\" password='[REDACTED]'"
+    },
+    {
+      "input": "https://alice:pass@https://bob:supersecret@real.com",
+      "output": "https://alice:[REDACTED]@https://bob:[REDACTED]@real.com"
+    },
+    {
+      "inputParts": ["scan ", "otp", "auth://totp/Example:alice@example.com?secret=", "JBSWY3DPEHPK3PXP", "&issuer=Example now"],
+      "output": "scan [REDACTED] now"
+    },
+    {
+      "inputParts": ["OTP", "AUTH://HOTP/Example?secret=", "JBSWY3DPEHPK3PXP", "&counter=1"],
+      "output": "[REDACTED]"
+    },
+    {
+      "inputParts": ["{\"uri\":\"", "otp", "auth:\\/\\/totp\\/Example?issuer=Example\\u0026secret=", "JBSWY3DPEHPK3PXP", "\"}"],
+      "output": "{\"uri\":\"[REDACTED]\"}"
+    },
+    {
+      "inputParts": ["https://qr.example/?data=", "otp", "auth%3A%2F%2Ftotp%2FExample%3Fsecret%3D", "JBSWY3DPEHPK3PXP", " end"],
+      "output": "https://qr.example/?data=[REDACTED] end"
+    },
+    {
+      "inputParts": ["%22", "otp", "auth%3a%2f%2ftotp%2fExample%3fsecret%3d", "JBSWY3DPEHPK3PXP"],
+      "output": "%22[REDACTED]"
+    },
+    {
+      "inputParts": ["<", "otp", "auth-migration://offline?data=CjEKCkhlbGxvId6tvu8SGEV4YW1wbGU%3D", ">"],
+      "output": "<[REDACTED]>"
+    },
+    {
+      "inputParts": ["docs: ", "otp", "auth://totp/example"],
+      "output": "docs: [REDACTED]"
+    },
+    {
+      "input": "otpauth is a URI scheme, see otpauth: and notpauth://x",
+      "output": "otpauth is a URI scheme, see otpauth: and notpauth://x"
+    },
+    {
+      "inputParts": ["export T=", "op", "s_ey", "JzaWduSW5BZGRyZXNzIjoiZXhhbXBsZSIsImRldmljZVV1aWQiOiJ4In0= ok"],
+      "output": "export T=[REDACTED] ok"
+    },
+    {
+      "input": "ops_dashboard_service_deploy_production and ops_eyJshort",
+      "output": "ops_dashboard_service_deploy_production and ops_eyJshort"
+    },
+    {
+      "inputParts": ["Secret Key: ", "A", "3-ABCDEF-GHJKLM-NPQRS-TVWXY-Z2345-6789A."],
+      "output": "Secret Key: [REDACTED]."
+    },
+    {
+      "inputParts": ["(", "A", "3-ABCDEF-GHJKLMNPQRS-TVWXY-Z2345-6789A", ")"],
+      "output": "([REDACTED])"
+    },
+    {
+      "input": "A3-ABCDEF paper, tile A3-ABCDEF-GHJKLM-NPQRS and BA3-ABCDEF-GHJKLM-NPQRS-TVWXY-Z2345-6789A",
+      "output": "A3-ABCDEF paper, tile A3-ABCDEF-GHJKLM-NPQRS and BA3-ABCDEF-GHJKLM-NPQRS-TVWXY-Z2345-6789A"
+    },
+    {
+      "inputParts": ["text=Scan%20", "otp", "auth%3A%2F%2Ftotp%2FEx%3Fsecret%3D", "JBSWY3DPEHPK3PXP"],
+      "output": "text=Scan%20[REDACTED]"
+    },
+    {
+      "inputParts": ["text=Scan%0A", "otp", "auth%3A%2F%2Ftotp%2FEx%3Fsecret%3D", "JBSWY3DPEHPK3PXP"],
+      "output": "text=Scan%0A[REDACTED]"
+    },
+    {
+      "inputParts": ["text=Scan%3D", "otp", "auth%3A%2F%2Ftotp%2FEx%3Fsecret%3D", "JBSWY3DPEHPK3PXP"],
+      "output": "text=Scan%3D[REDACTED]"
+    },
+    {
+      "inputParts": ["{\"t\":\"a\\n", "otp", "auth-migration://offline?data=CjEKCkhlbGxvId6tvu8SGEV4\",\"b\":1}"],
+      "output": "{\"t\":\"a\\n[REDACTED]\",\"b\":1}"
+    },
+    {
+      "inputParts": ["{\"t\":\"a\\n", "op", "s_ey", "JzaWduSW5BZGRyZXNzIjoiZXhhbXBsZSJ9\"}"],
+      "output": "{\"t\":\"a\\n[REDACTED]\"}"
+    },
+    {
+      "inputParts": ["{\"t\":\"a\\t", "A", "3-ABCDEF-GHJKLM-NPQRS-TVWXY-Z2345-6789A\"}"],
+      "output": "{\"t\":\"a\\t[REDACTED]\"}"
+    },
+    {
+      "inputParts": ["{\"t\":\"\\u003e", "A", "3-ABCDEF-GHJKLM-NPQRS-TVWXY-Z2345-6789A\"}"],
+      "output": "{\"t\":\"\\u003e[REDACTED]\"}"
+    },
+    {
+      "inputParts": ["k%3D", "A", "3-ABCDEF-GHJKLM-NPQRS-TVWXY-Z2345-6789A"],
+      "output": "k%3D[REDACTED]"
+    },
+    {
+      "inputParts": ["[x](", "otp", "auth://totp/Ex?issuer=Ex), then (", "otp", "auth://totp/b)."],
+      "output": "[x]([REDACTED]), then ([REDACTED])."
+    }
+  ],
+  "diagnosticTexts": [
+    { "input": "password=4111-1111 1111 1111 then sk-4111111111111111.TAILsecret", "output": "password=[REDACTED] then [REDACTED]" },
+    { "input": "run run_bb7d9b0a222f46e6b546081116631202 not found", "output": "run run_bb7d9b0a222f46e6b546081116631202 not found" },
+    { "input": "bot bot_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa not found", "output": "bot bot_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa not found" },
+    { "input": "thread aaaa4111-1111-1111-1111-aaaaaaaaaaaa is busy", "output": "thread aaaa4111-1111-1111-1111-aaaaaaaaaaaa is busy" },
+    { "input": "key aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "output": "key [REDACTED]" },
+    {
+      "input": "see .sk-abcdefghijklmnop.TOPSECRET now",
+      "output": "see .[REDACTED] now"
+    },
+    {
+      "input": "see *sk-abcdefghijklmnop.TOPSECRET now",
+      "output": "see *[REDACTED] now"
+    },
+    {
+      "input": "{\"token\":123456789}",
+      "output": "{\"token\":\"[REDACTED]\"}"
+    },
+    {
+      "input": "{\"key\": 12345678, \"n\": 1}",
+      "output": "{\"key\": \"[REDACTED]\", \"n\": 1}"
+    },
+    {
+      "input": "{'secret': 'abcdefgh12'}",
+      "output": "{'secret': '[REDACTED]'}"
+    },
+    {
+      "input": "bad key sk-abcdefghijklmnop.TOPSECRET here",
+      "output": "bad key [REDACTED] here"
+    },
+    {
+      "input": "Authorization: Bearer abc.def.ghijklmn\nnext",
+      "output": "Authorization: [REDACTED]\nnext"
+    },
+    {
+      "input": "401 Unauthorized: Incorrect API key provided: sk-proj-AbC123xyz_-9. See docs.",
+      "output": "401 Unauthorized: Incorrect API key provided: [REDACTED] See docs."
+    },
+    {
+      "input": "key sk-abc12***************wxyz rejected",
+      "output": "key [REDACTED] rejected"
+    },
+    {
+      "input": "header Authorization: Bearer eyJhbGciOi.payload-x/y+z= failed",
+      "output": "header Authorization: Bearer [REDACTED] failed"
+    },
+    {
+      "input": "auth failed: bearer abcdefgh12345678",
+      "output": "auth failed: bearer [REDACTED]"
+    },
+    {
+      "input": "(sk-0123456789abcdef)",
+      "output": "([REDACTED])"
+    },
+    {
+      "input": "api-key: 0123456789abcdef0123456789abcdef rejected",
+      "output": "api-key: [REDACTED] rejected"
+    },
+    {
+      "input": "upstream said 0123456789ABCDEF0123456789abcdef.",
+      "output": "upstream said [REDACTED]."
+    },
+    {
+      "input": "{\"api_key\": \"AbCdEfGh12345678\", \"X-Api-Key=zzzzzzzzzz9\"}",
+      "output": "{\"api_key\": \"[REDACTED]\", \"X-Api-Key=[REDACTED]\"}"
+    },
+    {
+      "input": "password=hunter2hunter2 token: tkn_0123456789",
+      "output": "password=[REDACTED] token: [REDACTED]"
+    },
+    {
+      "input": "client_secret = 'abcdefgh1234' end",
+      "output": "client_secret = '[REDACTED]' end"
+    },
+    {
+      "input": "sk-short",
+      "output": "sk-short"
+    },
+    {
+      "input": "task-1234567890abcdef",
+      "output": "task-1234567890abcdef"
+    },
+    {
+      "input": "risk-assessment-0123456789",
+      "output": "risk-assessment-0123456789"
+    },
+    {
+      "input": "Bearer token",
+      "output": "Bearer token"
+    },
+    {
+      "input": "turn 01a2229b-6ba8-70b2-9917-8dcb2d8b4ae4 failed",
+      "output": "turn 01a2229b-6ba8-70b2-9917-8dcb2d8b4ae4 failed"
+    },
+    {
+      "input": "한국어 sk- 텍스트",
+      "output": "한국어 sk- 텍스트"
+    },
+    {
+      "input": "turn 01a2229b6ba870b299178dcb2d8b4ae4-x",
+      "output": "turn 01a2229b6ba870b299178dcb2d8b4ae4-x"
+    },
+    {
+      "input": "commit 0123abcd",
+      "output": "commit 0123abcd"
+    },
+    {
+      "input": "the key was refused",
+      "output": "the key was refused"
+    },
+    {
+      "input": "keyboard: abcdefghijkl",
+      "output": "keyboard: abcdefghijkl"
+    },
+    {
+      "input": "item msg_03b01dcdecd340f0016b0ae85078ac87d09049416bcfdd7f84 failed",
+      "output": "item msg_03b01dcdecd340f0016b0ae85078ac87d09049416bcfdd7f84 failed"
+    },
+    {
+      "input": "turn 4111111111111111-1234 failed",
+      "output": "turn 4111111111111111-1234 failed"
+    }
+  ]
+}

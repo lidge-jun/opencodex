@@ -1,14 +1,3 @@
-/**
- * End-to-end advisor wiring through handleResponses — the PR1 acceptance proof:
- *
- * A routed worker (openai-chat provider "worker") runs with the advisor enabled. The loopback
- * expert call is intercepted in-process and forwarded to handleChatCompletions, which routes it
- * to a DIFFERENT provider ("expert") — proving Worker and Advisor can come from different
- * providers through the routing authority.
- *
- * The critical test: with policy=preflight, the worker NEVER calls the advisor tool, yet the
- * expert is consulted exactly once and the advice reaches the worker's next upstream request.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { activateAdvisor } from "../../src/lib/advisor-activation";
 import { setAdvisorPlanFactory } from "../../src/server/responses/advisor-plan-slot";
@@ -805,7 +794,6 @@ describe("advisor responses wiring (end-to-end)", () => {
     expect(response.status).toBe(200);
     const frames = await collectSse(response.body!);
 
-    // 1. The worker WAS consulted-through: the loopback expert call happened exactly once.
     expect(chatRequests).toHaveLength(1);
     // 2. The expert call went to the EXPERT provider (different provider than the worker).
     const expertBody = JSON.parse(chatRequests[0]!) as { model: string; messages: unknown[] };
@@ -976,8 +964,8 @@ describe("advisor responses wiring (end-to-end)", () => {
       ? message.tool_calls.map(call => `call:${call.id}`)
       : message.role === "tool" ? [`result:${message.tool_call_id}`] : []);
     expect(sequence).toEqual([
-      "call:call_adv_mixed", "result:call_adv_mixed",
-      "call:call_search_mixed", "result:call_search_mixed",
+      "call:call_adv_mixed", "call:call_search_mixed",
+      "result:call_adv_mixed", "result:call_search_mixed",
     ]);
     expect(workerBodies[1]).toContain(ADVISOR_ADVICE);
     expect(workerBodies[1]).toContain("search evidence");

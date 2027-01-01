@@ -9,7 +9,6 @@ export const SIDECAR_ADMISSION_POLICY_HEADER = "x-opencodex-sidecar-admission-po
 export const SIDECAR_INTERNAL_CAPABILITY_HEADER = "x-opencodex-sidecar-internal";
 const registrations = new Map<string, { capability: string; policy?: CapturedAdmissionPolicy }>();
 
-/** A local call owns its registry entry until completion, failure or cancellation. */
 export function registerAdvisorAdmissionPolicy(policy: CapturedAdmissionPolicy | undefined, signal?: AbortSignal) {
   const token = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
   const release = () => {
@@ -44,7 +43,7 @@ export const ADVISOR_ADMISSION_SCOPE_HEADER = "x-opencodex-advisor-admission-sco
  * The wire bound both ends share: the decoder refuses a longer value, so the encoder must
  * refuse first rather than emit a header the peer is guaranteed to reject mid-request.
  */
-export const MAX_ADVISOR_ADMISSION_SCOPE_VALUE_LENGTH = 16_384;
+const MAX_ADVISOR_ADMISSION_SCOPE_VALUE_LENGTH = 16_384;
 
 /** A scope whose encoded form exceeds the shared wire bound. */
 export class AdvisorAdmissionScopeEncodedBoundExceeded extends Error {

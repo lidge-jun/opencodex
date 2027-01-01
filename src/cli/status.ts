@@ -1,3 +1,4 @@
+import { localEngineSelection, type EngineSelection } from "../runtime/engine-selection";
 import { collectCliPathDiagnostics, formatCliStatusHealthLabel, type CliPathDiagnostics } from "./cli-path-diagnostics";
 import type { CodexMainAccountPolicyHealth } from "../oauth/health";
 import { durableBunRuntime } from "../lib/bun-runtime";
@@ -143,7 +144,11 @@ export type CliStatusJson = {
    * configuration lives on the hub". Additive, so `schemaVersion` stays 1.
    */
   runtimeRole: "standalone" | "hub" | "client";
+  /** Local preference resolved by this build, independent of the observed listener in proxy.engine. */
+  engineSelection?: EngineSelection;
+  engineSelectionUnavailable?: boolean;
   proxy: {
+    engine?: string;
     running: boolean;
     pid: number | null;
     /** Persisted owner records outlived their process: the last proxy did not exit cleanly. */
@@ -562,7 +567,7 @@ export async function collectRemoteHubStatus(
     if (allowNetwork && live) {
       const localOrigin = `http://${probeHostname(live.hostname)}:${live.port}`;
       localRelayFetchImpl = ((_, init) => (options.fetchImpl ?? fetch)(localOrigin + "/v1/hub-state", {
-        method: "GET", redirect: "manual", signal: init?.signal, headers: { Accept: "application/json" },
+        method: "GET", redirect: "manual", proxy: false, signal: init?.signal, headers: { Accept: "application/json" },
       })) as typeof fetch;
     }
   }
@@ -1120,8 +1125,12 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
       ...(connectionGeneration === undefined ? {} : { link: { connectionGeneration } }),
       schemaVersion: 1,
       runtimeRole: config.runtimeRole ?? "standalone",
+      ...(configDiagnostics.source === "fallback"
+        ? { engineSelectionUnavailable: true }
+        : { engineSelection: localEngineSelection(config.engine) }),
       proxy: {
         running: proxyUp,
+        ...(live?.engine === undefined ? {} : { engine: live.engine }),
         pid: live?.pid ?? pid,
         staleProcessState,
         startupRefusal,

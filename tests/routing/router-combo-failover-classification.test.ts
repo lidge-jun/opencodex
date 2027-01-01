@@ -200,7 +200,6 @@ describe("combo failure cooldown scope", () => {
       openRouterOpaque400: failureOR.openRouterOpaque400,
     })).toBe("none");
 
-    // Accepts numeric code directly in classification options
     expect(comboFailureDecision(400, failureOR.classificationText, {
       code: 400,
       openRouterOpaque400: failureOR.openRouterOpaque400,
@@ -254,15 +253,11 @@ describe("combo failure cooldown scope", () => {
         malformedResponseFormat: failure.malformedResponseFormat,
       })).toBe("stop");
     }
-    // A root that repeats the numeric 400 adds no verdict of its own.
     expect(isOpenRouterOpaque400Envelope(JSON.stringify({ code: 400, error: opaque }))).toBe(true);
   });
 
   test("an envelope root is authoritative only when its code is itself a terminal verdict", async () => {
     const opaque = { message: "Provider returned error", code: 400, metadata: { raw: "ERROR" } };
-    // The root code used to be read by inequality against "400", which made every other code
-    // -- including the ones that are ordinary hop signals, and a blank one -- suppress the
-    // opaque verdict. Each of these must leave the wrapper target-local.
     for (const code of [
       "model_not_found",
       "insufficient_quota",
@@ -454,7 +449,6 @@ describe("combo failure cooldown scope", () => {
     ]) {
       expect(comboFailureCooldownScope(500, "upstream said no", { code })).toBe("provider");
     }
-    // The pre-existing account-window quota cap keeps its provider scope.
     expect(comboFailureCooldownScope(429, "monthly usage limit reached")).toBe("provider");
   });
 
@@ -557,7 +551,6 @@ describe("combo failure hop/stop verdicts", () => {
     const refusal = "The 'gpt-6-astra' model is not supported when using Codex with a ChatGPT account.";
     expect(comboFailureDecision(400, refusal)).toBe("hop");
     expect(comboFailureDecision(400, JSON.stringify({ error: { message: refusal } }))).toBe("hop");
-    // Quoted in an unrelated field, or embedded in other prose, it is not the refusal.
     expect(comboFailureDecision(400, JSON.stringify({ detail: "bad input", echo: refusal }))).toBe("stop");
     expect(comboFailureDecision(400, `Your prompt said: ${refusal}`)).toBe("stop");
   });
@@ -790,8 +783,6 @@ describe("request-local optional control incompatibility", () => {
       expect(comboFailureDecision(400, message, { code })).toBe("stop");
     }
     expect(comboFailureDecision(499, message)).toBe("stop");
-    // A provider 413 hops on its own status (#9017); a generic 410 is still a status this
-    // compatible message cannot turn into a hop.
     expect(comboFailureDecision(413, message)).toBe("hop");
     expect(comboFailureDecision(410, message)).toBe("stop");
   });
@@ -823,7 +814,6 @@ describe("definite upstream context overflow", () => {
     expect(comboFailureDecision(400, unrelated)).toBe("stop");
     expect(comboFailureDecision(400, "ordinary invalid request", { code: "context_length_exceeded" })).toBe("stop");
     expect(comboFailureDecision(400, "Requested tokens should not exceed maximum context length (8192)")).toBe("stop");
-    // Reflected prose inside an unrelated body is not the provider's own verdict.
     expect(comboFailureDecision(400, JSON.stringify({ error: { ...unsupportedUser, param: "tools", note: prose } })))
       .toBe("stop");
   });
@@ -1069,17 +1059,6 @@ describe("image rejection classifier bounds", () => {
   });
 });
 
-/**
- * #4903. A combo opens a new conversation, the shadow title call carries `response_format`, and
- * the first target's gateway refuses it. The chain stopped instead of trying the target behind
- * it, because the gateway reports `type: "invalid_request_error"` and that reaches the generic
- * terminal list before anything asks whether the next target could serve the request.
- *
- * Neither obvious alternative is taken here. Hopping on every 400 would replay a genuinely
- * malformed request against every remaining target; dropping `response_format` would change the
- * output contract the caller asked for. Only a refusal that names the field AND says it is
- * unavailable is treated as a target-local capability gap.
- */
 describe("response_format capability refusal", () => {
   const unavailable = {
     code: "invalid_parameter_error",

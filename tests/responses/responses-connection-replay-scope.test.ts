@@ -117,7 +117,6 @@ test("a scope binds to the handshake thread and a cast literal is never live", (
   expect(connectionReplayScopeForThread(scope, "own-a")).toBe(scope);
   expect(connectionReplayScopeForThread(scope, "own-b")).toBeUndefined();
   expect(connectionReplayScopeForThread(scope, undefined)).toBeUndefined();
-  // The handle carries no readable authority: no enumerable fields, no serialized shape.
   expect(Object.keys(scope)).toEqual([]);
   expect(JSON.stringify(scope)).toBe("{}");
   // A structurally identical literal holds no record: forgery by shape is refused everywhere.
@@ -361,6 +360,18 @@ test("scoped admission reclaims shared process headroom from another scope", () 
   }
 });
 
+test("a wide socket history over the resident limit is refused without spilling or evicting another socket", () => {
+  setResponseStateByteCapForTests(6000);
+  const first = mintScope();
+  const second = mintScope();
+  scopedRemember("resp-first", first.scope, first.key, "x".repeat(4000));
+  scopedRemember("resp-wide", second.scope, second.key, "x".repeat(4000) + "🙂");
+  expect(replay("resp-wide", "own-a", second.key).input).toEqual([]);
+  expect(replay("resp-first", "own-a", first.key).input).toEqual(output("x".repeat(4000)));
+  expect(responseStateMetrics()).toMatchObject({ spillWrites: 0, tombstoneCount: 0 });
+  expect(responseStatePersistPendingForTests()).toBe(false);
+});
+
 test("scoped admission applies the socket cap before reclaiming from other scopes", () => {
   const restore = registerResponseBudget();
   try {
@@ -568,10 +579,8 @@ test("byte pressure deletes connection-owned state instead of spilling it to dis
   await flushResponseState();
   await runPendingResponseStatePersistForTests();
   await flushPendingResponseSpillsForTests();
-  // Neither the durable snapshot nor any spill file holds the connection payload or its key.
   expect(snapshotText() + spillDirText()).not.toContain("conn payload");
   expect(snapshotText() + spillDirText()).not.toContain(key);
-  // The durable entry's own retention policy is unchanged.
   expect(JSON.stringify(replay("resp-durable", "own-b", ownerB).input)).toContain("durable task");
 });
 
@@ -587,7 +596,6 @@ test("an unmeasurable connection write leaves no tombstone and no snapshot trace
   expect(responseStateMetrics().count).toBe(0);
   await runPendingResponseStatePersistForTests();
   expect(snapshotText()).not.toContain("resp-unserial");
-  // Control: the durable path really does leave a replay-visible tombstone.
   rememberResponseState({ input: [] }, { id: "resp-durable-dead", output: [{ type: "message", content: 2n }] }, undefined,
     { clientThreadId: "own-b", replayOwnerKey: ownerB });
   expect(previousResponseReplayFailure(replay("resp-durable-dead", "own-b", ownerB))?.reason).toBe("spill_failed");
@@ -668,7 +676,6 @@ test("a superseded foreign publication for the same id cannot pull a scoped writ
   const disk = snapshotText() + spillDirText();
   expect(disk).not.toContain("conn payload");
   expect(disk).not.toContain(key);
-  // The connection entry remains replayable from memory — memory-only, not deleted.
   expect(JSON.stringify(replay("resp-shared", "own-a", key).input)).toContain("conn payload");
   releaseConnectionReplayScope(scope);
   expect(responseStateMetrics().count).toBe(0);

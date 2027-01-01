@@ -1,11 +1,3 @@
-/**
- * Configuration rules for the Antigravity ACP provider (plan 080, R2-1).
- *
- * Pure and structural: this module reads the candidate configuration only. It imports no router,
- * routed-config, key store or runtime selection state, so validating a config never reads a
- * credential and never depends on cooldowns or health. An ACP provider is the canonical
- * `antigravity-acp` row (whatever adapter it was saved with) or any row whose adapter is `agy-acp`.
- */
 import { AGY_ACP_DEFAULT_MODEL, AGY_ACP_SEED_MODELS } from "../../providers/registry/agy-acp-models";
 import { aliasTemplateError, expandAliasTemplate } from "../../providers/alias-template";
 import { isBareOpenAiFamilyModel } from "../../codex/control-plane-models";
@@ -14,14 +6,14 @@ import { effectiveModelAliases } from "../../providers/default-aliases";
 import { COMBO_NAMESPACE, preservesPhysicalComboProvider } from "../../combos/identifiers";
 
 export const AGY_ACP_PROVIDER_ID = "antigravity-acp";
-export const AGY_ACP_ADAPTER = "agy-acp";
+const AGY_ACP_ADAPTER = "agy-acp";
 
 type ProviderLike = {
   disabled?: unknown;
   defaultAliases?: unknown;
   adapter?: unknown; apiKey?: unknown; apiKeyPool?: unknown; authMode?: unknown; models?: unknown; defaultModel?: unknown;
   modelAliases?: unknown; alias?: unknown; aliasTemplate?: unknown; oauthAccountFailover?: unknown;
-  anthropicAccountPool?: unknown; codexAccountMode?: unknown;
+  anthropicAccountPool?: unknown; codexAccountMode?: unknown; restrictToLocalInteractive?: unknown;
 };
 type ComboLike = { alias?: unknown; targets?: unknown; decisionModel?: unknown };
 export interface ConfigLike {
@@ -46,6 +38,15 @@ const EFFORT_SUFFIX = /(?:[-@:](?:minimal|low|medium|high|xhigh|max|none))$/i;
 
 export function isAgyAcpProvider(name: string, provider: unknown): boolean {
   return name === AGY_ACP_PROVIDER_ID || (isRecord(provider) && provider.adapter === AGY_ACP_ADAPTER);
+}
+
+/**
+ * An ACP row whose operator saved the opt-out to local, interactive use. Only such a row is kept
+ * out of combos and unattended selectors. The process override (`OCX_AGY_ACP_DELEGATION`) is not read
+ * here: it decides requests, and a temporary variable must not drop saved selectors on load.
+ */
+function isRestrictedAgyAcpProvider(name: string, provider: unknown): boolean {
+  return isAgyAcpProvider(name, provider) && isRecord(provider) && provider.restrictToLocalInteractive === true;
 }
 
 function providerEntries(config: ConfigLike): Array<[string, ProviderLike]> {
@@ -220,18 +221,14 @@ export function agyAcpConfigIssues(config: ConfigLike): AgyAcpConfigIssue[] {
       issues.push({ path: ["customModels", row.index, "modelId"], message: "The Antigravity CLI (ACP) provider serves Gemini and Claude models only." });
     }
   }
-  return issues.concat(localAcpComboIssues(config, acp, AGY_LABEL), agyAcpUnattendedTargetIssues(config));
+  const restricted = new Set([...acp].filter(name => isRestrictedAgyAcpProvider(name, config.providers?.[name])));
+  return issues.concat(localAcpComboIssues(config, restricted, AGY_LABEL), agyAcpUnattendedTargetIssues(config));
 }
 
-/** Selectors the adapter refuses for unattended helpers and subagents. */
 export function agyAcpUnattendedTargetIssues(config: ConfigLike): AgyAcpConfigIssue[] {
-  return localAcpUnattendedTargetIssues(config, isAgyAcpProvider, AGY_LABEL);
+  return localAcpUnattendedTargetIssues(config, isRestrictedAgyAcpProvider, AGY_LABEL);
 }
 
-/**
- * Unattended selectors (subagent fallback, managed subagent default, automatic compaction, memory
- * phases, shadow-call target) that could resolve to a local ACP provider; shared with Mistral Vibe (ACP).
- */
 export function localAcpUnattendedTargetIssues(
   config: ConfigLike, isProvider: (name: string, provider: unknown) => boolean, label: string,
 ): AgyAcpConfigIssue[] {

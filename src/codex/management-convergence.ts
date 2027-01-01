@@ -1,6 +1,7 @@
 import type { OcxConfig } from "../types";
 import { resolvePendingInitialModelSelection } from "../providers/initial-model-selection-runtime";
 import { captureCatalogAdmissionSnapshot } from "./catalog-admission";
+import { automaticCodexWriteSkip } from "./change-record";
 import { convergeCodexCatalog } from "./convergence";
 import { siblingOfLivePort } from "./sibling-start";
 import type {
@@ -12,6 +13,7 @@ import type {
   ConvergeCodex,
   ProjectCatalogOnlyOutcomeInput,
 } from "./convergence-types";
+import { clientWriteRefusal } from "../features/kill-switches";
 
 function notEvaluatedHistory(): CodexHistoryState {
   return {
@@ -57,14 +59,7 @@ const RECOGNIZED_FAILURE_CODES: ReadonlySet<string> = new Set([
   "ENOSPC", "EACCES", "EPERM", "EROFS", "ENOENT", "SQLITE_BUSY",
 ]);
 
-/**
- * Reduce a caught error to an allowlisted cause (#1784).
- *
- * Nothing from the error text reaches the caller: `kind` is chosen from a closed set and
- * `code` is only emitted when it is a recognized token. An `Error.message` routinely carries
- * paths, home directories and account ids, and `redactSecretString` masks token shapes but
- * none of those, so the message is never a safe thing to forward from here.
- */
+/** Reduce a caught error to an allowlisted cause. */
 function catalogFailureCause(error: unknown): CatalogFailureCause {
   const raw = (error as { code?: unknown } | null)?.code;
   const code = typeof raw === "string" && RECOGNIZED_FAILURE_CODES.has(raw)
@@ -78,12 +73,6 @@ function catalogFailureCause(error: unknown): CatalogFailureCause {
   return { kind: "unknown" };
 }
 
-/**
- * Classify a failure that is NOT a filesystem problem.
- *
- * `disk` used to be the catch-all, so an operator saw "non-retryable disk failure" for a
- * malformed request. Reserve `disk` for real IO and route the rest to honest reasons.
- */
 function classifiedCatalogFailure(error: unknown, commitBegan: boolean): CatalogDisposition {
   const cause = catalogFailureCause(error);
   const reason = cause.kind === "invalid-request"
@@ -159,7 +148,8 @@ export function createManagementConvergeCodex(
       await resolvePendingInitialModelSelection(retainedConfig as OcxConfig);
       // The catalog and models cache live in the shared `CODEX_HOME`; a sibling instance leaves
       // them to the live owner. This funnel serves every management caller and the auto-refresh tick.
-      if (siblingOfLivePort() !== null) {
+      // An interrupted write that is unclear keeps them as they are, and restoring or connecting writes them anew.
+      if (siblingOfLivePort() !== null || clientWriteRefusal() !== null || automaticCodexWriteSkip() !== null) {
         return projectCatalogOnlyOutcome({
           changed: false,
           catalogRefresh: { status: "skipped", reason: "refused", retryable: false },

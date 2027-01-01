@@ -1,31 +1,22 @@
+import { confirmedResume, resumeFailure } from "../account-resume";
+import type { TKey } from "../i18n/translation-context";
 import { parseHardLockOverrides, parseHardLockWindows } from "../main-hard-lock-parse";
 import { readUsageResponseJson, usageSummary30dResourceKey } from "../usage-summary-resource";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createBoundedFetch } from "../bounded-fetch";
 import { startVisibilityPoll } from "../visibility-poll";
+import { useQuotaPollingCadence } from "../quota/use-quota-clock";
 import { normalizeAccountPriority } from "../account-priority";
 import { useKeyedClientResource } from "../client-resource";
 import { isApiTargetCaptureCurrent, targetFetch, type ApiTargetCapture } from "../api";
 import { useRenderTargetCapture } from "../use-render-target-capture";
 import { extractAutoSwitchThresholdPayload } from "../codex-auto-switch";
-import { quotaAutoRefreshAvailability, type AccountQuota } from "../codex-quota-utils";
+import { quotaAutoRefreshAvailability, type AccountQuota } from "../codex-quota-scoring";
 import { accountNeedsReauth } from "../oauth-health-display";
 import {
   codexAccountMutationCompletion,
   type CodexAccountMutationCompletion,
 } from "../codex-account-mutation";
-
-/**
- * Codex account pool DATA layer (WP3 / 030_account_state_lift.md).
- *
- * Ownership rule: exactly one caller instantiates this hook (Providers.tsx), and every
- * surface that shows Codex accounts — the Providers Overview tab and the Accounts tab —
- * reads the SAME controller. Mounting CodexAccountPool twice used to fork the state, so
- * an action on one surface was invisible to the other.
- *
- * Q6 boundary: this hook owns list/active/loading/switching plus the mutating actions.
- * Modals, toasts, prompts and popovers stay in the presentation layer.
- */
 
 export interface MainAccountHardLockStatus {
   configIssues?: string[];
@@ -42,13 +33,8 @@ export interface MainAccountHardLockStatus {
 }
 
 /** The server defaults, used whenever the management payload does not carry a usable pair. */
-export const DEFAULT_MAIN_HARD_LOCK_THRESHOLDS = { short: 98, long: 98 } as const;
+const DEFAULT_MAIN_HARD_LOCK_THRESHOLDS = { short: 98, long: 98 } as const;
 
-/**
- * The thresholds as UI copy may show them. The management API is trusted for shape but not
- * relied on: anything other than two finite percentages falls back to the server defaults,
- * so translated strings never render "undefined" or a non-number.
- */
 export function hardLockThresholds(value: unknown): { short: number; long: number } {
   const pair = value && typeof value === "object" ? value as { short?: unknown; long?: unknown } : undefined;
   const percent = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 100;
@@ -83,11 +69,8 @@ export interface CodexAccountEntry {
   priority: number;
   /** Null inherits global threshold; 0 disables usage-driven switching for this account. */
   autoSwitchThresholdOverride: number | null;
-  /**
-   * True lets the account keep serving from ChatGPT credits once a usage window is full. Absent or
-   * false switches it out at 100% until the reset, which is the default.
-   */
   creditsAfterLimit?: boolean;
+  useRemainingQuota?: boolean;
   hasCredential: boolean;
   quota: AccountQuota | null;
   /** Live weekly windows this account reported in contradiction (#8574); display only. */
@@ -117,21 +100,10 @@ export interface CodexAccountEntry {
 
 export type CodexAccountLoadState = "loading" | "ready" | "error";
 
-export type CodexAccountActionResult<T extends object = Record<never, never>> =
+type CodexAccountActionResult<T extends object = Record<never, never>> =
   | ({ ok: true } & T)
-  /**
-   * `stale` means the dashboard target changed while the mutation was in flight. The
-   * request may have reached the old server; its result belongs there, so callers must
-   * not announce or apply it on the new target.
-   */
   | { ok: false; reason: "busy" | "request" | "reload" | "pin_changed" | "stale" };
 
-/**
- * The auto-switch threshold arrives on the same /active response as the account list.
- * The presentation layer owns that setting's UI state, so it subscribes here instead of
- * passing an observer into load(): background polls have no caller to pass one, and two
- * delivery paths would notify the same observer twice per explicit load.
- */
 export interface CodexAccountLoadObserver {
   beginActiveRead(): number;
   acceptActiveRead(value: unknown, startedRevision: number): void;
@@ -139,17 +111,8 @@ export interface CodexAccountLoadObserver {
 }
 
 /** Opaque lease. Two callers pausing for the same reason must not cancel each other. */
-export type PauseToken = { readonly __brand: "codex-pool-pause" };
+type PauseToken = { readonly __brand: "codex-pool-pause" };
 
-/**
- * One in-flight mutation's claim on a gate.
- *
- * The object identity is the release token: a completion may clear the gate only if the ref
- * still holds this exact lease, so an older target's response cannot release a newer target's
- * mutation. The epoch scopes the claim to the target that issued it; a lease from another
- * epoch is not "in flight" here, because its result cannot apply to this target and blocking
- * on it would strand every action behind a re-pair.
- */
 interface MutationLease {
   epoch: number;
 }
@@ -162,15 +125,7 @@ export interface CodexAccountPoolController {
   accounts: CodexAccountEntry[];
   activeId: string | null;
   loadState: CodexAccountLoadState;
-  /**
-   * True while any load is in flight, including the forced quota refresh. `loadState` stays
-   * `ready` during a refresh so rows survive; this is what makes that wait visible.
-   */
   refreshing: boolean;
-  /**
-   * The most recent account read failed. The rows it could not replace are still on screen, so
-   * this is the only thing that tells a surface they are no longer known to be current.
-   */
   refreshFailed: boolean;
   /** True until the first load attempt settles, whether it succeeds or fails. */
   initialLoading: boolean;
@@ -181,16 +136,11 @@ export interface CodexAccountPoolController {
   creditsAfterLimitUpdatingId: string | null;
   pausingExhausted: boolean;
   activeNeedsReauth: boolean;
-  /**
-   * The account carrying the pin, which is not always the active one: under round-robin
-   * and fill-first the pin caps selection at its own tier while the cursor moves inside
-   * that tier. Drives the badge so it stays on the account the operator chose.
-   */
   activePinnedId: string | null;
 
   load(refreshQuota?: boolean, options?: { validatePending?: boolean }): Promise<boolean>;
   switchAccount(id: string | null, options?: { expectedPinnedAccountId: string }): Promise<CodexAccountActionResult<{ activeId: string | null }>>;
-  setAccountPaused(id: string, paused: boolean): Promise<CodexAccountActionResult>;
+  setAccountPaused(id: string, paused: boolean, ifHealthy?: boolean): Promise<CodexAccountActionResult<{ unchanged?: boolean }> | { ok: false; reason: "guard"; message: TKey }>;
   /** `null` resets the account to the default order. Accepts the `__main__` sentinel. */
   setAccountPriority(id: string, priority: number | null): Promise<CodexAccountActionResult>;
   /** `null` restores global inheritance. Accepts the `__main__` sentinel. */
@@ -252,12 +202,6 @@ export function useCodexAccountPool(apiBase: string, enabled = true, targetKey?:
   );
   const [activeId, setActiveId] = useState<string | null>(() => seed?.activeId ?? null);
   const [loadState, setLoadState] = useState<CodexAccountLoadState>(() => (seed != null ? "ready" : "loading"));
-  // Deliberately beside `loadState` rather than inside it. `loadState` answers what the surface
-  // can draw, and a warm refresh failure keeps the rows drawable — folding the failure in would
-  // mean either flashing the cold skeleton over good data or, as before, saying nothing at all.
-  // Saying nothing is the defect: the rows on screen are the ones from before the refresh, so an
-  // account the user has just added is simply absent while the older ones look current (#5261).
-  // `refreshing` already set the precedent that a fact about the read lives next to loadState.
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [switchingId, setSwitchingId] = useState<string | null>(null);
   const [pauseUpdatingId, setPauseUpdatingId] = useState<string | null>(null);
@@ -327,10 +271,6 @@ export function useCodexAccountPool(apiBase: string, enabled = true, targetKey?:
     setCreditsAfterLimitUpdatingId(null);
     setPausingExhausted(false);
   }
-  // The target identity this render owns, readable by an in-flight load's continuation.
-  // A layout effect is early enough: a superseded read settles in a microtask after the
-  // commit's layout phase but before its passive effects, so a passive ref write would
-  // still name the old target when the response lands.
   const seedKeyRef = useRef(seedKey);
   const targetEpochRef = useRef(targetEpoch);
   useLayoutEffect(() => {
@@ -366,11 +306,6 @@ export function useCodexAccountPool(apiBase: string, enabled = true, targetKey?:
 
   const subscribeLoadObserver = useCallback((observer: CodexAccountLoadObserver) => {
     observersRef.current!.add(observer);
-    // Subscribing stays silent. `acceptActiveRead` means "a read that started at this
-    // revision came back", and useCodexAutoSwitch / CodexPoolStrategySetting decide their
-    // editing and saving disposition from that. Synthesising one on subscribe can overwrite
-    // an in-flight draft or arm a spurious post-save refresh. Late surfaces seed themselves
-    // from readLastThreshold()/readLastActive(), which apply only while uninitialized.
     return () => { observersRef.current!.delete(observer); };
   }, []);
 
@@ -392,18 +327,9 @@ export function useCodexAccountPool(apiBase: string, enabled = true, targetKey?:
     const capture = renderCapture;
     const targetSeedKey = seedKey;
     const epoch = targetEpoch;
-    // A callback captured by an earlier render can still be invoked after this surface moved
-    // (a poll timer armed for A, say). Its request belongs to the target that render owned, so
-    // it must not start here at all: the counter and the first-attempt flag it would touch are
-    // the new target's.
     if (!captureIsCurrent(capture) || seedKeyRef.current !== targetSeedKey) return false;
     const generation = ++loadGenerationRef.current;
     const validatePending = options.validatePending === true;
-    /**
-     * May this read still write the surface? The generation alone is not enough: the render
-     * that clears the rows bumps it in a passive effect, so a response that lands between the
-     * target's commit and that flush still matches. The captured target is what moved.
-     */
     const loadIsCurrent = () => loadGenerationRef.current === generation
       && captureIsCurrent(capture)
       && seedKeyRef.current === targetSeedKey;
@@ -534,34 +460,16 @@ export function useCodexAccountPool(apiBase: string, enabled = true, targetKey?:
         pauseTokensRef.current!.delete(validationLease);
         setPauseCount(pauseTokensRef.current!.size);
       }
-      // The counter belongs to the reset that created it. A read from before that reset must not
-      // give back an increment the render-phase clear already discarded, while a read superseded
-      // by a newer read on the same target still has to release its own. The first-attempt flag
-      // belongs to the newest read only.
       if (targetEpochRef.current === epoch) setInflightCount(count => Math.max(0, count - 1));
       if (loadIsCurrent()) setFirstAttemptSettled(true);
     }
   // oxlint-disable-next-line react/react-compiler -- preserve existing callback dependency semantics during Oxlint migration
   }, [apiBase, seedKey, targetEpoch, renderCapture, captureIsCurrent]);
 
-  // Initial load plus background refresh. Owned here so mounting or unmounting a surface
-  // never changes the request count.
-  // Initial load. Deliberately independent of `pauseCount`: previously every pause
-  // transition re-ran this effect and enqueued a fetch while supposedly paused.
   useEffect(() => {
-    // `enabled` is false for the inert instance a nested consumer still has to create
-    // (hooks cannot be called conditionally). Without this guard, embedding
-    // CodexAccountPool under a page that already owns a controller would start a second
-    // poll loop and issue duplicate requests on every mount.
     if (!enabled) return;
-    // Deferred by a microtask, not a timer. A timer had to be cancelled in cleanup, which meant a
-    // fast tab hop issued no request at all and the pool waited a whole poll interval before
-    // trying again — the account list simply looked empty in the meantime. A microtask still keeps
-    // the state update out of the effect body (cascading renders), but nothing cancels it, so the
-    // request always goes out.
-    //
-    // Guarded per identity because StrictMode runs this effect twice on mount: without the guard
-    // the uncancellable microtask fires two identical loads, doubling /accounts and /active.
+    // Guarded per identity because StrictMode runs this effect twice on mount: without the guard the uncancellable
+    // microtask fires two identical loads, doubling /accounts and /active.
     if (initialLoadKeyRef.current === seedKey) return;
     initialLoadKeyRef.current = seedKey;
     void Promise.resolve().then(() => { void load(); });
@@ -581,12 +489,14 @@ export function useCodexAccountPool(apiBase: string, enabled = true, targetKey?:
     };
   }, [enabled, needsQuotaFill, pauseCount, load]);
 
-  // Background refresh, suspended while any pause lease is held — and fully paused
-  // (no timer, no traffic) while the tab is hidden.
+  // Background refresh, suspended while any pause lease is held, honoring `QuotaLiveRefreshSetting`
+  // with a 30s safety floor, and fully paused (no timer, no traffic) while the tab is hidden.
+  const pollIntervalMs = useQuotaPollingCadence({ floorSeconds: Math.round(REFRESH_INTERVAL_MS / 1000) });
   useEffect(() => {
     if (!enabled || pauseCount > 0) return;
-    return startVisibilityPoll(() => { if (pauseTokensRef.current!.size === 0) void load(); }, REFRESH_INTERVAL_MS);
-  }, [enabled, load, pauseCount]);
+    if (pollIntervalMs === undefined) return;
+    return startVisibilityPoll(() => { if (pauseTokensRef.current!.size === 0) void load(); }, pollIntervalMs);
+  }, [enabled, load, pauseCount, pollIntervalMs]);
 
   const pauseRefresh = useCallback((): PauseToken => {
     const token = {} as PauseToken;
@@ -642,10 +552,6 @@ export function useCodexAccountPool(apiBase: string, enabled = true, targetKey?:
         staleReadsRemaining: 1,
       };
       setActiveId(selectedId ?? null);
-      // A manual selection pins its target until the account drains or routing moves off
-      // it. The badge follows the id, not /active's `pinned` boolean, so a same-tier
-      // sibling's turn does not make the operator's choice look released. A null request
-      // is the unpin path — the server cleared the pin, so nothing is marked.
       setActivePinnedId(selectedId ?? null);
       // Reconcile in the background: the switch is already accepted upstream, so a slow
       // reload must not hold the caller's confirmation dialog open.
@@ -686,7 +592,7 @@ export function useCodexAccountPool(apiBase: string, enabled = true, targetKey?:
     }
   }, [apiBase, captureIsCurrent, load, renderCapture]);
 
-  const setAccountPaused = useCallback(async (id: string, paused: boolean) => {
+  const setAccountPaused = useCallback(async (id: string, paused: boolean, ifHealthy = false) => {
     const capture = renderCapture;
     const epoch = targetEpochRef.current;
     if (epoch !== targetEpoch || !captureIsCurrent(capture)) return { ok: false, reason: "stale" } as const;
@@ -698,15 +604,26 @@ export function useCodexAccountPool(apiBase: string, enabled = true, targetKey?:
       const response = await targetFetch(capture, `${apiBase}/api/codex-auth/accounts/pause`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, paused }),
+        body: JSON.stringify({ id, paused, ...(!paused && ifHealthy ? { ifHealthy: true } : {}) }),
       });
+      const raw = await response.json().catch(() => null);
+      if (targetEpochRef.current !== epoch || !captureIsCurrent(capture)) return { ok: false, reason: "stale" } as const;
+      if (ifHealthy && (!response.ok || !confirmedResume(raw, id))) {
+        void load();
+        return { ok: false, reason: "guard", message: resumeFailure(response.status, raw) } as const;
+      }
       if (!response.ok) return { ok: false, reason: "request" } as const;
-      if (!captureIsCurrent(capture)) return { ok: false, reason: "stale" } as const;
-      const raw = await response.json().catch(() => ({}));
+      // A no-op observed an earlier state. Only the roster can confirm a later pause.
+      if (ifHealthy && raw.unchanged === true) {
+        void load();
+        return { ok: true, unchanged: true } as const;
+      }
       const result = (raw && typeof raw === "object" ? raw : {}) as { activeCodexAccountId?: string | null };
+      const affected = new Set<string>(Array.isArray(raw?.affectedAccountIds) ? raw.affectedAccountIds : []);
+      affected.add(id);
       setAccounts(current => current.map(account => (
-        account.id === id || (id === "__main__" && account.isMain)
-          ? { ...account, paused }
+        affected.has(account.isMain ? "__main__" : account.id)
+          ? { ...account, paused, ...(!paused ? { pauseDetails: undefined } : {}) }
           : account
       )));
       if (Object.prototype.hasOwnProperty.call(result, "activeCodexAccountId")) {
@@ -717,14 +634,12 @@ export function useCodexAccountPool(apiBase: string, enabled = true, targetKey?:
         };
         setActiveId(nextActiveId);
       }
-      // Deliberately NOT cross-gated against the switch and order writes, even though
-      // pausing the pinned account also releases the pin. This edge is conditional on
-      // the pin still naming `id`, which makes it order-robust: whichever response
-      // lands last, the client agrees with the server.
       if (paused) setActivePinnedId(current => current === id ? null : current);
       void load();
       return { ok: true } as const;
     } catch {
+      if (targetEpochRef.current !== epoch || !captureIsCurrent(capture)) return { ok: false, reason: "stale" } as const;
+      if (ifHealthy) void load();
       return { ok: false, reason: "request" } as const;
     } finally {
       if (pauseMutationRef.current === lease) {
@@ -767,13 +682,6 @@ export function useCodexAccountPool(apiBase: string, enabled = true, targetKey?:
       // Every accepted order write releases the manual pin, even when the numeric
       // value was unchanged. Do not depend on the follow-up read to hide the badge.
       setActivePinnedId(null);
-      // A pending marker left over from an earlier switch has to go. It exists to
-      // hold the accepted account until a matching `/active` read arrives, and any
-      // read that disagrees is treated as stale — which never clears the marker.
-      // This write is newer than the switch: it releases the pin the switch set, so
-      // the account the switch named is no longer the one routing has to agree with.
-      // The switch's own in-flight reload cannot win the race either —
-      // `loadGenerationRef` discards a response from any generation but the latest.
       pendingActiveIdRef.current = null;
       void load();
       return { ok: true } as const;

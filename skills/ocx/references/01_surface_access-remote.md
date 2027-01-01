@@ -163,7 +163,8 @@ State-changing: no. JSON mode: `payload`.
 |---|---|---|
 | `--json` | boolean | Emit the K16 status payload as JSON. |
 
-- Reads live listener/tunnel metadata; when no proxy is found, falls back to the local link store. Always emits JSON.
+- Reads live listener/tunnel metadata; when no proxy is found, falls back to the local link store. Always emits JSON on stdout.
+- An ocx-child row carries child.acpQuota, the Antigravity quota that Child last advertised, with receivedAt, ageMs and fresh from this Home's clock. It is shown only and never used for account selection or routing. In a terminal without --json the same quota also prints as readable lines on stderr.
 - Home-initiated links report recent authenticated HTTP delivery in relayHealth, with inference readiness reported as unknown.
 
 ### `ocx link diagnostics`
@@ -414,9 +415,9 @@ State-changing: no. JSON mode: `payload`.
 
 ### `ocx api policy`
 
-Usage: `ocx api policy [--messages <on|off>] [--unrepresentable <legacy|reject>] [--forced-tool-choice <default|refuse|auto>] [--rollout <switch>=<on|off>]... [--json]`
+Usage: `ocx api policy [--messages <on|off>] [--gemini <on|off>] [--unrepresentable <legacy|reject>] [--forced-tool-choice <default|refuse|auto>] [--rollout <switch>=<on|off>]... [--json]`
 
-Read the protocol policy, or change the Messages surface, unrepresentable policy, forced tool choice policy and rollout switches.
+Read the protocol policy, or change the Messages and Gemini surfaces, unrepresentable policy, forced tool choice policy and rollout switches.
 
 State-changing: yes. JSON mode: `payload`.
 
@@ -428,6 +429,7 @@ State-changing: yes. JSON mode: `payload`.
 | Flag | Value | Meaning |
 |---|---|---|
 | `--messages` | string | Open or close the Messages API: on or off. Off also turns the Claude integration off. |
+| `--gemini` | string | Open or close the Gemini API: on or off. |
 | `--unrepresentable` | string | legacy keeps today's behavior; reject refuses a request its path cannot carry. |
 | `--forced-tool-choice` | string | For Claude models that reject a forced tool_choice: refuse answers 400, auto sends auto instead, default refuses except for OpenCode 1.x. |
 | `--rollout` | string | One switch as name=on or name=off; repeatable. Every switch defaults off except antigravityDirect. |
@@ -617,9 +619,9 @@ State-changing: no. JSON mode: `payload`.
 
 ### `ocx access key set`
 
-Usage: `ocx access key set <id-or-name> [--allow-provider <name>]... [--allow-model <id>]... [--clear] [--json]`
+Usage: `ocx access key set <id-or-name> [--allow-provider <name>]... [--allow-model <id>]... [--clear] [--disable|--enable] [--expires <instant|never>] [--budget <metric>:<limit>/<period>[@<target>]]... [--clear-budgets] [--accept-missing-usage] [--json]`
 
-Replace selected provider/model scope dimensions.
+Replace selected scope dimensions, lifecycle and budgets of a key.
 
 State-changing: yes. JSON mode: `payload`.
 
@@ -633,9 +635,15 @@ State-changing: yes. JSON mode: `payload`.
 | `--allow-provider` | string | Provider scope; repeatable, replaces that dimension. |
 | `--allow-model` | string | Model scope; repeatable, replaces that dimension. |
 | `--clear` | boolean | Clear both dimensions; submitted allow options then override their dimension. |
+| `--disable` | boolean | Suspend the key; it is refused like an unknown key. |
+| `--enable` | boolean | Re-admit a disabled key. |
+| `--expires` | string | ISO 8601 expiry instant with Z or an offset, such as 2027-01-31T00:00:00Z, or never to clear it; a bare date is refused. |
+| `--budget` | string | <usd\|tokens\|requests>:<limit>/<day\|week\|month\|total>[@<model>\|@provider=<name>]; repeatable, replaces the budget list. |
+| `--clear-budgets` | boolean | Remove every budget of the key. |
+| `--accept-missing-usage` | boolean | Accept that usage lost in a restart is not counted, and reopen the budgets it closed. |
 | `--json` | boolean | Emit the result as JSON. |
 
-- At least one scope option is required. Unspecified dimensions are preserved; this command does not rename keys.
+- At least one scope, lifecycle or budget option is required. Unspecified fields are preserved; this command does not rename keys.
 
 ### `ocx access key rotate commit`
 
@@ -826,7 +834,7 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx access audio transcribe`
 
-Usage: `ocx access audio transcribe <file> --model <gpt-4o-transcribe|gpt-4o-mini-transcribe|whisper-1> --api-key-stdin [--json]`
+Usage: `ocx access audio transcribe <file> --model <gpt-4o-transcribe|gpt-4o-mini-transcribe|whisper-1|gpt-transcribe|gemini-transcribe-1> --api-key-stdin [--json]`
 
 Transcribe an explicitly chosen bounded audio file with a supplied data key.
 
@@ -885,8 +893,9 @@ State-changing: yes. JSON mode: `payload`.
 | `--json` | boolean | Emit the ocx.link.child-job/1 document as JSON (always JSON). |
 
 - Requires loopback admin authority on the Home. Starts one observe job; the CLI polls it every 2 s and prints the final ocx.link.child-job/1 document. Exit 0 when every item succeeded, 6 when an item is busy, offline, refused, owner-action or unsupported, 1 on a failure, 4 when the link is unknown or the Home predates Child operations, 5 on a conflict: the link already has an operation running, the Home has no links, or the command ran on a Child.
-- Changes no install on the Child: it runs the gated update --plan, which only computes. An npm Child without a census pair runs it through its ocx shim, so the launcher's ordinary bootstrap (sync-guard bookkeeping, Bun resolution) runs first, as for any pinned sync; the gated script disables the Desktop handoff. On an npm or pnpm Child served through its census pair it also runs node --version (bounded to 10 s, read-only) to report whether the package launcher can apply an update. Writes the Home's Child observation cache.
-- One SSH call per Child, up to 60 s, three at a time; a POSIX Child older than 2.97.0 costs one more read-only call for its version. Home-initiated links only: client-initiated and ocx-child links are reported without SSH. One operation per link per running Home.
+- On a full installation the Home asks the Child for a read-only update plan (update --plan). An npm Child without a census pair runs it through its ocx shim, so the launcher's ordinary bootstrap (sync-guard bookkeeping, Bun resolution) runs first, as for any pinned sync; the gated script disables the Desktop handoff. On an npm or pnpm Child served through its census pair it also runs node --version (bounded to 10 s, read-only) to report whether the package launcher can apply an update. Writes the Home's Child observation cache.
+- Checks up to three Children at once. Each update plan call has a 60 s budget. A full POSIX installation older than 2.97.0 needs one more read-only call for its version. One operation per link per running Home.
+- On a Home-initiated link to a lightweight ocx-child on macOS or Linux, the Home reads status over SSH and records a verified relay build separately. The status block of an ephemeral link still shows installedVersion as null. Windows ocx-child and Child-initiated links receive no SSH check.
 
 ### `ocx link update`
 
@@ -905,12 +914,13 @@ State-changing: yes. JSON mode: `payload`.
 |---|---|---|
 | `--link-id` | string | Home-initiated link to update; repeatable, up to 64. |
 | `--all` | boolean | Every link in the Home's store, one Child at a time; Child-initiated links report unsupported. |
-| `--yes` | boolean | Confirms that each updated Child's OpenCodex restarts and its relayed turns end. |
+| `--yes` | boolean | Confirm that updating a Child may restart its runtime and interrupt relayed turns. |
 | `--no-wait` | boolean | Print the queued job and return. |
 | `--json` | boolean | Emit the ocx.link.child-job/1 document (always JSON). |
 
-- Runs a pinned sync --expect-link first to confirm the Child still belongs to this link, then the Child's own ocx update --plan through the served entry, then --yes with --expect-plan and a --not-after 120 s after the plan on the Child's own clock, through the link's pinned SSH trust. npm and pnpm installs apply through their Node launcher; Bun installs plan and apply on their served Bun entry. The target is always this Home's version; the Child refuses a downgrade.
-- Children below 2.97.0 receive no update command: from 2.93.0 they still get the identity sync, then report owner-action legacy-ocx; ocx-child and GOAT-managed Children report unsupported or owner-action; Windows Children are refused orchestrated apply (unsupported windows-apply). An update restarts the Child's OpenCodex and ends any turn currently relayed for it, so --yes is required. A pinned sync follows a successful, failed or rolled-back apply; an apply whose result is unknown is recorded and neither retried nor resynced, so re-check it with ocx link check.
+- For full installations the Home confirms the link with a pinned sync --expect-link, then runs ocx update --plan through the served entry. It uses the link's pinned SSH trust and applies the plan with --yes, --expect-plan and --not-after set to 120 s after the plan on the Child's clock. npm and pnpm installs apply through their Node launcher; Bun installs plan and apply on their served Bun entry. The target is always this Home's version; the Child refuses a downgrade.
+- Full installations below 2.97.0 receive no update command. From 2.93.0 they still get the identity sync and report owner-action legacy-ocx. GOAT-managed Children report unsupported or owner-action. Full Windows Children refuse orchestrated apply (unsupported windows-apply). An update of a full installation restarts OpenCodex and ends its relayed turns. A pinned sync follows a successful, failed or rolled-back full update. An unknown result is recorded without a retry or resync. Recheck with ocx link check.
+- For a connected lightweight ocx-child on macOS or Linux, an operator-requested update can replace the managed binary in place (replant) using a verified build and restart its relay. A busy link normally blocks replacement. Windows ocx-child requires owner action. Automatic jobs never replant.
 - Exit 0 all succeeded or up-to-date (with --no-wait: the job was accepted and may still be running), 6 partial (including a kept update whose follow-up sync failed), 1 failed, uncertain or an unknown state, 5 another operation holds the link, the only link named was started from the Child, the Home has no links or the command ran on a Child, 4 the link is unknown or the Home lacks Child operations. On a Home not bound to loopback it exits 1: these operations are not available there, and the dashboard has no controls for them.
 
 ### `ocx link sync`

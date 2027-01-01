@@ -1,15 +1,9 @@
-/* v2 styles for the Models page. Imported by design/theme.css into the `bridge`
-   layer, after bridge.css: above every v1 sheet, below Tailwind utilities. Prefer
-   Tailwind classes in the components; keep this file for what utilities cannot say.
-
-   Most Models markup still carries the v1 class names its tests and the v1 layout
-   rules (sticky rail, container-query stacking, wrap-safe provider header) rely on, so
-   this file repaints those classes in the React Bits application-UI language instead of
-   renaming them: a 12px surface card per group, an 8px inset body on the page colour,
-   hairline-ruled rows, quiet ghost actions, the inverse primary for on/selected. */
-
-/* ---- page head + tab track ------------------------------------------------- */
 .page-head:has(~ .models-page-tabs) { align-items: flex-start; margin-bottom: 18px; }
+@media (max-width: 640px) {
+  .page-head:has(~ .models-page-tabs) { flex-wrap: wrap; row-gap: 10px; }
+  .page-head:has(~ .models-page-tabs) > :first-child { flex: 1 1 100%; }
+  .models-settings-state .models-settings-k { white-space: normal; }
+}
 .codex-stale-banner { flex-wrap: wrap; margin-bottom: 16px; }
 .codex-stale-banner-text { flex: 1 1 18rem; }
 .main-inner.main-inner--combos > .codex-stale-banner { margin-inline: 36px; padding-inline: 10px; }
@@ -63,14 +57,12 @@
   line-height: 18px;
 }
 
-/* "?" disclosure: the delivery steps read as a quiet numbered list inside it */
 .models-about .models-delivery { margin: 0; max-width: none; color: var(--ocx-fg-muted); font-size: 13px; }
 .models-about .models-delivery > summary { padding: 6px 0 0; border-top: 1px solid var(--ocx-line); }
 .models-about .models-delivery-title { color: var(--ocx-fg); font-weight: 600; }
 .models-about .models-delivery-flow { white-space: normal; }
 .models-about .models-delivery-hint { border-left-color: var(--ocx-line-strong); }
 
-/* ---- settings summary: a calm stat strip --------------------------------- */
 .models-workspace-shell > .models-settings {
   margin: 0 0 20px;
   border: 0;
@@ -89,7 +81,6 @@
 }
 .models-settings > summary:hover { background: var(--ocx-accent-soft); }
 .models-settings > summary:focus-visible { outline: 2px solid var(--ocx-highlight); outline-offset: 2px; }
-/* the chevron: a quiet caret on the right edge, turning down when open */
 .models-settings > summary::before {
   position: absolute;
   top: 50%;
@@ -147,9 +138,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* a flag with no value (keep native, aliases on) reads as the value itself */
 .models-settings-kv:not(:has(.models-settings-v)) .models-settings-k { color: var(--ocx-fg); font-size: 13px; font-weight: 500; }
-/* open: the controls sit in an inset body on the page colour */
+@media (max-width: 640px) {
+  .models-settings > summary { flex-direction: column; padding: 10px 40px 10px 0; min-height: 0; }
+  .models-settings-title { padding: 0 14px 6px; }
+  .models-settings-kv { padding: 6px 14px; box-shadow: none; }
+}
 .models-settings-body {
   margin: 0 4px 4px;
   padding: 16px 18px;
@@ -164,7 +158,6 @@
 .models-settings-body .models-row-label { color: var(--ocx-fg); font-size: 13px; font-weight: 500; }
 .models-settings-body :is(.models-cap-row, .models-v2-detail-row) > .muted:first-child { color: var(--ocx-fg); font-size: 13px; font-weight: 500; }
 
-/* ---- workspace: rail + list ----------------------------------------------- */
 .models-workspace-shell .models-workspace-root { gap: 24px; grid-template-columns: minmax(220px, 252px) minmax(0, 1fr); }
 .models-workspace-shell .models-workspace-rail { gap: 8px; padding-right: 0; border-right: 0; }
 .models-workspace-shell .models-workspace-rail-header { align-items: center; padding: 6px 10px 2px; }
@@ -235,7 +228,6 @@
 .models-collapse-controls > .btn:hover:not(:disabled) { background: var(--ocx-accent-soft); color: var(--ocx-fg); }
 .models-custom-summary { border: 0; background: var(--ocx-accent-soft); color: var(--ocx-fg-muted); }
 
-/* ---- provider card -------------------------------------------------------- */
 .models-workspace-shell .models-provider-list { gap: 12px; }
 .models-workspace-shell .models-provider-card {
   padding: 0;
@@ -255,7 +247,6 @@
 .models-provider-toggle > span.text-body { color: var(--ocx-fg); font-size: 14.5px; font-weight: 600; letter-spacing: -0.01em; }
 .models-provider-count { color: var(--ocx-fg-subtle); font-family: var(--font-ui); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 
-/* chips + small badges: one quiet shape everywhere on the page */
 .models-workspace-shell .models-chip {
   padding: 0 7px;
   border: 0;
@@ -268,7 +259,6 @@
 .models-workspace-shell .models-chip:not(.models-chip--identifier) { font-family: var(--font-ui); font-variant-numeric: tabular-nums; }
 .models-workspace-shell .badge { border-radius: 6px; font-size: 11.5px; }
 
-/* primary actions: preset track + one "all on | all off" button pair */
 .models-bulk {
   display: inline-flex;
   align-items: center;
@@ -294,7 +284,6 @@
 .models-provider-actions .models-segmented { border: 0; border-radius: 10px; }
 .models-provider-actions .models-segmented > .btn { height: 26px; padding: 0 10px; font-size: 12.5px; }
 
-/* the quiet second line: rare per-provider settings, smaller and muted */
 .models-provider-tools.models-provider-actions {
   flex: 1 0 100%;
   justify-content: flex-start;
@@ -324,7 +313,6 @@
 .models-provider-tools .models-cap-cluster { margin-left: auto; padding-left: 8px; }
 .models-provider-tools .select-trigger { height: 28px; min-height: 0; font-size: 12.5px; }
 
-/* inset body: the page colour, a hairline ring, rows ruled like a data table */
 .models-workspace-shell .models-provider-body {
   margin: 0 4px 4px;
   padding: 0;
@@ -408,24 +396,22 @@
 .models-provider-body > .models-show-more:hover { background: var(--ocx-accent-soft); color: var(--ocx-fg); }
 .models-provider-body > p[role="status"] { padding: 10px 14px; margin: 0; }
 
-/* Narrow: the rail stacks above the list (the v1 container rule, restated at this layer so
-   the wider grid above cannot outrank it), and a row's actions drop under its name. */
 @container models-workspace (max-width: 720px) {
   .models-workspace-shell .models-workspace-root { grid-template-columns: minmax(0, 1fr); }
   .models-workspace-shell .models-workspace-rail { padding-bottom: 12px; border-bottom: 1px solid var(--ocx-line); }
   .models-provider-tools .models-cap-cluster { margin-left: 0; padding-left: 0; }
-  .models-provider-body .models-model-row { flex-wrap: wrap; }
-  .models-model-main { flex-basis: 0; }
+  .models-provider-body .models-model-row { flex-wrap: wrap; row-gap: 6px; }
+  .models-model-main { flex: 1 1 200px; }
+  .models-model-actions { flex-wrap: wrap; }
 }
 @media (max-width: 768px) {
   .models-workspace-shell .models-workspace-root { grid-template-columns: minmax(0, 1fr); }
   .models-provider-tools .models-cap-cluster { margin-left: 0; padding-left: 0; }
-  .models-provider-body .models-model-row { flex-wrap: wrap; }
-  .models-model-main { flex-basis: 0; }
+  .models-provider-body .models-model-row { flex-wrap: wrap; row-gap: 6px; }
+  .models-model-main { flex: 1 1 200px; }
+  .models-model-actions { flex-wrap: wrap; }
 }
 
-/* ---- Combos tab (full-bleed workspace) ------------------------------------- */
-/* the full-bleed container drops its padding; give the title back its top air */
 .main-inner.main-inner--combos > .page-head { padding-top: 28px; }
 #models-panel-combos .combos-workspace-rail { background: transparent; border-right: 1px solid var(--ocx-line); }
 #models-panel-combos .combos-workspace-rail-header { padding: 16px 16px 10px 36px; border-bottom: 0; flex-wrap: wrap; }
@@ -433,22 +419,32 @@
 #models-panel-combos .combos-workspace-rail-header .btn { max-width: 100%; min-width: 0; height: auto; white-space: normal; overflow-wrap: anywhere; }
 #models-panel-combos .combos-workspace-rail-header .combos-workspace-rail-title { font-size: 15px; letter-spacing: -0.01em; }
 #models-panel-combos .combos-workspace-rail-count { color: var(--ocx-fg-subtle); font-family: var(--font-ui); font-size: 12px; font-variant-numeric: tabular-nums; }
-#models-panel-combos .cwi-jev-quick-action { padding: 0 12px 8px 36px; }
+#models-panel-combos .cwi-jev-quick-action { padding: 0 16px 8px 36px; }
 #models-panel-combos .combos-workspace-rail-empty { padding-left: 36px; }
-#models-panel-combos .cwi-search-row { padding: 4px 12px 10px; border-bottom: 0; }
+#models-panel-combos .cwi-search-row { padding: 4px 16px 10px 36px; border-bottom: 0; }
 #models-panel-combos .cwi-search-input { height: 32px; min-height: 0; font-size: 13px; }
 #models-panel-combos .combos-workspace-rail-group + .combos-workspace-rail-group { margin-top: 6px; }
-#models-panel-combos .combos-workspace-rail-group-head { padding: 8px 20px 4px; color: var(--ocx-fg-subtle); font-size: 12px; font-weight: 500; }
+#models-panel-combos .combos-workspace-rail-group-head { padding: 8px 16px 4px 36px; color: var(--ocx-fg-subtle); font-size: 12px; font-weight: 500; }
 #models-panel-combos .combos-workspace-rail-group-head .pwi-dot { display: none; }
 #models-panel-combos .combos-workspace-rail-row {
-  width: calc(100% - 16px);
-  margin: 1px 8px;
-  padding: 8px 10px;
+  width: calc(100% - 44px);
+  margin: 1px 16px 1px 28px;
+  padding: 8px;
   min-height: 38px;
   border: 0;
   border-radius: 10px;
   color: var(--ocx-fg-muted);
   transition: background-color 0.2s, color 0.2s;
+}
+@media (max-width: 760px) {
+  #models-panel-combos .combos-workspace-rail-header,
+  #models-panel-combos .cwi-jev-quick-action,
+  #models-panel-combos .cwi-search-row,
+  #models-panel-combos .combos-workspace-rail-group-head,
+  #models-panel-combos .combos-workspace-rail-empty { padding-inline: 18px; }
+  #models-panel-combos .combos-workspace-rail-row { width: calc(100% - 20px); margin: 1px 10px; }
+  #models-panel-combos .combos-workspace-overview,
+  #models-panel-combos .combos-workspace-detail { padding: 16px 18px 28px; }
 }
 #models-panel-combos .combos-workspace-rail-row:hover { background: var(--ocx-accent-soft); color: var(--ocx-fg); }
 #models-panel-combos .combos-workspace-rail-row.combos-workspace-rail-row--selected {
@@ -464,7 +460,6 @@
 #models-panel-combos .combos-workspace-detail { padding: 20px 28px 32px; }
 #models-panel-combos .combos-workspace-overview-title { font-size: 18px; letter-spacing: -0.015em; }
 #models-panel-combos .combos-workspace-detail-head { border-bottom-color: var(--ocx-line); }
-/* overview counts: the same stat tiles as the catalog strip */
 #models-panel-combos .cwi-count-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: 10px; max-width: 640px; }
 #models-panel-combos .cwi-count-pill {
   flex-direction: column-reverse;
@@ -486,7 +481,6 @@
   letter-spacing: 0;
   text-transform: none;
 }
-/* attention + decision lists: a ruled list in one hairline frame */
 #models-panel-combos .cwi-attention-list { overflow: hidden; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--ocx-line); }
 #models-panel-combos .cwi-attention-row {
   padding: 10px 14px;
@@ -514,7 +508,6 @@
 #models-panel-combos .jev-stats-table :is(th, td) { border-bottom-color: var(--ocx-line); }
 #models-panel-combos .jev-stats-empty { border: 1px solid var(--ocx-line); border-radius: 12px; }
 
-/* ---- Routing tab: the same cards, tables and fields --------------------------- */
 #models-panel-routing .page-head { margin-bottom: 12px; }
 #models-panel-routing .panel {
   margin-bottom: 16px;
@@ -536,4 +529,5 @@
 #models-panel-routing .tbl tbody tr:last-child td { border-bottom: 0; }
 #models-panel-routing .field-label { color: var(--ocx-fg-subtle); font-size: 12px; font-weight: 500; }
 #models-panel-routing .model-card { border: 0; border-radius: 12px; background: var(--ocx-bg); box-shadow: inset 0 0 0 1px var(--ocx-line); }
+#models-panel-routing .model-card[aria-pressed="true"] { background: var(--ocx-raised); box-shadow: inset 0 0 0 1.5px var(--ocx-fg); }
 #models-panel-routing .badge { border-radius: 6px; }

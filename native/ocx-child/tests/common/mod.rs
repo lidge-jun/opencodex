@@ -21,8 +21,13 @@ use ocx_child::relay_auth::{
     compute_connection_proof, compute_relay_proof, relay_proof_matches, token_fingerprint_hex,
 };
 
+type ProbeGate = std::sync::mpsc::Sender<std::sync::mpsc::Sender<()>>;
+
 pub struct MockHomeState {
+    /// Let a test order probe responses independently of the background parity loop.
+    pub probe_gate: Mutex<Option<ProbeGate>>,
     pub spoof_listener_proof: AtomicBool,
+    pub require_future: AtomicBool,
     pub fast_mode: Mutex<Option<bool>>,
     pub catalog_slug: Mutex<String>,
     pub catalog_status: AtomicU16,
@@ -37,6 +42,34 @@ pub struct MockHomeState {
     /// unfinished response until the peer goes away.
     pub parity_mode: AtomicU8,
     pub parity_stalled: AtomicUsize,
+    /// How the Home breaks a `/v1/responses` or `/v1/models` exchange.
+    pub data_fault: Mutex<DataFault>,
+    /// `/v1/responses` requests whose whole body reached the Home: each one is a turn it may run.
+    pub turns_received: AtomicUsize,
+}
+
+/// Where a data exchange breaks. The first variant breaks before the data request exists; every
+/// other one breaks after the Child started sending it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DataFault {
+    #[default]
+    None,
+    /// The connection ends before the relay challenge is answered.
+    DropDuringPreflight,
+    /// The connection ends with most of the request body unread.
+    DropMidBody,
+    /// The Home turns the request away and closes with most of the body unread.
+    BusyBeforeBody,
+    /// The connection ends once the whole request was read, before any answer.
+    DropBeforeHead,
+    MalformedHead,
+    OversizedHead,
+    InvalidFraming,
+    OversizedBody,
+    /// An interim head and then nothing.
+    DropAfterContinue,
+    /// The answer has started streaming when the connection ends.
+    DropMidStream,
 }
 
 pub struct MockHomeServer {
@@ -54,7 +87,9 @@ impl MockHomeServer {
         let key_id = key_id.to_owned();
         let link_id = link_id.to_owned();
         let state = Arc::new(MockHomeState {
+            probe_gate: Mutex::new(None),
             spoof_listener_proof: AtomicBool::new(false),
+            require_future: AtomicBool::new(false),
             fast_mode: Mutex::new(None),
             catalog_slug: Mutex::new("home-initial".to_owned()),
             catalog_status: AtomicU16::new(200),
@@ -67,6 +102,8 @@ impl MockHomeServer {
             stop: AtomicBool::new(false),
             parity_mode: AtomicU8::new(0),
             parity_stalled: AtomicUsize::new(0),
+            data_fault: Mutex::default(),
+            turns_received: AtomicUsize::new(0),
         });
         let st = Arc::clone(&state);
         let handle = thread::spawn(move || {
@@ -148,6 +185,18 @@ fn handle_mock_home_socket(
     }
     assert!(pre.header("authorization").is_none());
     assert!(pre.header("x-opencodex-api-key").is_none());
+    let gate = st.probe_gate.lock().unwrap().clone();
+    if let Some(gate) = gate {
+        if pre.header("x-opencodex-link-probe") != Some("1") {
+            return;
+        }
+        let (release, wait) = std::sync::mpsc::channel();
+        if gate.send(release).is_err() || wait.recv().is_err() {
+            return;
+        }
+    } else if *st.data_fault.lock().unwrap() == DataFault::DropDuringPreflight {
+        return;
+    }
     let ver = parse_query_param(&pre.query, "version").unwrap_or_default();
     let q_key = parse_query_param(&pre.query, "key").unwrap_or_default();
     let q_link = parse_query_param(&pre.query, "link").unwrap_or_default();
@@ -180,8 +229,13 @@ fn handle_mock_home_socket(
     };
     let generation = "mock-home-inst:1";
     let conn_proof = compute_connection_proof(fp, key_id, link_id, &nonce, generation).unwrap();
+    let caps = if st.require_future.load(Ordering::SeqCst) {
+        required_capability_headers(fp, key_id, link_id, &nonce)
+    } else {
+        String::new()
+    };
     let pre_resp = format!(
-        "HTTP/1.1 204 No Content\r\nx-opencodex-link-proof: {listener_proof}\r\nx-opencodex-link-connection: {generation}\r\nx-opencodex-link-connection-proof: {conn_proof}\r\ncache-control: no-store\r\n\r\n"
+        "HTTP/1.1 204 No Content\r\nx-opencodex-link-proof: {listener_proof}\r\nx-opencodex-link-connection: {generation}\r\nx-opencodex-link-connection-proof: {conn_proof}\r\ncache-control: no-store\r\n{caps}\r\n"
     );
     if writer.write_all(pre_resp.as_bytes()).is_err() || writer.flush().is_err() || is_probe {
         return;
@@ -211,11 +265,32 @@ fn handle_mock_home_socket(
     }
 
     let v = validate_and_sanitize_request_headers(&data_req.headers).unwrap();
+    let fault = match data_req.path.as_str() {
+        "/v1/responses" | "/v1/models" => *st.data_fault.lock().unwrap(),
+        _ => DataFault::None,
+    };
+    if fault == DataFault::DropMidBody {
+        let _ = reader.read_exact(&mut [0u8; 1]);
+        return;
+    }
+    if fault == DataFault::BusyBeforeBody {
+        let _ = writer.write_all(
+            b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 7\r\nContent-Length: 4\r\n\r\nbusy",
+        );
+        return;
+    }
     let body = if data_req.method == "POST" {
         read_bounded_body(&mut reader, v.framing, 1024 * 1024).unwrap()
     } else {
         Vec::new()
     };
+    if data_req.path == "/v1/responses" {
+        st.turns_received.fetch_add(1, Ordering::SeqCst);
+    }
+    if fault != DataFault::None {
+        write_broken_answer(&mut writer, fault);
+        return;
+    }
 
     match (data_req.method.as_str(), data_req.path.as_str()) {
         ("GET", "/readyz") => {
@@ -324,6 +399,32 @@ fn handle_mock_home_socket(
             );
         }
     }
+    let _ = writer.flush();
+}
+
+/// What `fault` leaves on the wire before the connection ends.
+fn write_broken_answer(writer: &mut TcpStream, fault: DataFault) {
+    let _ = match fault {
+        DataFault::MalformedHead => writer.write_all(b"not an http answer\r\n\r\n"),
+        DataFault::OversizedHead => write!(
+            writer,
+            "HTTP/1.1 200 OK\r\nx-padding: {}\r\nContent-Length: 0\r\n\r\n",
+            "a".repeat(80 * 1024)
+        ),
+        DataFault::InvalidFraming => {
+            writer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: nope\r\n\r\n")
+        }
+        DataFault::OversizedBody => write!(
+            writer,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            ocx_child::http_wire::LINK_RELAY_BODY_MAX_BYTES + 1
+        ),
+        DataFault::DropAfterContinue => writer.write_all(b"HTTP/1.1 100 Continue\r\n\r\n"),
+        DataFault::DropMidStream => writer.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\nf\r\ndata: {\"a\":1}\n\n\r\n",
+        ),
+        _ => Ok(()),
+    };
     let _ = writer.flush();
 }
 
@@ -474,13 +575,14 @@ pub fn child_command(
     listen_port: u16,
     args: &[&str],
 ) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ocx-child"));
+    let mut cmd = process::command(env!("CARGO_BIN_EXE_ocx-child"));
     #[cfg(all(windows, debug_assertions))]
     cmd.env("OCX_CHILD_TEST_KEEP_JOB", "1");
     cmd.args(args)
         .env("OPENCODEX_HOME", ocx_home)
         .env("CODEX_HOME", codex_home)
         .env("OCX_CHILD_LISTEN_PORT", listen_port.to_string())
+        .env("OCX_CHILD_ACP_QUOTA_REPORT", "0")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     cmd
@@ -568,4 +670,33 @@ pub fn unique_link_port() -> u16 {
         }
     }
     panic!("no loopback listen port left that this test process has not already used");
+}
+
+pub mod process {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Launch integration test subprocesses"
+    )]
+    pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+        std::process::Command::new(program)
+    }
+}
+
+pub mod config {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Read the process fixture configuration"
+    )]
+    pub fn var(key: &str) -> Result<String, std::env::VarError> {
+        std::env::var(key)
+    }
+}
+
+pub fn required_capability_headers(fp: &str, key: &str, link: &str, nonce: &str) -> String {
+    use hmac::{Hmac, Mac};
+    use ocx_child::platform::{hex_decode_lower, hex_encode};
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&hex_decode_lower(fp).unwrap()).unwrap();
+    mac.update(format!("opencodex-link-caps-v1\0{key}\0{link}\0{nonce}\0future;req").as_bytes());
+    let proof = hex_encode(&mac.finalize().into_bytes());
+    format!("x-opencodex-link-caps: future;req\r\nx-opencodex-link-caps-proof: {proof}\r\n")
 }

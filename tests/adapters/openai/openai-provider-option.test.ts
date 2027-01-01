@@ -85,7 +85,6 @@ describe("OpenAI single-provider option foundation", () => {
       baseUrl: "https://api.openai.com/v1",
       responsesPath: "/other",
     })).toBe(false);
-    // The conventional defaults still classify: no `responsesPath` resolves to `/v1/responses`.
     expect(isOpenAiOperatedResponsesDestination({
       ...responsesProvider,
       baseUrl: "https://api.openai.com",

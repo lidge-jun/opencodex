@@ -1,4 +1,3 @@
-/** Offline projection contracts only; these tests do not establish live model behavior. */
 import { describe, expect, test } from "bun:test";
 import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
 import { SUMMARY_PREFIX, encodeCompactionSummary } from "../../src/responses/compaction";

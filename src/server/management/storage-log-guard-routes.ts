@@ -117,7 +117,7 @@ interface StorageScanFlight {
 }
 const storageScanFlights = new Map<string, StorageScanFlight>();
 
-export function sharedStorageScan(
+function sharedStorageScan(
   codexHome: string,
   scan: (codexHome: string) => Promise<StorageReport> = scanStorageAsync,
 ): Promise<StorageReport> {
@@ -135,11 +135,6 @@ export function sharedStorageScan(
   return flight.promise;
 }
 
-/**
- * Log Guard results that are refused before anything under CODEX_HOME is touched. Anything
- * else (success, a database or config write failure, `busy` which compaction can report
- * after partial progress, a post-compaction integrity failure) may have changed storage.
- */
 const REFUSED_BEFORE_CHANGE: ReadonlySet<string> = new Set([
   "unsupported_schema",
   "codex_running",
@@ -149,7 +144,7 @@ const REFUSED_BEFORE_CHANGE: ReadonlySet<string> = new Set([
   "auto_vacuum_not_incremental",
 ]);
 
-export function logGuardResultMayHaveChangedStorage(
+function logGuardResultMayHaveChangedStorage(
   result: CodexLogGuardMutationResult | CodexLogGuardCompactionResult,
 ): boolean {
   if (result.ok) return true;

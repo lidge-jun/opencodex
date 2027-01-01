@@ -1,8 +1,9 @@
 /**
  * Contract for src/codex/config-write-lock.ts: every opencodex-originated
- * config.toml write serializes through `<config>.ocx-write.lock`.
+ * config.toml write serializes through `<config>.lock`, and through 2.101 also excludes older
+ * processes that know only `<config>.ocx-write.lock`.
  *
- * The lock primitive itself is prompt-lock's, covered by codex-prompt-lock.
+ * The lock itself is covered by integrations-writer-lock.
  * These tests pin the part that is NEW here: each writer honors the shared
  * lock — while another holder has it the writer refuses fast and leaves the
  * file byte-identical — and a caller that already holds the file can pass its
@@ -24,7 +25,8 @@ import {
   withConfigWriteLock,
   withConfigWriteLockHeld,
 } from "../../src/codex/config-write-lock";
-import { release, tryAcquire, type LockDeps, type LockHandle } from "../../src/codex/prompt-lock";
+import { release as releaseOlder, tryAcquire, type LockDeps } from "../../src/codex/prompt-lock";
+import { releaseWriterLockSync as release, tryHoldWriterLockSync, type HeldWriterLock } from "../../src/integrations/writer-lock";
 import {
   isMultiAgentV2Enabled,
   setAgentsEnabled,
@@ -48,14 +50,47 @@ function fixtureConfig(content: string): string {
 }
 
 /** Hold the shared write lock on `configPath` from outside the writer under test. */
-function holdLock(configPath: string): LockHandle {
-  const acquired = tryAcquire(configWriteLockPath(configPath), alive);
-  if (!acquired.ok) throw new Error("setup: could not take the lock under test");
-  return acquired.handle;
+function holdLock(configPath: string): HeldWriterLock {
+  const attempt = tryHoldWriterLockSync(join(realpathSync.native(join(configPath, "..")), "config.toml"), "test");
+  if (attempt.kind !== "held") throw new Error("setup: could not take the lock under test");
+  return attempt.lock;
+}
+
+/** The only lock OpenCodex up to 2.100 takes. */
+function olderLockPath(configPath: string): string {
+  return configWriteLockPath(configPath).replace(/\.lock$/, ".ocx-write.lock");
 }
 
 afterEach(() => {
   while (roots.length) removeTreeWithRetry(roots.pop()!);
+});
+
+describe("a process that knows only the older lock", () => {
+  test("holding it keeps this process out, and leaves nothing behind", () => {
+    const path = fixtureConfig("x = 1\n");
+    const older = tryAcquire(olderLockPath(path), alive);
+    if (!older.ok) throw new Error("setup");
+    expect(withConfigWriteLock(path, () => "ran")).toEqual({ ok: false, error: "locked" });
+    expect(existsSync(configWriteLockPath(path))).toBe(false);
+    releaseOlder(older.handle);
+    expect(withConfigWriteLock(path, () => "ran")).toEqual({ ok: true, value: "ran" });
+  });
+
+  test("is kept out while this process writes, and let in after it", () => {
+    const path = fixtureConfig("x = 1\n");
+    withConfigWriteLock(path, () => {
+      expect(tryAcquire(olderLockPath(path), alive)).toEqual({ ok: false, error: "locked" });
+    });
+    expect(existsSync(olderLockPath(path))).toBe(false);
+  });
+
+  test("a section whose older lock was taken over is no longer held", () => {
+    const path = fixtureConfig("x = 1\n");
+    withConfigWriteLock(path, handle => {
+      unlinkSync(olderLockPath(path));
+      expect(withConfigWriteLockHeld(path, handle, () => "ran")).toMatchObject({ ok: false, error: "unsafe" });
+    });
+  });
 });
 
 describe("withConfigWriteLock", () => {
@@ -229,21 +264,20 @@ describe("every writer honors the shared lock", () => {
       const {writeJournal,markJournalInjectedState,restoreJournalState}=require('./src/codex/journal');
       const {removeCodexConfig,retainOcxProviderTableOnDisk}=require('./src/codex/inject/remove');
       const {restoreNativeCodex}=require('./src/codex/inject/restore');
-      const {tryAcquire,release,stillHeld}=require('./src/codex/prompt-lock');
-      const {configWriteLockPath}=require('./src/codex/config-write-lock');
+      const {tryHoldWriterLockSync,releaseWriterLockSync,writerLockHeld}=require('./src/integrations/writer-lock');
       const config=require('./src/codex/paths').CODEX_CONFIG_PATH,journal=path.join(path.dirname(config),'opencodex-journal.json');
       const original=fs.readFileSync(config,'utf8');
       writeJournal(); fs.writeFileSync(config,'# opencodex-managed\\nopenai_base_url = "http://127.0.0.1:10100/v1"\\n');
       markJournalInjectedState(fs.readFileSync(config,'utf8'),null,{injectedOpenaiBaseUrl:'http://127.0.0.1:10100/v1',injectedRealtimeWsBaseUrl:null,injectedCatalogPath:null});
-      const held=tryAcquire(configWriteLockPath(config)); if(!held.ok)throw Error('setup');
+      const held=tryHoldWriterLockSync(config,'test'); if(held.kind!=='held')throw Error('setup');
       const before=[config,journal].map(p=>fs.readFileSync(p,'utf8'));
       const replay=restoreJournalState(),remove=removeCodexConfig();
       let retainRefused=false;try{retainOcxProviderTableOnDisk('[model_providers.opencodex]\\nname="fixture"\\n');}catch{retainRefused=true;}
       const restore=restoreNativeCodex();
       const untouched=[config,journal].every((p,i)=>fs.readFileSync(p,'utf8')===before[i]);
-      const nested=restoreJournalState({heldConfigWriteLock:held.handle});
-      const ownerSurvived=stillHeld(held.handle);
-      release(held.handle);
+      const nested=restoreJournalState({heldConfigWriteLock:held.lock});
+      const ownerSurvived=writerLockHeld(held.lock);
+      releaseWriterLockSync(held.lock);
       console.log(JSON.stringify({replayBusy:replay.lockBusy,removeSuccess:remove.success,retainRefused,restoreConfig:restore.artifacts.config,untouched,nestedComplete:nested.complete,originalRestored:fs.readFileSync(config,'utf8')===original,journalRemoved:!fs.existsSync(journal),ownerSurvived}));
     `], { cwd: repoRoot(), env: { ...process.env, CODEX_HOME: home, OPENCODEX_HOME: join(home, ".ocx-fixture") }, stdout: "pipe", stderr: "pipe" });
     expect(child.exitCode, child.stderr.toString()).toBe(0);
@@ -262,12 +296,11 @@ describe("every writer honors the shared lock", () => {
       const eligibility=require('./src/codex/inject-coordination');
       const mock=spyOn(eligibility,'codexWriteCoordinationEligibility').mockReturnValue({kind:'legacy-uncoordinated',reason:'synthetic fixture'});
       const {injectCodexConfig}=require('./src/codex/inject');
-      const {tryAcquire,release}=require('./src/codex/prompt-lock');
-      const {configWriteLockPath}=require('./src/codex/config-write-lock');
+      const {tryHoldWriterLockSync,releaseWriterLockSync}=require('./src/integrations/writer-lock');
       const config=path.join(process.env.CODEX_HOME,'config.toml'),before=fs.readFileSync(config,'utf8');
-      const held=tryAcquire(configWriteLockPath(config));if(!held.ok)throw Error('setup');
+      const held=tryHoldWriterLockSync(config,'test');if(held.kind!=='held')throw Error('setup');
       try {const result=await injectCodexConfig(10100,undefined,{lockTimeoutMs:0});console.log(JSON.stringify({result,unchanged:fs.readFileSync(config,'utf8')===before}));}
-      finally{release(held.handle);mock.mockRestore();}
+      finally{releaseWriterLockSync(held.lock);mock.mockRestore();}
     `], { cwd: repoRoot(), env: { ...process.env, CODEX_HOME: home, OPENCODEX_HOME: join(home, ".ocx-fixture") }, stdout: "pipe", stderr: "pipe" });
     expect(child.exitCode, child.stderr.toString()).toBe(0);
     const out = JSON.parse(child.stdout.toString().trim().split("\n").at(-1)!);
@@ -404,9 +437,9 @@ describe("canonical destination hardening", () => {
   });
   test("timeout zero makes exactly one immediate attempt", async () => {
     const { spyOn } = await import("bun:test");
-    const primitive = await import("../../src/codex/prompt-lock");
+    const primitive = await import("../../src/integrations/writer-lock");
     const config = fixtureConfig("same"); holdLock(config);
-    const spy = spyOn(primitive, "tryAcquire");
+    const spy = spyOn(primitive, "tryHoldWriterLockSync");
     try {
       const result = await acquireConfigWriteLock(config, { timeoutMs: 0, sleep: async () => { throw Error("must not wait"); } });
       expect(result).toEqual({ ok: false, error: "locked" }); expect(spy).toHaveBeenCalledTimes(1);
@@ -463,8 +496,8 @@ describe("canonical destination hardening", () => {
       const profile=path.join(process.env.CODEX_HOME,'opencodex.config.toml'),journal=path.join(process.env.CODEX_HOME,'opencodex-journal.json');
       fs.renameSync(config,target);fs.symlinkSync(target,config);fs.writeFileSync(replacement,'post');fs.writeFileSync(profile,'profile');fs.writeFileSync(journal,'retained-evidence');
       locks.withConfigWriteLock(config,held=>{section.beginCodexWriteSection(held);
-        // This section published the 'post' bytes, so compensation owns reverting them.
-        locks.recordPublishedConfigDigest(held,locks.configDigest('post'));
+        // This section published the 'post' bytes and the profile, so compensation owns reverting them.
+        locks.recordPublishedConfigDigest(held,locks.configDigest('post'));locks.recordPublishedCodexProfile(held,'profile');
         const original=section.publishCodexArtifact;let swapped=false;
         const spy=spyOn(section,'publishCodexArtifact').mockImplementation((...args)=>{if(!swapped){swapped=true;fs.unlinkSync(config);fs.symlinkSync(replacement,config);}return original(...args)});
         const result=coordination.restoreCodexPreImages({config:'pre',profile:null,journal:null},held);spy.mockRestore();
@@ -549,12 +582,11 @@ describe("SQLite order and retained recovery authority", () => {
       expect(new TextDecoder().decode(ready.value)).toContain("sqlite-held");
       const contender = Bun.spawnSync([process.execPath, "-e", `
         const {spyOn}=require('bun:test'),config=require('./src/config'),locks=require('./src/codex/config-write-lock');
-        const primitive=require('./src/codex/prompt-lock'),paths=require('./src/codex/paths');
+        const paths=require('./src/codex/paths');
         const original=config.withConfigMutationLockSync;let sawConfigFirst=false;
         const spy=spyOn(config,'withConfigMutationLockSync').mockImplementation((...args)=>{
-          const probe=primitive.tryAcquire(locks.configWriteLockPath(paths.CODEX_CONFIG_PATH));
+          const probe=locks.withConfigWriteLock(paths.CODEX_CONFIG_PATH,()=>true);
           if(!probe.ok&&probe.error==='locked')sawConfigFirst=true;
-          if(probe.ok)primitive.release(probe.handle);
           return original(...args);
         });
         try{let result;try{result=await require('./src/codex/inject').injectCodexConfig(20201,undefined,{lockTimeoutMs:0});}catch(error){result={code:error.code};}
@@ -649,7 +681,7 @@ describe("publication and unsafe caller regressions", () => {
       const locks=require('./src/codex/config-write-lock'),features=require('./src/codex/features');
       const prompts=require('./src/codex/prompt-layers'),journal=require('./src/codex/journal');
       const config=require('./src/codex/paths').CODEX_CONFIG_PATH,store=path.join(path.dirname(config),'opencodex-prompt.json');
-      const lock=locks.configWriteLockPath(config),evidence=JSON.stringify({pid:123,token:'legacy',acquiredAt:0});fs.writeFileSync(lock,evidence);
+      const lock=locks.configWriteLockPath(config).replace(/\\.lock$/,'.ocx-write.lock'),evidence=JSON.stringify({pid:123,token:'legacy',acquiredAt:0});fs.writeFileSync(lock,evidence);
       const before=fs.readFileSync(config,'utf8');
       const feature=features.setAgentsEnabled(false,config);
       const snapshot=prompts.readPromptLayers({configPath:config,storePath:store});
@@ -1073,9 +1105,9 @@ for (const point of ["wrapper entry", "initial spawn validator"]) test(`transiti
   const canonical = fs.realpathSync.native(a), home = join(canonical, ".."), root = fs.mkdtempSync(join(tmpdir(), "ocx-staged-entry-")); roots.push(root);
   const alias = join(root, "home"), bHome = fs.realpathSync.native(join(b, "..")); fs.symlinkSync(home, alias, "junction");
   const retarget = () => { fs.unlinkSync(alias); fs.symlinkSync(bHome, alias, "junction"); };
-  const writer = atomic.atomicWriteFile, realpath = fs.realpathSync.native; let staged = false, homeReads = 0, children = 0;
-  const publication = spyOn(atomic, "atomicWriteFile").mockImplementation((path, content, io, hooks) => {
-    writer(path, content, io, hooks);
+  const writer = atomic.atomicWriteFileNoFollowUnclaimed, realpath = fs.realpathSync.native; let staged = false, homeReads = 0, children = 0;
+  const publication = spyOn(atomic, "atomicWriteFileNoFollowUnclaimed").mockImplementation((path, content, hooks) => {
+    writer(path, content, hooks);
     if (path === canonical && content.includes("enabled = false")) {
       staged = true;
       expect(content).not.toContain("max_threads =");
@@ -1123,11 +1155,11 @@ for (const point of ["wrapper entry", "spawn revalidation"]) test(`changed canon
   const fs = await import("node:fs"), { spyOn } = await import("bun:test");
   const atomic = await import("../../src/config/atomic-write");
   const original = Buffer.from("# preserve bytes\r\n[agents]\r\nmax_threads = 7\r\n");
-  const a = fixtureConfig(original.toString()), canonical = fs.realpathSync.native(a), writer = atomic.atomicWriteFile;
+  const a = fixtureConfig(original.toString()), canonical = fs.realpathSync.native(a), writer = atomic.atomicWriteFileNoFollowUnclaimed;
   const replace = () => { fs.writeFileSync(a + ".replacement", "independent replacement"); fs.renameSync(a + ".replacement", a); };
   let staged = false, children = 0;
-  const publication = spyOn(atomic, "atomicWriteFile").mockImplementation((path, content, io, hooks) => {
-    writer(path, content, io, hooks);
+  const publication = spyOn(atomic, "atomicWriteFileNoFollowUnclaimed").mockImplementation((path, content, hooks) => {
+    writer(path, content, hooks);
     if (path === canonical && content.includes("enabled = false")) { staged = true; if (point === "wrapper entry") replace(); }
   });
   try {
@@ -1156,7 +1188,7 @@ test("failed standalone toggle restores its exact preimage", async () => {
 
 test("acquisition witnesses the inode after a preceding writer commits and releases", () => {
   const path = fixtureConfig('model = "before"\n');
-  const lockPath = configWriteLockPath(path);
+  const lockPath = olderLockPath(path);
   const acquire = promptLock.tryAcquire;
   let interleaved = false;
   const spy = spyOn(promptLock, "tryAcquire").mockImplementation((file, deps) => {
@@ -1189,7 +1221,7 @@ test("acquisition refuses a canonical retarget before entering the write section
   const alias = join(parent, "home");
   const aHome = realpathSync(join(a, "..")), bHome = realpathSync(join(b, ".."));
   symlinkSync(aHome, alias, "junction");
-  const path = join(alias, "config.toml"), lockPath = configWriteLockPath(path);
+  const path = join(alias, "config.toml"), lockPath = olderLockPath(path), sharedPath = configWriteLockPath(path);
   const acquire = promptLock.tryAcquire;
   let retargeted = false, entered = false;
   const spy = spyOn(promptLock, "tryAcquire").mockImplementation((file, deps) => {
@@ -1200,7 +1232,7 @@ test("acquisition refuses a canonical retarget before entering the write section
     return acquire(file, deps);
   });
   try {
-    expect(withConfigWriteLock(path, () => { entered = true; })).toEqual({ ok: false, error: "unsafe", detail: lockPath });
+    expect(withConfigWriteLock(path, () => { entered = true; })).toEqual({ ok: false, error: "unsafe", detail: sharedPath });
     expect(entered).toBe(false);
     expect(readFileSync(a, "utf8")).toBe('model = "a"\n');
     expect(readFileSync(b, "utf8")).toBe('model = "b"\n');
@@ -1210,7 +1242,7 @@ test("acquisition refuses a canonical retarget before entering the write section
 
 
 test("acquisition does not admit a dangling symlink as a preceding writer's deletion", () => {
-  const path = fixtureConfig('model = "a"\n'), lockPath = configWriteLockPath(path);
+  const path = fixtureConfig('model = "a"\n'), lockPath = olderLockPath(path);
   const acquire = promptLock.tryAcquire;
   let changed = false, entered = false;
   const spy = spyOn(promptLock, "tryAcquire").mockImplementation((file, deps) => {

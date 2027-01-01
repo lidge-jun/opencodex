@@ -169,6 +169,11 @@ error. Capacity refusal does not mark the account as needing reauthentication,
 so signing in again is unnecessary for this error. A refresh that never settles
 can continue occupying capacity; the limit does not impose a refresh deadline.
 
+`OAuth token refresh owner became stale` with HTTP 503 and `Retry-After: 1` is the
+same kind of temporary refusal: another request or process took over the refresh
+for this account. Retry shortly; you do not need to sign in again. If the same
+message comes with HTTP 401 and does not go away, sign in to that account again.
+
 ## A listed model is unavailable
 
 A model in the picker is not a grant for every account in the pool. For a registered ungated native model, when an account returns the exact unsupported-model refusal, automatic routing remembers that account/model pair and prefers another usable account on later requests. This also covers newly configured and discovered native models; an absent roster entry alone does not deny them. Explicit account selections remain authoritative, and no alternative can serve the request when every usable account lacks that model or has exhausted its quota.

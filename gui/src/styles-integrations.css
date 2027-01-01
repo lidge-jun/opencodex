@@ -1,10 +1,3 @@
-/* Integrations surfaces (devlog/_fin/260802_client_toggle_api/060).
-   Existing tokens only — no new color is introduced here. */
-
-/* Conflict and Cannot-verify are the two states a user must not misread as
-   ordinary drift, so they carry the same danger color with different weight:
-   filled for a conflict we can describe, outlined for a file we could not
-   even read. */
 .integration-badge--danger { background: var(--red-soft); color: var(--red); }
 .integration-badge--danger-outline { background: transparent; color: var(--red); border-color: var(--red); }
 
@@ -13,21 +6,7 @@
 .integration-summary-label { font-size: var(--text-caption); color: var(--muted); }
 .integration-summary .btn { margin-left: auto; }
 
-/* `stretch` (the grid default) already equalizes row heights; what varied was
-   the CONTENT height, because a two-line config path pushed the action row
-   down while a one-line one did not. Reserving the detail line's height keeps
-   the switches on one baseline across the row. */
-/* `minmax(260px, …)` is a floor the track cannot go under, so on a 320px viewport
-   the card stayed 260px wide inside a content box narrower than that and its action
-   row spilled out — measured at left=326, right=409 against a 320px page. Wrapping
-   the floor in `min()` keeps the two-column intent on wide screens while letting a
-   narrow one fall back to the width it actually has. */
 .integration-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 12px; list-style: none; padding: 0; margin: 14px 0; }
-/*
-  One full-width row, not a wide card: no grid cell, no hover border, no
-  stretched title. `flex-wrap` is what keeps long German/Russian action copy
-  moving below the label at 320-390px instead of clipping.
-*/
 .integration-api-keys-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 14px; margin: 14px 0 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--raised); }
 .integration-api-keys-copy { display: flex; flex-direction: column; gap: 2px; flex: 1 1 220px; min-width: 0; }
 .integration-api-keys-copy h4 { margin: 0; }
@@ -35,25 +14,18 @@
 .integration-card { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--raised); }
 .integration-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .integration-card-head h4 { margin: 0; }
-/* Stretched link: the title is the real control and its ::after covers the
-   card, so the whole card navigates from ONE tab stop named after the client.
-   The action row is lifted above that overlay — it needs `position` as well as
-   `z-index`, since neither the row nor the shared `.switch` sets one, and
-   without it the overlay silently swallows every toggle. */
 .integration-card-link { appearance: none; background: none; border: none; padding: 0; margin: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .integration-card-link::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius); }
 .integration-card-link:focus-visible { outline: none; }
-.integration-card-link:focus-visible::after { outline: 2px solid var(--accent-ring); outline-offset: -2px; }
+.integration-card-link:focus-visible::after { outline: 2px solid var(--ocx-highlight, var(--accent-ring)); outline-offset: -2px; }
 .integration-card:hover { border-color: var(--accent-ring); }
-/* The "Update needed" pill as a button: it must sit above the stretched link's overlay or the card swallows the click. */
-.integration-badge-action { appearance: none; font: inherit; cursor: pointer; position: relative; z-index: 1; }
+.integration-badge-action { appearance: none; font: inherit; cursor: pointer; position: relative; z-index: 1; min-height: 24px; }
 .integration-badge-action:hover:not(:disabled) { filter: brightness(1.2); text-decoration: underline; }
-.integration-badge-action:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 2px; }
+.integration-badge-action:focus-visible { outline: 2px solid var(--ocx-highlight, var(--accent-ring)); outline-offset: 2px; }
 .integration-badge-action:disabled { cursor: progress; opacity: 0.7; }
-/* The row that carried the overflow outward: a long action label used to push the
-   whole row past the card edge instead of moving to a second line. */
 .integration-card-actions { position: relative; z-index: 1; display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: 10px; margin-top: auto; }
 .integration-card-actions .btn { margin-left: auto; }
+.integration-card[data-client="orca"] .integration-card-actions { gap: var(--space-1-5); }
 
 .integration-empty { padding: 20px; border: 1px dashed var(--border); border-radius: var(--radius); text-align: center; color: var(--muted); }
 
@@ -73,9 +45,6 @@
 .droid-reasoning-unsupported li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 4px 0; }
 .droid-reasoning-unsupported .btn { margin-left: auto; }
 
-/* One brand mark, four surfaces. Sized from a custom property so the same three
-   rules serve the 14px tab strip, the 20px overview card and the 24px client
-   page header without a variant class per size. */
 .client-mark {
   display: inline-flex;
   align-items: center;
@@ -91,10 +60,6 @@
   border-radius: 2px;
 }
 
-/* A single-ink mark is painted with the surrounding text color instead of its
-   own, so it follows the theme. Without this a white-on-transparent logo is
-   invisible in light mode and a near-black one invisible in dark -- which is
-   not hypothetical, it shipped that way for prime, opencode and kimi. */
 .client-mark--mask {
   background: var(--text);
   mask-size: contain;
@@ -105,8 +70,6 @@
   -webkit-mask-position: center;
 }
 
-/* Placeholder for a client whose vendor publishes no usable asset. Honest about
-   being one: muted, and the slot a real mark drops into later. */
 .client-mark--monogram {
   font-size: var(--text-label);
   font-weight: var(--weight-semibold);
@@ -117,53 +80,43 @@
   background: var(--raised);
 }
 
-/* The card head is space-between, so without this the badge would land between
-   the mark and the title. The title takes the free space instead. */
 .integration-card-head h4 { flex: 1 1 auto; min-width: 0; }
 
 .page-tab > .client-mark { margin-right: 6px; vertical-align: -2px; }
 .integration-client-head .switch { margin-left: auto; }
 
-/* A config path is the thing a user copies when a refusal tells them to
-   finish by hand, so it must never be truncated into uselessness. */
 .integration-path { font-family: var(--font-code); font-size: var(--text-caption); color: var(--muted); overflow-wrap: anywhere; margin: 4px 0; }
 .integration-meta { font-size: var(--text-caption); color: var(--muted); }
-/* Two lines of a long config path, so a card with a short path and a card with
-   a wrapped one land their action rows on the same line. */
 .integration-card .integration-path,
 .integration-card .integration-meta { margin: 0; min-height: calc(var(--text-caption) * var(--leading-ui) * 2); }
 
-/*
-  One boundary, separators inside.
-
-  The journal used to give every row its own border and radius, which read as a
-  stack of loose strips rather than a list — and both surfaces rendered up to
-  fifty of them under the real controls. A single container border with
-  `border-top` separators states the same grouping once.
-*/
 .integration-history { margin: 8px 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--raised); overflow: hidden; }
 .integration-history-list { list-style: none; padding: 0; margin: 0; }
 .integration-history-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; }
-/* Separators only BETWEEN rows: the container already draws the outer edges,
-   and the disclosure below supplies its own top rule. */
 .integration-history-list .integration-history-row + .integration-history-row { border-top: 1px solid var(--border-soft); }
 .integration-history-older { border-top: 1px solid var(--border-soft); }
 .integration-history-older > summary { padding: 8px 12px; color: var(--muted); font-size: var(--text-caption); cursor: pointer; }
 .integration-history-older > summary:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: -2px; }
-/* The disclosure's own rows sit under the summary, so the first one needs the
-   separator the sibling selector above cannot give it. */
 .integration-history-older .integration-history-row:first-child { border-top: 1px solid var(--border-soft); }
 .integration-history-more { margin: 8px 12px; }
+.integration-history-list:has(.omo-point) { container-type: inline-size; }
+.omo-changes, .omo-plan { min-width: 0; overflow-wrap: anywhere; font-size: var(--text-caption); }
+.integration-history-row.omo-point { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: start; padding-block: 12px; }
+.omo-changes summary { cursor: pointer; }
+.omo-changes summary code { display: block; color: var(--muted); margin: 4px 0 0 1.25em; }
+.omo-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.omo-point .integration-history-at { padding-block: 5px; }
+.omo-point .badge { grid-column: 1 / -1; justify-self: start; }
+@container (max-width: 42rem) {
+  .integration-history-row.omo-point { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .omo-point .omo-actions .btn { margin-left: 0; }
+}
+.omo-changes p, .omo-plan p { margin: 8px 0; }
+.omo-changes code, .omo-plan code { white-space: normal; }
 .integration-history-kind { font-family: var(--font-code); font-size: var(--text-caption); font-weight: var(--weight-semibold); }
 .integration-history-client { font-size: var(--text-caption); color: var(--muted); }
 .integration-history-at { font-size: var(--text-caption); color: var(--muted); margin-right: auto; }
 
-/*
-  At 320-390px the timestamp and the action stop fitting on the label's line.
-  `margin-right: auto` on the timestamp keeps pushing the button to the far
-  edge of whatever line it lands on, so the row needs an explicit stacked
-  arrangement rather than relying on wrap alone.
-*/
 @media (max-width: 420px) {
   .integration-history-at { margin-right: 0; flex: 1 1 100%; }
   .integration-history-row .btn { margin-left: auto; }
@@ -174,8 +127,6 @@
    The notice text is a flex child, so it needs min-width: 0 before it can wrap. */
 .integration-client-page .notice > span { min-width: 0; overflow-wrap: anywhere; }
 
-/* Consequence facts are read in a fixed order; spacing separates the four
-   questions without turning them into decorative cards. */
 .integration-consequence-body { display: flex; flex-direction: column; gap: 12px; }
 .integration-consequence-body p { margin: 0; font-size: var(--text-caption); line-height: var(--leading-body); }
 .integration-consequence-body code { font-family: var(--font-code); font-size: inherit; overflow-wrap: anywhere; }
@@ -188,9 +139,6 @@
 .integration-plan-changes li { margin: 4px 0; }
 .integration-plan-changes code { font-family: var(--font-code); overflow-wrap: anywhere; }
 
-/* The Claude Code connection switch, relocated out of the sidebar. */
-
-/* Cursor tab: a read-only companion page — detection, the two gateway values, last-seen, and the model table. */
 .cursor-page { display: flex; flex-direction: column; gap: 14px; }
 .cursor-card { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--raised); }
 .cursor-card h4 { margin: 0; }

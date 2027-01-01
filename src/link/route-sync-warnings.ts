@@ -11,7 +11,7 @@
 import type { RouteClientId, RouteClientOutcome } from "./route-intent";
 
 /** Clients whose route failure still fails the sync. */
-export const CORE_ROUTE_CLIENTS: readonly RouteClientId[] = ["codex"];
+const CORE_ROUTE_CLIENTS: readonly RouteClientId[] = ["codex"];
 /** Printed alone on stderr by a pinned sync whose only route problems are optional clients. */
 export const OPTIONAL_CLIENT_WARNINGS_MARKER = "ocx-fanout:optional-client-warnings";
 /** The synced row's reason on the Home (ocx.sync.fanout/1 and ocx.link.child-job/1). */

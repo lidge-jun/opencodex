@@ -58,6 +58,26 @@ describe("the budget", () => {
     alone.release();
     expect(budget.metrics().charged).toBe(0);
   });
+
+  test("tracks each owner's charge and tells waiting on others from exceeding the limit alone", () => {
+    const budget = createRequestContainerBudget(100_000);
+    const turn = {};
+    const own = budget.tryCharge(60_000, turn)!;
+    expect(budget.fitsWithoutOthers(40_000, turn)).toBe(true);
+    expect(budget.fitsWithoutOthers(40_001, turn)).toBe(false);
+    const other = budget.tryCharge(30_000)!;
+    expect(budget.tryCharge(40_000, turn)).toBeNull();
+    expect(budget.fitsWithoutOthers(40_000, turn)).toBe(true);
+    expect(budget.fitsWithoutOthers(40_001, turn)).toBe(false);
+    other.release();
+    own.release();
+    expect(budget.fitsWithoutOthers(1_000_000, turn)).toBe(true);
+    expect(budget.metrics().charged).toBe(0);
+    const second = budget.tryCharge(90_000, turn)!;
+    expect(budget.fitsWithoutOthers(20_001, turn)).toBe(false);
+    second.release();
+    expect(budget.metrics().charged).toBe(0);
+  });
 });
 
 describe("over the real listener", () => {
@@ -67,7 +87,6 @@ describe("over the real listener", () => {
   let server: ReturnType<typeof startServer>;
   let upstream: ReturnType<typeof Bun.serve>;
   let answer: (model: string, hit: number) => Response | Promise<Response>;
-  /** The charge at the moment each request reached a provider. */
   let hits: Array<{ model: string; charged: number }> = [];
   let logs: Array<{ status: number; errorCode?: string }> = [];
   let stopLogs: () => void;
@@ -184,7 +203,6 @@ describe("over the real listener", () => {
       others.release();
     }
     expect(charged()).toBe(0);
-    // The first target is still the one that serves: nothing was recorded against it.
     const after = await post("/v1/chat/completions", chat(LARGE, "", "combo/pair"));
     await after.text();
     expect(after.status).toBe(200);

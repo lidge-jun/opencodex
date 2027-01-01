@@ -21,9 +21,8 @@ bare `gpt-5.6-sol` 遵循 Providers 页面中的 Pool/Direct 选项，
 
 ### 提供商概览中的账户池容量
 
-Codex 登录使用 Pool 模式时，Providers 概览显示整个账户池的已用容量估算，而不是任意一个
-账户的数值。同一行还会显示当前有效账户的原始配额使用率，便于区分账户池估算与下一次请求
-将使用的账户状态。
+Codex 登录使用 Pool 模式时，Providers 概览会根据各账户的配置权重，估算整个账户池的剩余容量百分比。
+同一行还会显示下次请求所用账户的剩余配额。
 
 如果有重置信息，概览会显示下一次重置时间以及届时恢复的账户池容量。**覆盖不完整**表示某些
 账户无法安全计入估算，例如套餐或配额未知、读数过旧、账户已暂停或需要重新认证。
@@ -115,6 +114,19 @@ ocx logout <provider>
 | `dsh-account` | `dsh-account` | `https://api.deepseek.com/anthropic` | 实验性优先导入账户提供商，复用已安装并登录的 DeepSeek Harness (DSH) Desktop 账户。在用户显式导入时严格以只读方式读取 `~/.dsh/.credentials.yaml` 中的凭据。独立于 DeepSeek API Key 计费。 |
 | `github-copilot` | `openai-chat` | `https://api.githubcopilot.com` | 实验性。GitHub 设备流 + `copilot_internal` 交换（VS Code OAuth 客户端）。需要有效的 Copilot 订阅；不是官方第三方 API。 |
 
+
+### 数据驻留版 GitHub Enterprise Cloud 上的 GitHub Copilot
+
+默认 `github.com` 登录流程保持不变。对于 `octocorp.ghe.com` 等数据驻留租户，请在登录前于 `github-copilot` 提供方上配置不含协议的主机名：
+
+```sh
+ocx provider add github-copilot --github-copilot-host octocorp.ghe.com
+ocx provider edit github-copilot --github-copilot-host octocorp.ghe.com
+ocx login github-copilot
+```
+
+仅接受 `github.com`、留空或单个 `<tenant>.ghe.com` 主机名；GitHub Enterprise Server 和任意主机都会被拒绝。登录和令牌刷新使用 `https://<tenant>.ghe.com`，账户和令牌交换使用 `https://api.<tenant>.ghe.com`，模型发现和推理仅使用租户的 `copilot-api.<tenant>.ghe.com`（或 `copilot-proxy.<tenant>.ghe.com`）。租户外的端点会被拒绝，不会回退到公共 Copilot 主机；每条已保存凭据保留其签发时绑定的主机。`--github-copilot-host -` 可清除该设置。
+
 Google Antigravity 账户和提供方的配额查询（包括模型列表回退）使用固定的 Google 计量端点。这些目标支持透明 Fake-IP DNS，同时保留 TLS 验证、重定向拒绝和私有地址检查。自定义 base URL 仅改变模型请求，不改变配额目标；`NO_PROXY` 仍使用直连策略。
 
 ### Google 工具架构损失诊断
@@ -201,8 +213,8 @@ Kiro 登录需要 Kiro CLI：Unix 使用 `curl -fsSL https://cli.kiro.dev/instal
 `workbuddy-ai/default-model`。支持流式输出、工具调用和非流式客户端；概览和账户页显示剩余积分、已用/总量、基础及赠送积分，
 并在可查询时显示下一批非每日积分的到期时间。刷新读取当前账户的账单汇总；查询失败不会
 显示为零。积分仅用于展示，不会因付费积分耗尽而禁用仍可用的免费模型。
-报告的积分总量大于零时，顶部配额摘要会显示不可用积分的百分比（包括冻结积分），四舍五入
-到整数。它不会显示耗尽警告，因为免费模型可能仍可使用。单批积分到期不会被显示为整个余额的重置时间。
+报告的积分总量大于零时，顶部配额摘要会显示剩余可用积分占总积分的百分比。冻结积分不计入可用余额。
+免费模型可能仍可使用，因此摘要不会显示耗尽警告。单批积分到期不会被显示为整个余额的重置时间。
 
 这是参考 [Magpie WorkBuddy 插件](https://github.com/magpie-community/plugins/tree/e7f65641df820dfd715c0d2241f99f2092e4efb1/packages/workbuddy)
 实现的非官方订阅协议。上游的客户端通道或账号限制会原样拒绝请求，不会改写代理身份提示词
@@ -222,7 +234,7 @@ API Key 提供商，也不负责让 WorkBuddy 桌面客户端使用 OpenCodex �
 
 ## 3. API 密钥目录
 
-opencodex 内置 126 个预设：102 个密钥预设、18 个 OAuth 预设、5 个本地预设，以及 1 个默认的
+opencodex 内置 132 个预设：107 个密钥预设、19 个 OAuth 预设、5 个本地预设，以及 1 个默认的
 ChatGPT 转发预设。仪表盘的 **Add provider** 选择器会打开密钥提供商的控制台，验证并保存密钥。
 验证因提供商而异。主要条目包括：
 
@@ -475,7 +487,8 @@ Bearer key。公开模型列表只保留同时报告 `model_type: chat` 和 `cha
 
 使用 `openai-chat`、`authMode: "key"` 以及规范地址 `https://api.a6api.com` 或
 `https://api.a6api.com/v1` 的自定义提供商，会在仪表板和 `ocx account refresh <provider>`
-中显示 A6API 信用使用情况；提供商名称可以自定义。系统依据账户的 hard credit limit 将令牌单位换算为 USD，并显示已用百分比和剩余额度。
+中显示 A6API 信用额度信息。提供商名称可以自定义。系统依据账户的 hard credit limit 将令牌单位换算为 USD。
+仪表板显示剩余额度及其占总额度的百分比。
 令牌到期不代表额度补充，因此不会显示为配额重置。只有当前活动密钥会发送到规范主机，重定向会被拒绝；负数
 或内部不一致的计费总数不会生成报告。
 

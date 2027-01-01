@@ -1,0 +1,102 @@
+{
+  "v": 1,
+  "id": "pool.select.negative_zero_and_overfull_fractions",
+  "kernel": "pool.select_account",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/providers/account-pool/selector.ts#selectPoolAccount"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "target": {
+      "family": "gemini"
+    },
+    "strategy": "least_used",
+    "accounts": [
+      {
+        "id": "a",
+        "quota": {
+          "provider": "antigravity",
+          "status": "ok",
+          "checkedAtMs": 1798329540000,
+          "groups": [
+            {
+              "family": "gemini",
+              "name": "Gemini Models",
+              "buckets": [
+                {
+                  "id": "gemini-5h",
+                  "window": "five_hour",
+                  "remainingFraction": -0.25,
+                  "resetAtMs": 1798333200000
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "b",
+        "quota": {
+          "provider": "antigravity",
+          "status": "ok",
+          "checkedAtMs": 1798329540000,
+          "groups": [
+            {
+              "family": "gemini",
+              "name": "Gemini Models",
+              "buckets": [
+                {
+                  "id": "gemini-5h",
+                  "window": "five_hour",
+                  "remainingFraction": 1.5,
+                  "resetAtMs": 1798333200000
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "c",
+        "quota": {
+          "provider": "antigravity",
+          "status": "ok",
+          "checkedAtMs": 1798329540000,
+          "groups": [
+            {
+              "family": "gemini",
+              "name": "Gemini Models",
+              "buckets": [
+                {
+                  "id": "gemini-5h",
+                  "window": "five_hour",
+                  "remainingFraction": 1,
+                  "resetAtMs": 1798333200000
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "accountId": "b",
+      "reason": "least_used",
+      "skipped": [
+        {
+          "accountId": "a",
+          "reason": "quota_exhausted",
+          "retryAtMs": 1798333200000
+        }
+      ]
+    }
+  }
+}

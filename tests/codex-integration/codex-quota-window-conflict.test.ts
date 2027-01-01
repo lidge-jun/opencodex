@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { detectWeeklyWindowConflicts } from "../../src/codex/quota-window-conflict";
 import type { QuotaHistorySample } from "../../src/codex/quota-history";
-import { DICTS, LOCALES } from "../../gui/src/i18n/shared";
+import { DICTS, LOCALES } from "../../gui/src/i18n/translation-context";
 
 const H = 3_600_000;
 const D = 24 * H;
@@ -141,26 +141,29 @@ describe("the pool account row names a weekly window conflict (#8574)", () => {
     expect(row).not.toHaveProperty("weeklyQuotaConflicts");
   });
 
-  test("a row built from the listing's store snapshot adds no credential store reads", async () => {
+  test("a cached account listing reads the credential store once for the whole pool", async () => {
     const now = Date.now();
     await rowAfter([[now - 30 * 60_000, "wham", 24, now + 6 * D], [now - 20 * 60_000, "wham", 100, now + 3 * H], [now - 10 * 60_000, "wham", 24, now + 6 * D], [now - 5 * 60_000, "wham", 100, now + 3 * H]]);
     const { registerDecisionQuotaSink } = await import("../../src/lib/decision-quota-sink");
     const { loadConfig } = await import("../../src/config");
-    const { readCodexAccountRecord } = await import("../../src/codex/account-store");
-    const { poolAccountDto } = await import("../../src/codex/auth-api/account-list");
+    const { saveCodexAccountCredential } = await import("../../src/codex/account-store");
+    const { setAccountQuotaFromParsed } = await import("../../src/codex/quota");
+    const { listCodexAuthAccounts } = await import("../../src/codex/auth-api/account-list");
     const config = loadConfig();
-    const record = readCodexAccountRecord("pool-flip");
+    config.codexAccounts!.push({ id: "pool-other", email: "other@example.test", isMain: false });
+    saveCodexAccountCredential("pool-other", { accessToken: "access-other", refreshToken: "refresh-other",
+      expiresAt: now + H, chatgptAccountId: "acct-other" });
+    setAccountQuotaFromParsed("pool-other", { weeklyPercent: 42, weeklyResetAt: now + D });
     let storeLoads = 0;
     const counter = new Proxy({}, { get: (_target, name) => name === "codexStoreLoaded" ? () => { storeLoads++; } : () => undefined });
     const detach = registerDecisionQuotaSink(counter as never);
     try {
-      const dto = poolAccountDto(config, config.codexAccounts![0]!, { quota: null, needsReauth: false }, true, false, 0, false, undefined, record);
-      expect(dto.weeklyQuotaConflicts?.[0]?.family).toBe("account");
+      const accounts = await listCodexAuthAccounts(config);
+      expect(accounts.find(row => row.id === "pool-flip")?.weeklyQuotaConflicts?.[0]?.family).toBe("account");
+      expect(accounts.find(row => row.id === "pool-other")?.quota?.weeklyPercent).toBe(42);
     } finally {
       detach();
     }
-    // The one remaining read is the health projection's, which predates #8574. The conflict
-    // reader and the credits identity take the snapshot record instead of reloading the store.
     expect(storeLoads).toBe(1);
   });
 
@@ -188,8 +191,8 @@ describe("the conflict reaches the dashboard and CLI without free text (#8574)",
     const { en } = await import("../../gui/src/i18n/en");
     const t = ((key: string, vars: Record<string, string> = {}) => (en as Record<string, string>)[key]!.replace(/\{(\w+)\}/g, (_, name) => vars[name] ?? "")) as never;
     const text = weeklyWindowConflictText(conflict, t, "en-US")!;
-    expect(text).toContain("100% →");
-    expect(text).toContain("24% →");
+    expect(text).toContain("0% left →");
+    expect(text).toContain("76% left →");
     expect(text).toContain("response-header");
     expect(text).toContain("wham");
     expect(text).toContain("may not restore the full allowance");
@@ -215,7 +218,7 @@ describe("the conflict reaches the dashboard and CLI without free text (#8574)",
     const { parseWeeklyWindowConflicts } = await import("../../src/codex/quota-window-conflict");
     const row = { provider: "openai", type: "codex" as const, id: "pool-flip", label: "prolite", active: false, paused: false, priority: 0,
       quota: { weeklyPercent: 24, shortPercent: 5 }, weeklyQuotaConflicts: parseWeeklyWindowConflicts(conflict) };
-    expect(formatAccountTable([row as never], true)).toContain("wk 24% (weekly windows conflict)");
+    expect(formatAccountTable([row as never], true)).toContain("wk 76% left (weekly windows conflict)");
     expect(parseWeeklyWindowConflicts([{ family: "account", windows: [conflict[0]!.windows[0], { ...conflict[0]!.windows[1], source: "made-up" }] }])).toBeUndefined();
     expect(parseWeeklyWindowConflicts("conflict")).toBeUndefined();
   });

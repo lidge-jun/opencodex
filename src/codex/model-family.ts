@@ -1,17 +1,6 @@
-/**
- * What a model's family name says about its capability, for tiering a model nobody mapped or measured.
- *
- * A vendor that sells a lineup names each position in it, and the word keeps its meaning from one
- * version to the next, so the table holds class words and never a version: a release that keeps its
- * family's word needs no edit here. Each tier follows the vendor's own description of the class:
- * high-volume or low-latency work is fast, everyday work is standard, the hardest work is frontier.
- *
- * An id is read only when all of it is understood. A variant word ("pro" after a GPT class, "image",
- * "minor"), an unknown class or a missing version returns null, and price ranks that model instead.
- */
 import type { SizingTier } from "./role-sizing";
 
-export interface ModelFamily {
+interface ModelFamily {
   /** Vendor line plus class word; ids sharing it differ only by version or route. */
   readonly series: string;
   readonly tier: SizingTier;

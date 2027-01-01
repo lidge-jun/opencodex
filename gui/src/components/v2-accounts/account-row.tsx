@@ -1,13 +1,7 @@
 import type { ReactNode, SyntheticEvent } from "react";
 import { StatusDot } from "./surface";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
-/*
- * One Codex account as a row of the accounts panel (React Bits Pro `ai-usage-4` per-seat
- * list): state dot, name, a few quiet chips, the one action people come for on the right,
- * and an overflow (⋯) for everything else. The row keeps the `.card` hook the behaviour
- * tests find accounts by; the v2 look comes from `acc-row` in design/pages/accounts.css.
- */
 export function AccountRow({ active = false, paused = false, dot, name, sub, chips, actions, more, children }: {
   active?: boolean;
   paused?: boolean;
@@ -23,16 +17,16 @@ export function AccountRow({ active = false, paused = false, dot, name, sub, chi
 }) {
   return (
     <div className={cn("card acc-row", active && "card-active is-active", paused && "is-paused", more ? "has-more" : undefined)}>
-      <div className="acc-row__head flex min-w-0 items-start gap-3">
+      <div className="acc-row__head flex min-w-0 items-start gap-3 max-sm:flex-wrap max-sm:gap-y-2">
         <span className="flex h-5 items-center"><StatusDot tone={dot} /></span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <strong className="acc-row__name min-w-0 truncate text-[14px] leading-5 font-semibold tracking-[-0.005em] text-fg">{name}</strong>
+            <strong className="acc-row__name min-w-0 truncate text-[14px] leading-5 font-semibold tracking-[-0.005em] text-fg" title={typeof name === "string" ? name : undefined}>{name}</strong>
             {chips && <span className="card-badges acc-chips flex flex-wrap items-center gap-1">{chips}</span>}
           </div>
           {sub && <div className="acc-row__sub min-w-0 truncate text-[12.5px] leading-[18px] text-fg-muted">{sub}</div>}
         </div>
-        {actions && <div className="acc-row__actions flex shrink-0 flex-wrap items-center justify-end gap-1">{actions}</div>}
+        {actions && <div className="acc-row__actions flex shrink-0 flex-wrap items-center justify-end gap-1 max-sm:basis-full max-sm:justify-start max-sm:pl-5">{actions}</div>}
       </div>
       {children}
       {more}
@@ -48,11 +42,6 @@ function DotsIcon() {
   );
 }
 
-/**
- * The overflow: a native disclosure, so the body stays in the DOM (and out of the tab order)
- * while closed. The summary is a bare icon button docked to the row's top-right corner; the
- * body opens full width under the row as an inset settings list.
- */
 export function AccountMore({ label, title, open, onToggle, heading, children }: {
   /** Accessible name of the ⋯ button, naming the account. */
   label: string;

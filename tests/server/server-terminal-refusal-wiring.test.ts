@@ -9,13 +9,6 @@ import type { OcxConfig } from "../../src/types";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-/**
- * #4312, end to end: which inbound wire sees an upstream refusal as what.
- *
- * `tests/adapters/bridge-terminal-refusal.test.ts` pins the bridge; this pins the wiring — that
- * only the Responses inbound wire asks the bridge for `response.failed`, through the real server
- * and a real Anthropic-shaped upstream that ends the turn with `stop_reason: "refusal"`.
- */
 type Frame = { name?: string; data: Record<string, any> };
 
 const MODEL = "claude-refusal/claude-test";
@@ -93,7 +86,6 @@ beforeAll(async () => {
     },
   } as OcxConfig);
   server = startServer(0);
-  // Requests admitted before the native-main startup gate settles are held, not served.
   await waitForNativeMainStartupGate();
 });
 
@@ -134,7 +126,6 @@ describe("upstream refusal, per inbound wire", () => {
     expect(failed.error.message).toContain('stop_reason "refusal"');
     expect(failed.retryable).toBe(false);
     expect(failed.usage.input_tokens).toBe(10);
-    // The proxy itself must not replay a refusal either.
     expect(upstreamRequests - before).toBe(1);
   });
 

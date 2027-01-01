@@ -1,11 +1,5 @@
-/**
- * Known full API endpoint path suffixes that operators sometimes paste into
- * `claudeCode.anthropicBaseUrl` (e.g. a full OpenAI or Messages URL). Stripping
- * them before joining `/v1/messages` avoids double-path 404s like
- * `.../v1/chat/completions/v1/messages` or `.../v1/messages/v1/messages`, while
- * preserving gateway prefixes such as `/claude`, `/anthropic`, or `/zen/go`.
- * Ordered longest/most-specific first; matched case-insensitively.
- */
+// Known full API endpoint path suffixes that operators sometimes paste into
+// `claudeCode.anthropicBaseUrl` (e.g. a full OpenAI or Messages URL).
 const FULL_CLAUDE_ENDPOINT_SUFFIXES = [
   "/v1/messages/count_tokens",
   "/v1/messages",
@@ -13,7 +7,6 @@ const FULL_CLAUDE_ENDPOINT_SUFFIXES = [
   "/chat/completions",
 ] as const;
 
-/** Strip a known full endpoint suffix and trailing slashes from a URL pathname. */
 export function stripClaudeEndpointSuffix(pathname: string): string {
   const trimmed = pathname.replace(/\/+$/, "");
   const lower = trimmed.toLowerCase();
@@ -48,7 +41,6 @@ export function normalizeNativeAnthropicBaseUrl(baseUrl: string): string {
   }
 }
 
-/** Join a request to the configured relay without changing its destination authority. */
 export function upstreamRelayUrl(base: string, requestUrl: string): URL {
   const upstream = new URL(base);
   const request = new URL(requestUrl);

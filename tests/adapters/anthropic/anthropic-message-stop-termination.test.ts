@@ -205,7 +205,6 @@ describe("Anthropic message_stop termination (#6766)", () => {
       const events = await collect(stream(new Response(wire), budget, false));
       expect(events.map(event => event.type)).toEqual(["heartbeat", "tool_call_start", "tool_call_delta", "done"]);
       expect(events[0]).toEqual({ type: "heartbeat", replayUnsafe: true });
-      // Existing behavior does not invent tool_call_end for an unclosed block.
       expect(events.at(-1)).toEqual({ type: "done", usage: undefined, stopReason: "tool_use" });
       expectReleased(budget);
     } finally { budget.dispose(); }

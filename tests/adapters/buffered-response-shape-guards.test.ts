@@ -121,8 +121,6 @@ describe("anthropic parseResponse: content container and blocks", () => {
       createTestTranslatorBudget(),
     );
 
-  // Absence is a legitimate contract and both encodings of it must keep working. Tightening the
-  // container must not delete this, exactly as the google guards left `parts: null` alone.
   test.each(["undefined-omitted", "null", "[]"])("absence encoding %s still completes the turn", async encoding => {
     const events = encoding === "undefined-omitted"
       ? await createAnthropicAdapter(anthropicProvider).parseResponse!(
@@ -156,8 +154,6 @@ describe("anthropic parseResponse: content container and blocks", () => {
     expect(error).toBeDefined();
     expect(error?.message).toContain("content_block_not_object");
     expect(error?.message).toContain("blockIndex=1");
-    // Fail closed BEFORE emitting: half a claimed answer plus a silent stop is worse than a
-    // reported failure, and matches how #1332 handles a malformed nested payload.
     expect(events.some(e => e.type === "done")).toBe(false);
   });
 
@@ -183,9 +179,6 @@ describe("command-code ndjson: non-record frame", () => {
   test.each(["null", "42", '"text"', "true", "[]"])(
     "a mid-stream non-record line (%s) is skipped, not fatal",
     async line => {
-      // Unlike a buffered body, a stream frame has a next frame to recover into. #1240 established
-      // that a non-record frame is padding: terminating on it throws away an answer that has
-      // already fully arrived. `null` used to throw `null is not an object ('event.type')`.
       const events = await collect([...HEALTHY_HEAD, line, ...HEALTHY_TAIL]);
       expect(text(events)).toBe("PONG");
       expect(events.some(e => e.type === "done")).toBe(true);
@@ -216,24 +209,20 @@ describe("command-code ndjson: non-record frame", () => {
     const adapter = createCommandCodeAdapter(commandCodeProvider);
     for await (const e of adapter.parseStream(body, createTestTranslatorBudget())) events.push(e);
 
+    // Skipped, so the stream ends without its finish event: the text stays and the end is truncated.
     expect(text(events)).toBe("PONG");
-    expect(events.some(e => e.type === "done")).toBe(true);
+    expect(errorEvent(events)?.message).toBe("upstream stream ended without a terminal signal — possible truncation");
   });
 
   test("a junk-only stream matches EVERY other junk-only control", async () => {
-    // NOT the #1240 rule, deliberately. The SSE adapters fail closed on an all-padding stream;
-    // this adapter ends every finish-less stream with a terminal `done` on purpose ("so the server
-    // does not wait on an adapter that silently stopped emitting"), and an EMPTY body, a
-    // blank-line-only body and an unparseable-only body all already do exactly that on unmodified
-    // `dev`. So the requirement here is parity with those controls, not termination — asserting
-    // otherwise would be demanding a behavior change this diff has no mandate to make.
-    // The claim being pinned is that non-record-only joins an EXISTING class rather than forming a
-    // new one, so all four members are compared, not just the nearest.
+    // The #1240 rule, as in the SSE adapters: a stream with no valid event fails closed. An EMPTY
+    // body, a blank-line-only body, an unparseable-only body and a non-record-only body are one
+    // class, so all four members are compared, not just the nearest.
     const nonRecordOnly = await collect(["null", "42", "[]"]);
     for (const control of [[INVALID_JSON_BODY], [""], []]) {
       expect(nonRecordOnly.map(e => e.type)).toEqual((await collect(control)).map(e => e.type));
     }
-    expect(errorEvent(nonRecordOnly)).toBeUndefined();
+    expect(nonRecordOnly.map(e => e.type)).toEqual(["error"]);
   });
 });
 
@@ -267,8 +256,6 @@ describe("openai-chat parseResponse: the claimed assistant message", () => {
   );
 
   test("a non-empty array message does not discard the answer inside it", async () => {
-    // #2232's `content: [{ parts: [...] }]` shape, one adapter over: a complete answer sits in the
-    // payload, `message.content` reads `undefined` off the array, and the turn reported success.
     const events = await parseMessage('[{"role":"assistant","content":"ANSWER"}]');
     expect(errorEvent(events)).toBeDefined();
     expect(text(events)).toBe("");
@@ -334,7 +321,6 @@ describe("a guard that fails closed still releases the response-body reservation
     budget.dispose();
 
     expect(errorEvent(events)).toBeDefined();
-    // Only the returned error event may still be held. The 50KB body must already be released.
     expect(heldBeforeDispose).toBeLessThan(2_000);
   });
 });

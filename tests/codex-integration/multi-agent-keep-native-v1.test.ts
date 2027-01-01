@@ -8,7 +8,7 @@ import {
   type RawEntry,
 } from "../../src/codex/catalog/parsing";
 import { CODEX_NATIVE_ALIAS_CATALOG_KIND } from "../../src/codex/catalog/kinds";
-import { buildCatalogEntriesFromObservedState } from "../../src/codex/catalog/sync";
+import { buildCatalogEntriesFromObservedState } from "../../src/codex/catalog/build-entries";
 import { cmdV2 } from "../../src/cli/v2";
 import * as recovery from "../../src/codex/cli-update-recovery";
 import * as gate from "../../src/codex/cli-update-selection-gate";
@@ -233,9 +233,6 @@ describe("keep-native-v1 restamp path", () => {
 
 describe("ocx v2 keep-native-v1", () => {
   test("featureActionOf parses both launcher shapes and rejects malformed argv", () => {
-    // The exact strings commandInvocation emits, captured from a real run against
-    // three target shapes: plain path, a path containing a space, and a
-    // node_modules/.bin shim (double-escaped).
     expect(featureActionOf(["features", "disable", "multi_agent_v2"]))
       .toBe("features disable multi_agent_v2");
     expect(featureActionOf(["/d", "/s", "/c",

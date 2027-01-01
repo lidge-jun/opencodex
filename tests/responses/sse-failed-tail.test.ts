@@ -242,7 +242,6 @@ describe("relaySseWithFailedTail", () => {
     const upstream = new AbortController();
     const src = sourceStream(['data: {"type":"response.output_text.delta","delta":"hel', ""], { failAfter: true });
     const out = await drain(relaySseWithFailedTail(src, upstream));
-    // Prior (partial) bytes preserved, then blank-line boundary, then the failed frame.
     expect(out.startsWith('data: {"type":"response.output_text.delta","delta":"hel')).toBe(true);
     expect(out).toContain("\n\nevent: response.failed\ndata: ");
     expect(out.endsWith("data: [DONE]\n\n")).toBe(true);
@@ -574,25 +573,7 @@ describe("optional Codex hint filtering preserves relay semantics", () => {
   }
 });
 
-/**
- * #5176: a final upstream refusal must end the turn rather than restart it.
- *
- * Codex classifies a `response.failed` terminal by `error.code` alone
- * (codex-rs/codex-api/src/sse/responses.rs:417-467). Only the codes collected in
- * CODEX_TERMINAL_CODES below end the turn; every other code falls through to the
- * trailing `_ => ApiError::Retryable` arm, which the client retries up to
- * `stream_max_retries` and renders as `Reconnecting N/5`. Codex has no handler
- * for a bare `error` event at all, so the terminal this relay synthesizes is the
- * only thing that carries the refusal to the client.
- *
- * `upstreamErrorTailFrame` (src/server/relay.ts) used to stamp
- * `upstream_server_error` on that terminal unconditionally, so the upstream
- * message survived and its verdict did not, and a refusal arrived as a retryable
- * transport failure. It now carries the verdict when the upstream gave one, and
- * leaves everything else classified exactly as before.
- */
 describe("upstream refusal terminal mapping (#5176)", () => {
-  // codex-rs/codex-api/src/sse/responses.rs:423-450, in branch order.
   const CODEX_TERMINAL_CODES = new Set([
     "context_length_exceeded",
     "insufficient_quota",
@@ -603,8 +584,6 @@ describe("upstream refusal terminal mapping (#5176)", () => {
     "bio_policy",
   ]);
 
-  // The upstream copy quoted in #5176, and the code Codex pairs with safety-refusal
-  // copy in its own fixture (responses.rs:1358-1366).
   const SAFETY_REFUSAL_MESSAGE =
     "This request was blocked by our safety systems. Reason: Potentially unintended activity.";
   const SAFETY_REFUSAL_CODE = "invalid_prompt";
@@ -666,9 +645,6 @@ describe("upstream refusal terminal mapping (#5176)", () => {
     },
   );
 
-  // The mirror-image defect this fix must not introduce: a real outage is not a
-  // refusal, and giving it a terminal code would strand a turn that a reconnect
-  // would have completed.
   test.each(["tee", "eager"] as const)(
     "%s leaves a transient upstream failure retryable",
     async (mode) => {
@@ -689,8 +665,6 @@ describe("upstream refusal terminal mapping (#5176)", () => {
     },
   );
 
-  // Refusal copy quoted inside a transport diagnostic must not outrank the code
-  // the upstream actually sent, or the mirror-image defect returns through text.
   test.each(["tee", "eager"] as const)(
     "%s keeps an explicit non-refusal code over refusal copy in its message",
     async (mode) => {
@@ -728,9 +702,6 @@ describe("upstream refusal terminal mapping (#5176)", () => {
     },
   );
 
-  // Code and message must be read from the same places. When the message is
-  // nested under response.error and the code scan does not look there, the
-  // event contributes text while its verdict goes unseen.
   test.each(["tee", "eager"] as const)(
     "%s reads a refusal nested under response.error",
     async (mode) => {
@@ -800,7 +771,6 @@ describe("upstream refusal terminal mapping (#5176)", () => {
       expect(out).not.toContain('"code":"upstream_reset"');
     },
   );
-  /** Client relay output plus the terminal the tee inspection branch or eager hooks reported. */
   async function relayAndInspect(mode: "tee" | "eager", raw: string): Promise<{ out: string; reported: string[] }> {
     const reported: string[] = [];
     const src = sourceStream([raw]);
@@ -817,7 +787,6 @@ describe("upstream refusal terminal mapping (#5176)", () => {
   }
 
   test.each(["tee", "eager"] as const)("%s untyped error envelope ends in response.failed, not adapter_eof (#8216)", async (mode) => {
-    // Captured gateway shape: heartbeat, an `error` object with no root `type`, DONE, EOF.
     const raw = ": PING\n\n"
       + 'data: {"error":{"message":"openai_error","type":"bad_response_status_code","param":"","code":"bad_response_status_code"}}\n\n'
       + "data: [DONE]\n\n";
@@ -866,7 +835,6 @@ describe("upstream refusal terminal mapping (#5176)", () => {
     expect(terminalEvents(out)).toEqual(["response.failed"]);
     expect(out).not.toContain("adapter_eof");
     expect(out).toContain('"code":"upstream_server_error"');
-    // The upstream's own code is the only diagnostic it sent; keep it in the message.
     expect(failedMessage(out)).toContain("bad_response_status_code");
     expect(doneEvents(out)).toHaveLength(1);
     expect(reported).toEqual(["failed"]);
@@ -884,7 +852,6 @@ describe("upstream refusal terminal mapping (#5176)", () => {
     expect(out).toContain('"code":"cyber_policy"');
     expect(out).toContain('"retryable":false');
     expect(doneEvents(out)).toHaveLength(1);
-    // The rewritten frame is a real terminal: tee inspection reports it, and eager synthesizes none.
     expect(reported).toEqual(mode === "tee" ? ["failed"] : []);
   });
 
@@ -1496,7 +1463,6 @@ describe("one bare-error precedence rule across client, account and row", () => 
   });
 
   test("a genuine terminal in the relay's exact tail shape stays genuine on the inspection row", async () => {
-    // Byte-for-byte the shape the relay renders, but from upstream: only registered relay output is a tail.
     const copy = "flagged for possible cybersecurity risk";
     const error = { type: "rate_limit_error", code: "rate_limit_exceeded", message: copy };
     const genuine = `event: response.failed\ndata: ${JSON.stringify({ type: "response.failed", response: { status: "failed", error, last_error: error } })}\n\n`;
@@ -1545,9 +1511,6 @@ describe("one bare-error precedence rule across client, account and row", () => 
               ? [frame(typed(first), "typed"), frame(untyped(second), "untyped")]
               : [frame(untyped(first), "untyped"), frame(typed(second), "typed")], log);
             expect(outcomes).toEqual([status(winner)]);
-            // The status the failed row records. A typed unknown leaves the context open so combo
-            // preflight can still read explicit event fields, and the row falls back to 502; a
-            // stale provisional status from the losing frame must not survive either way.
             expect(httpStatusForRequestLogTerminal("failed", log)).toBe(status(winner));
             expect(classifyCodexUpstreamOutcome(outcomes[0]!)).toBe(
               winner === "quota" ? "quota" : winner === "refusal" ? "caller" : "transient");
@@ -1595,8 +1558,6 @@ describe("one bare-error precedence rule across client, account and row", () => 
       frame(untyped("overload"), "untyped"),
       `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: { status: "completed" } })}\n\n`,
     ], log);
-    // The inspector reports the terminal before the row classifier retires the provisional bare
-    // status; the row itself must end without one.
     expect(outcomes).toEqual([502]);
     expect(log.terminalHttpStatus).toBeUndefined();
     expect(terminalEvents(text)).toEqual(["response.completed"]);
@@ -1642,9 +1603,6 @@ describe("one bare-error precedence rule across client, account and row", () => 
     // the synthetic 502 a reset already records.
     const log: RequestLogContext = { model: "fixture-model", provider: "openai" };
     const { text } = await relayMixed(mode, [frame(untyped("unknown"), "untyped")], log, { failAfter: true });
-    // The client's own error event echoes the provider's copy; the synthesized terminal neither
-    // adopts the unrecognized code nor invents a provider verdict, matching the typed rule in
-    // tests/server/relay-eager.test.ts ("ordinary top-level error fail-closed on reader error").
     expect(text).toContain('event: response.failed');
     expect(text).toContain('"code":"upstream_reset"');
     expect(text).not.toContain('"code":"upstream_server_error"');
@@ -1843,7 +1801,6 @@ describe("Codex WebSocket frames share the bare-error precedence rule", () => {
   });
 
   test.each(["tee", "eager"] as const)("%s keeps a genuine terminal in the relay's exact tail shape genuine on the WS log", async mode => {
-    // Byte-for-byte the shape the relay renders, but from upstream: only registered relay output is a tail.
     const copy = "flagged for possible cybersecurity risk";
     const error = { type: "rate_limit_error", code: "rate_limit_exceeded", message: copy };
     const genuine = `event: response.failed\ndata: ${JSON.stringify({ type: "response.failed", response: { status: "failed", error, last_error: error } })}\n\n`;

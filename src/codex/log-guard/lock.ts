@@ -20,7 +20,7 @@ export type CodexLogGuardLockOutcome<T> =
   | { kind: "completed"; value: T }
   | { kind: "unavailable"; reason: "busy" | "database" | "unsafe-path" };
 
-export interface CodexLogGuardLockDeps {
+interface CodexLogGuardLockDeps {
   /** Test seam. Production resolves a dedicated DB in the trusted user runtime root. */
   resolveDatabasePath?: (canonicalCodexHome: string, canonicalLogsDbPath: string) => string;
 }

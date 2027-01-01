@@ -6,6 +6,7 @@ import { readCompensation, type CompensationStore } from "./compensation";
 import { EMPTY_LINK_CHILD_PARITY, type LinkChildParity } from "./child-parity";
 import { linkPeerStatus, type LinkLocalPeer, type LinkPeerStatus } from "./compatibility";
 import type { LinkPeerEntry } from "./peer-report";
+import type { ChildAcpQuotaStatus } from "./child-quota-advert";
 import type { OcxClientConnectionConfig } from "../types";
 import { isLinkIdle, LINK_DELIVERY_DEGRADED_THRESHOLD, type LinkActivitySnapshot } from "./child-activity";
 import { catalogVerdict, type CatalogPull, type CatalogRevision, type CatalogState } from "./child-catalog-freshness";
@@ -118,7 +119,7 @@ function iso(at: number): string {
 }
 
 /** One route of a multi-route link on the wire. The class is a fixed word, never ssh output. */
-export interface LinkRouteWire {
+interface LinkRouteWire {
   name: string;
   eligibleAt: string | null;
   lastOutcome: { class: "transient" | "readiness" | "grant_unobserved" | "forward" | "auth" | "hostkey"; at: string } | null;
@@ -167,7 +168,7 @@ export interface LinkWsCounters {
   refused: Partial<Record<LinkWsRefusal, number>>;
   closes: Partial<Record<LinkWsCloseReason, number>>;
 }
-export interface LinkWsStatus extends LinkWsCounters { holds: number }
+interface LinkWsStatus extends LinkWsCounters { holds: number }
 
 /** `?transport=1`: every row gets `ws`; a Home without counters reports zeros. Rows are the current links only. */
 export function attachLinkTransport(dto: LinkStatusDto, counters: (linkId: string) => LinkWsCounters | null,
@@ -228,15 +229,19 @@ export interface LinkChildOpsStatus {
   lastOperation: ChildOperationSummary | null;
   /** Link WebSocket activity holds and their reasons (D8); present only while something holds the link. */
   holds?: LinkHoldsSummary;
+  /** The Child's own Antigravity ACP quota as it last advertised it (display only); absent until it does. */
+  acpQuota?: ChildAcpQuotaStatus;
 }
 
-export interface LinkChildOpsSources {
+interface LinkChildOpsSources {
   homeVersion: string; now: number; idleAfterMs: number;
   peerVersion(linkId: string): string | null; observation(linkId: string): ChildObservation | null;
   activity(linkId: string): LinkActivitySnapshot | null; catalogPull(linkId: string): CatalogPull | null;
   revision: CatalogRevision | null; activeJob(linkId: string): LinkChildOpsStatus["activeJob"];
   /** Optional: a Home without link WebSocket holds omits the key on every row. */
   holds?(linkId: string): LinkHoldsSummary | null;
+  /** Optional: a Home whose Child never advertised a quota omits the key. */
+  acpQuota?(linkId: string): ChildAcpQuotaStatus | null;
   /** childUpdateMode for this Child is "manual"; absent reads as no. */
   manualUpdatesOnly?(linkId: string): boolean;
 }
@@ -276,6 +281,7 @@ export function attachLinkChildOps(dto: LinkStatusDto, sources: LinkChildOpsSour
     const pull = latestPull(sources.catalogPull(link.id), cached);
     const snapshot = sources.activity(link.id);
     const held = sources.holds?.(link.id) ?? null;
+    const acpQuota = sources.acpQuota?.(link.id) ?? null;
     link.child = {
       homeVersion: sources.homeVersion, runningVersion, installedVersion, installKind,
       versionSkew: ocxChild ? "unknown" : versionSkew(installedVersion ?? runningVersion, sources.homeVersion),
@@ -289,6 +295,7 @@ export function attachLinkChildOps(dto: LinkStatusDto, sources: LinkChildOpsSour
       activeJob: sources.activeJob(link.id),
       lastOperation: cached?.lastOperation ?? null,
       ...(held ? { holds: held } : {}),
+      ...(acpQuota ? { acpQuota } : {}),
     };
     if (sources.manualUpdatesOnly?.(link.id)) link.child.update.mode = "manual";
   }
@@ -304,7 +311,7 @@ const HOME_BOUND_ROUTES: ReadonlySet<string> = new Set(["orchestrated", "desktop
  * route reads as owner-action recheck-required until a check, an update or a sync's refresh plans it again. Owner
  * actions that no Home version decides (installer, Desktop ownership, legacy) keep their reason.
  */
-export function homeBoundRoute(observed: Pick<ChildObservation, "source" | "updateRoute" | "updateReason" | "homeVersion">, homeVersion: string):
+function homeBoundRoute(observed: Pick<ChildObservation, "source" | "updateRoute" | "updateReason" | "homeVersion">, homeVersion: string):
   { route: ChildObservation["updateRoute"]; reason: string | null } {
   if (observed.source === "plan" && observed.homeVersion !== homeVersion && HOME_BOUND_ROUTES.has(observed.updateRoute)) {
     return { route: "owner-action", reason: "recheck-required" };
@@ -314,7 +321,7 @@ export function homeBoundRoute(observed: Pick<ChildObservation, "source" | "upda
 
 export interface ClientLinkIdentity { direction: "hub-initiated" | "client-initiated"; alias?: string }
 
-export interface LinkListenerStatusProjection {
+interface LinkListenerStatusProjection {
   state: "off" | "listening" | "failed";
   port: number | null;
 }

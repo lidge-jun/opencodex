@@ -9,7 +9,7 @@ import { resolveTrustedWindowsPowerShellExe } from "../lib/windows-elevation";
 export interface RecoveryImage { app: string; cli: string; image: string; trusted: boolean; unsupported?: boolean; macRequirement?: string }
 export interface RecoveryProcess { pid: number; born: string; image: string; app: string }
 export interface RecoveryConnection { serverPort: number; clientPort: number }
-export type RecoveryExecute = (command: string, args: string[], env?: Record<string, string>, captureStderr?: boolean) => string;
+type RecoveryExecute = (command: string, args: string[], env?: Record<string, string>, captureStderr?: boolean) => string;
 
 function executeRecovery(command: string, args: string[], env: Record<string, string> | undefined, captureStderr: boolean | undefined, timeout: number): string {
   const result = spawnSync(command, args, {
@@ -23,7 +23,6 @@ function executeRecovery(command: string, args: string[], env: Record<string, st
 
 const run: RecoveryExecute = (command, args, env, captureStderr) => executeRecovery(command, args, env, captureStderr, 2_000);
 
-/** All synchronous OS commands share the caller's remaining proof/connection deadline. */
 export function recoveryExecuteUntil(deadline: () => number, now: () => number): RecoveryExecute {
   return (command, args, env, captureStderr) => {
     const remaining = Math.floor(deadline() - now());
@@ -32,7 +31,6 @@ export function recoveryExecuteUntil(deadline: () => number, now: () => number):
   };
 }
 
-/** Bind dynamic validation to the selected sealed executable, including universal binaries. */
 export function macRecoveryRequirement(path: string, execute: RecoveryExecute = run): string {
   const hashes = new Set<string>();
   for (const arch of ["arm64", "x86_64"]) {
@@ -145,7 +143,7 @@ export function recoveryImages(execute: RecoveryExecute = run): RecoveryImage[] 
 }
 
 /** The OS/path observations a candidate needs; only the derivations, never the decisions. */
-export interface RecoveryImageIo {
+interface RecoveryImageIo {
   sibling?: (execPath: string, platform: NodeJS.Platform) => string | null;
   identify?: (path: string) => string;
 }
@@ -206,7 +204,6 @@ export function recoveryImageCandidate(
   }
 }
 
-/** Parse the kernel start-time field after comm, which can itself contain spaces and ')'. */
 export function linuxRecoveryBirth(stat: string): string {
   const value = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
   if (!value || !/^\d+$/.test(value)) throw new Error("unverified process birth");

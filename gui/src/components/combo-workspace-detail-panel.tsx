@@ -1,3 +1,5 @@
+import { comboPolicyValues } from "../combo-policies";
+import { ComboPolicyFields } from "./combo-workspace-policies";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type ComboItem,
@@ -6,19 +8,19 @@ import {
   comboModelId,
   comboPublicModelId,
   draftEquals,
-  intersectComboEfforts,
+  comboDefaultEfforts,
   updateComboAliasDraft,
   validateComboDraft,
 } from "../combo-workspace-data";
 import { IconChevron, IconTrash } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Notice, Switch } from "../ui";
 import type { ModelOption, ProviderOption } from "./combo-workspace-types";
 import { ComboCapabilities, EffortSelect } from "./combo-workspace-controls";
 import { ComboRoutingEditor } from "./combo-workspace-fallback";
 import { applySavedTargetOrder, mergeComboDraft } from "./combo-workspace-merge";
 import { ComboJevDecisionSection } from "./combo-workspace-jev-decision";
-import { clampedNumberInput, comboDraftErrorText } from "./combo-workspace-utils";
+import { clampedNumberInput, comboDraftErrorText } from "./combo-draft";
 import type { JevDecisionRow } from "../jev-decision-service";
 import { JevStatsPanel } from "./jev-stats-panel";
 import { ComboProtocolPlan } from "./protocols/ComboProtocolPlan";
@@ -28,11 +30,6 @@ type DetailTab = "config" | "stats" | "about";
 const DETAIL_TABS: readonly DetailTab[] = ["config", "about"];
 const JEV_DETAIL_TABS: readonly DetailTab[] = ["config", "stats", "about"];
 
-/*
- * A combo id can be any string, so it cannot go in a DOM id without escaping. These
- * ids only have to be unique within one mounted DetailPanel — the workspace renders a
- * single detail at a time, keyed by combo id — so the tab name alone is enough.
- */
 const detailTabDomId = (tab: DetailTab) => `cws-detail-tab-${tab}`;
 const detailPanelDomId = (tab: DetailTab) => `cws-detail-panel-${tab}`;
 /** Stable default so an omitted combo list does not change identity every render. */
@@ -58,6 +55,7 @@ export function DetailPanel({
   onSave,
   onDirtyChange,
   storedRemoved = false,
+  mutationBlocked = false,
 }: {
   /** Management API target; without it the candidate path preview is not offered and JEV stats use same-origin paths. */
   apiBase?: string;
@@ -81,19 +79,16 @@ export function DetailPanel({
   onSaved: (item: ComboItem) => void;
   onRequestRemove?: () => void;
   /** `isCreate` saves create-only: the server refuses an id that is already taken. */
-  onSave: (item: ComboItem, isCreate: boolean, renameFrom?: string, stored?: ComboItem | null) => Promise<{ ok: boolean; error?: string; item?: ComboItem }>;
+  onSave: (item: ComboItem, isCreate: boolean, renameFrom?: string, stored?: ComboItem | null) => Promise<{ ok: boolean; error?: string; item?: ComboItem; warning?: string }>;
   onDirtyChange: (dirty: boolean) => void;
   /** The server no longer has this combo while the draft is kept; Recreate creates it from the draft only if the id is still free. */
   storedRemoved?: boolean;
+  mutationBlocked?: boolean;
 }) {
   const t = useT();
   const [tab, setTab] = useState<DetailTab>("config");
   const detailTabs = !isCreate && baseline.strategy === "jev" ? JEV_DETAIL_TABS : DETAIL_TABS;
 
-  /*
-   * Arrow/Home/End traversal, matching ProviderDetails. Without it the tablist is two
-   * ordinary tab stops, which is not what a `tablist` role promises.
-   */
   const onDetailTabKeyDown = useCallback((event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
     let next: number;
     if (event.key === "ArrowRight") next = (index + 1) % detailTabs.length;
@@ -115,7 +110,7 @@ export function DetailPanel({
   const [conflicts, setConflicts] = useState<string[]>([]);
   const dirty = !draftEquals(draft, baseline);
   const allTargetsExhausted = comboQuotaState(draft.targets, providerQuotaStates, providerMap) === "exhausted";
-  const baselineSyncKey = JSON.stringify([baseline.revision, baseline.id, baseline.alias, baseline.nativeAlias, baseline.displayName, baseline.strategy, baseline.stickyLimit, baseline.defaultEffort, baseline.imageInput, baseline.reasoningEffortMode, baseline.decisionProvider, baseline.decisionModel, baseline.decisionTimeoutMs, baseline.sessionPin === undefined, baseline.sessionPin, Boolean(baseline.allowMeteredTargets), Boolean(baseline.quotaOnlyFallback), Boolean(baseline.preserveFallbackModel), baseline.targets.map(t => [t.provider, t.model, t.weight, t.reasoningEfforts, t.speedTiers, t.modelProfile, Boolean(t.metered)])]);
+  const baselineSyncKey = JSON.stringify([baseline.revision, comboPolicyValues(baseline), baseline.id, baseline.description, baseline.alias, baseline.nativeAlias, baseline.displayName, baseline.strategy, baseline.stickyLimit, baseline.defaultEffort, baseline.imageInput, baseline.reasoningEffortMode, baseline.defaultEffortMode, baseline.cooldownMs, baseline.waitForCooldownMs, baseline.decisionProvider, baseline.decisionModel, baseline.decisionTimeoutMs, baseline.sessionPin === undefined, baseline.sessionPin, Boolean(baseline.allowMeteredTargets), Boolean(baseline.quotaOnlyFallback), Boolean(baseline.preserveFallbackModel), baseline.targets.map(t => [t.provider, t.model, t.weight, t.reasoningEfforts, t.speedTiers, t.modelProfile, Boolean(t.metered), Boolean(t.lastResort), t.costTier])]);
   const effortMap = useMemo(() => {
     const map = new Map<string, string[] | undefined>();
     for (const model of capabilityModels) {
@@ -123,10 +118,8 @@ export function DetailPanel({
     }
     return map;
   }, [capabilityModels]);
-  const allowedEfforts = useMemo(
-    () => intersectComboEfforts(draft.targets, effortMap, draft.reasoningEffortMode ?? "strict"),
-    [draft.targets, effortMap, draft.reasoningEffortMode],
-  );
+  const allowedEfforts = comboDefaultEfforts(draft, effortMap);
+  const unionEffort = draft.capabilityPolicy === "union" && draft.reasoningEffortMode === "adaptive";
 
   const updateDraft = useCallback((updater: (prev: ComboItem) => ComboItem) => {
     const next = updater(draft);
@@ -210,7 +203,11 @@ export function DetailPanel({
       displayName,
       model: comboPublicModelId(trimmedId, alias),
       // The server keeps these only for JEV, so the saved baseline must not carry stale ones.
-      ...(workingDraft.strategy === "jev" ? {} : { decisionProvider: null, decisionModel: null, decisionTimeoutMs: null, sessionPin: undefined }),
+      ...(workingDraft.strategy === "jev" ? {} : {
+        decisionProvider: null, decisionModel: null, decisionTimeoutMs: null, sessionPin: undefined,
+        decisionQuotaSignals: undefined, decisionQuotaTiers: undefined,
+        jevSubscriptionFallback: undefined, jevEffortMode: undefined,
+      }),
     };
     const recreate = !isCreate && storedRemoved;
     const renameFrom = !isCreate && !recreate && trimmedId !== baseline.id ? baseline.id : undefined;
@@ -221,8 +218,8 @@ export function DetailPanel({
         return;
       }
       setMsg({
-        ok: true,
-        text: isCreate ? t("cws.created", { model: item.model }) : t("cws.saved"),
+        ok: !res.warning,
+        text: res.warning ?? (isCreate ? t("cws.created", { model: item.model }) : t("cws.saved")),
       });
       const saved = res.item ?? item;
       draftBaseline.current = saved;
@@ -250,17 +247,22 @@ export function DetailPanel({
         )}
         <h2 tabIndex={-1} className={`combos-workspace-detail-title${isCreate && !draft.id.trim() ? " combos-workspace-detail-title--label" : ""}`}>{headerModel}</h2>
         {!isCreate && (
-          <button type="button" className="chip cwi-copy-chip" onClick={() => { void copyModel(); }} title={t("cws.copyModel")}>
-            {copied ? t("cws.copied") : t("cws.copyModel")}
-          </button>
+          <>
+            <button type="button" className="chip cwi-copy-chip" onClick={() => { void copyModel(); }} title={t("cws.copyModel")}>
+              {copied ? t("cws.copied") : t("cws.copyModel")}
+            </button>
+            <span className="sr-only" role="status" aria-live="polite">
+              {copied ? t("cws.copied") : ""}
+            </span>
+          </>
         )}
         <div className="combos-workspace-detail-actions">
           {!isCreate && onRequestRemove && (
-            <button type="button" className="btn btn-ghost btn-sm" onClick={onRequestRemove}>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={busy || mutationBlocked} onClick={onRequestRemove}>
               <IconTrash width={14} height={14} /> {t("common.remove")}
             </button>
           )}
-          <button id={isCreate ? "cwi-edit-create" : "cwi-edit-save"} type="button" className="btn btn-primary btn-sm" disabled={(!isCreate && !dirty) || busy || allTargetsExhausted || conflicts.length > 0} onClick={() => { void save(); }}>
+          <button id={isCreate ? "cwi-edit-create" : "cwi-edit-save"} type="button" className="btn btn-primary btn-sm" disabled={mutationBlocked || (!isCreate && !dirty) || busy || allTargetsExhausted || conflicts.length > 0} onClick={() => { void save(); }}>
             {busy ? t("common.saving") : t(isCreate ? "cws.create" : storedRemoved ? "cws.recreate" : "common.save")}
           </button>
         </div>
@@ -427,10 +429,11 @@ export function DetailPanel({
                 value={draft.defaultEffort}
                 disabled={busy}
                 allowedEfforts={allowedEfforts}
+                unionEffort={unionEffort}
                 onChange={(defaultEffort) => updateDraft((d) => ({ ...d, defaultEffort }))}
               />
               <p className="muted" style={{ fontSize: 12, margin: "8px 0 0" }}>
-                {t("cws.field.defaultEffortHint")}
+                {t(unionEffort ? "cws.policy.unionEfforts" : "cws.field.defaultEffortHint")}
               </p>
             </div>
             {draft.strategy === "round-robin" && (
@@ -455,12 +458,15 @@ export function DetailPanel({
             <ComboCapabilities
               targets={draft.targets}
               models={capabilityModels}
+              capabilityPolicy={draft.capabilityPolicy}
               imageInput={draft.imageInput ?? "auto"}
               reasoningEffortMode={draft.reasoningEffortMode ?? "strict"}
               visionEnabled={visionEnabled}
               disabled={busy}
               onChange={(patch) => updateDraft((d) => ({ ...d, ...patch }))}
             />
+            <ComboPolicyFields draft={draft} disabled={busy}
+              onChange={(patch) => updateDraft((d) => ({ ...d, ...patch }))} />
           </div>
         )}
         {!isCreate && apiBase !== undefined && <ComboProtocolPlan apiBase={apiBase} model={baseline.model} dirty={dirty} />}

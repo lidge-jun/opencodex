@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import * as store from "../../src/oauth/store";
 import * as modelRows from "../../src/server/management/model-rows";
-import * as managementShared from "../../src/server/management/shared";
+import * as managementShared from "../../src/server/management/model-discovery";
 import { armClaudeCodeBaseline, getConfigPath, loadConfig, saveConfig } from "../../src/config";
 import * as systemEnv from "../../src/server/system-env";
 import { buildClaudeReplayConfig } from "../../src/server/claude-messages";
@@ -60,6 +60,39 @@ async function request(config: OcxConfig, path: string, body?: unknown) {
 function persisted(): OcxConfig {
   return JSON.parse(readFileSync(home.path("config.json"), "utf8")) as OcxConfig;
 }
+
+test("Claude settings preserve later sibling fields while applying the requested tier scope", async () => {
+  const env = spyOn(systemEnv, "applySystemEnvToggle").mockResolvedValue({ reverted: false });
+  try {
+    const base = { port: 10100, defaultProvider: "fixture", providers: {
+      fixture: { adapter: "openai-chat", baseUrl: "https://fixture.invalid/v1", liveModels: false },
+    } };
+    const edit = (tiers: Record<string, string>, extra: object) =>
+      writeFileSync(getConfigPath(), JSON.stringify({ ...base, claudeCode: { tierModels: tiers, ...extra } }));
+    edit({ opus: "before" }, {});
+    const live = loadConfig();
+    armClaudeCodeBaseline(live);
+    const save = async (body: object, expected: object) => {
+      expect((await request(live, "/api/claude-code", body)).status).toBe(200);
+      expect(persisted().claudeCode).toMatchObject(expected);
+      expect(live.claudeCode).toEqual(persisted().claudeCode);
+    };
+    edit({ opus: "before" }, { compactGuidance: true });
+    await save({ tierModels: { opus: "after" } }, { compactGuidance: true, tierModels: { opus: "after" } });
+    edit({ opus: "disk", haiku: "added", future: "later" }, { compactGuidance: false });
+    await save({ tierModels: { opus: "after" } }, { compactGuidance: false });
+    expect(live.claudeCode?.tierModels).toEqual({ opus: "after", future: "later" });
+    edit({ opus: "disk", sonnet: "keep", future: "updated" }, { compactGuidance: true });
+    await save({ tierModelEdits: { opus: "after" } }, { compactGuidance: true });
+    expect(live.claudeCode?.tierModels).toEqual({ opus: "after", sonnet: "keep", future: "updated" });
+    await save({ tierModels: {} }, { compactGuidance: true });
+    expect(live.claudeCode?.tierModels).toEqual({ future: "updated" });
+    await save({ tierModels: null }, { compactGuidance: true });
+    expect(persisted().claudeCode).not.toHaveProperty("tierModels");
+  } finally {
+    env.mockRestore();
+  }
+});
 
 test.each([false, true])("normal Claude management saves retain retired disable intent; explicit reset and model edits work (backend: %s)", async withBackend => {
   let outbound = 0;
@@ -255,12 +288,9 @@ test("Claude overrides check an inherited global pool only while the merged back
   const config = anthropicInstanceConfig();
   config.webSearchSidecar = { backend: "anthropic", model: "claude-haiku-4-5", anthropicInstance: "anthropic2" };
   config.visionSidecar = { backend: "anthropic", model: "claude-haiku-4-5", anthropicInstance: "anthropic2" };
-  // The inherited pool is inert once the override leaves Anthropic, exactly as in buildClaudeReplayConfig.
   expect(anthropicSidecarPatchError(config, { webSearchSidecar: { backend: "openai" }, visionSidecar: { backend: "openai" } }, true)).toBeUndefined();
   expect(anthropicSidecarPatchError(config, { visionSidecar: { backend: "routed", model: "anthropic/claude-sonnet-4-6" } }, true)).toBeUndefined();
-  // A pool the override sets itself is still validated against its effective backend.
   expect(anthropicSidecarPatchError(config, { webSearchSidecar: { backend: "openai", anthropicInstance: "anthropic" } }, true)).toContain("requires an anthropic backend");
-  // While the merged backend stays Anthropic, the inherited pool still conflicts with a model naming the other pool.
   expect(anthropicSidecarPatchError(config, { visionSidecar: { model: "anthropic/claude-sonnet-4-6" } }, true)).toContain("conflicts");
   // Vice versa: a global OpenAI block accepts an override that selects Anthropic and a pool.
   const openai = anthropicInstanceConfig();
@@ -300,7 +330,6 @@ test("options resolve B exactly, report mixed only with known parent, and refuse
 });
 
 test("Claude vision options resolve the pool inherited from the Claude model, as the runtime planner does", async () => {
-  // Only Pool 2 is usable; no explicit helper pool or backend is configured.
   const config = anthropicInstanceConfig(); login("anthropic2");
   config.claudeCode = { model: "anthropic2/claude-haiku-4-5" };
   const body = await (await request(config, "/api/claude-code")).json() as {

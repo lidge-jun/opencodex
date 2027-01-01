@@ -8,49 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 45.
-
-### `ocx claude config`
-
-Usage: `ocx claude config status [--json]; ocx claude config set [--enabled <on|off>] [--auth-mode <auto|proxy|subscription>] [--system-env <on|off>] [--fast-mode <on|off>] [--auto-context <on|off>] [--compact-window <tokens|default>] [--context-accounting <1m|200k>] [--inject-agents <on|off>] [--native-passthrough <on|off>] [--small-fast-model <id|->] [--model-map <from=to,...|->] [--classifier-model <id|->] [--classifier-fallbacks <id,id|->] [--classifier-stage1 <id|native|->] [--classifier-effort <none|minimal|low|medium|high|xhigh|max|->] [--classifier-stage1-effort <none|minimal|low|medium|high|xhigh|max|->] [--blocked-skills <name,name|->] [--web-model <id|->] [--web-backend <openai|anthropic|xai|gemini|exa|->] [--vision-model <id|->] [--vision-backend <openai|anthropic|->] [--json]; or ocx claude config set --first-party <on|off> [--json]`
-
-Read or update Claude Code settings, including independent CLI first-party routing.
-
-State-changing: yes. JSON mode: `payload`.
-
-| Method | Route |
-|---|---|
-| GET | `/api/claude-code` |
-| PUT | `/api/claude-code` |
-
-| Flag | Value | Meaning |
-|---|---|---|
-| `--enabled` | string | on or off. |
-| `--auth-mode` | string | auto, proxy or subscription. |
-| `--system-env` | string | on or off. |
-| `--fast-mode` | string | on or off. |
-| `--auto-context` | string | on or off. |
-| `--compact-window` | string | Positive token count or default to clear. |
-| `--context-accounting` | string | 1m (default) or 200k. |
-| `--inject-agents` | string | on or off. |
-| `--native-passthrough` | string | on or off; off routes bare Claude models through opencodex instead of Claude Code's own login. |
-| `--small-fast-model` | string | Model ID; - clears. |
-| `--model-map` | string | Comma-separated from=to mappings; - clears. |
-| `--classifier-model` | string | Auto Mode classifier route (provider/model); - clears. |
-| `--classifier-fallbacks` | string | Comma-separated fallback classifier routes; - clears. |
-| `--classifier-stage1` | string | Stage-1 fast-screen route (provider/model or native); - clears. |
-| `--classifier-effort` | string | Stage-2/default classifier effort (none..max); - clears. |
-| `--classifier-stage1-effort` | string | Stage-1 classifier effort (none..max); - clears. |
-| `--blocked-skills` | string | Comma-separated names; - clears. |
-| `--web-model` | string | Model ID; - clears. |
-| `--web-backend` | string | openai, anthropic, xai, gemini, exa or -. |
-| `--vision-model` | string | Model ID; - clears. |
-| `--vision-backend` | string | openai, anthropic or -. |
-| `--first-party` | string | on or off; must be the only setting. |
-| `--json` | boolean | Emit the result as JSON. |
-
-- At least one setting is required. --first-party must be set alone and writes Claude settings immediately.
-- Clear both helper model and backend with - to restore inheritance. Preserve shared_proxy_retained warnings.
+Declared capabilities: 56.
 
 ### `ocx claude intercept start`
 
@@ -202,7 +160,7 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx integration client`
 
-Usage: `ocx integration client status [--client <id>] [--profile <id>] [--json]; ocx integration client history [--client <id>] [--profile <id>] [--json]; ocx integration client enable --client <id> [--profile <id>] [--overwrite-conflict] [--model-names <alias|routed>] [--json]; ocx integration client disable --client <id> [--profile <id>] [--json]; ocx integration client restore --op <opId> [--client aside --profile <id>] [--confirm-drift] [--json]`
+Usage: `ocx integration client status [--client <id>] [--profile <id>] [--json]; ocx integration client history [--client <id>] [--profile <id>] [--json]; ocx integration client enable --client <id> [--profile <id>] [--overwrite-conflict] [--model-names <alias|routed>] [--json]; ocx integration client disable --client <id> [--profile <id>] [--json]; ocx integration client restore --op <opId> [--client <aside|hermes> --profile <id>] [--confirm-drift] [--json]`
 
 Inspect and toggle file integrations and Aside profiles, read journals, and restore selected operations.
 
@@ -227,15 +185,83 @@ State-changing: yes. JSON mode: `payload`.
 |---|---|---|
 | `--model-names` | string | Hermes/Command Code apply or overwrite only: alias or routed; omission preserves managed policy. |
 | `--client` | string | File integration ID, including gentle-shell; aside selects profiles. |
-| `--profile` | number | Aside nonnegative integer account ID; requires --client aside. |
+| `--profile` | string | Aside account ID with --client aside, or Hermes profile name with --client hermes. |
 | `--json` | boolean | Emit the result as JSON. |
 | `--overwrite-conflict` | boolean | Explicitly permit replacing a conflicting block. |
-| `--op` | string | Operation ID; --op-id is an alias. |
+| `--op` | string | Operation ID. |
 | `--confirm-drift` | boolean | Explicitly allow replacing edits made after the snapshot. |
 
 - status/show/list reads all clients, one client or Aside profiles. history/journal reads rollback records; expired snapshots stay visible.
 - enable/disable requires --client; an omitted Aside --profile toggles all profiles. Each toggle is this Home's own decision, like the dashboard: once the Home uses route intent it is recorded so ocx sync keeps it, and linked Children keep their defaults (ocx route to <client> on|off changes those). --overwrite-conflict applies only to enable.
-- restore requires --op (alias --op-id); --client requires --profile and only Aside supports that profile selector. --confirm-drift is an explicit user waiver, never auto-retried. Use client preview or restore --preview to inspect a change, history remove --op ID --yes to retire a journal row, and sync --client aside to refresh managed profiles.
+- restore requires --op; --client requires --profile, and only aside and hermes accept that selector. --confirm-drift is an explicit user waiver, never auto-retried. Use client preview or restore --preview to inspect a change, history remove --op ID --yes to retire a journal row, and sync --client aside to refresh managed profiles.
+- on, off, recover, profiles and doctor work here as in ocx client, which also reaches clients without a managed file.
+
+### `ocx claude config`
+
+Usage: `ocx claude config status [--json]; ocx claude config set [--enabled <on|off>] [--auth-mode <auto|proxy|subscription>] [--system-env <on|off>] [--fast-mode <on|off>] [--auto-context <on|off>] [--compact-window <tokens|default>] [--context-accounting <1m|200k>] [--inject-agents <on|off>] [--native-passthrough <on|off>] [--small-fast-model <id|->] [--model-map <from=to,...|->] [--classifier-model <id|->] [--classifier-fallbacks <id,id|->] [--classifier-stage1 <id|native|->] [--classifier-effort <none|minimal|low|medium|high|xhigh|max|->] [--classifier-stage1-effort <none|minimal|low|medium|high|xhigh|max|->] [--blocked-skills <name,name|->] [--web-model <id|->] [--web-backend <openai|anthropic|xai|gemini|exa|->] [--vision-model <id|->] [--vision-backend <openai|anthropic|->] [--json]; or ocx claude config set --first-party <on|off> [--json]; or ocx claude config set --tier-model <opus|sonnet|haiku|fable>=<model|-> [--tier-model ...] [--yes] [--json]`
+
+Read or update Claude Code settings, including independent CLI first-party routing.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/claude-code` |
+| PUT | `/api/claude-code` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--enabled` | string | on or off. |
+| `--auth-mode` | string | auto, proxy or subscription. |
+| `--system-env` | string | on or off. |
+| `--fast-mode` | string | on or off. |
+| `--auto-context` | string | on or off. |
+| `--compact-window` | string | Positive token count or default to clear. |
+| `--context-accounting` | string | 1m (default) or 200k. |
+| `--inject-agents` | string | on or off. |
+| `--native-passthrough` | string | on or off; off routes bare Claude models through opencodex instead of Claude Code's own login. |
+| `--small-fast-model` | string | Model ID; - clears. |
+| `--model-map` | string | Comma-separated from=to mappings; - clears. |
+| `--classifier-model` | string | Auto Mode classifier route (provider/model); - clears. |
+| `--classifier-fallbacks` | string | Comma-separated fallback classifier routes; - clears. |
+| `--classifier-stage1` | string | Stage-1 fast-screen route (provider/model or native); - clears. |
+| `--classifier-effort` | string | Stage-2/default classifier effort (none..max); - clears. |
+| `--classifier-stage1-effort` | string | Stage-1 classifier effort (none..max); - clears. |
+| `--blocked-skills` | string | Comma-separated names; - clears. |
+| `--web-model` | string | Model ID; - clears. |
+| `--web-backend` | string | openai, anthropic, xai, gemini, exa or -. |
+| `--vision-model` | string | Model ID; - clears. |
+| `--vision-backend` | string | openai, anthropic or -. |
+| `--first-party` | string | on or off; must be the only setting. |
+| `--tier-model` | string | opus, sonnet, haiku or fable =model, repeatable; - as the model clears. Must be the only setting. |
+| `--yes` | boolean | Save the --tier-model change. Without it the change is only shown. |
+| `--json` | boolean | Emit the result as JSON. |
+
+- At least one setting is required. --first-party must be set alone and writes Claude settings immediately.
+- Clear both helper model and backend with - to restore inheritance. Preserve shared_proxy_retained warnings.
+- --tier-model without --yes sends no write. Its JSON is {saved, changes, warnings}; tiers you do not name keep their value.
+
+### `ocx claude config tier-defaults`
+
+Usage: `ocx claude config tier-defaults [--yes [--plan-fingerprint <token>]] [--json]`
+
+Preview the saved Claude tier defaults against Claude's own settings.json, and write them there with --yes.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/claude-code/model-defaults` |
+| POST | `/api/claude-code/model-defaults` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--yes` | boolean | Apply the change. Without it the command only previews. |
+| `--plan-fingerprint` | string | With --yes: apply only if this preview is still current. |
+| `--json` | boolean | Emit the preview or the apply result as JSON. |
+
+- Save the models first with ocx claude config set --tier-model. Tiers with no saved model are left alone.
+- The write changes settings.json on the machine that runs the proxy and keeps a backup of the previous file. A preview that is out of date exits 5 and applies nothing.
 
 ### `ocx grok status`
 
@@ -370,11 +396,12 @@ State-changing: no. JSON mode: `payload`.
 
 | Flag | Value | Meaning |
 |---|---|---|
-| `--client` | string | File integration ID; aside selects profiles. |
-| `--profile` | number | Aside nonnegative integer account ID; requires --client aside. |
+| `--client` | string | File integration ID; aside selects its profiles. |
+| `--profile` | string | Aside account ID with --client aside, or Hermes profile name with --client hermes. |
 | `--json` | boolean | Emit the result as JSON. |
 
 - show and list alias status; omitted Aside profile means the aggregate profile collection.
+- ocx client status <client> prints the same payload and also reads the native, gateway and Cursor clients.
 
 ### `ocx integration client history`
 
@@ -392,8 +419,8 @@ State-changing: no. JSON mode: `payload`.
 
 | Flag | Value | Meaning |
 |---|---|---|
-| `--client` | string | File integration ID; aside selects profiles. |
-| `--profile` | number | Aside nonnegative integer account ID; requires --client aside. |
+| `--client` | string | File integration ID; aside selects its profiles. |
+| `--profile` | string | Aside account ID with --client aside, or Hermes profile name with --client hermes. |
 | `--json` | boolean | Emit the result as JSON. |
 
 - journal is an alias. Ordinary client filtering uses ?client=; expired snapshots remain visibly expired.
@@ -416,7 +443,7 @@ State-changing: yes. JSON mode: `payload`.
 |---|---|---|
 | `--model-names` | string | Hermes/Command Code apply or overwrite only: alias or routed; omission preserves managed policy. |
 | `--client` | string | Explicit file integration ID. |
-| `--profile` | number | Aside nonnegative integer account ID; requires --client aside. |
+| `--profile` | string | Aside account ID with --client aside, or Hermes profile name with --client hermes. |
 | `--overwrite-conflict` | boolean | Explicitly permit replacing a conflicting block. |
 | `--json` | boolean | Emit the result as JSON. |
 | `--plan-fingerprint` | string | Optional versioned token from a matching preview; stale intent is refused without retry. |
@@ -445,7 +472,7 @@ State-changing: yes. JSON mode: `payload`.
 | Flag | Value | Meaning |
 |---|---|---|
 | `--client` | string | Explicit file integration ID. |
-| `--profile` | number | Aside nonnegative integer account ID; requires --client aside. |
+| `--profile` | string | Aside account ID with --client aside, or Hermes profile name with --client hermes. |
 | `--json` | boolean | Emit the result as JSON. |
 | `--plan-fingerprint` | string | Optional versioned token from a matching preview; stale intent is refused without retry. |
 
@@ -455,7 +482,7 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx integration client restore`
 
-Usage: `ocx integration client restore --op <opId> [--client aside --profile <id>] [--confirm-drift] [--preview | --plan-fingerprint <token>] [--json]`
+Usage: `ocx integration client restore --op <opId> [--client <aside|hermes> --profile <id>] [--confirm-drift] [--preview | --plan-fingerprint <token>] [--json]`
 
 Restore a selected rollback operation, retaining drift refusal.
 
@@ -470,15 +497,15 @@ State-changing: yes. JSON mode: `payload`.
 
 | Flag | Value | Meaning |
 |---|---|---|
-| `--op` | string | Operation ID; --op-id is an alias. |
-| `--client` | string | File integration ID; aside selects profiles. |
-| `--profile` | number | Aside nonnegative integer account ID; requires --client aside. |
+| `--op` | string | Operation ID. |
+| `--client` | string | File integration ID; aside selects its profiles. |
+| `--profile` | string | Aside account ID with --client aside, or Hermes profile name with --client hermes. |
 | `--confirm-drift` | boolean | Explicitly allow replacing edits made after the snapshot. |
 | `--json` | boolean | Emit the result as JSON. |
 | `--preview` | boolean | Inspect restoration without mutating; exclusive with a commit fingerprint. |
 | `--plan-fingerprint` | string | Optional versioned token from a matching preview; stale intent is refused without retry. |
 
-- With --client, restore requires --profile; only Aside profiles accept that selector. No automatic drift confirmation or retry.
+- With --client, restore requires --profile, and only aside and hermes accept that selector. No automatic drift confirmation or retry.
 - Preview preserves exact opId/profile/confirm-drift intent. Generic restore derives the client on the server; the returned plan does not embed opId or complete command input.
 - A refused or no-op preview is completed inspection, not applied work. A stale bound mutation exits5 with a fixed re-preview hint; no replacement token is automatically adopted.
 
@@ -497,7 +524,7 @@ State-changing: yes. JSON mode: `payload`.
 
 | Flag | Value | Meaning |
 |---|---|---|
-| `--op` | string | Command Code operation ID; --op-id is an alias. |
+| `--op` | string | Command Code operation ID. |
 | `--confirm-drift` | boolean | Explicitly allow replacing edits made after the snapshot. |
 | `--preview` | boolean | Inspect restoration without mutating; exclusive with a commit fingerprint. |
 | `--plan-fingerprint` | string | Optional versioned token from a matching preview; stale intent is refused without retry. |
@@ -759,8 +786,8 @@ State-changing: no. JSON mode: `payload`.
 | Flag | Value | Meaning |
 |---|---|---|
 | `--model-names` | string | Hermes/Command Code apply or overwrite only: alias or routed; omission preserves managed policy. |
-| `--client` | string | Explicit client; profile selectors require aside. |
-| `--profile` | number | One Aside nonnegative integer profile ID. |
+| `--client` | string | File integration ID; --profile needs aside or hermes. |
+| `--profile` | string | Aside account ID with --client aside, or Hermes profile name with --client hermes. |
 | `--operation` | string | Required apply, overwrite or disable; Aside requires one profile. |
 | `--reasoning-default` | string | Repeat MODEL=EFFORT to replace the full Droid defaults map; exact model IDs, duplicate keys refused. |
 | `--clear-reasoning-defaults` | boolean | Droid apply/overwrite only: send an empty map, distinct from omitted inherited defaults. |
@@ -772,7 +799,7 @@ State-changing: no. JSON mode: `payload`.
 
 ### `ocx integration client history remove`
 
-Usage: `ocx integration client history remove --op <opId> --yes [--client aside [--profile <id>]] [--json]`
+Usage: `ocx integration client history remove --op <opId> --yes [--client aside [--profile <id>] | --client hermes --profile <name>] [--json]`
 
 Retire a selected rollback-history entry and its retained snapshot.
 
@@ -788,11 +815,11 @@ State-changing: yes. JSON mode: `payload`.
 |---|---|---|
 | `--op` | string | Exact operation ID to retire. |
 | `--yes` | boolean | Required explicit confirmation of irreversible rollback-history retirement. |
-| `--client` | string | Explicit client; profile selectors require aside. |
-| `--profile` | number | One Aside nonnegative integer profile ID. |
+| `--client` | string | File integration ID; --profile needs aside or hermes. |
+| `--profile` | string | Aside account ID with --client aside, or Hermes profile name with --client hermes. |
 | `--json` | boolean | Emit one validated task result as JSON. |
 
-- journal remove is an alias. Omitting --client addresses the global journal; --client aside selects Aside history and optional --profile narrows it. Other clients are rejected for deletion scope.
+- journal remove is an alias. Omitting --client addresses the global journal; --client aside selects Aside history and optional --profile narrows it; --client hermes needs --profile. Other clients are rejected for deletion scope.
 - The server protects the latest row and validates ownership. snapshotRemoved:false reports committed retirement with incomplete cleanup and exits1; never retry blindly or claim rollback.
 
 ### `ocx integration client sync`
@@ -813,6 +840,7 @@ State-changing: yes. JSON mode: `envelope`.
 | `--json` | boolean | Emit one validated task result as JSON. |
 
 - Uses the existing local attested synchronization exchange; no new public target/auth option, profile override or broad sync fallback.
+- ocx client sync aside prints the management API result, as the dashboard receives it.
 - Empty results mean no eligible profiles. Partial or malformed outcomes stay nonzero with safe per-profile recovery facts.
 
 ### `ocx claude desktop profile show`
@@ -888,6 +916,42 @@ State-changing: no. JSON mode: `payload`.
 
 - May fetch the public update manifest. available:false and nullable reason are valid observations; no installation or trust change is performed.
 
+### `ocx claude-shim install`
+
+Usage: `ocx claude-shim install`
+
+Install the private Claude Code PATH overlay.
+
+State-changing: yes. JSON mode: `none`.
+
+Drives no management route.
+
+- Linux and macOS only. Native Claude and shell startup files are not modified.
+
+### `ocx claude-shim status`
+
+Usage: `ocx claude-shim status`
+
+Inspect Claude Code overlay installation and PATH activation.
+
+State-changing: no. JSON mode: `none`.
+
+Drives no management route.
+
+- Linux and macOS only. Native Claude and shell startup files are not modified.
+
+### `ocx claude-shim uninstall`
+
+Usage: `ocx claude-shim uninstall`
+
+Remove only the managed Claude Code overlay.
+
+State-changing: yes. JSON mode: `none`.
+
+Drives no management route.
+
+- Linux and macOS only. Native Claude and shell startup files are not modified.
+
 ### `ocx codex-shim install`
 
 Usage: `ocx codex-shim install`
@@ -929,3 +993,186 @@ Drives no management route.
 
 - Local launcher/PATH wrapper operation on macOS, Linux and Windows; no management API or JSON mode.
 - remove aliases uninstall.
+
+### `ocx integration connections`
+
+Usage: `ocx integration connections [--client <codex|claude-code|claude-desktop>] [--json]`
+
+Show where Codex, Claude Code and Claude Desktop are wanted to go, where their files point now, and why the two differ.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/connections` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--client` | string | Show one client: codex, claude-code or claude-desktop. |
+| `--json` | boolean | Emit the connection rows as JSON. |
+
+- ocx connections is the same command.
+- Each row has desired, observed, owner, driftReasons and, where a switch exists, restorePreview with the keys that switching back would change. Paths are masked and no setting value is returned.
+- Claude Code has one row per registered home. For the file integrations use ocx integration client status, and for the native switches ocx integration native.
+
+### `ocx integration client list`
+
+Usage: `ocx client [list] [--json]`
+
+List every client OpenCodex can connect with its state.
+
+State-changing: no. JSON mode: `envelope`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/native-integrations` |
+| GET | `/api/gateway-clients` |
+| GET | `/api/native-integrations/cursor` |
+| GET | `/api/client-integrations` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the result as JSON. |
+
+- This is ocx client list. The older ocx integration client list is an alias of its status command: it covers only clients with a managed file and keeps its own shape.
+- ocx client status <client> reads one of them in full.
+- JSON schema ocx.clients/1: clients with clientId, family (native, gateway, observed or file), unifiedState, installed, desiredEnabled and configPath, and unavailable for sources that could not be read.
+- unifiedState is off, on, modified, conflict, recovering or unavailable. A source that cannot be read exits 1, and the other rows are still printed.
+
+### `ocx integration client on`
+
+Usage: `ocx client on <client> [--profile <id>] [--overwrite-conflict] [--preview | --plan-fingerprint <token>] [--json]`
+
+Connect a client, adding only OpenCodex's own settings.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| PUT | `/api/client-integrations/{clientId}` |
+| PUT | `/api/client-integrations/aside/profiles` |
+| PUT | `/api/client-integrations/aside/profiles/{profileId}` |
+| PUT | `/api/native-integrations/claude` |
+| PUT | `/api/native-integrations/claude-desktop` |
+| PUT | `/api/native-integrations/codex` |
+| PUT | `/api/native-integrations/grok` |
+| POST | `/api/gateway-clients/{id}/connect` |
+| POST | `/api/client-integrations/preview` |
+| POST | `/api/client-integrations/aside/profiles/{profileId}/preview` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--profile` | string | Aside account ID or Hermes profile name; no other client has profiles. |
+| `--overwrite-conflict` | boolean | Clients with a managed file: replace settings OpenCodex does not own. Without it a conflict is refused. |
+| `--preview` | boolean | Clients with a managed file: show the change without making it. |
+| `--plan-fingerprint` | string | Token of a matching preview; the change is refused when the preview went stale. |
+| `--model` | string | Antigravity only: default model to write. |
+| `--model-names` | string | Hermes and Command Code only: alias or routed. |
+| `--reasoning-default` | string | Droid only: repeat MODEL=EFFORT to replace the saved defaults. |
+| `--clear-reasoning-defaults` | boolean | Droid only: clear the saved defaults. |
+| `--json` | boolean | Emit the result as JSON. |
+
+- ocx client enable is an alias; the older ocx integration client enable keeps its own output. Cursor is connected inside Cursor and is refused here.
+- Aside without --profile switches every profile; a partial result exits 1. --preview and --plan-fingerprint need one profile.
+- This Home's own decision, like the dashboard switch. On a Remote Link Child it is refused with the Home command.
+
+### `ocx integration client off`
+
+Usage: `ocx client off <client> [--profile <id>] [--preview | --plan-fingerprint <token>] [--json]`
+
+Disconnect a client, removing only what OpenCodex wrote.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| PUT | `/api/client-integrations/{clientId}` |
+| PUT | `/api/client-integrations/aside/profiles` |
+| PUT | `/api/client-integrations/aside/profiles/{profileId}` |
+| PUT | `/api/native-integrations/claude` |
+| PUT | `/api/native-integrations/claude-desktop` |
+| PUT | `/api/native-integrations/codex` |
+| PUT | `/api/native-integrations/grok` |
+| POST | `/api/gateway-clients/{id}/disconnect` |
+| POST | `/api/client-integrations/preview` |
+| POST | `/api/client-integrations/aside/profiles/{profileId}/preview` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--profile` | string | Aside account ID or Hermes profile name; no other client has profiles. |
+| `--preview` | boolean | Clients with a managed file: show the change without making it. |
+| `--plan-fingerprint` | string | Token of a matching preview; the change is refused when the preview went stale. |
+| `--json` | boolean | Emit the result as JSON. |
+
+- ocx client disable is an alias; the older ocx integration client disable keeps its own output. Settings the user added or changed stay, and a file that cannot be judged safely is refused.
+- Aside without --profile switches every profile; --preview and --plan-fingerprint need one profile.
+- This Home's own decision, like the dashboard switch. On a Remote Link Child it is refused with the Home command.
+
+### `ocx integration client doctor`
+
+Usage: `ocx client doctor [<client>] [--profile <id>] [--retry] [--json]`
+
+Find clients that need attention and name the command for each.
+
+State-changing: yes. JSON mode: `envelope`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/native-integrations` |
+| GET | `/api/gateway-clients` |
+| GET | `/api/native-integrations/cursor` |
+| GET | `/api/client-integrations` |
+| GET | `/api/client-integrations/aside/profiles` |
+| GET | `/api/client-integrations/hermes/profiles` |
+| GET | `/api/client-integrations/{clientId}` |
+| GET | `/api/client-integrations/aside/profiles/{profileId}` |
+| POST | `/api/client-integrations/recover` |
+| POST | `/api/client-integrations/aside/profiles/{profileId}/recover` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--profile` | string | Aside account ID or Hermes profile name; no other client has profiles. |
+| `--retry` | boolean | Settle interrupted changes first. Starts no other change. |
+| `--json` | boolean | Emit the result as JSON. |
+
+- Without --retry it only reads. JSON schema ocx.client-doctor/1: ok, recovered, failed, findings and unavailable.
+- Exit 0 when nothing needs attention, 1 when something does or could not be read, 5 when the server refused a recovery.
+- A settled change that did not take effect is reported with the command that repeats it, and is never repeated on its own.
+
+### `ocx integration client recover`
+
+Usage: `ocx client recover <client> [--profile <id>] [--json]`
+
+Settle one interrupted change, like Retry in the dashboard.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/client-integrations/recover` |
+| POST | `/api/client-integrations/aside/profiles/{profileId}/recover` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--profile` | string | Aside account ID or Hermes profile name; no other client has profiles. |
+| `--json` | boolean | Emit the result as JSON. |
+
+- Finishes or undoes what is on disk and starts no other change. resume names an operation that did not take effect and still needs a decision.
+- Aside needs --profile. Clients without a managed file have nothing to recover.
+
+### `ocx integration client profiles`
+
+Usage: `ocx client profiles <aside|hermes> [--json]`
+
+List the profiles of Aside or Hermes with their state.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/client-integrations/aside/profiles` |
+| GET | `/api/client-integrations/hermes/profiles` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the result as JSON. |

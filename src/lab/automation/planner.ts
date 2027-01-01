@@ -33,7 +33,7 @@ import { cooldownActive, cooldownCapacityExhausted } from "./cooldown";
 import { isLiveRequestBudgetExhausted, isRunBudgetExhausted } from "./budgets";
 import { LAB_AUTOMATION_HARD_MAX } from "./constants";
 
-export interface PlannerInput {
+interface PlannerInput {
   policy: LabAutomationPolicyV1;
   routes: LabAutomationRoutesV1;
   state: LabAutomationStateV1;
@@ -265,7 +265,7 @@ export function planLabAutomationRuns(input: PlannerInput): PlannedLabRunV1[] {
   return merged.slice(0, cap);
 }
 
-export interface ManualLabRunInput {
+interface ManualLabRunInput {
   evidenceLayer: LabAutomationLayer;
   scenarioId: string;
   providerName?: string;

@@ -1,0 +1,49 @@
+{
+  "v": 1,
+  "id": "pool.select.failed_check_keeps_account_usable",
+  "kernel": "pool.select_account",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/providers/account-pool/selector.ts#selectPoolAccount"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "target": {
+      "family": "gemini"
+    },
+    "strategy": "sticky_cache",
+    "stickyAccountId": "a",
+    "accounts": [
+      {
+        "id": "a",
+        "quota": {
+          "provider": "antigravity",
+          "status": "error",
+          "checkedAtMs": 1798329540000,
+          "groups": []
+        }
+      },
+      {
+        "id": "b",
+        "quota": {
+          "provider": "antigravity",
+          "status": "unavailable",
+          "checkedAtMs": 1798329540000,
+          "groups": []
+        }
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "accountId": "a",
+      "reason": "sticky",
+      "skipped": []
+    }
+  }
+}

@@ -1,16 +1,7 @@
-/**
- * Consent dialog for the 'v2-plaintext' sub-agent surface.
- *
- * The mode sends native v2 collaboration task text to ChatGPT without the encryption
- * marker, so entering it requires an explicit acknowledgement on the same PUT. The
- * checkbox is that acknowledgement: nothing is written until it is checked and the
- * operator confirms. It deliberately replaces the base/v2 warning dialog for this
- * mode, so one confirmation covers the experimental/plaintext notice and the usual
- * "v1 is the reliable default" guidance instead of asking twice in a row.
- */
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { useT } from "../i18n/shared";
+import { useCallback, useId, useRef, useState } from "react";
+import { useT } from "../i18n/translation-context";
 import { IconAlert } from "../icons";
+import { useManagedDialog } from "./shared/use-managed-dialog";
 
 export default function PlaintextV2ConsentModal({
   busy = false,
@@ -27,13 +18,10 @@ export default function PlaintextV2ConsentModal({
   const titleId = useId();
   const bodyId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const checkboxRef = useRef<HTMLInputElement>(null);
   const [acknowledged, setAcknowledged] = useState(false);
 
-  // Open as a native modal dialog — focus trapping and the backdrop come from the platform.
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
+  useManagedDialog(dialogRef, checkboxRef);
 
   const handleCancel = useCallback((e: React.SyntheticEvent) => {
     e.preventDefault();
@@ -68,6 +56,7 @@ export default function PlaintextV2ConsentModal({
         </div>
         <label className="modal-desc" style={{ marginTop: 12, display: "flex", gap: 8, alignItems: "flex-start", cursor: "pointer" }}>
           <input
+            ref={checkboxRef}
             type="checkbox"
             checked={acknowledged}
             disabled={busy}

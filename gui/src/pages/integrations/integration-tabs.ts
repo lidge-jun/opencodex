@@ -1,21 +1,11 @@
-/**
- * The Integrations tab strip and the set of tabs backed by a file client.
- *
- * A separate module rather than exports on Integrations.tsx, because a file that
- * exports both a component and constants breaks React fast refresh
- * (react/only-export-components). These need to be importable: they are the only
- * client lists in the GUI that neither tests/gui/integrations-invariants.test.ts
- * compares nor the compiler forces, so a client added everywhere else still gets
- * no tab and nothing fails. gui/tests/integrations-tab-coverage.test.ts stands in
- * that gap and reads them from here.
- */
-import type { TKey } from "../../i18n/shared";
+import type { TKey } from "../../i18n/translation-context";
 import type { FileIntegrationClientId } from "./FileIntegrationPage";
 
 export type IntegrationTab =
   | "overview"
   | "keys"
   | "codex"
+  | "orca"
   | "claude"
   | "claudeDesktop"
   | "grok"
@@ -23,7 +13,7 @@ export type IntegrationTab =
   | "antigravity"
   | FileIntegrationClientId;
 
-export interface TabDefinition {
+interface TabDefinition {
   id: IntegrationTab;
   hash: string;
   labelKey: TKey;
@@ -33,6 +23,7 @@ export const TABS: readonly TabDefinition[] = [
   { id: "overview", hash: "integrations", labelKey: "integrations.tab.overview" },
   { id: "keys", hash: "integrations/keys", labelKey: "integrations.tab.keys" },
   { id: "codex", hash: "integrations/codex", labelKey: "integrations.tab.codex" },
+  { id: "orca", hash: "integrations/orca", labelKey: "integrations.tab.orca" },
   // Claude keeps its own #claude/* hashes; Integrations maps that family onto this tab.
   { id: "claude", hash: "claude", labelKey: "nav.claude" },
   // Its own Connect tab; the hash is the one the Desktop sub-tab always had.
@@ -49,6 +40,7 @@ export const TABS: readonly TabDefinition[] = [
   { id: "kimi", hash: "integrations/kimi", labelKey: "integrations.tab.kimi" },
   { id: "gajae", hash: "integrations/gajae", labelKey: "integrations.tab.gajae" },
   { id: "dsh", hash: "integrations/dsh", labelKey: "integrations.tab.dsh" },
+  { id: "dsh-tui", hash: "integrations/dsh-tui", labelKey: "integrations.tab.dshTui" },
   { id: "mcode", hash: "integrations/mcode", labelKey: "integrations.tab.mcode" },
   { id: "zcode", hash: "integrations/zcode", labelKey: "integrations.tab.zcode" },
   { id: "commandcode", hash: "integrations/commandcode", labelKey: "integrations.tab.commandcode" },
@@ -66,6 +58,7 @@ export const TABS: readonly TabDefinition[] = [
   { id: "t3code", hash: "integrations/t3code", labelKey: "integrations.tab.t3code" },
   { id: "github-copilot-app", hash: "integrations/github-copilot-app", labelKey: "integrations.tab.githubCopilotApp" },
   { id: "github-copilot", hash: "integrations/github-copilot", labelKey: "integrations.tab.githubCopilot" },
+  { id: "gemini-cli", hash: "integrations/gemini-cli", labelKey: "integrations.tab.geminiCli" },
 ] as const;
 
 export const FILE_CLIENTS = new Set<FileIntegrationClientId>([
@@ -78,6 +71,7 @@ export const FILE_CLIENTS = new Set<FileIntegrationClientId>([
   "kimi",
   "gajae",
   "dsh",
+  "dsh-tui",
   "mcode",
   "zcode",
   "commandcode",
@@ -95,4 +89,5 @@ export const FILE_CLIENTS = new Set<FileIntegrationClientId>([
   "t3code",
   "github-copilot-app",
   "github-copilot",
+  "gemini-cli",
 ]);

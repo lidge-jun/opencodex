@@ -1,13 +1,6 @@
-/**
- * provider-catalog/provider-presets.ts
- *
- * Pure data owner for the add-provider catalog: the /api/provider-presets DTO
- * shape, tier classification (delegating to the provider-workspace catalog
- * predicates), search filtering, and deterministic sorting. No React, no fetch.
- */
-
 import { providerTier, type ProviderTier, type WorkspaceProvider, type WorkspaceItem } from "../../provider-workspace/catalog";
 import { isLocalProvider } from "../../provider-workspace/kind";
+import { isSubscriptionCliProvider } from "../../provider-workspace/subscription-cli";
 import type { ProviderPayload } from "../../provider-payload";
 
 /** Row shape returned by GET /api/provider-presets (mirrors DerivedProviderPreset). */
@@ -32,9 +25,6 @@ export interface CatalogPreset {
   /** Sponsor tier (SPONSORS.md). Sponsor rows are pinned to the top of their tab and chipped. */
   sponsor?: "main" | "standard";
   sponsorUrl?: string;
-  /**
-   * Endpoint picker (e.g. Qwen Cloud). Choice without `baseUrl` = Custom (show text field).
-   */
   baseUrlChoices?: Array<{ id: string; label: string; baseUrl?: string }>;
   codexAccountMode?: "direct" | "pool";
   provider?: ProviderPayload;
@@ -55,11 +45,7 @@ export function matchingWorkspacePreset(item: WorkspaceItem, presets: CatalogPre
     && endpoint(preset.baseUrl) === base);
 }
 
-/**
- * Adapt a preset row to the WorkspaceProvider shape the tier predicates expect
- * (preset `auth` ↔ config `authMode`; booleans normalized).
- */
-export function presetTierInput(preset: CatalogPreset): WorkspaceProvider {
+function presetTierInput(preset: CatalogPreset): WorkspaceProvider {
   return {
     adapter: preset.adapter,
     baseUrl: preset.baseUrl,
@@ -74,39 +60,25 @@ export function presetTier(preset: CatalogPreset): ProviderTier {
   return providerTier(preset.id, presetTierInput(preset));
 }
 
-/**
- * Browse tabs in the add-provider catalog. Four-way, and deliberately NOT `ProviderTier`:
- * the workspace keeps a three-way pricing/ownership tier for badges, rail sorting and the
- * Free count, where `isFreeProvider` folds local runtimes into free on purpose. Only the
- * catalog needs Local as a browse destination, so the split stops at this file.
- */
-export type CatalogTier = "accounts" | "free" | "local" | "paid";
+export type CatalogTier = "acp" | "accounts" | "free" | "paid" | "local";
 
-/**
- * A local-runtime row: explicit `local` auth or a loopback base URL. Delegates to the one
- * helper the providers rail already classifies with, so a preset and its configured
- * counterpart can never disagree about being local.
- */
-export function isLocalCatalogPreset(preset: CatalogPreset): boolean {
+function isLocalCatalogPreset(preset: CatalogPreset): boolean {
   return isLocalProvider(presetTierInput(preset));
 }
 
-/** Tab buckets for the catalog: accounts / free / local / paid, preserving input order per bucket. */
 export function bucketPresets(presets: CatalogPreset[]): Record<CatalogTier, CatalogPreset[]> {
-  const buckets: Record<CatalogTier, CatalogPreset[]> = { accounts: [], free: [], local: [], paid: [] };
+  const buckets: Record<CatalogTier, CatalogPreset[]> = { acp: [], accounts: [], free: [], paid: [], local: [] };
   for (const preset of presets) {
-    // Local is peeled off AFTER `presetTier` has spoken, which is what lets `presetTier`
-    // keep returning `"free"` for Ollama and leaves the workspace Free count untouched.
-    //
-    // Accounts is checked first as a forward guard, not because the case can arise today:
-    // `isAccountProvider` requires the exact `https://chatgpt.com/backend-api/codex` base
-    // URL, so no row can be both accounts-tier and loopback. If that classifier is ever
-    // widened, this ordering is what stops a local-looking account row from being pulled
-    // out of the tab where a user logs in.
+    if (isSubscriptionCliProvider(preset)) {
+      buckets.acp.push(preset);
+      continue;
+    }
     const tier = presetTier(preset);
-    const bucket: CatalogTier = tier === "accounts" ? "accounts"
-      : isLocalCatalogPreset(preset) ? "local"
-      : tier;
+    if (tier === "accounts" || preset.auth === "oauth") {
+      buckets.accounts.push(preset);
+      continue;
+    }
+    const bucket: CatalogTier = isLocalCatalogPreset(preset) ? "local" : tier;
     buckets[bucket].push(preset);
   }
   return buckets;
@@ -125,23 +97,8 @@ export function noteNeedsReveal(note: string | undefined): boolean {
   return !!note?.trim();
 }
 
-/**
- * Queries that mean "a runtime on my own machine" without naming one. Resolved through
- * `isLocalCatalogPreset` rather than a substring match, so `localhost` finds the Local
- * group instead of matching every base URL that happens to contain the word.
- */
 const LOCAL_QUERY_ALIASES = new Set(["local", "localhost", "ollama", "vllm", "lmstudio", "lm studio", "self-hosted", "selfhosted"]);
 
-/**
- * Unified-search match for one preset.
- *
- * The haystack stays label + id, for the same reason `filterPresets` documents: a
- * substring match on the adapter would return Ollama, vLLM, LM Studio, Groq, Cerebras
- * and PackyCode for the query `openai`, and matching base URLs would return every local
- * row for `localhost`. It widens in exactly two controlled ways instead — an *equality*
- * match on the adapter id, so `cursor` finds Cursor while `openai` still does not match
- * `openai-chat`, and the local aliases above.
- */
 export function matchesCatalogQuery(preset: CatalogPreset, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
@@ -151,13 +108,6 @@ export function matchesCatalogQuery(preset: CatalogPreset, query: string): boole
   return LOCAL_QUERY_ALIASES.has(q) && isLocalCatalogPreset(preset);
 }
 
-/**
- * Order matched rows WITHIN one group: exact id or label first, then a label/id prefix,
- * then everything else in the order the caller already established — which carries the
- * sponsor pin, then usage rank, then label. Deliberately never applied across groups: a
- * paid sponsor sorted above free NVIDIA on the query `nim` reads as an ad slot, and the
- * sponsor already has a badge and a pin inside its own group.
- */
 export function sortCatalogMatches(presets: CatalogPreset[], query: string): CatalogPreset[] {
   const q = query.trim().toLowerCase();
   if (!q) return presets;
@@ -174,32 +124,6 @@ export function sortCatalogMatches(presets: CatalogPreset[], query: string): Cat
     .map(entry => entry.preset);
 }
 
-/**
- * Account-tab login rows are a different shape from presets and are built elsewhere, so
- * they get their own label/id filter rather than a widened `filterPresets`.
- *
- * `pinnedId` is the provider with a login in flight. It survives a non-matching query on
- * purpose: the row owns the authorization URL and the paste field, and unmounting it
- * mid-login throws away what the user is in the middle of doing.
- */
-export function filterAccountRows<T extends { id: string; label: string }>(
-  rows: readonly T[],
-  query: string,
-  pinnedId?: string | null,
-): T[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return [...rows];
-  return rows.filter(row =>
-    row.id === pinnedId
-    || row.label.toLowerCase().includes(q)
-    || row.id.toLowerCase().includes(q));
-}
-
-/**
- * Drop presets that a matched login row already represents. A login row and a preset can
- * share an id (`openai`); the login row is the one that can actually be acted on, so it
- * wins rather than the same provider appearing twice under two different tiers.
- */
 export function dropPresetsCoveredByAccounts(
   presets: CatalogPreset[],
   accountRows: readonly { id: string }[],
@@ -211,11 +135,6 @@ export function dropPresetsCoveredByAccounts(
 
 const SPONSOR_RANK: Record<NonNullable<CatalogPreset["sponsor"]>, number> = { main: 0, standard: 1 };
 
-/**
- * Sponsor rows first — Main before Standard, alphabetical by label within a tier — then the
- * caller's order untouched. Stable, so usage ranking still decides the non-sponsor tail.
- * Alphabetical among sponsors is deliberate: it is the one order no sponsor can buy.
- */
 export function pinSponsors(presets: CatalogPreset[]): CatalogPreset[] {
   const sponsors = presets.filter(p => p.sponsor);
   if (sponsors.length === 0) return presets;

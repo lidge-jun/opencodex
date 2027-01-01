@@ -3,11 +3,6 @@ import { windowsTaskRegistrationMatchesForStop } from "./windows-taskxml";
 
 const MAX_TASK_ENGINES = 32;
 
-/**
- * Keep the registered task and captured IRunningTask objects in one COM session.
- * Send the Unicode XML and caller identity to the existing validator through an ASCII
- * line, then wait for its decision. Only the captured instances can receive Stop().
- */
 const TASK_INSTANCE_STOP_BODY = String.raw`
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -122,8 +117,6 @@ export function windowsTaskInstanceStopScript(nativeOwners: boolean): string {
   return (nativeOwners ? "$nativeOwners = $true\n" : "$nativeOwners = $false\n") + TASK_INSTANCE_STOP_BODY;
 }
 
-export const WINDOWS_TASK_INSTANCE_STOP_SCRIPT = windowsTaskInstanceStopScript(false);
-
 interface TaskStopProof {
   sid: string;
   count?: number;
@@ -159,7 +152,6 @@ export function verifyWindowsTaskEngineProof(line: string, launcher: string | re
   withinDeadline: () => boolean): "ended" | "not-running" | null {
   const proof = readTaskStopProof(line, launcher);
   if (!proof || !Array.isArray(proof.engines) || proof.engines.length !== proof.count || proof.count > MAX_TASK_ENGINES) return null;
-  // An empty capture has no stop targets. The helper checks the refreshed task's state after approval.
   if (proof.count === 0) return "not-running";
   const ids = new Set<string>();
   try {

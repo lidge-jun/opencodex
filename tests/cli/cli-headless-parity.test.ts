@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { handleAccessCommand } from "../../src/cli/access";
+import { handleEffortCommand } from "../../src/cli/effort";
 import { handleAgentCommand } from "../../src/cli/agent";
 import { handleComboCommand } from "../../src/cli/combo";
 import { handleConfigCommand } from "../../src/cli/config-command";
@@ -14,6 +15,7 @@ import { providerQuotaLine } from "../../src/cli/account-extended";
 import { cmdAccount, formatAccountTable } from "../../src/cli/account";
 import { handleConnectCommand } from "../../src/cli/connect";
 import { CAPABILITIES, capabilityInvocation } from "../../src/cli/capabilities";
+import { MANAGEMENT_ROUTES } from "../../src/server/management/route-registry";
 import { codexRestartLines, handleSystemCommand } from "../../src/cli/system-command";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
@@ -290,7 +292,6 @@ describe("ocx agent sidecar --list (#2188)", () => {
     try {
       const code = await handleAgentCommand(["sidecar", "web", "--list"], deps);
       expect(code).toBe(0);
-      // Read-only: exactly one GET of the settings route, never a PUT.
       expect(requests).toHaveLength(1);
       expect(requests[0]!.method).toBe("GET");
       expect(requests[0]!.path).toBe("/api/sidecar-settings");
@@ -523,9 +524,6 @@ afterEach(async () => {
 function fakeRuntime(responder?: (req: Request, body: unknown) => unknown) {
   const requests: Recorded[] = [];
   const server = Bun.serve({
-    // Bind the exact address the CLI dials (#7416). A wildcard bind lets another process on a
-    // loaded host bind 127.0.0.1 on the same port; it then receives this fake's requests, and a
-    // real proxy there answers the management call with 404.
     hostname: "127.0.0.1",
     port: 0,
     async fetch(req) {
@@ -560,7 +558,8 @@ describe("headless GUI parity CLI", () => {
   test("every GUI management endpoint belongs to a documented CLI resource", () => {
     const guiRoot = repoPath("gui", "src");
     const endpoints = new Set<string>();
-    for (const path of sourceFiles(guiRoot)) {
+    // The dashboard's client requests are built in the contract it shares with ocx client.
+    for (const path of [...sourceFiles(guiRoot), repoPath("src", "integrations", "client-contract.ts")]) {
       const source = readFileSync(path, "utf8");
       for (const match of source.matchAll(/\/api\/[A-Za-z0-9_./-]+/g)) {
         endpoints.add(match[0].replace(/\.+$/, "").replace(/\/$/, ""));
@@ -577,14 +576,13 @@ describe("headless GUI parity CLI", () => {
       // for. Listed here so the parity sweep stays exhaustive rather than silently
       // skipping the endpoint.
       ["/api/github/star", "(none — GUI-only)"],
+      // Starting Orca and configuring its next launch require the local GUI session.
+      ["/api/orca/route", "(none — local dashboard launch preference)"],
+      ["/api/orca/launch", "(none — local dashboard app launch)"],
       ["/api/antigravity-acp/accounts", "ocx account agy"],
       ["/api/oauth/accounts/probe", "ocx account probe"],
       ["/api/oauth", "ocx account"],
-      // The unified pool-settings route (#695 wp5c). One path answers for every pool
-      // kind, and `ocx account strategy` / `ocx account sticky` / `ocx account auto-switch`
-      // are what drive it headlessly — they declare it in src/cli/capabilities.ts rather
-      // than the retired per-namespace paths.
-      ["/api/pool/settings", "ocx account strategy/sticky/auto-switch"],
+      ["/api/pool/settings", "ocx account pool"],
       ["/api/accounts/events", "(none — dashboard invalidation; ocx account reads current selection)"],
       ["/api/providers/keys", "ocx account"],
       ["/api/providers", "ocx provider"],
@@ -598,31 +596,20 @@ describe("headless GUI parity CLI", () => {
       ["/api/pricing/refresh", "(none — GUI price-list refresh; CLI verb deferred in the route registry)"],
       ["/api/combos", "ocx combo"],
       ["/api/client-config", "ocx export"],
-      ["/api/client-integrations", "ocx integration client"],
+      ["/api/client-integrations", "ocx client"],
       // Antigravity app and agy CLI: status, connect and disconnect are
       // `ocx connect antigravity|agy [status]` and `ocx disconnect antigravity|agy`.
       ["/api/gateway-clients", "ocx connect/disconnect antigravity|agy"],
       ["/api/codex-agent-roles", "ocx agent roles"],
-      // #2463: both read and write reach the CLI. `ocx alias list` reads /api/aliases,
-      // `ocx alias defaults` writes /api/default-aliases, and the per-provider writes sit
-      // under /api/providers/:name/alias, already covered by the /api/providers prefix.
       ["/api/aliases", "ocx alias"],
       ["/api/default-aliases", "ocx alias defaults"],
-      // GUI-only for now: the overview card switches for Claude Code and Grok.
-      // Their effect is already reachable from the CLI by other names —
-      // `ocx grok apply` regenerates the fence and `ocx stop` strips it, and
-      // the Claude flag flips through `ocx claude config` — so a dedicated
-      // `ocx integration native` verb would duplicate existing commands rather
-      // than add a capability. Listed so the sweep stays exhaustive.
       ["/api/claude-intercept/start", "ocx claude intercept start"],
-      ["/api/native-integrations", "(none — GUI-only)"],
-      // #3417: the dashboard's native main login disclosure reads and writes the same
-      // routes as `ocx account main` — list/doctor, register, switch and recover — so the
-      // GUI surface adds no endpoint the headless CLI cannot already reach.
+      // The overview card switches for Claude, Claude Desktop, Codex and Grok.
+      ["/api/native-integrations", "ocx integration native"],
       ["/api/native-main-profiles", "ocx account main"],
       ["/api/debug", "ocx debug/observe"],
       ["/api/diagnostics", "ocx system"],
-      ["/api/effort", "ocx agent"],
+      ["/api/effort", "ocx effort"],
       ["/api/grok", "ocx grok"],
       ["/api/injection", "ocx agent"],
       ["/api/keys", "ocx access"],
@@ -632,23 +619,17 @@ describe("headless GUI parity CLI", () => {
       ["/api/session/logout", "(none — GUI current-session logout)"],
       ["/api/session/remember", "(none — GUI remembered-device exchange; the CLI holds no browser cookie jar)"],
       ["/api/logs", "ocx observe"],
+      ["/api/request-history", "ocx logs history/get/explain"],
       ["/api/lab", "ocx lab"],
       ["/api/config", "ocx config"],
       ["/api/advisor", "ocx advisor"],
       ["/api/companion", "ocx companion"],
-      // The client machine plane. These are served by the connected client's own loopback
-      // listener rather than the hub, and each one mirrors a connect-family command:
-      // status/clients -> `ocx connect status`, sync -> `ocx sync`, shim -> the client
-      // integration commands, disconnect -> `ocx disconnect`. hub-relay is the fixed-target
-      // relay those same commands use to reach the hub, so it has no separate CLI verb of
-      // its own — it is the transport selected by `--management-transport relay`.
       ["/api/machine", "ocx connect/disconnect/sync"],
       // The prompt composer is a GUI-first surface: it reads Codex's own layer
       // inventory and writes one config key. There is no headless equivalent
       // today, and claiming one would be worse than saying so here.
       ["/api/codex-prompt", "(none — GUI prompt-layer surface; keys live in config.toml)"],
       ["/api/combo-suggestions", "(none — Combos suggestions require a dashboard session)"],
-      // The opt-in Session Inspector (#9681) is inspected interactively; its routes are gui-only in the registry.
       ["/api/session-inspector", "(none — Session Inspector captures are read in the dashboard)"],
       // Claude reset grants: reading is an owed CLI verb (deferred-verb in the route
       // registry) and spending is dashboard-session-only by design.
@@ -661,13 +642,11 @@ describe("headless GUI parity CLI", () => {
       ["/api/native-reasoning-retention", "(none — dedicated live CLI deferred; local policy via ocx config)"],
       ["/api/workflow-budget/settings", "(none — dedicated live CLI deferred; local ceilings via ocx config)"],
       // Routing Intelligence (RI-04..RI-10): profiles + dry-run are mirrored by
-      // `ocx route policy`. Analytics is GUI-first for now; the same request
-      // history remains available through observe/index tooling.
+      // `ocx route policy`, and `ocx inspect routing-analytics` reads the analytics.
       ["/api/routing-profiles", "ocx route policy"],
       ["/api/fallback", "ocx fallback"],
-      ["/api/routing-analytics", "(none — GUI analytics surface; history via ocx observe/logs)"],
-      // Catch-up 010: the read-only Connections view; its CLI verb is a deferred-verb owned by 020.
-      ["/api/connections", "(none — read-only Connections view; CLI verb deferred in clients/connections.md)"],
+      ["/api/routing-analytics", "ocx inspect routing-analytics"],
+      ["/api/connections", "ocx integration connections"],
       // Remote Workspace is one product family in both surfaces. The current CLI owns
       // executor pairing, presence, and local status; Hub/device/session inspection is
       // intentionally dashboard-only until the deferred Hub-status verbs documented in
@@ -690,6 +669,7 @@ describe("headless GUI parity CLI", () => {
       // Telemetry: status, enable and disable are `ocx telemetry`. The GUI's consent
       // write (`PUT /api/telemetry`) is dashboard-session-only by design (an agent must not answer).
       ["/api/telemetry", "ocx telemetry"],
+      ["/api/unified-quotas", "ocx quota"],
       ["/api/update", "ocx system update"],
       ["/api/usage", "ocx observe usage"],
       ["/api/v2", "ocx v2/agent"],
@@ -711,6 +691,16 @@ describe("headless GUI parity CLI", () => {
     }
     const uncovered = [...endpoints].filter(endpoint => !coverage.some(([prefix]) => endpoint === prefix || endpoint.startsWith(prefix)));
     expect(uncovered).toEqual([]);
+  });
+
+  test("the Orca dashboard actions stay session-only and have no headless launcher", () => {
+    const orca = MANAGEMENT_ROUTES.filter(route => route.path.startsWith("/api/orca/"));
+    expect(orca.map(r => [r.method, r.path, r.exempt?.reason]).sort()).toEqual([
+      ["GET", "/api/orca/route", "session-only"],
+      ["POST", "/api/orca/launch", "session-only"],
+      ["PUT", "/api/orca/route", "session-only"],
+    ]);
+    expect(CAPABILITIES.some(cap => cap.routes?.some(route => route.path.startsWith("/api/orca/")))).toBe(false);
   });
 
   test("provider edit reuses the management provider patch", async () => {
@@ -748,9 +738,9 @@ describe("headless GUI parity CLI", () => {
     const runtime = fakeRuntime(() => ({ accounts: [{ id: "acct1", alias: "work" }, { id: "acct2", alias: "Work" }] }));
     const errors = spyOn(console, "error").mockImplementation(() => {});
     try {
-      expect(await cmdAccount(["probe", "anthropic"], runtime.deps)).toBe(1);
+      expect(await cmdAccount(["probe", "anthropic"], runtime.deps)).toBe(2);
       expect(runtime.requests).toEqual([]);
-      expect(await cmdAccount(["probe", "google-antigravity", "work"], runtime.deps)).toBe(1);
+      expect(await cmdAccount(["probe", "google-antigravity", "work"], runtime.deps)).toBe(2);
       expect(runtime.requests.map(request => request.method)).toEqual(["GET"]);
     } finally { errors.mockRestore(); }
   });
@@ -1112,12 +1102,36 @@ describe("headless GUI parity CLI", () => {
 
   test("agent effort and roster use the same live mutation routes as GUI", async () => {
     const runtime = fakeRuntime();
-    expect(await handleAgentCommand(["effort", "set", "--main", "high", "--subagent", "medium", "--json"], runtime.deps)).toBe(0);
+    expect(await handleEffortCommand(["set", "--main", "high", "--subagent", "medium", "--json"], { ...runtime.deps, findLiveProxy: async () => null })).toBe(0);
     expect(await handleAgentCommand(["subagents", "set", "a/model,b/model", "--json"], runtime.deps)).toBe(0);
-    expect(runtime.requests.map(row => [row.path, row.body])).toEqual([
-      ["/api/effort-caps", { effortCap: "high", subagentEffortCap: "medium" }],
-      ["/api/subagent-models", { models: ["a/model", "b/model"] }],
+    expect(runtime.requests[0]).toEqual({ method: "PUT", path: "/api/effort-caps", body: { effortCap: "high", subagentEffortCap: "medium" } });
+    // The two status reads run concurrently.
+    expect(runtime.requests.slice(1, 3).map(row => [row.method, row.path]).sort()).toEqual([
+      ["GET", "/api/effort-caps"], ["GET", "/api/injection-model"],
     ]);
+    expect(runtime.requests.slice(3)).toEqual([
+      { method: "PUT", path: "/api/subagent-models", body: { models: ["a/model", "b/model"] } },
+    ]);
+  });
+
+  test("agent injection --any-model sends one boolean and refuses anything else", async () => {
+    const runtime = fakeRuntime();
+    expect(await handleAgentCommand(["injection", "set", "--any-model", "on", "--json"], runtime.deps)).toBe(0);
+    expect(await handleAgentCommand(["injection", "set", "--any-model", "off", "--json"], runtime.deps)).toBe(0);
+    expect(await handleAgentCommand(["injection", "set", "--any-model", "maybe", "--json"], runtime.deps)).not.toBe(0);
+    expect(runtime.requests.map(row => [row.path, row.body])).toEqual([
+      ["/api/injection-model", { subagentAnyModel: true }],
+      ["/api/injection-model", { subagentAnyModel: false }],
+    ]);
+  });
+
+  test("agent roster accepts sixteen models and refuses a seventeenth before any request", async () => {
+    const runtime = fakeRuntime();
+    const roster = (count: number) => Array.from({ length: count }, (_, i) => `a/m-${i}`);
+    expect(await handleAgentCommand(["subagents", "set", roster(17).join(","), "--json"], runtime.deps)).not.toBe(0);
+    expect(runtime.requests).toEqual([]);
+    expect(await handleAgentCommand(["subagents", "set", roster(16).join(","), "--json"], runtime.deps)).toBe(0);
+    expect(runtime.requests.map(row => row.body)).toEqual([{ models: roster(16) }]);
   });
 
   test("agent roles reads and sets through the role-model routes, --json in any position", async () => {
@@ -1515,8 +1529,6 @@ describe("headless GUI parity CLI", () => {
 
 
   test("config set applies onto the disk state, not a snapshot read before the lock (#1835)", async () => {
-    // The read used to happen outside the mutation lock, so a concurrent edit landing
-    // between it and the whole-snapshot save was silently reverted.
     const home = mkdtempSync(join(tmpdir(), "ocx-cli-set-race-"));
     const previous = process.env.OPENCODEX_HOME;
     process.env.OPENCODEX_HOME = home;
@@ -1632,8 +1644,8 @@ describe("#2565 ocx provider quota renders bars, not a count", () => {
       weeklyPercent: 45,
     }) as never);
     expect(line).toContain("anthropic");
-    expect(line).toContain("5h 9%");
-    expect(line).toContain("weekly 45%");
+    expect(line).toContain("5h 91% left");
+    expect(line).toContain("weekly 55% left");
     expect(line).toContain("resets ");
   });
 
@@ -1645,9 +1657,9 @@ describe("#2565 ocx provider quota renders bars, not a count", () => {
         { label: "API usage", percent: 0.19 },
       ],
     }) as never);
-    expect(line).toContain("monthly 0.69%");
-    expect(line).toContain("First-party models 0.77%");
-    expect(line).toContain("API usage 0.19%");
+    expect(line).toContain("monthly 100% left");
+    expect(line).toContain("First-party models 100% left");
+    expect(line).toContain("API usage 100% left");
   });
 
   test("a display-only window prints after routed windows with its weekly share, marked not in effect", () => {
@@ -1657,14 +1669,14 @@ describe("#2565 ocx provider quota renders bars, not a count", () => {
       displayWindows: [{ label: "Fable", percent: 4, weeklyAllowancePercent: 50 }, { label: "Opus", percent: 99 }],
     }) as never);
     // A routed row with the same label wins, as on the dashboard.
-    expect(line).toBe("anthropic weekly 91% Opus 10% Fable 4% (up to 50% of weekly; not in effect)");
+    expect(line).toBe("anthropic weekly 9% left Opus 90% left Fable 96% left (up to 50% of weekly; not in effect)");
   });
 
   test("a weekly share outside (0, 100] is not printed", () => {
     const line = providerQuotaLine("anthropic", report("anthropic", {
       displayWindows: [{ label: "Fable", percent: 4, weeklyAllowancePercent: 1e9 }],
     }) as never);
-    expect(line).toBe("anthropic Fable 4% (not in effect)");
+    expect(line).toBe("anthropic Fable 96% left (not in effect)");
   });
 
   test("a report with no windows still names its provider", () => {
@@ -1693,9 +1705,9 @@ describe("#2566 per-account quota in ocx account list", () => {
     // The per-account provider probe reports fiveHourPercent; the Codex pool reports the same
     // idea as shortPercent.
     expect(formatAccountTable([row({ quota: { fiveHourPercent: 7, weeklyPercent: 62 } })] as never, true))
-      .toContain("5h 7% wk 62%");
+      .toContain("5h 93% left wk 38% left");
     expect(formatAccountTable([row({ quota: { shortPercent: 3, weeklyPercent: 10 } })] as never, true))
-      .toContain("5h 3% wk 10%");
+      .toContain("5h 97% left wk 90% left");
   });
 
   test("a provider without per-account quota is blank, not zero", () => {
@@ -1707,13 +1719,13 @@ describe("#2566 per-account quota in ocx account list", () => {
     // Kiro bills a monthly window and reports no shorter one. Without the monthly arm a
     // healthy account rendered "-", which is the same output as "never probed".
     expect(formatAccountTable([row({ provider: "kiro", quota: { monthlyPercent: 15 } })] as never, true))
-      .toContain("mo 15%");
+      .toContain("mo 85% left");
   });
 
   test("a fractional monthly percentage is rounded for the column", () => {
     // The column is a glance surface; the exact figure stays in --json.
     expect(formatAccountTable([row({ provider: "kiro", quota: { monthlyPercent: 14.782 } })] as never, true))
-      .toContain("mo 15%");
+      .toContain("mo 86% left");
   });
 
   test("an account whose probe failed says so instead of reading as empty", () => {

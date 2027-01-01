@@ -50,7 +50,12 @@ export async function enterRestartFixture(pidsPath: string, stopPath: string): P
     appendFileSync(pidsPath, process.pid + "\n"); // Diagnostics only, never termination authority.
   } else {
     const { readTestRunProcessStartBatch } = await import("../../scripts/test-run-lock");
-    const start = readTestRunProcessStartBatch([process.pid]).get(process.pid);
+    let start: string | null | undefined;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      start = readTestRunProcessStartBatch([process.pid]).get(process.pid);
+      if (start) break;
+      await Bun.sleep(50);
+    }
     if (!start) throw new Error("restart fixture process start identity unavailable");
     appendFileSync(pidsPath, JSON.stringify({ pid: process.pid, start }) + "\n");
     // POSIX roles terminate themselves; journal identities are used only to observe exit.

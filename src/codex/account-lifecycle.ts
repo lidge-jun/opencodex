@@ -49,16 +49,13 @@ export class CodexAccountDeleteRollbackError extends Error {
   }
 }
 
-export function purgeCodexAccountRuntimeState(accountId: string): void {
+function purgeCodexAccountRuntimeState(accountId: string): void {
   clearAccountNeedsReauth(accountId);
   clearAccountQuota(accountId);
   clearThreadAccountMapForAccount(accountId);
-  // Deliberately not via `./routing`: the account-delete path only needs the health rows
-  // and their sibling routing state gone, and importing the router barrel here closed a
-  // cycle through routing/health-store and routing/active-account. The leaf imports below
-  // carry every per-account forget that barrel helper used to perform — including the
-  // failure window, whose degrade and pin-warning state must not leak into a replacement
-  // account or a new physical login behind __main__.
+  // Deliberately not via `./routing`: the account-delete path only needs the health rows and their
+  // sibling routing state gone, and importing the router barrel here closed a cycle through
+  // routing/health-store and routing/active-account.
   deleteAllHealthForAccount(accountId);
   forgetManualPreference(accountId);
   forgetCodexFailureWindow(accountId);
@@ -76,7 +73,6 @@ function purgeMainCodexAccountRuntimeState(): void {
   invalidateCodexWebSocketsForAccount(MAIN_CODEX_ACCOUNT_ID);
 }
 
-/** One owned complete identity observation; retire the prior account before publishing the new generation. */
 export function observeMainCodexAccountIdentity(accountId: string): boolean {
   if (!accountId) return false;
   const previousAccountId = observedMainChatgptAccountId;
@@ -194,17 +190,7 @@ function assertPersistedConfigUnchanged(configPath: string, previousBytes: Buffe
   }
 }
 
-/**
- * Delete a stored account while retaining its selector binding.
- *
- * When the runtime config is backed by an existing config.json, commit the config deletion before
- * credentials or runtime state are destroyed. Transient callers intentionally skip durable config
- * persistence because they have no durable account row to protect. The whole sequence shares the
- * config mutation coordinator so a cooperating writer cannot re-add a persisted account between
- * the durable config commit and credential cleanup.
- *
- * Returns true when a picker-visible row disappeared and the catalog must converge.
- */
+/** Delete a stored account while retaining its selector binding. */
 export function deleteCodexAccount(runtimeConfig: OcxConfig, accountId: string): boolean {
   let cleanupFailed = false;
   const pickerVisibilityChanged = withConfigMutationLockSync(() => {

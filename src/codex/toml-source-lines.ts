@@ -1,3 +1,5 @@
+import { isPlainObject } from "../lib/plain-data";
+
 /** Lossless physical TOML lines with lexical structural boundaries. */
 export interface SourceLine {
   text: string;
@@ -44,7 +46,6 @@ export function sourceText(lines: readonly SourceLine[]): string {
 
 const assignmentKeyToken = /^[ \t]*([A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')[ \t]*=/;
 
-/** Decode only a single key token, without parsing unrelated values or dotted paths. */
 export function rootAssignmentKey(text: string): string | null {
   const match = assignmentKeyToken.exec(text);
   if (!match) return null;
@@ -81,16 +82,11 @@ export function sourceAssignment(lines: readonly SourceLine[], start: number, li
   } catch { return null; }
 }
 
-/** Validate complete syntax for removal/capture without requiring a JavaScript value. */
 export function sourceAssignmentSpan(lines: readonly SourceLine[], start: number, limit = lines.length): AssignmentSpan | null {
   const decoded = sourceAssignment(lines, start, limit);
   if (decoded) return decoded;
   const span = lexicalAssignmentSpan(lines, start, limit);
   if (!span) return null;
-  // Bun rejects valid TOML integers outside the JS safe-integer range, as scalars and
-  // inside arrays or inline tables alike. Validate a copy in which each such integer that
-  // fits signed 64 bits reads `0`; the parser stays responsible for every other piece of
-  // grammar, and the returned span keeps the original bytes untouched.
   const masked = maskWideIntegers(span.text);
   if (masked === null) return null;
   try {
@@ -103,11 +99,11 @@ const integerToken = /^(?:[+-]?(?:0|[1-9](?:_?[0-9])*)|0x[0-9A-Fa-f](?:_?[0-9A-F
 const bareToken = /[A-Za-z0-9_+.:-]/;
 
 /**
- * The assignment with every integer outside the JS safe range replaced by `0`, skipping
+ * The assignment with every integer outside the JS safe range replaced, skipping
  * strings and comments. Null when an integer does not fit signed 64 bits (TOML requires a
  * reader to reject it) or when nothing needed masking, so the original parse failure stands.
  */
-function maskWideIntegers(text: string): string | null {
+function maskWideIntegers(text: string, replacement: (integer: bigint) => string = () => "0"): string | null {
   let out = "";
   let masked = false;
   let index = 0;
@@ -139,7 +135,7 @@ function maskWideIntegers(text: string): string | null {
         const integer = BigInt(token.replaceAll("_", ""));
         if (integer < -(1n << 63n) || integer >= (1n << 63n)) return null;
         if (integer > BigInt(Number.MAX_SAFE_INTEGER) || integer < -BigInt(Number.MAX_SAFE_INTEGER)) {
-          out += "0";
+          out += replacement(integer);
           index = cursor;
           masked = true;
           continue;
@@ -151,6 +147,47 @@ function maskWideIntegers(text: string): string | null {
     }
   }
   return masked ? out : null;
+}
+
+/** Keep valid signed i64 values distinct from strings, booleans and other integers. */
+export function parseTomlWithWideIntegers(content: string): Record<string, unknown> {
+  try {
+    return Bun.TOML.parse(content) as Record<string, unknown>;
+  } catch (parseError) {
+    const lines = splitSourceLines(content);
+    const values: string[] = [];
+    const markers: string[] = [];
+    let found = false;
+    for (let start = 0; start < lines.length;) {
+      let end = start + 1;
+      while (end < lines.length && !lines[end]!.structural) end++;
+      const statement = sourceText(lines.slice(start, end));
+      // A table header containing only digits is a key, regardless of its size.
+      const quoted = /^\s*\[/.test(lines[start]!.text) ? null
+        : maskWideIntegers(statement, integer => `"${integer}"`);
+      values.push(quoted ?? statement);
+      markers.push(quoted === null ? statement : maskWideIntegers(statement, () => "false")!);
+      if (quoted !== null) found = true;
+      start = end;
+    }
+    if (!found) throw parseError;
+    const parsed = Bun.TOML.parse(values.join(""));
+    const marked = Bun.TOML.parse(markers.join(""));
+    // Only a value translated from an integer differs between the two parses.
+    // No operator-provided string or object can collide with the representation.
+    return restoreWideIntegers(parsed, marked) as Record<string, unknown>;
+  }
+}
+
+function restoreWideIntegers(value: unknown, marker: unknown): unknown {
+  if (typeof value === "string" && marker === false) return BigInt(value);
+  if (Array.isArray(value) && Array.isArray(marker)) {
+    return value.map((entry, index) => restoreWideIntegers(entry, marker[index]));
+  }
+  if (isPlainObject(value) && isPlainObject(marker)) {
+    for (const key of Object.keys(value)) value[key] = restoreWideIntegers(value[key], marker[key]);
+  }
+  return value;
 }
 
 /** Cosmetic document whitespace only; opaque value lines retain every byte. */

@@ -1,29 +1,7 @@
 import { existsSync, statSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
-import { localProxy, savedModel, validSelector } from "./skydive-model";
-
-export const ASK_USAGE = "ocx chatgpt skydive ask (--image <file> | --screen) [--model <id>] [--worker-dir <absolute-path>] <prompt>";
-
-export function parseAsk(args: string[]) {
-  const prompt = args.at(-1);
-  if (!prompt?.trim() || prompt.startsWith("-") || prompt.length > 8192 || prompt.includes("\0")) return null;
-  let image: string | undefined;
-  let screen = false;
-  let model: string | undefined;
-  let workerDir: string | undefined;
-  for (let i = 0; i < args.length - 1; i++) {
-    const key = args[i];
-    if (key === "--screen" && !screen) { screen = true; continue; }
-    const value = args[++i];
-    if (i >= args.length - 1 || !value?.trim() || value.startsWith("-") || /[\0\r\n]/.test(value)) return null;
-    if (key === "--model" && !model && validSelector(value)) model = value;
-    else if (key === "--image" && !image) image = resolve(value);
-    else if (key === "--worker-dir" && !workerDir && isAbsolute(value)) workerDir = value;
-    else return null;
-  }
-  if (Boolean(image) === screen) return null;
-  return { model, image, screen, prompt, workerDir: workerDir ?? join(import.meta.dir, "../../native/skydive") };
-}
+import { join } from "node:path";
+import { localProxy, savedModel } from "./skydive-model";
+import { ASK_USAGE, parseAsk } from "./skydive-options";
 
 export async function askSkydive(args: string[], platform: NodeJS.Platform): Promise<number> {
   const options = parseAsk(args);

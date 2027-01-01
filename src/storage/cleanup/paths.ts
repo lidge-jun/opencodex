@@ -55,7 +55,6 @@ export function writePrivateFile(
   }
 }
 
-/** Create `.trash/<epoch>` exclusively; suffix on collision. */
 export function createExclusiveStageDir(codexHome: string, epoch: number): string {
   const trashRoot = join(codexHome, TRASH_DIR);
   mkdirSync(trashRoot, { recursive: true });
@@ -84,7 +83,6 @@ export function toForwardSlash(p: string): string {
   return p.split(sep).join("/");
 }
 
-/** Strip trailing `.zst` so plain + compressed share one logical rollout id. */
 export function logicalRolloutRelPath(relPath: string): string {
   const normalized = toForwardSlash(relPath);
   return normalized.endsWith(ZST_SUFFIX)
@@ -96,11 +94,6 @@ export function isRolloutFileName(name: string): boolean {
   return name.endsWith(ZST_SUFFIX) || name.endsWith(JSONL_SUFFIX);
 }
 
-/**
- * Normalize a DB `rollout_path` to a CODEX_HOME-relative forward-slash path, then
- * to the logical `.jsonl` form. Returns null when the path is not under
- * `archived_sessions/` (rejects active `sessions/` and foreign paths).
- */
 export function normalizeArchivedRolloutPath(rolloutPath: string, codexHome: string): string | null {
   const raw = toForwardSlash(rolloutPath.trim());
   if (!raw) return null;

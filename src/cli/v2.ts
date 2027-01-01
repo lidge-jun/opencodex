@@ -38,7 +38,7 @@ export interface V2CliDeps {
   log?: Pick<Console, "log" | "error">;
 }
 
-export type CodexFeaturesInvocationDeps =
+type CodexFeaturesInvocationDeps =
   & ResolveDeps
   & Pick<ResolveCodexRuntimeDeps, "existsSync" | "execFileSync" | "configDir" | "readFileSync"
     | "readBundleIdentifier" | "macBundleTrustReason" | "executable" | "realpath">
@@ -84,11 +84,6 @@ export function codexFeaturesInvocation(
   });
 }
 
-export async function codexFeaturesInvocationAsync(action: "enable" | "disable", feature = "multi_agent_v2",
-  platform: NodeJS.Platform = process.platform, deps: CodexFeaturesInvocationDeps = {}): Promise<SpawnInvocation> {
-  return withCodexCliSelectionParentWriteAsync(() => codexFeaturesInvocation(action, feature, platform, deps), { configDir: deps.configDir });
-}
-
 /**
  * Run `codex features <action> <feature>` synchronously - the management API
  * fallback when no deps toggle is injected. Shares the invocation builder and
@@ -131,12 +126,12 @@ export function v2StatusLine(enabled: boolean): string {
 
 export function multiAgentModeLine(mode: string, keepNativeChatGptOnV1 = false): string {
   switch (mode) {
-    case "v1": return "multi_agent_mode: v1 — ALL models forced to v1 surface (upstream pins overridden)";
-    case "v2-plaintext": return "multi_agent_mode: v2-plaintext — new sessions select V2; subsequent eligible canonical ChatGPT requests, including existing V2 sessions, use experimental plaintext over HTTPS; global override stays OFF";
+    case "v1": return "multi_agent_mode: v1 — default for models without a model-mode entry";
+    case "v2-plaintext": return "multi_agent_mode: v2-plaintext — models without a model-mode entry use V2 and experimental plaintext over HTTPS for eligible canonical ChatGPT requests, including existing V2 sessions. Global override stays OFF.";
     case "v2": return keepNativeChatGptOnV1
-      ? "multi_agent_mode: v2 hybrid — ChatGPT-native models use v1; routed models use v2"
-      : "multi_agent_mode: v2 — ALL models forced to v2 surface (upstream pins overridden)";
-    default: return "multi_agent_mode: default — upstream model pins respected (sol/terra=v2, luna=v1, rest=codex flag)";
+      ? "multi_agent_mode: v2 hybrid — ChatGPT-native models default to v1 and routed models to v2. Per-model entries take priority."
+      : "multi_agent_mode: v2 — default for models without a model-mode entry";
+    default: return "multi_agent_mode: default — models without a model-mode entry follow upstream pins or the Codex flag";
   }
 }
 
@@ -151,7 +146,7 @@ function hasV1ModelPin(config: OcxConfig): boolean {
 
 const V2_ON_V1_MODEL_PIN = "v2 on: incompatible with a v1 model-mode entry. Codex's global multi_agent_v2 overrides that model's v1 catalog pin. Run 'ocx v2 model-mode <model> default' for each v1 entry first.";
 
-export function multiAgentModeByModelLines(config: OcxConfig, globalV2Enabled: boolean): string[] {
+function multiAgentModeByModelLines(config: OcxConfig, globalV2Enabled: boolean): string[] {
   const entries = [...resolveMultiAgentModeByModel(config)];
   if (entries.length === 0) return ["multi_agent_mode_by_model: (none: every model follows multi_agent_mode)"];
   return ["multi_agent_mode_by_model:", ...entries.map(([model, mode]) => `  ${model}: ${mode}`),
@@ -173,7 +168,7 @@ function printLocalStatus(deps: V2CliDeps): number {
       : cfg.keepNativeChatGptOnV1 === true
       ? requiresGlobalV2Disabled(mode, keepNativeV1) && isEnabled()
         ? "keep_native_chatgpt_on_v1: CONFLICT — global multi_agent_v2 overrides the native v1 catalog pin; run 'ocx v2 keep-native-v1 on' to reconcile"
-        : "keep_native_chatgpt_on_v1: ON — global V2 override is off; ChatGPT-native rows use v1 and routed rows use v2 when mode is v2"
+        : "keep_native_chatgpt_on_v1: ON — in v2 mode, ChatGPT-native models default to v1 unless a model-mode entry overrides it"
       : "keep_native_chatgpt_on_v1: OFF");
     for (const line of multiAgentModeByModelLines(cfg, isEnabled())) log.log(line);
     const threads = getLogicalMaxThreads();
@@ -350,8 +345,8 @@ export async function cmdV2(args: string[], deps: V2CliDeps = {}, findPort?: () 
         changed = !unchangedKeep;
       }
       successLines = [parsed.value
-        ? "keep_native_chatgpt_on_v1: ON — ChatGPT-native rows stay v1 when mode is v2 (new sessions)."
-        : "keep_native_chatgpt_on_v1: OFF — ChatGPT-native rows follow v1/base/v2 (new sessions)."];
+        ? "keep_native_chatgpt_on_v1: ON — ChatGPT-native rows stay v1 when mode is v2 unless a model-mode entry overrides it (new sessions)."
+        : "keep_native_chatgpt_on_v1: OFF — ChatGPT-native rows follow their model-mode entry or the selected mode (new sessions)."];
     } else {
       const want = parsed.verb === "on";
       if (want && requiresGlobalV2Disabled(config.multiAgentMode, config.keepNativeChatGptOnV1 === true)) {
@@ -400,7 +395,7 @@ export async function cmdV2(args: string[], deps: V2CliDeps = {}, findPort?: () 
       const { readCatalog, readCodexCatalogPath } = await import("../codex/catalog");
       const rows = readCatalog(readCodexCatalogPath())?.models;
       if (rows && unmatchedMultiAgentModelModes([parsed.model], rows.flatMap(row => typeof row.slug === "string" ? [row.slug] : [])).length > 0) {
-        successLines.push(`No catalog model matches '${parsed.model}'. The entry is stored and applies if that model appears; check the id with 'ocx models list'.`);
+        successLines.push(`No catalog model matches '${parsed.model}'. The entry is saved. With the proxy running, check the full ID in 'ocx models live', including the provider prefix for routed models.`);
       }
     }
     if (sync.ok && parsed.verb === "keep-native-v1" && unchangedKeep) {

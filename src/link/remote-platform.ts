@@ -1,5 +1,5 @@
 /** Remote platform is discovered only through the link's pinned SSH host key. */
-import { buildExecArgv, buildWindowsProbeArgv, REMOTE_COMMAND_NOT_FOUND, REMOTE_PLATFORM_UNSUPPORTED } from "./ssh-argv";
+import { buildExecArgv, buildWindowsProbeArgv, REMOTE_PLATFORM_UNSUPPORTED } from "./ssh-argv";
 import type { ExplicitRoute } from "./explicit-route";
 import { SshDiagnosticError, sshFailureHint, type SshRunner, type SshRunResult } from "./ssh-runner";
 
@@ -14,11 +14,11 @@ const WINDOWS_SHELL_REFUSAL = /is not recognized as (?:an internal or external c
 const SSH_TRANSPORT_FAILURE = 255;
 
 /** Remote argv that prints the kernel name; under cmd or PowerShell, `sh` itself is refused. */
-export const REMOTE_UNAME_ARGV: readonly string[] = ["sh", "-c", "uname -s 2>/dev/null", "ocx-platform"];
+const REMOTE_UNAME_ARGV: readonly string[] = ["sh", "-c", "uname -s 2>/dev/null", "ocx-platform"];
 const REMOTE_FRAMED_UNAME_ARGV: readonly string[] = ["sh", "-c", "printf 'ocx-platform:%s\\n' \"$(uname -s 2>/dev/null)\"", "ocx-platform"];
 
 /** Does this output come from cmd.exe or PowerShell refusing a POSIX command? */
-export function isWindowsShellRefusal(output: string): boolean {
+function isWindowsShellRefusal(output: string): boolean {
   return WINDOWS_SHELL_REFUSAL.test(output);
 }
 
@@ -27,7 +27,7 @@ export function isWindowsShellRefusal(output: string): boolean {
  * `cmd.exe /c "<command>"` line Win32-OpenSSH builds (#8972), so one trailing `"` is accepted;
  * nothing else is.
  */
-export function isWindowsNtAnswer(line: string): boolean {
+function isWindowsNtAnswer(line: string): boolean {
   return /^Windows_NT"?$/.test(line.trim());
 }
 
@@ -47,28 +47,12 @@ export function classifyRemotePlatform(result: SshRunResult): RemotePlatform {
   return POSIX_UNAME.test(name) ? "posix" : "unknown";
 }
 
-/**
- * Could this failure be a Windows shell whose refusal text is localized? Success, the prelude's own
- * 125/127 answers and ssh transport failures are already explained, so they never cost another call.
- */
-export function mayBeWindowsShell(result: SshRunResult): boolean {
-  return result.code !== 0 && result.code !== REMOTE_PLATFORM_UNSUPPORTED
-    && result.code !== REMOTE_COMMAND_NOT_FOUND && result.code !== SSH_TRANSPORT_FAILURE;
-}
-
 /** Ask the host the fixed, locale-independent WINDOWS_OS_PROBE. Any failure answers false. */
 export async function confirmWindowsShell(runner: SshRunner, alias: string, route: ExplicitRoute | null, knownHostsFile: string, timeoutMs = 30_000): Promise<boolean> {
   try {
     const result = await runner.run(buildWindowsProbeArgv({ alias, knownHostsFile, route }), { timeoutMs });
     return result.code === 0 && isWindowsNtAnswer(result.stdout.trim().split(/\r?\n/)[0] ?? "");
   } catch { return false; }
-}
-
-/** classifyRemotePlatform, plus the locale-independent follow-up when the answer could be Windows. */
-export async function detectRemotePlatform(runner: SshRunner, alias: string, route: ExplicitRoute | null, knownHostsFile: string, result: SshRunResult): Promise<RemotePlatform> {
-  const platform = classifyRemotePlatform(result);
-  if (platform !== "unknown" || !mayBeWindowsShell(result)) return platform;
-  return await confirmWindowsShell(runner, alias, route, knownHostsFile) ? "windows" : "unknown";
 }
 
 /** Windows when the fixed %OS% probe answers Windows_NT, otherwise POSIX from uname; never a guess. */

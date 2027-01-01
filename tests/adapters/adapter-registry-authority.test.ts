@@ -33,13 +33,13 @@ const EXPECTED_ADAPTER_NAMES = {
   "claude-cli": "claude-cli",
   "step-cli": "step-cli",
   "dsh-account": "dsh-account",
+  "codex-app-server": "codex-app-server",
+  "grok-acp": "grok-acp",
 } as const;
 
 function provider(adapter: string): OcxProviderConfig {
   return {
     adapter,
-    // mimo-free throws for non-canonical endpoints since #1714; every other
-    // adapter accepts the placeholder URL.
     baseUrl: adapter === "mimo-free"
       ? "https://api.xiaomimimo.com/api/free-ai/openai/chat"
       : adapter === "codebuddy"

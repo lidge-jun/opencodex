@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { clientWriteRefusal } from "../features/kill-switches";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { getConfigDir } from "../config/paths";
@@ -18,12 +19,11 @@ import { assertValidRemoteSshHost, assertValidTunnelPort } from "./remote-tunnel
  *   permissions (`0600`), refusing to overwrite a user's corporate proxy or corrupt JSON.
  */
 
-export const REMOTE_OPENCODEX_DIR = ".opencodex-remote";
-export const REMOTE_CA_RELATIVE_PATH = `${REMOTE_OPENCODEX_DIR}/ca.pem`;
-export const REMOTE_RECEIPT_RELATIVE_PATH = `${REMOTE_OPENCODEX_DIR}/no-proxy-receipt.json`;
-export const DEFAULT_REMOTE_SSH_TIMEOUT_MS = 15_000;
+const REMOTE_OPENCODEX_DIR = ".opencodex-remote";
+const REMOTE_CA_RELATIVE_PATH = `${REMOTE_OPENCODEX_DIR}/ca.pem`;
+const DEFAULT_REMOTE_SSH_TIMEOUT_MS = 15_000;
 
-export interface RemoteSshExecResult {
+interface RemoteSshExecResult {
   exitCode: number;
   stdout: string;
   stderr: string;
@@ -48,7 +48,7 @@ export function assertPublicCaPemOnly(pem: string): string {
   return `${trimmed}\n`;
 }
 
-export function sha256Hex(text: string): string {
+function sha256Hex(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
@@ -72,7 +72,7 @@ export function buildRemoteSshExecArgv(host: string): string[] {
   ];
 }
 
-export const defaultRemoteSshRunner: RemoteSshRunner = async (argv, stdin, timeoutMs) => {
+const defaultRemoteSshRunner: RemoteSshRunner = async (argv, stdin, timeoutMs) => {
   const [command, ...args] = argv;
   return new Promise<RemoteSshExecResult>((resolve, reject) => {
     const child = spawn(command!, args, {
@@ -495,20 +495,21 @@ elif action == "inspect":
   ].join("\n");
 }
 
-export type RemoteProvisionFailureReason =
+type RemoteProvisionFailureReason =
   | "invalid_host"
   | "ca_unavailable"
   | "foreign_env"
+  | "client_writers_disabled"
   | "unreadable"
   | "runtime_missing"
   | "ssh_timeout"
   | "ssh_failed";
 
-export type RemoteProvisionResult =
+type RemoteProvisionResult =
   | { ok: true; host: string; remotePort: number; caPath: string; settingsPath: string }
   | { ok: false; host: string; reason: RemoteProvisionFailureReason; message: string };
 
-export interface ProvisionRemoteHostOptions {
+interface ProvisionRemoteHostOptions {
   host: string;
   remotePort: number;
   configDir?: string;
@@ -521,6 +522,8 @@ export interface ProvisionRemoteHostOptions {
  * Refuses to overwrite foreign proxies or invalid JSON, and never transmits any private key.
  */
 export async function provisionRemoteHost(options: ProvisionRemoteHostOptions): Promise<RemoteProvisionResult> {
+  const off = clientWriteRefusal();
+  if (off) return { ok: false, host: options.host, reason: "client_writers_disabled", message: off };
   let host: string;
   let remotePort: number;
   try {
@@ -554,6 +557,9 @@ export async function provisionRemoteHost(options: ProvisionRemoteHostOptions): 
     loopbackEntries: [...CLAUDE_INTERCEPT_LOOPBACK_NO_PROXY],
   });
   const runner = options.runner ?? defaultRemoteSshRunner;
+  // Preparing the certificate and token takes a while. After this line the remote host changes.
+  const late = clientWriteRefusal();
+  if (late) return { ok: false, host, reason: "client_writers_disabled", message: late };
   const argv = buildRemoteSshExecArgv(host);
   let execResult: RemoteSshExecResult;
   try {
@@ -593,11 +599,11 @@ export async function provisionRemoteHost(options: ProvisionRemoteHostOptions): 
   };
 }
 
-export type RemoteDeprovisionResult =
+type RemoteDeprovisionResult =
   | { ok: true; host: string; settingsChanged: boolean }
   | { ok: false; host: string; reason: RemoteProvisionFailureReason; message: string };
 
-export interface DeprovisionRemoteHostOptions {
+interface DeprovisionRemoteHostOptions {
   host: string;
   configDir?: string;
   runner?: RemoteSshRunner;
@@ -656,7 +662,6 @@ export interface InspectRemoteHostOptions {
   timeoutMs?: number;
 }
 
-/** Read-only remote probe: checks CA fingerprint, settings ownership/drift, and remote port forward reachability. */
 export async function inspectRemoteHost(options: InspectRemoteHostOptions): Promise<RemoteInspectionResult> {
   let host: string;
   let remotePort: number;

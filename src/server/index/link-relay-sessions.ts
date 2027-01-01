@@ -1,3 +1,5 @@
+import { allowExtendedParity, LINK_CHILD_PARITY_PATH } from "../../link/child-parity";
+import { LINK_OFFER, signedLinkCapabilities, validLinkOffer } from "../../link/relay-capabilities";
 import type { Server } from "bun";
 import { createHash } from "node:crypto";
 import {
@@ -6,6 +8,7 @@ import {
   linkRelayProof, linkRelayProofMatches, LINK_RELAY_WS_STATE_HEADER, LINK_RELAY_WS_STATE_PROOF_HEADER, linkWebsocketStateProof,
 } from "../../link/relay-auth";
 import { parseLinkPeerReport, type LinkPeerObservations } from "../../link/peer-report";
+import { readChildAcpQuota, type ChildAcpQuotaBook } from "../../link/child-quota-advert";
 import { linkActivityCounts, type LinkActivity, type LinkHttpDeliveryOutcome } from "../../link/child-activity";
 import { HOME_UNREACHABLE_CODE } from "../../client/home-unreachable";
 import type { LinkSessionGrant, LinkUpgradeOutcome } from "./link-websocket";
@@ -15,7 +18,6 @@ import { linkRelayWaitObserver } from "./link-websocket-limits";
 
 const RELAY_ERROR_BODY_LIMIT = 4_096;
 
-/** Inspect small JSON 503s only as their bytes are relayed, without reading ahead or delaying headers. */
 function observeRelayError(response: Response) {
   if (response.status !== 503 || !/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) return;
   let bytes: Uint8Array | undefined = new Uint8Array(RELAY_ERROR_BODY_LIMIT);
@@ -38,7 +40,6 @@ function observeRelayError(response: Response) {
   };
 }
 
-/** A 200 `GET /v1/catalog` whose body the Child read to the end (wp2 catalog freshness). */
 export interface LinkCatalogServed { linkId: string | null; keyId: string | null; etag: string }
 
 interface Session {
@@ -50,6 +51,7 @@ interface Session {
   timer: ReturnType<typeof setTimeout>;
   release: () => void;
   generation: string | undefined;
+  extendedReport: boolean;
 }
 
 export interface LinkRelaySessionOptions {
@@ -58,7 +60,8 @@ export interface LinkRelaySessionOptions {
   reservationMs?: number;
   /** Where a verified challenge records the Child's report, and a known link's version mismatch. */
   peers?: LinkPeerObservations;
-  /** The current tunnel connection of a Home-initiated link, announced with each proof. */
+  /** Where a verified challenge records the ACP quota its ocx-child advertised; display only. */
+  acpQuotas?: Pick<ChildAcpQuotaBook, "record">;
   connectionGeneration?: (linkId: string) => string | undefined;
   /** Per-link model-traffic book owned by the listener lifecycle (D5); survives rebinds. */
   activity?: LinkActivity;
@@ -68,14 +71,7 @@ export interface LinkRelaySessionOptions {
    * bytes served, the same value as `catalogEtag(body)`. Cancel, abort, a read error and HEAD report nothing.
    */
   catalogServed?: (served: LinkCatalogServed) => void;
-  /**
-   * The Responses WebSocket over the link (link-websocket.ts). Called only for a request with an
-   * Upgrade header on a session this book has just consumed and verified; it owns the session's
-   * lease when it handles the request. Absent, or answering handled: false, the request keeps
-   * today's path.
-   */
   upgrade?: (req: Request, server: Server<unknown>, grant: LinkSessionGrant) => LinkUpgradeOutcome;
-  /** Whether verified answers advertise the link WebSocket; the header pair is sent only while on. */
   websocketAdvertised?: () => boolean;
   /**
    * A relayed POST /v1/responses on a verified session, before dispatch: it may return results a
@@ -97,7 +93,6 @@ export interface LinkRelaySessionOptions {
   homeFeatures?: () => readonly string[];
 }
 
-/** One book per bound listener. A pending proof reserves the bind before the data request arrives. */
 export function createLinkRelaySessions(options: LinkRelaySessionOptions) {
   const sessions = new Map<string, Session>();
   const drains = new Set<() => void>();
@@ -155,6 +150,11 @@ export function createLinkRelaySessions(options: LinkRelaySessionOptions) {
           linkRelayProofMatches(q.get("proof"), linkRelayProof(candidate, "caller", keyId, linkId, nonce)));
         if (!fingerprint) return refuse();
         options.peers?.observe(linkId, LINK_RELAY_AUTH_VERSION, parseLinkPeerReport(req.headers));
+        // After the caller proof only. An advert that does not verify or parse is dropped alone; the answer stays the same.
+        try {
+          const quota = options.acpQuotas ? readChildAcpQuota(req.headers, fingerprint, keyId, linkId, nonce) : null;
+          if (quota) options.acpQuotas!.record(linkId, quota);
+        } catch { /* display only: a failed observation never refuses a verified challenge */ }
         let generation: string | undefined;
         try { generation = options.connectionGeneration?.(linkId); } catch { generation = undefined; }
         const connectionProof = generation === undefined ? null : linkConnectionProof(fingerprint, keyId, linkId, nonce, generation);
@@ -162,10 +162,14 @@ export function createLinkRelaySessions(options: LinkRelaySessionOptions) {
         try { advertised = options.websocketAdvertised?.() === true; } catch { advertised = false; }
         const websocketProof = advertised ? linkWebsocketStateProof(fingerprint, keyId, linkId, nonce, "on") : null;
         const features = options.homeFeatures?.() ?? [];
+        const extendedReport = validLinkOffer(req.headers.get(LINK_OFFER));
+        const caps = extendedReport ? signedLinkCapabilities({ fingerprint, keyId, linkId, nonce }, features) : {};
+        const hints = features.filter(id => !id.endsWith(";req"));
         const answer = () => new Response(null, { status: 204, headers: {
           "x-opencodex-link-proof": linkRelayProof(fingerprint, "listener", keyId, linkId, nonce)!,
           "cache-control": "no-store",
-          ...(features.length > 0 ? { [LINK_HOME_FEATURES_HEADER]: features.join(",") } : {}),
+          ...caps,
+          ...(hints.length > 0 ? { [LINK_HOME_FEATURES_HEADER]: hints.join(",") } : {}),
           ...(connectionProof ? { [LINK_RELAY_CONNECTION_HEADER]: generation!, [LINK_RELAY_CONNECTION_PROOF_HEADER]: connectionProof } : {}),
           ...(websocketProof ? { [LINK_RELAY_WS_STATE_HEADER]: "on", [LINK_RELAY_WS_STATE_PROOF_HEADER]: websocketProof } : {}),
         } });
@@ -174,7 +178,7 @@ export function createLinkRelaySessions(options: LinkRelaySessionOptions) {
         if (req.headers.get(LINK_RELAY_PROBE_HEADER) === "1") return answer();
         const release = acquire();
         const timer = setTimeout(() => { consume(nonce)?.release(); }, reservationMs);
-        sessions.set(nonce, { peer, keyId, linkId, fingerprint, release, timer, expiresAt: Date.now() + reservationMs, generation });
+        sessions.set(nonce, { peer, keyId, linkId, fingerprint, release, timer, expiresAt: Date.now() + reservationMs, generation, extendedReport });
         return answer();
       }
       const nonce = req.headers.get(LINK_RELAY_SESSION_HEADER);
@@ -192,6 +196,7 @@ export function createLinkRelaySessions(options: LinkRelaySessionOptions) {
           || !options.fingerprints(session.keyId, session.linkId).includes(session.fingerprint)) {
           release(); return refuse();
         }
+        if (session.extendedReport && url.pathname === LINK_CHILD_PARITY_PATH) allowExtendedParity(req);
         // Keep the native Request identity: Bun's requestIP/timeout APIs need the original request.
         // The link turn header is ours alone (src/server/link-turn.ts): never accepted from a peer.
         try { req.headers.delete(LINK_RELAY_SESSION_HEADER); req.headers.delete("x-opencodex-link-turn"); } catch { release(); return refuse(); }

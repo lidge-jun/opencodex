@@ -18,14 +18,14 @@ const PROXY_ENV_KEYS = [
   "all_proxy",
 ] as const;
 
-export interface CodexShimReadinessInputs {
+interface CodexShimReadinessInputs {
   routingKind: CodexRoutingKind;
   externalProvider: string | null;
   processProxyEnvPresent: boolean;
   configuredProxyResolved: boolean;
 }
 
-export type CodexConnectShimStatus = "ready" | "missing" | "unhealthy" | "unverified";
+type CodexConnectShimStatus = "ready" | "missing" | "unhealthy" | "unverified";
 
 export interface CodexConnectShimReadiness {
   status: CodexConnectShimStatus;
@@ -33,7 +33,7 @@ export interface CodexConnectShimReadiness {
   message: string;
 }
 
-export interface CodexConnectShimInspectionDeps {
+interface CodexConnectShimInspectionDeps {
   diagnose?: () => Pick<CodexShimDiagnostic, "installed" | "healthy" | "summary" | "runnable" | "active">;
   findOnPath?: () => CodexPathCandidate | null;
 }
@@ -43,7 +43,7 @@ const CODEX_TOKEN_NOTE = "The connected Codex config uses OPENCODEX_API_AUTH_TOK
   + '"Missing environment variable".';
 const CODEX_TOKEN_ACTION = `${CODEX_TOKEN_NOTE} Run 'ocx codex-shim install' to repair it.`;
 
-export const HUB_CODEX_DESKTOP_NOTE =
+const HUB_CODEX_DESKTOP_NOTE =
   'Codex Desktop / GUI apps: direct launches bypass the CLI shim, so Hub-mode Codex (env_key = "OPENCODEX_API_AUTH_TOKEN") '
   + 'fails with "Missing environment variable: OPENCODEX_API_AUTH_TOKEN" unless launched with that variable in its environment '
   + '(from service-api-token) or connected via Remote Link (local loopback relay, no env var; --desktop-authless is inert on a connected client).';

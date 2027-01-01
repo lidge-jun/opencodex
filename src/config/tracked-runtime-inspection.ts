@@ -43,7 +43,7 @@ import {
 import type { OcxStartIdentityObservation } from "./process-state";
 
 /** The single check that failed, as a stable machine-readable token. */
-export type TrackedRecordRefusal =
+type TrackedRecordRefusal =
   | "pid-record-absent"
   | "pid-record-permission-denied"
   | "pid-record-unreadable"
@@ -58,7 +58,7 @@ export type TrackedRecordRefusal =
   | "runtime-record-pid-mismatch"
   | "unverified";
 
-export type TrackedRecordInspection =
+type TrackedRecordInspection =
   | { status: "verified"; pid: number; port: number; hostname: string | undefined }
   | { status: "refused"; reason: TrackedRecordRefusal };
 
@@ -70,7 +70,6 @@ export type TrackedRecordInspection =
  * identity cache.
  */
 export interface TrackedRecordProbeDeps {
-  /** Read a state record like "readFileSync(path, 'utf-8')"; throw with errno codes. */
   readFile?: (path: string) => string;
   /** The "process.kill(pid, 0)" liveness read; throws like it (ESRCH/EPERM/...). */
   signal?: (pid: number) => void;
@@ -153,11 +152,6 @@ export function inspectTrackedRuntimeRecord(
   }
 }
 
-/**
- * Fixed refusal causes for the approval-changed detail. Every entry is a
- * complete sentence fragment and contains no path, command line, stderr, or
- * token, so the resulting detail is safe to surface in a caller's log or UI.
- */
 const TRACKED_REFUSAL_CAUSES: Record<TrackedRecordRefusal, string> = {
   "pid-record-absent": "the recorded PID file is absent",
   "pid-record-permission-denied": "reading the recorded PID file was denied",
@@ -174,10 +168,6 @@ const TRACKED_REFUSAL_CAUSES: Record<TrackedRecordRefusal, string> = {
   "unverified": "the tracked runtime record could not be re-verified",
 };
 
-/**
- * The guarded stop's tracked() callback shape: the verified target, or the
- * fixed cause of the single check that failed. Read-only; decides nothing.
- */
 export function describeTrackedRuntimeTarget(
   deps: TrackedRecordProbeDeps = {},
 ): { pid: number; port: number; hostname: string | undefined } | { untracked: string } {

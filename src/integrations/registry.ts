@@ -16,8 +16,10 @@ import { assertDroidSettingsUnambiguous } from "./droid-settings";
 import { readPath } from "./merge";
 import type { OwnershipRecord } from "./ownership";
 import type { IntegrationIO } from "./config-io";
-import { dirname, join } from "node:path";
-import { ClientPathError } from "../clients/client-path";
+import type { TargetFormat } from "./serialize";
+import { basename, dirname, join } from "node:path";
+import { ClientPathError, piAgentDir } from "../clients/client-path";
+import { hermesConfigPath, hermesHomeDir, ompAgentDir, ompModelsConfigPath, piConfigPath } from "../clients/config-export-paths";
 import {
   buildDroidContribution,
   qoderConfigPath,
@@ -38,21 +40,15 @@ import {
   dshHomeDir,
   gajaeConfigPath,
   gajaeHomeDir,
-  hermesConfigPath,
-  hermesHomeDir,
   kimiConfigPath,
   kimiHomeDir,
   mcodeConfigPath,
   mcodeHomeDir,
   omoAgentDir,
   omoConfigPath,
-  ompAgentDir,
-  ompModelsConfigPath,
   opencodeGlobalConfigPath,
   openclawConfigPath,
   openclawHomeDir,
-  piAgentDir,
-  piConfigPath,
   primeAgentDir,
   primeConfigPath,
   raycastAiDir,
@@ -68,6 +64,8 @@ import {
   dshProfilePatchEstablished,
   buildDshProfilePatchContribution,
   DSH_PROFILE_PROVIDER_PATH,
+  DSH_DESKTOP_PROFILE,
+  DSH_TUI_PROFILE,
   type BuildContribution,
   type ConfigFormat,
   commandCodeConfigPath,
@@ -79,6 +77,7 @@ import {
   type ExportClientId,
   type DroidModelEntry,
   type ExportContext,
+  geminiCliEnvPath,
 } from "../clients/config-export";
 
 /**
@@ -137,7 +136,7 @@ export interface IntegrationClientSpec {
      * remedy rather than silently writing the config file.
      */
     missingStore?: {
-      readsStore: (storePath: string, statKind: (path: string) => string) => boolean;
+      readsStore: (storePath: string, io: Pick<IntegrationIO, "statKind" | "lstatKind">) => boolean;
       /**
        * The document the client writes into a new store. Creating the store with exactly this is
        * the remedy, and it is published on its own so a surface that localizes the remedy text
@@ -149,10 +148,13 @@ export interface IntegrationClientSpec {
   };
   /** Patch only this block-map YAML leaf; never re-render the shared file. */
   sourcePreservingYaml?: { path: readonly string[] };
-  /** Replace only the owned TOML tables; never re-render the shared file (#9152). */
-  sourcePreservingToml?: true;
-  /** Coordinate the complete mutation through a sibling config lock. */
-  writerLock?: { suffix: ".lock" };
+  sharedConfigPeer?: IntegrationClientId;
+  /** Change only the owned entries in the text of the file; never re-render it (source-patch.ts, #9152). */
+  sourcePreserving?: true;
+  /** What the config file holds, where that is not the format of the export. */
+  targetFormat?: TargetFormat;
+  /** Undo never creates this client's home: a restore into a missing one is refused. */
+  restoreRequiresHome?: true;
   /**
    * Derive the config path AND the detect directory from one resolution, for a
    * client whose paths depend on mutable state rather than only env and home.
@@ -290,6 +292,41 @@ function xdgConfigHome(env: NodeJS.ProcessEnv, home: string): string {
   return xdg && xdg.length > 0 ? xdg : join(home, ".config");
 }
 
+function dshIntegration(id: "dsh" | "dsh-tui"): IntegrationClientSpec {
+  const tui = id === "dsh-tui";
+  const profile = tui ? DSH_TUI_PROFILE : DSH_DESKTOP_PROFILE;
+  const manifest = (store: string) => join(dirname(store), "package.json");
+  return {
+    id,
+    configPath: dshConfigPath,
+    sharedConfigPeer: tui ? "dsh" : "dsh-tui",
+    detectDir: dshHomeDir,
+    sourcePreservingYaml: { path: ["llm-pi-ai", "providers", "opencodex"] },
+    restoreRequiresHome: true,
+    currentStore: {
+      path: (env, home) => dshProfilePatchPath(env, home, profile),
+      format: "yaml",
+      establishes: dshProfilePatchEstablished,
+      buildContribution: ctx => buildDshProfilePatchContribution(ctx, id),
+      sourcePreservingYaml: { path: DSH_PROFILE_PROVIDER_PATH },
+      lockFile: manifest,
+      // DSH imports settings.yaml into the first profile to start, then renames it.
+      missingStore: {
+        readsStore: (store, io) => {
+          if (!tui) return io.statKind(manifest(store)) === "file";
+          const desktop = join(dirname(dirname(store)), DSH_DESKTOP_PROFILE, basename(store));
+          return [store, manifest(store), desktop, manifest(desktop)].some(path =>
+            io.statKind(path) !== "missing" || (io.lstatKind && io.lstatKind(path) !== "missing"));
+        },
+        emptyDocument: "[]",
+        remedy: tui
+          ? "Start DSH TUI once to create its `dsh-tui` profile, then create or repair its `cordis.patch.yml` containing `[]` and enable the integration again."
+          : "Create it containing `[]` (the empty patch DSH writes for a new profile), then enable the integration again.",
+      },
+    },
+  };
+}
+
 export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientSpec> = {
   qoder: {
     id: "qoder",
@@ -307,6 +344,7 @@ export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientS
     // file lives and wrong for a writer that a test must be able to redirect.
     configPath: (env = process.env, home = homedir()) => opencodeGlobalConfigPath(env, home),
     detectDir: (env = process.env, home = homedir()) => join(xdgConfigHome(env, home), "opencode"),
+    sourcePreserving: true,
   },
   pi: {
     id: "pi",
@@ -339,6 +377,7 @@ export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientS
     id: "openclaw",
     configPath: (env = process.env, home = homedir()) => openclawConfigPath(env, home),
     detectDir: (env = process.env, home = homedir()) => openclawHomeDir(env, home),
+    sourcePreserving: true,
   },
   kimi: {
     id: "kimi",
@@ -347,47 +386,20 @@ export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientS
     // Kimi reads credentials only from config.toml — it never consults the
     // environment — so there is no way to point it at a remote bind without
     // serializing the user's key.
-    sourcePreservingToml: true,
+    sourcePreserving: true,
   },
   gajae: {
     id: "gajae",
     configPath: (env = process.env, home = homedir()) => gajaeConfigPath(env, home),
     detectDir: (env = process.env, home = homedir()) => gajaeHomeDir(env, home),
   },
-  dsh: {
-    id: "dsh",
-    configPath: (env = process.env, home = homedir()) => dshConfigPath(env, home),
-    detectDir: (env = process.env, home = homedir()) => dshHomeDir(env, home),
-    sourcePreservingYaml: { path: ["llm-pi-ai", "providers", "opencodex"] },
-    writerLock: { suffix: ".lock" },
-    /*
-     * DSH 0.1.7+ imports `settings.yaml` once into the first profile that boots
-     * and renames it; what it reads afterwards is the Desktop profile's patch.
-     */
-    currentStore: {
-      path: (env = process.env, home = homedir()) => dshProfilePatchPath(env, home),
-      format: "yaml",
-      establishes: dshProfilePatchEstablished,
-      buildContribution: buildDshProfilePatchContribution,
-      sourcePreservingYaml: { path: DSH_PROFILE_PROVIDER_PATH },
-      // DSH's config editor serializes profile edits on the profile manifest's lock.
-      lockFile: store => join(dirname(store), "package.json"),
-      // A Desktop profile manifest without its patch is a profile DSH manages. On each startup
-      // DSH's importLegacyDocument renames `settings.yaml` to `settings.yaml.imported` and imports
-      // it into the active profile, so a block written there would leave opencodex's ownership
-      // record pointing at a file that no longer exists. Refuse it and name the remedy instead.
-      missingStore: {
-        readsStore: (store, statKind) => statKind(join(dirname(store), "package.json")) === "file",
-        emptyDocument: "[]",
-        remedy: "Create it containing `[]` (the empty patch DSH writes for a new profile), then enable the integration again.",
-      },
-    },
-  },
+  dsh: dshIntegration("dsh"),
+  "dsh-tui": dshIntegration("dsh-tui"),
   mcode: {
     id: "mcode",
     configPath: (env = process.env, home = homedir()) => mcodeConfigPath(env, home),
     detectDir: (env = process.env, home = homedir()) => mcodeHomeDir(env, home),
-    writerLock: { suffix: ".lock" },
+    restoreRequiresHome: true,
   },
   zcode: {
     id: "zcode",
@@ -425,7 +437,7 @@ export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientS
     id: "commandcode",
     configPath: (env = process.env, home = homedir()) => commandCodeConfigPath(env, home),
     detectDir: (env = process.env, home = homedir()) => commandCodeHomeDir(env, home),
-    writerLock: { suffix: ".lock" },
+    restoreRequiresHome: true,
   },
   prime: {
     id: "prime",
@@ -490,7 +502,7 @@ export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientS
      * that will never read it. Prime's agent directory and Aside's account
      * directory are the same shape; Pi's parent-directory check is the odd one.
      *
-     * No `sourcePreservingYaml` (JSON), no `writerLock` (single writer), and no
+     * No `sourcePreservingYaml` (JSON) and no
      * `resolvePaths` -- unlike Aside, both omo paths are a pure function of env
      * and home, so reading them in sequence cannot straddle a state change.
      */
@@ -500,7 +512,7 @@ export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientS
     id: "cline",
     configPath: (env = process.env, home = homedir()) => clineConfigPath(env, home),
     detectDir: (env = process.env, home = homedir()) => clineSettingsDir(env, home),
-    writerLock: { suffix: ".lock" },
+    restoreRequiresHome: true,
   },
   kilo: {
     id: "kilo",
@@ -548,6 +560,15 @@ export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientS
      */
     detectDir: (env = process.env, home = homedir()) => githubCopilotHomeDir(env, home),
   },
+  "gemini-cli": {
+    id: "gemini-cli",
+    // The file with the endpoint. The sign-in mode is in settings.json beside it (gemini-cli-io.ts).
+    configPath: (env = process.env, home = homedir()) => geminiCliEnvPath(env, home),
+    // Gemini CLI creates "tmp" on its first run. Antigravity keeps its own files in ~/.gemini, so that says nothing.
+    detectDir: (env = process.env, home = homedir()) => join(dirname(geminiCliEnvPath(env, home)), "tmp"),
+    sourcePreserving: true,
+    targetFormat: "dotenv+json",
+  },
 };
 
 export const INTEGRATION_CLIENT_IDS: readonly IntegrationClientId[] =
@@ -581,43 +602,6 @@ export function boundIntegrationConfigPath(input: {
     return record.configPath;
   }
   return input.resolvedPath;
-}
-
-/**
- * Why a historical restore must not run, or null when it may.
- *
- * Kilo keeps one ownership record and may legally have written more than one
- * candidate. Treating every same-home journaled path as a restore target lets
- * an undo of an older file commit that file's prior record over the candidate
- * that owns the integration now. The managed block in the current file stays
- * on disk, the record points at the old file, and a later disable drops the
- * record and orphans the newcomer.
- *
- * A missing current record is not a collision: undoing the disable that
- * dropped it still restores the journaled file. A client without
- * bindsDriftedRecord is unchanged, because that seam is what made the second
- * candidate a legal target. Direct restore and its preview both ask here, so
- * they cannot admit different answers.
- */
-export function restoreOwnershipCollision(input: {
-  clientId: IntegrationClientId;
-  journaledPath: string;
-  currentPath: string | null;
-  env?: NodeJS.ProcessEnv;
-  home?: string;
-}): string | null {
-  const currentPath = input.currentPath;
-  if (currentPath === null || currentPath === input.journaledPath) return null;
-  // A relocated ZCode store must not lose its single record to an older
-  // legacy undo, even when both journaled locations are legal for this home.
-  if (input.clientId === "zcode") {
-    return `that operation was recorded for ${input.journaledPath}, but ${currentPath} currently owns this integration`;
-  }
-  const binds = INTEGRATION_CLIENTS[input.clientId].bindsDriftedRecord;
-  if (!binds) return null;
-  if (binds(input.journaledPath, input.env, input.home) !== true) return null;
-  if (binds(currentPath, input.env, input.home) !== true) return null;
-  return `that operation was recorded for ${input.journaledPath}, but ${currentPath} currently owns this integration`;
 }
 
 export function isIntegrationClientId(value: string): value is IntegrationClientId {

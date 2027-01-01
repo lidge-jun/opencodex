@@ -103,14 +103,19 @@ describe("desktop exit ownership", () => {
     const updater = code(UPDATER);
     const install = updater.slice(updater.indexOf("pub async fn install("));
     const body = install.slice(0, install.indexOf("\n}"));
-    const downloaded = body.indexOf(".download(");
+    const downloaded = body.indexOf("updater_channel::download(app, &update)");
     const prepared = body.indexOf("crate::exit::prepare_restart(app).await");
     const installed = body.indexOf("update.install(package)");
     expect(downloaded).toBeGreaterThan(-1);
     expect(prepared).toBeGreaterThan(downloaded);
     expect(installed).toBeGreaterThan(prepared);
-    // The combined call is the shape that cannot drain first.
     expect(body).not.toContain("download_and_install");
+    // The helper is the plugin's verified download and nothing that replaces files.
+    const channel = code(repoPath(`${SRC}/updater_channel.rs`));
+    const download = channel.slice(channel.indexOf("pub async fn download("));
+    const helper = download.slice(0, download.indexOf("\n}"));
+    expect(helper).toContain(".download(");
+    expect(helper).not.toContain("install");
     // A drain that did not complete refuses the install rather than proceeding.
     expect(body.slice(prepared, installed)).toContain("if readiness != RestartReadiness::Ready {");
     expect(body.slice(prepared, installed)).toContain("return Err(");
@@ -121,8 +126,6 @@ describe("desktop exit ownership", () => {
     const prepare = exit.indexOf("pub async fn prepare_restart");
     expect(prepare).toBeGreaterThan(-1);
     const body = exit.slice(prepare, exit.indexOf("pub fn complete_restart", prepare));
-    // The update claims the same drain a quit does, except that it is refused rather than
-    // deferred behind a runtime being started or stopped (#9674).
     expect(body).toContain("coordinator.claim_restart_drain()");
     const claim = exit.slice(exit.indexOf("pub fn claim_restart_drain("));
     expect(claim.slice(0, claim.indexOf("\n    }"))).toContain("self.claim_drain_with(ExitReason::CoordinatedRestart, false)");
@@ -170,8 +173,6 @@ describe("desktop exit ownership", () => {
   });
 
   test("only an update may accept a stop that left history cleanup unfinished", () => {
-    // Every mention in the shell, so a new caller has to be judged here: the tray's Stop, a quit,
-    // the update, and the definition. Only the update passes true (#9674).
     const mentions = shellSources().flatMap((source) =>
       [...code(repoPath(source)).matchAll(/\bdrain_current\b(?:\(([^)]*)\))?/g)].map(
         (match) => `${source.slice(SRC.length + 1)}: ${match[1]}`,

@@ -31,16 +31,16 @@ export interface ExplicitRoute {
   identityFile?: string;
 }
 
-export type ExplicitRouteRefusal = "shape" | "proxy_command_form" | "user_form" | "port_form" | "identity_file_form";
+type ExplicitRouteRefusal = "shape" | "proxy_command_form" | "user_form" | "port_form" | "identity_file_form";
 
 const KEYS = ["port", "proxyCommand", "user"];
 const KEYS_WITH_IDENTITY = ["identityFile", "port", "proxyCommand", "user"];
-export const EXPLICIT_ROUTE_MAX_IDENTITY_FILE = 1024;
+const EXPLICIT_ROUTE_MAX_IDENTITY_FILE = 1024;
 const PROGRAM = /^\/[A-Za-z0-9._+\/-]*$/;
 const WORD = /^[A-Za-z0-9._\/:@+,-][A-Za-z0-9._\/:@+,=-]*$/;
 const USER = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/;
-export const EXPLICIT_ROUTE_MAX_COMMAND = 1024;
-export const EXPLICIT_ROUTE_MAX_WORDS = 32;
+const EXPLICIT_ROUTE_MAX_COMMAND = 1024;
+const EXPLICIT_ROUTE_MAX_WORDS = 32;
 
 function isProxyCommand(value: string): boolean {
   if (value.length < 1 || value.length > EXPLICIT_ROUTE_MAX_COMMAND) return false;
@@ -99,7 +99,7 @@ export function explicitRouteSshOptions(route: ExplicitRoute): string[] {
   ];
 }
 
-export type IdentityFileProblem = "identity_file_missing" | "identity_file_not_regular" | "identity_file_permissions" | "identity_file_directory"
+type IdentityFileProblem = "identity_file_missing" | "identity_file_not_regular" | "identity_file_permissions" | "identity_file_directory"
   | "identity_file_ancestor" | "identity_file_unreadable" | "identity_file_unsupported_platform";
 
 /**

@@ -293,7 +293,7 @@ describe("one-use local CLI pairing intent", () => {
       expect(consumeGuiPairIntent(CAP, intent.proof)).toBe(true);
     } finally { intent.dispose(); }
   });
-  test("client roles and wildcard binds do not become pairing targets", () => {
+  test("client roles, and a wildcard bind without a recorded loopback peer, are refused before the intent is spent", () => {
     const intent = createGuiPairIntent(CAP);
     try {
       const client = config(); client.runtimeRole = "client";

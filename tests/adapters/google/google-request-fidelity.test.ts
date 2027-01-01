@@ -1,7 +1,3 @@
-/**
- * Google request fidelity: Vertex multi-region hosts, inline audio and tool error results
- * (devlog/_plan/261115_google_protocol_cpa_parity/060).
- */
 import { describe, expect, test } from "bun:test";
 import { createGoogleAdapter } from "../../../src/adapters/google";
 import { vertexHostForLocation, vertexInferenceUrl } from "../../../src/adapters/google-vertex-endpoint";

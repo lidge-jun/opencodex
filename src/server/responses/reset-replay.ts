@@ -54,7 +54,6 @@ export function createPhysicalReplayGuard(providerExecuted: () => boolean) {
     isSelfContained: (request: AdapterRequest) => {
       if (!(lastSafe ??= safe(last))) return false;
       const current = snapshot(request, request.body);
-      // The body that physically left was judged above; only fresh substitution flags remain.
       return current.body === last!.body ? !current.hosted && !current.providerExecuted : safe(current);
     },
     authorize: () => { pending = true; },
@@ -102,17 +101,7 @@ const CLIENT_NAMELESS_TOOL_TYPES: ReadonlySet<string> = new Set([
   "computer_use_preview",
 ]);
 
-/**
- * True when every tool in the catalog is executed by the client. Hosted tools (`web_search`,
- * `mcp`, `code_interpreter`, hosted `{type:"shell"}`, ...) run on the origin during the
- * turn, so an unknown or hosted type fails the whole catalog rather than being skipped: a tool
- * this proxy does not recognise is a tool it cannot vouch for.
- *
- * `local_shell`, `computer_use`, and `computer_use_preview` are nameless declarations whose
- * response items the client executes. Same-origin replay only repeats the inference. A caller
- * that will hand the body to another provider passes `namelessClientTools: false`, because a
- * translated route drops those declarations.
- */
+/** True when every tool in the catalog is executed by the client. */
 function clientExecutedTools(
   tools: unknown,
   budget: { remaining: number },
@@ -160,19 +149,8 @@ export function selfContainedResponsesBody(
   });
 }
 
-/**
- * The native passthrough body to judge: the inbound body, minus a `previous_response_id` the
- * proxy already expanded into `input`.
- *
- * `expandPreviousResponseInput` keeps the id on the expanded body because Kiro and Cursor read
- * their conversation ids from it, so the inbound body always names it. The native Responses
- * adapter (and the Azure adapter that wraps it) removes it whenever `_previousResponseInputExpanded`
- * is set, which is the flag read here. Judging the id that never reaches the wire refused every
- * chained Codex turn, so an operator's `retryOnReset` opt-in applied only to first turns.
- *
- * An id that was NOT expanded is forwarded to the destination and still refuses: that send
- * continues state stored on the origin.
- */
+// The native passthrough body to judge: the inbound body, minus a `previous_response_id` the proxy
+// already expanded into `input`.
 export function nativePassthroughReplayJudgmentBody(
   parsed: Pick<OcxParsedRequest, "_rawBody" | "_previousResponseInputExpanded">,
 ): unknown {
@@ -222,14 +200,7 @@ function clientExecutedChatTools(tools: unknown, budget: { remaining: number }):
   return tools.every(tool => record(tool) && tool.type === "function");
 }
 
-/**
- * A Chat Completions body whose second send can only repeat the inference.
- *
- * The lane is stateless by construction -- the proxy rebuilds the whole `messages` array on every
- * turn, and `previous_response_id` is not part of the Chat wire -- so the only hazards left are
- * server-side storage, which would record a second completion, and a hosted tool the origin would
- * run a second time.
- */
+/** A Chat Completions body whose second send can only repeat the inference. */
 export function selfContainedChatBody(body: unknown): boolean {
   if (!record(body)) return false;
   if (body.store === true) return false;

@@ -6,9 +6,9 @@ mod common;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -44,6 +44,9 @@ struct HomeFlags {
     advertise: AtomicBool,
     /// Answer relay-auth with 404 (a failed preflight).
     refuse_auth: AtomicBool,
+    require_future: AtomicBool,
+    bad_caps: AtomicBool,
+    hold_answer: Mutex<Option<mpsc::Sender<mpsc::Sender<()>>>>,
     /// Answer the parity report with 404, which stops the Child's parity loop.
     parity_404: AtomicBool,
     /// Connections accepted so far.
@@ -129,6 +132,17 @@ fn home_connection(stream: TcpStream, flags: &HomeFlags, log: HomeLog) {
         "HTTP/1.1 204 No Content\r\nx-opencodex-link-proof: {}\r\n",
         compute_relay_proof(&fp, "listener", KEY_ID, LINK_ID, &nonce).unwrap()
     );
+    if flags.require_future.load(Ordering::SeqCst) {
+        answer.push_str(&common::required_capability_headers(
+            &fp, KEY_ID, LINK_ID, &nonce,
+        ));
+    }
+    if flags.bad_caps.load(Ordering::SeqCst) {
+        answer.push_str(&format!(
+            "x-opencodex-link-caps: relay-auth/2\r\nx-opencodex-link-caps-proof: {}\r\n",
+            "0".repeat(64)
+        ));
+    }
     if flags.advertise.load(Ordering::SeqCst) {
         answer.push_str(&format!(
             "x-opencodex-link-ws-state: on\r\nx-opencodex-link-ws-proof: {}\r\n",
@@ -136,6 +150,12 @@ fn home_connection(stream: TcpStream, flags: &HomeFlags, log: HomeLog) {
         ));
     }
     answer.push_str("\r\n");
+    let hold = flags.hold_answer.lock().unwrap().take();
+    if let Some(hold) = hold {
+        let (release, wait) = mpsc::channel();
+        hold.send(release).unwrap();
+        wait.recv().unwrap();
+    }
     if writer.write_all(answer.as_bytes()).is_err()
         || pre
             .headers
@@ -269,7 +289,7 @@ fn relay(scratch: &Scratch, home_port: u16, parity: &mpsc::Receiver<()>, gate: b
     );
     assert_eq!(rc, 0, "connect: {err}");
     while parity.try_recv().is_ok() {}
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ocx-child"));
+    let mut cmd = common::process::command(env!("CARGO_BIN_EXE_ocx-child"));
     cmd.args(["serve", "--foreground", "--listen-port", &port.to_string()])
         .env("OPENCODEX_HOME", &ocx_home)
         .env("CODEX_HOME", &codex_home)
@@ -533,4 +553,92 @@ fn the_readyz_probe_teaches_and_an_authenticated_shutdown_closes_both_legs_with_
     assert_eq!(home.closes.recv().unwrap(), Some(1001));
     let mut relay = relay;
     assert!(relay.child.wait().unwrap().success());
+}
+
+#[test]
+fn required_capability_refuses_before_upgrade_without_http_fallback() {
+    let scratch = Scratch::new("link-ws-required");
+    let home = home(true, true);
+    let relay = relay(&scratch, home.port, &home.parity, true);
+    home.flags.require_future.store(true, Ordering::SeqCst);
+    let before = home.flags.connections.load(Ordering::SeqCst);
+    let (status, _, body, _, _) = upgrade(relay.port, "");
+    assert_eq!(status, 503);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["code"],
+        "link_relay_auth_failed"
+    );
+    assert!(home.upgrades.try_recv().is_err());
+    assert_eq!(home.flags.connections.load(Ordering::SeqCst), before + 1);
+}
+
+#[test]
+fn known_refusal_precedes_cached_off_and_closed_gate() {
+    for gate in [true, false] {
+        let scratch = Scratch::new("link-ws-required-off");
+        let home = home(false, true);
+        let relay = relay(&scratch, home.port, &home.parity, gate);
+        home.flags.require_future.store(true, Ordering::SeqCst);
+        assert_eq!(relayed_http_status(relay.port), 503);
+        let before = home.flags.connections.load(Ordering::SeqCst);
+        let (status, _, body, _, _) = upgrade(relay.port, "");
+        assert_eq!(status, 503);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()["code"],
+            "link_relay_auth_failed"
+        );
+        assert!(home.upgrades.try_recv().is_err());
+        if !gate {
+            assert_eq!(home.flags.connections.load(Ordering::SeqCst), before);
+        }
+        home.flags.refuse_auth.store(true, Ordering::SeqCst);
+        assert_eq!(upgrade(relay.port, "").0, 503);
+        home.flags.refuse_auth.store(false, Ordering::SeqCst);
+        home.flags.require_future.store(false, Ordering::SeqCst);
+        relayed_http(relay.port);
+        assert_eq!(upgrade(relay.port, "").0, 426);
+    }
+}
+
+#[test]
+fn a_bad_caps_proof_cannot_clear_a_refusal_but_legacy_v2_can() {
+    let scratch = Scratch::new("link-ws-bad-caps");
+    let home = home(true, true);
+    let relay = relay(&scratch, home.port, &home.parity, true);
+    home.flags.require_future.store(true, Ordering::SeqCst);
+    assert_eq!(relayed_http_status(relay.port), 503);
+    home.flags.require_future.store(false, Ordering::SeqCst);
+    home.flags.bad_caps.store(true, Ordering::SeqCst);
+    assert_eq!(relayed_http_status(relay.port), 503);
+    home.flags.bad_caps.store(false, Ordering::SeqCst);
+    relayed_http(relay.port);
+}
+
+#[test]
+fn a_newer_refusal_stops_delayed_http_and_websocket_dispatch() {
+    let scratch = Scratch::new("link-ws-delayed");
+    let home = home(true, true);
+    let relay = relay(&scratch, home.port, &home.parity, true);
+    let port = relay.port;
+    let mut results = Vec::new();
+    for ws in [false, true] {
+        home.flags.require_future.store(false, Ordering::SeqCst);
+        relayed_http(port);
+        let (hold, arrived) = mpsc::channel();
+        *home.flags.hold_answer.lock().unwrap() = Some(hold);
+        let older = thread::spawn(move || {
+            if ws {
+                upgrade(port, "").0
+            } else {
+                relayed_http_status(port)
+            }
+        });
+        let release = arrived.recv_timeout(Duration::from_secs(10)).unwrap();
+        home.flags.require_future.store(true, Ordering::SeqCst);
+        assert_eq!(relayed_http_status(port), 503);
+        release.send(()).unwrap();
+        results.push(older.join().unwrap());
+    }
+    assert_eq!(results, [503, 503]);
+    assert!(home.upgrades.try_recv().is_err());
 }

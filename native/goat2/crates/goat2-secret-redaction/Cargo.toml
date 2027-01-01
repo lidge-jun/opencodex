@@ -1,0 +1,17 @@
+[package]
+name = "goat2-secret-redaction"
+version = "0.0.0"
+description = "GOAT 2 secret redaction: the Rust engine over packages/secret-redaction/rules.json, the single redaction ruleset (lane P3-V)."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+regex = "1"
+serde.workspace = true
+serde_json.workspace = true
+
+# Layer 0: the crates under the goat2-host split (docs/structure/41_host_crates.md, scripts/check-layers.py).
+[package.metadata.goat2]
+layer = 0

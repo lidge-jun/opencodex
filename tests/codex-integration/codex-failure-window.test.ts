@@ -461,7 +461,6 @@ test("a replacement does not inherit the previous generation's recovery timer", 
   expect(isCodexFailureWindowDegraded("a", NOW + 11_000)).toBe(false);
   fillGeneration(nextGeneration, 10, NOW + 12_000);
   expect(isCodexFailureWindowDegraded("a", NOW + 12_000)).toBe(true);
-  // Only G2 outcomes contribute to its own 30-second recovery.
   fillGeneration(nextGeneration, 0, NOW + 20_000, 60);
   expect(isCodexFailureWindowDegraded("a", NOW + 49_999)).toBe(true);
   expect(isCodexFailureWindowDegraded("a", NOW + 50_000)).toBe(false);

@@ -1,8 +1,3 @@
-/**
- * v2 / ultra catalog tests: ultra is always advertised regardless of v2 toggle.
- * The v2 toggle controls the multi-agent surface only, not ultra visibility.
- * config.toml reader + max_concurrent_threads_per_session writer fixtures.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,7 +14,7 @@ import {
 import {
   buildCatalogEntriesFromObservedState,
   mergeCatalogEntriesFromObservedState,
-} from "../../src/codex/catalog/sync";
+} from "../../src/codex/catalog/build-entries";
 import { nativeMultiAgentDefaults } from "../../src/codex/catalog/parsing";
 import {
   getAgentsEnabled,
@@ -50,8 +45,6 @@ import { cmdV2, codexFeaturesInvocation, v2StatusLine, multiAgentModeLine } from
 import { handleManagementAPI } from "../../src/server/management-api";
 import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
 
-// Independently pinned release presets: removing a production compatibility
-// entry must not silently remove its regression case too.
 const RELEASED_MODE_HINTS = [
   "Proactive multi-agent delegation is active. Any earlier instruction requiring an explicit user request before spawning sub-agents no longer applies. Use sub-agents when parallel work would materially improve speed or quality. This mode remains active until a later multi-agent mode developer message changes it.",
   "Proactive multi-agent delegation is active. Any earlier instruction requiring an explicit user request before spawning sub-agents no longer applies. Delegate independent sub-tasks to sub-agents whenever parallel work would materially improve speed or quality — do not serialize work that can run concurrently. Each sub-agent runs in its own context and can use all available tools; prefer spawning specialists over doing everything yourself. This mode remains active until a later multi-agent mode developer message changes it.",
@@ -152,7 +145,6 @@ describe("features.ts config reader", () => {
   });
 
   test("#1295: a delimiter inside a comment is not a delimiter", () => {
-    // Must not swallow [other] and read someone else's key.
     expect(isMultiAgentV2Enabled(fixtureConfig(
       '[features.multi_agent_v2]\n# """\n[other]\nenabled = true\n',
     ))).toBe(false);
@@ -183,7 +175,6 @@ describe("features.ts config reader", () => {
   });
 
   test("#1295: a header-shaped line inside a string is not the table", () => {
-    // This document has no real [features.multi_agent_v2] table at all.
     expect(isMultiAgentV2Enabled(fixtureConfig(
       '[other]\nhint = """\n[features.multi_agent_v2]\nenabled = true\n"""\n',
     ))).toBe(false);
@@ -414,7 +405,6 @@ describe("multi_agent_mode_hint_text reader/writer", () => {
     expect(out).toContain("enabled = true");
     expect(out).toContain("max_concurrent_threads_per_session = 17");
     expect(getMultiAgentModeHintText(path)).toBe(null);
-    // Clearing when already absent is a no-op.
     expect(setMultiAgentModeHintText(null, fixtureConfig(TABLE))).toEqual({ ok: true, changed: false });
   });
 
@@ -497,7 +487,6 @@ describe("multi_agent_mode_hint_text reader/writer", () => {
     expect(getMultiAgentModeHintText(lit1)).toBe("hello'");
     const lit2 = fixtureConfig("[features.multi_agent_v2]\nmulti_agent_mode_hint_text = '''hello'''''\nenabled = true\n");
     expect(getMultiAgentModeHintText(lit2)).toBe("hello''");
-    // Normal 3-quote closing still works.
     const normal = fixtureConfig('[features.multi_agent_v2]\nmulti_agent_mode_hint_text = """hello"""\nenabled = true\n');
     expect(getMultiAgentModeHintText(normal)).toBe("hello");
   });
@@ -1070,7 +1059,6 @@ describe("config-surface parity: agents.enabled, max_depth, subagent_developer_i
     // A stored out-of-range value is unparseable upstream, so the reader treats it as absent.
     const corrupt = fixtureConfig("[agents]\nmax_depth = 99999999999999999999\n");
     expect(getAgentsMaxDepth(corrupt)).toBe(null);
-    // Sibling keys are never disturbed.
     expect(getAgentsMaxThreads(path)).toBe(8);
     expect(setAgentsMaxDepth(null, path)).toEqual({ ok: true, changed: true });
     expect(getAgentsMaxDepth(path)).toBe(null);
@@ -1156,7 +1144,6 @@ describe("config-surface parity: agents.enabled, max_depth, subagent_developer_i
     expect(isMultiAgentV2Enabled(path)).toBe(true);
     expect(getMaxConcurrentThreads(path)).toBe(9);
     expect(readFileSync(path, "utf8")).toContain("# keep");
-    // Replacement and removal inside the inline table.
     expect(setSubagentDeveloperInstructions("second", path)).toEqual({ ok: true, changed: true });
     expect(getSubagentDeveloperInstructions(path)).toBe("second");
     expect(setSubagentDeveloperInstructions("second", path)).toEqual({ ok: true, changed: false });
@@ -1167,8 +1154,6 @@ describe("config-surface parity: agents.enabled, max_depth, subagent_developer_i
   });
 
   test("user-authored TOML literal strings are read verbatim and survive edits", () => {
-    // A literal string ('...') has NO escapes: backslash is literal. A scanner that
-    // only understands basic strings would treat the } inside as the table close.
     const path = fixtureConfig("[features]\nmulti_agent_v2 = { enabled = true, subagent_developer_instructions = 'keep } literal' }\n");
     expect(getSubagentDeveloperInstructions(path)).toBe("keep } literal");
     expect(setSubagentDeveloperInstructions("replaced", path)).toEqual({ ok: true, changed: true });
@@ -1666,18 +1651,14 @@ describe("cli surface", () => {
     const logs: string[] = [];
     const log = { log: (m?: unknown) => { logs.push(String(m)); }, error: (m?: unknown) => { logs.push(String(m)); } };
     try {
-      // Raw leading/trailing whitespace is preserved, matching the API contract.
       expect(await cmdV2(["mode-hint", "  spaced hint  "], { log })).toBe(0);
       expect(getMultiAgentModeHintText(path)).toBe("  spaced hint  ");
       expect(await cmdV2(["mode-hint", "- Delegate independent work early"], { log })).toBe(0);
       expect(getMultiAgentModeHintText(path)).toBe("- Delegate independent work early");
-      // A present whitespace-only value is rejected (API rejects it with 400).
       expect(await cmdV2(["mode-hint", "   "], { log })).toBe(1);
       expect(getMultiAgentModeHintText(path)).toBe("- Delegate independent work early");
-      // A missing argument is a usage error, never a destructive clear.
       expect(await cmdV2(["mode-hint"], { log })).toBe(1);
       expect(getMultiAgentModeHintText(path)).toBe("- Delegate independent work early");
-      // Explicit --clear still removes the hint.
       expect(await cmdV2(["mode-hint", "--clear"], { log })).toBe(0);
       expect(getMultiAgentModeHintText(path)).toBe(null);
     } finally {
@@ -1764,7 +1745,6 @@ describe("cli surface", () => {
       expect(getLogicalMaxThreads(path)).toBe(77);
       expect(await cmdV2(["off"], deps)).toBe(0);
       expect(isMultiAgentV2Enabled(path)).toBe(false);
-      // Explicit V2 total 77 was caller-supplied; disabling crosses back to 76 children.
       expect(getLogicalMaxThreads(path)).toBe(76);
       expect(await cmdV2(["on"], deps)).toBe(0);
       expect(isMultiAgentV2Enabled(path)).toBe(true);
@@ -1886,7 +1866,6 @@ describe("3-state multi-agent mode", () => {
     const native = entries.find(e => e.slug === "gpt-5.5")!;
     expect(sol.multi_agent_version).toBe("v2");
     expect(luna.multi_agent_version).toBe("v1");
-    // gpt-5.5 follows codex flag (null in catalog → codex decides)
     expect(native.multi_agent_version).toBeUndefined();
   });
 
@@ -1907,15 +1886,12 @@ describe("3-state multi-agent mode", () => {
     try {
       expect(isMultiAgentV2Enabled()).toBe(true);
 
-      // Path 1: buildCatalogEntries (fresh catalog).
       const built = buildCatalogEntries(template(), ["gpt-5.6-sol", "gpt-5.6-luna", "gpt-5.5"], [], [], false, "default");
       // Unpinned native gains the stamp so the binary will accept it as a subagent.
       expect(built.find(e => e.slug === "gpt-5.5")!.multi_agent_version).toBe("v2");
-      // Genuine upstream pins are never rewritten: "v1" stays excluded, "v2" stays "v2".
       expect(built.find(e => e.slug === "gpt-5.6-luna")!.multi_agent_version).toBe("v1");
       expect(built.find(e => e.slug === "gpt-5.6-sol")!.multi_agent_version).toBe("v2");
 
-      // Path 2: mergeCatalogEntriesForSync (existing catalog on disk).
       const merged = mergeCatalogEntriesForSync(
         [{ slug: "opencode-go/glm-5.2", display_name: "glm", visibility: "list", priority: 1 } as never],
         [], new Map(), [], false,
@@ -1935,7 +1911,6 @@ describe("3-state multi-agent mode", () => {
     try {
       expect(isMultiAgentV2Enabled()).toBe(false);
       const entries = buildCatalogEntries(template(), ["gpt-5.6-sol", "gpt-5.6-luna", "gpt-5.5"], [], [], false, "default");
-      // No stamp: the key stays absent exactly as before this change.
       expect(entries.find(e => e.slug === "gpt-5.5")!.multi_agent_version).toBeUndefined();
       expect(entries.find(e => e.slug === "gpt-5.6-luna")!.multi_agent_version).toBe("v1");
       expect(entries.find(e => e.slug === "gpt-5.6-sol")!.multi_agent_version).toBe("v2");
@@ -1980,11 +1955,8 @@ describe("3-state multi-agent mode", () => {
     const sol = merged.find(e => e.slug === "gpt-5.6-sol")!;
     const luna = merged.find(e => e.slug === "gpt-5.6-luna")!;
     const native = merged.find(e => e.slug === "gpt-5.5")!;
-    // sol upstream pin is v2 — restored
     expect(sol.multi_agent_version).toBe("v2");
-    // luna upstream pin is v1 — restored from snapshot, NOT stale v2
     expect(luna.multi_agent_version).toBe("v1");
-    // gpt-5.5 has no upstream pin — cleared (codex flag decides)
     expect(native.multi_agent_version).toBeUndefined();
   });
 
@@ -2008,17 +1980,11 @@ describe("3-state multi-agent mode", () => {
     // Baseline says v1 — applied instead of the bundled snapshot's v2 pin.
     expect(merged.find(e => e.slug === "gpt-5.6-sol")?.multi_agent_version).toBe("v1");
     expect(merged.find(e => e.slug === "gpt-5.6-luna")?.multi_agent_version).toBe("v1");
-    // Baseline contains the row with no pin — stale forced stamp is cleared.
     expect(merged.find(e => e.slug === "gpt-5.5")?.multi_agent_version).toBeUndefined();
   });
 
   test("mode default preserves pins on live native rows outside the pristine baseline", () => {
-    // A preserved on-disk row the pristine backup never contained may carry a
-    // user- or provider-preserved pin newer than our bundled snapshot. It was not
-    // stamped by us, so default mode must not delete it.
     const liveNative = { ...template(), slug: "custom-native", display_name: "Custom Native", multi_agent_version: "v2" };
-    // A routed row is never in the bare-native baseline, so its absence proves
-    // nothing; default mode still clears its stale pin.
     const staleRouted = { ...template(), slug: "provider/model", display_name: "Routed", multi_agent_version: "v1" };
     const merged = mergeCatalogEntriesForSync(
       [liveNative as never, staleRouted as never],
@@ -2076,8 +2042,6 @@ describe("3-state multi-agent mode", () => {
     // under reordering without any behaviour changing.
     expect(merged.find(e => e.slug === "external/gpt-5.6-sol")?.multi_agent_version).not.toBe("v1");
 
-    // The baseline extractor itself never indexes slashed rows, so account-bound
-    // or routed rows inside a backup cannot alias a bare native slug.
     const defaults = nativeMultiAgentDefaults([
       { slug: "gpt-5.6-sol", multi_agent_version: "v1" },
       { slug: "team/gpt-5.6-sol", multi_agent_version: "v2" },
@@ -2090,11 +2054,6 @@ describe("3-state multi-agent mode", () => {
   });
 
   test("mode default keeps a live pin the supplied baseline does not mention", () => {
-    // A supplied baseline is authoritative only for the slugs it contains. When
-    // the backup omits the bundled "gpt-5.6-sol" row, the live catalog's preserved
-    // "v1" pin must survive: falling back to the bundled "v2" snapshot here would
-    // rewrite a pin the baseline never spoke about. The preservation branch below
-    // can only run when the bundled lookup yields no pin for this row.
     const liveSol = { ...template(), slug: "gpt-5.6-sol", display_name: "GPT-5.6 Sol", multi_agent_version: "v1" };
     const merged = mergeCatalogEntriesForSync(
       [liveSol as never], [], new Map(), [], false,

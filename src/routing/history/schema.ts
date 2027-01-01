@@ -1,19 +1,8 @@
-/**
- * Schema contract for the derived request-history index (RI-02).
- *
- * `usage.jsonl` remains the canonical append-only evidence ledger;
- * `routing-history.sqlite` is a disposable, rebuildable query projection
- * (ADR-1/ADR-8 in devlog/_fin/260804_router_intelligence/000_master_plan.md).
- */
+/** Schema contract for the derived request-history index (RI-02). */
 
-// Version 2 rebuilds the derived projection so old raw requested-model selectors
-// are replaced by the bounded encoding already used by canonical JSONL reads.
-// Version 3 ordered the conversation, API-key and profile indexes by page order (#9103).
-// Version 4 stops copying the ledger: a row keeps the byte span of its line instead of the line,
-// and repeated strings are stored once in `history_names`. The tables have new names, so an older
-// binary that runs its own DDL on this file before checking the version creates empty tables
-// instead of indexing these rows on its serving thread.
-export const HISTORY_SCHEMA_VERSION = 4;
+// Version 2 rebuilds the derived projection so old raw requested-model selectors are replaced by the
+// bounded encoding already used by canonical JSONL reads.
+export const HISTORY_SCHEMA_VERSION = 5;
 export const HISTORY_DB_FILENAME = "routing-history.sqlite";
 
 export const HISTORY_META_KEYS = {
@@ -32,12 +21,7 @@ export const HISTORY_META_KEYS = {
   lastReadDay: "last_read_day",
 } as const;
 
-/**
- * `*_ref` columns point into `history_names`. `byte_offset` and `byte_length` span the row's ledger
- * line without its LF, and `line_hash` is the hash of those bytes. `sent_upstream` is 0 for a request that never reached any target, and
- * `history_attempts` holds the attempts of rows that made more than one, so health scoring needs
- * no ledger read.
- */
+/** `*_ref` columns point into `history_names`. */
 export const HISTORY_TABLE_DDL = `
 CREATE TABLE IF NOT EXISTS schema_meta (
   key TEXT PRIMARY KEY,
@@ -59,6 +43,7 @@ CREATE TABLE IF NOT EXISTS history_rows (
   model_ref            INTEGER NOT NULL,
   requested_model_ref  INTEGER,
   status               INTEGER NOT NULL,
+  classifier_stage     TEXT,
   surface_ref          INTEGER,
   inbound_protocol_ref INTEGER,
   api_key_ref          INTEGER,
@@ -98,6 +83,7 @@ CREATE INDEX IF NOT EXISTS idx_history_target ON history_rows(provider_ref, mode
 CREATE INDEX IF NOT EXISTS idx_history_model ON history_rows(model_ref, timestamp);
 CREATE INDEX IF NOT EXISTS idx_history_requested_model ON history_rows(requested_model_ref, timestamp);
 CREATE INDEX IF NOT EXISTS idx_history_status ON history_rows(status, timestamp);
+CREATE INDEX IF NOT EXISTS idx_history_classifier_stage ON history_rows(classifier_stage, timestamp) WHERE classifier_stage IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_history_conversation ON history_rows(conversation_ref, timestamp) WHERE conversation_ref IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_history_api_key ON history_rows(api_key_ref, timestamp) WHERE api_key_ref IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_history_profile ON history_rows(profile_ref, timestamp) WHERE profile_ref IS NOT NULL;

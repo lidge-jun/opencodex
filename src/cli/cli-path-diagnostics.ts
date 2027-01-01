@@ -4,13 +4,13 @@ import { posix, win32 } from "node:path";
 import { readDesktopCliRecord, type DesktopCliRecordRead, desktopCliRecordPath, DESKTOP_CLI_RECORD_MAX_BYTES } from "../lib/desktop-cli-record.mjs";
 import { redactUserPath } from "../lib/redact";
 
-export type CliCommandIssue = Extract<DesktopCliRecordRead, { issue: string }>["issue"]
+type CliCommandIssue = Extract<DesktopCliRecordRead, { issue: string }>["issue"]
   | "cleanup-pending"
   | "desktop-target-missing" | "desktop-target-unusable"
   | "expected-command-missing" | "expected-command-unusable"
   | "path-missing" | "path-first-not-desktop" | "path-unreadable"
   | "path-scan-truncated" | "windows-current-directory-shadow";
-export type CliPathCandidate = {
+type CliPathCandidate = {
   path: string; realpath: string; pathIndex: number; extension: string;
 };
 export type CliPathDiagnostics = {
@@ -27,10 +27,10 @@ export type CliPathDiagnostics = {
   shellResolution: "unobserved";
   issues: CliCommandIssue[];
 };
-export type CliPathObservation =
+type CliPathObservation =
   | { kind: "usable"; realpath: string }
   | { kind: "missing" | "unusable" | "unreadable" };
-export type CliPathDiagnosticOptions = {
+type CliPathDiagnosticOptions = {
   platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; cwd?: string; home?: string;
   recordRead?: DesktopCliRecordRead;
   observe?: (path: string) => CliPathObservation;
@@ -114,7 +114,7 @@ export function collectCliPathDiagnostics(options: CliPathDiagnosticOptions = {}
   };
 }
 
-export function formatCliCommandLine(value: CliPathDiagnostics): string {
+function formatCliCommandLine(value: CliPathDiagnostics): string {
   const first = value.pathFirst ? redactUserPath(value.pathFirst.path).replace(/[\x00-\x1f\x7f]/g, "?") : "none observed";
   return `ocx command: PATH first=${first}; Desktop=${!value.configured ? "not configured" : value.desktopFirstOnPath === null ? "unobserved" : value.desktopFirstOnPath ? "first" : "not first"}; ${value.packageHandoff === "disabled-on-windows" ? "package handoff=disabled on Windows (user Path selects Desktop); " : ""}shell=unobserved${value.issues.length ? `; issues=${value.issues.join(",")}` : ""}`;
 }

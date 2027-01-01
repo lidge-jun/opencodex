@@ -6,25 +6,21 @@ import { join } from "node:path";
 import { repoPath } from "../helpers/repo-root";
 
 const script = repoPath("scripts", "ci", "bun-install-frozen.sh");
-const UBUNTU_INSTALL_JOBS = ["test", "test-changed", "storage-policy", "api-usage", "gates"];
-// Trusted runs of the heavy jobs take the lidge self-hosted Ubuntu pool; everything else stays hosted.
-const LIDGE_JOBS = new Set(["test", "test-changed", "gates"]);
-const LIDGE_RUNS_ON = "${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\"]'), github.event.pull_request.author_association)) && fromJSON('[\"self-hosted\",\"linux\",\"x64\",\"lidge\"]') || 'ubuntu-latest' }}";
+const UBUNTU_INSTALL_JOBS = ["static", "test", "test-changed", "gates"];
+// Trusted non-Dependabot runs of fast Stage 1 jobs take the lidge self-hosted Ubuntu pool.
+// Full Linux `test` shards stay on ubuntu-latest so they never starve the 2-slot pool, and Docker,
+// keyring and npm-global need disposable hosted machines.
+const LIDGE_JOBS = new Set(["static", "test-changed", "gates", "docs-site-build"]);
+const LIDGE_RUNS_ON = "${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || (!startsWith(github.actor, 'dependabot') && !startsWith(github.event.pull_request.user.login, 'dependabot') && !startsWith(github.actor, 'renovate') && !startsWith(github.event.pull_request.user.login, 'renovate') && (github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\"]'), github.event.pull_request.author_association)))) && fromJSON('[\"self-hosted\",\"linux\",\"x64\",\"lidge\"]') || 'ubuntu-latest' }}";
 const isUbuntu = (runsOn: string | null) => runsOn === "ubuntu-latest" || runsOn === LIDGE_RUNS_ON;
 
-/** Map each job id in ci.yml to its runs-on value and the run lines it contains. */
+/** Map each job id in ci.yml to its runs-on value and the commands it runs, after YAML anchors are resolved. */
 function ciJobs(): Map<string, { runsOn: string | null; text: string }> {
-  const jobs = new Map<string, { runsOn: string | null; text: string }>();
-  let current: { runsOn: string | null; text: string } | null = null;
-  for (const line of readFileSync(repoPath(".github", "workflows", "ci.yml"), "utf8").split(/\r?\n/)) {
-    const job = /^  ([a-z0-9-]+):\s*$/.exec(line);
-    if (job) { current = { runsOn: null, text: "" }; jobs.set(job[1]!, current); continue; }
-    if (!current) continue;
-    const runsOn = /^    runs-on:\s*(.+)$/.exec(line);
-    if (runsOn) current.runsOn = runsOn[1]!.trim();
-    current.text += line + "\n";
-  }
-  return jobs;
+  const workflow = Bun.YAML.parse(readFileSync(repoPath(".github", "workflows", "ci.yml"), "utf8")) as {
+    jobs: Record<string, { "runs-on"?: string; steps?: Array<{ run?: string }> }>;
+  };
+  return new Map(Object.entries(workflow.jobs).map(([name, job]) =>
+    [name, { runsOn: job["runs-on"] ?? null, text: (job.steps ?? []).map(step => step.run ?? "").join("\n") }]));
 }
 
 describe("CI frozen installs are bounded", () => {
@@ -35,6 +31,7 @@ describe("CI frozen installs are bounded", () => {
       expect(job?.runsOn, name).toBe(LIDGE_JOBS.has(name) ? LIDGE_RUNS_ON : "ubuntu-latest");
       expect(job!.text, name).toContain("bash scripts/ci/bun-install-frozen.sh . gui");
     }
+    expect([...jobs].filter(([, job]) => job.runsOn?.includes("lidge")).map(([name]) => name).sort()).toEqual([...LIDGE_JOBS].sort());
     for (const [name, job] of jobs) {
       if (!isUbuntu(job.runsOn)) continue;
       // A bare two-step root+gui install, in block or one-line form, is unbounded again.

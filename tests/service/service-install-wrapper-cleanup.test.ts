@@ -2,10 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { installServiceSafely, prepareServiceInstall } from "../../src/service";
 import { partAResult, partBResult } from "../helpers/windows-stop-caller-fixtures";
 
-// #7771: on Windows, install and backend switch stop the old installation through the checked
-// stop. Part A ends the managers and the bound wrappers (or refuses with nothing replaced),
-// the tracked proxy stops next, and Part B must find the port free before anything is
-// published or started.
 describe("service install preparation wrapper cleanup", () => {
   test.each(["scheduler", "native"] as const)("only the scheduler install requests the cold proof budget (%s)", async backend => {
     await expect(prepareServiceInstall(backend, {
@@ -197,9 +193,6 @@ describe("service install preparation wrapper cleanup", () => {
   });
 
   test("an absent manager still proves every endpoint down before the install callback", async () => {
-    // #7771 round 9: with Part A absent, Part B is skipped and the tracked stop can return
-    // "none" after its orphan-discovery cap while an unresponsive proxy still holds the port.
-    // The install must not publish assets over it.
     const calls: string[] = [];
     let installed = false;
     await expect(installServiceSafely("scheduler", () => { installed = true; }, {

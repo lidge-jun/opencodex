@@ -115,12 +115,6 @@ export function readWindowsSystemProxy(
   return parseWindowsProxyServer(values.proxyServer);
 }
 
-/**
- * The two values that decide whether a host skips the static proxy: `ProxyOverride` (the bypass
- * list) and `AutoConfigURL` (a PAC script, which takes over the decision entirely), plus the
- * "Automatically detect settings" (WPAD) flag, which can also pick a proxy per request. Read on
- * demand by diagnostics only; startup discovery above still ignores all three.
- */
 export interface WindowsProxyBypassValues {
   proxyOverride: string | null;
   autoConfigUrl: string | null;
@@ -164,10 +158,6 @@ export function parseWindowsAutoDetect(hex: string | null): boolean | null {
   return (Number.parseInt(hex.slice(16, 18), 16) & 0x08) !== 0;
 }
 
-/**
- * Reads the bypass values from one listing of the Internet Settings key, so an absent value
- * (`null`) is distinguishable from a failed read (the whole result is `null`).
- */
 export function readWindowsProxyBypassRegistry(
   list: WindowsRegistryKeyLister = listRegistryKey,
 ): WindowsProxyBypassValues | null {

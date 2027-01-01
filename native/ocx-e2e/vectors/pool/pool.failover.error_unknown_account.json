@@ -1,0 +1,35 @@
+{
+  "v": 1,
+  "id": "pool.failover.error_unknown_account",
+  "kernel": "pool.fail_over_after_429",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/providers/account-pool/selector.ts#selectPoolAccount",
+      "src/adapters/agy-acp/failover.ts#runAcrossAccounts"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "request": {
+      "target": {
+        "family": "gemini"
+      },
+      "accounts": [
+        {
+          "id": "a"
+        }
+      ]
+    },
+    "failedAccountId": "deleted",
+    "cooldownUntilMs": 1798329660000
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "unknown_failed_account_id"
+    }
+  }
+}

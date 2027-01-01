@@ -179,7 +179,6 @@ describe("account selection prefers an account whose roster lists the model", ()
     expect(preferKiroModelSupport(PROVIDER, ["acct-46", "acct-55"], "claude-sonnet-4-6")).toEqual(["acct-46"]);
     // No roster yet means unknown, never "unsupported".
     expect(preferKiroModelSupport(PROVIDER, ["acct-46", "acct-new"], "claude-opus-5-5")).toEqual(["acct-new"]);
-    // Every account's fresh roster omits it: nothing is eligible (#7500), never a fallback.
     expect(preferKiroModelSupport(PROVIDER, ["acct-46"], "claude-opus-5-5")).toEqual([]);
     expect(antigravityAccountSupportsModel(PROVIDER, "acct-new", "claude-opus-5-5")).toBeUndefined();
   });
@@ -211,7 +210,6 @@ describe("model routing fails closed on a proven roster omission (#7500)", () =>
     record("acct-55", ROSTER_55);
     expect(routeAntigravityModel(config(), PROVIDER, "acct-55", "claude-opus-5-5")).toEqual({ kind: "keep" });
     expect(routeAntigravityModel(config(), PROVIDER, "acct-new", "claude-opus-5-5")).toEqual({ kind: "keep" });
-    // Other providers and model-less requests are never judged.
     expect(routeAntigravityModel(config(), "kiro", "acct-55", "claude-sonnet-4-6")).toEqual({ kind: "keep" });
     expect(routeAntigravityModel(config(), PROVIDER, "acct-55", null)).toEqual({ kind: "keep" });
   });
@@ -265,7 +263,6 @@ describe("model routing fails closed on a proven roster omission (#7500)", () =>
     record("acct-46", ROSTER_46);
     expect(hasEligibleGenericOAuthFailoverTarget(PROVIDER, "acct-55", Date.now(), "claude-opus-5-5")).toBe(false);
     expect(rotateGenericOAuthAccountOn429(config(true), PROVIDER, "acct-55", null, Date.now(), "claude-opus-5-5")).toBeNull();
-    // The sibling still serves a model it lists.
     expect(hasEligibleGenericOAuthFailoverTarget(PROVIDER, "acct-55", Date.now(), "gemini-3.8-flash")).toBe(true);
   });
 

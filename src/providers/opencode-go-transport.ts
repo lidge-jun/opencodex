@@ -14,7 +14,7 @@ function hasHeaderCaseInsensitive(
 }
 
 /** Derive a provider- and wire-scoped opaque value without exposing Codex task or subagent ids. */
-export function deriveOpenCodeGoSessionId(sessionLane: string, wireProtocol: string): string {
+function deriveOpenCodeGoSessionId(sessionLane: string, wireProtocol: string): string {
   const digest = createHash("sha256")
     .update("opencodex/opencode-go/session/v2\0")
     .update(wireProtocol)
@@ -25,19 +25,7 @@ export function deriveOpenCodeGoSessionId(sessionLane: string, wireProtocol: str
   return `ocx_${digest}`;
 }
 
-/**
- * Add Go affinity only to the canonical fixed-key destination.
- *
- * Callers on the request path resolve the lane with `getOrAllocateRequestSessionLane`, which returns
- * real conversation identity when the client supplied it and a per-request value otherwise, so a
- * request reaching this helper from the proxy always carries a lane. The `!sessionLane` guard stays
- * for direct callers that have no request context; it is not a per-request identity of its own, and
- * minting one here would hand each retry a different value.
- *
- * `provider` is already settled onto the final wire, while `destinationProvider` is the original
- * routed row. Keeping both explicit prevents an Anthropic hard pin from defeating the registry's
- * adapter-sensitive destination recognition.
- */
+/** Add Go affinity only to the canonical fixed-key destination. */
 export function resolveOpenCodeGoTransport<T extends OcxProviderConfig>(
   provider: T,
   sessionLane: string | undefined,

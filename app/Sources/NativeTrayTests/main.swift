@@ -55,7 +55,7 @@ let quotasOnly = try decode(["errors": ["Usage unavailable"], "providers": [
 let window = quotasOnly.providers[0].accounts[0].windows[0]
 check(quotasOnly.today == nil && quotasOnly.providers.count == 1, "Usage failure cannot hide successful quotas")
 check(quotasOnly.providers[0].accounts[0].label == "한글 계정", "Unicode label survives the wire")
-check(window.value == 125 && window.fill == 1, "Clamp fill, preserve displayed over-limit percent")
+check(window.value == 125 && window.fill() == 1, "Clamp fill, preserve displayed over-limit percent")
 check(window.resetDate == Date(timeIntervalSince1970: 1_900_000_000), "Millisecond reset normalized")
 check(NativeTrayFormat.date(1_900_000_000) == window.resetDate, "Second and millisecond reset agree")
 check(NativeTrayFormat.date(0) == nil && NativeTrayFormat.date(1e300) == nil, "Invalid reset times are unavailable")
@@ -107,6 +107,40 @@ check(NativeTrayFormat.percentText(largestSafePercent) == "\(Int(largestSafePerc
 check(NativeTrayFormat.percentDescription(largestSafePercent) == "\(Int(largestSafePercent)) percent", "Largest representable percent remains spoken")
 check(NativeTrayFormat.percentText(Double(Int.max)) == "—", "Rounded Int upper bound is unavailable visibly")
 check(NativeTrayFormat.percentDescription(Double(Int.max)) == "Unavailable", "Rounded Int upper bound is unavailable when spoken")
+
+// OpenAI (Codex login) shows what is left: the bar starts full and shrinks, and the color still
+// comes from the consumed share.
+func codexWindow(_ percent: Any) throws -> (NativeTrayProvider, NativeTrayProvider.Window) {
+    let row: [String: Any] = ["id": "a", "label": "a", "active": true, "unavailable": false,
+        "windows": [["id": "weekly:0", "label": "Weekly limit", "percent": percent, "resetAt": 1_900_000_000]]]
+    let provider = try decode(["providers": [["id": "openai", "label": "OpenAI (Codex login)", "unavailable": false,
+        "quotaDisplay": "remaining", "accounts": [row]]]]).providers[0]
+    return (provider, provider.accounts[0].windows[0])
+}
+for (used, text, fill, severity) in [
+    (0.0, "100% left", 1.0, NativeTraySeverity.normal), (69.9, "31% left", 0.31, .normal), (70, "30% left", 0.3, .warn),
+    (90, "10% left", 0.1, .critical), (99.5, "0% left", 0, .critical), (100, "0% left", 0, .critical), (125, "0% left", 0, .critical),
+] {
+    let (provider, left) = try codexWindow(used)
+    check(provider.display == .remaining, "Codex rows select the remaining display")
+    check(NativeTrayFormat.percentText(left.value, display: provider.display) == text, "\(used)% used reads \(text)")
+    check(left.fill(provider.display) == fill, "\(used)% used fills \(fill) of the bar")
+    check(NativeTrayFormat.severity(left.value) == severity, "\(used)% used keeps its severity on the short bar")
+    check(left.resetDate == Date(timeIntervalSince1970: 1_900_000_000), "The reset time stays separate from the bar")
+}
+check(NativeTrayFormat.percentDescription(90, display: .remaining) == "10 percent left", "Remaining share is spoken as left")
+let (absentProvider, absent) = try codexWindow(NSNull())
+check(NativeTrayFormat.percentText(absent.value, display: absentProvider.display) == "—" && absent.fill(absentProvider.display) == 0,
+      "A missing reading is never 100% left")
+check(NativeTrayFormat.percentDescription(absent.value, display: .remaining) == "Unavailable", "A missing remaining share is spoken as unavailable")
+check(quotasOnly.providers[0].display == .used, "Providers without a display keep the consumed share")
+let anthropicLeft = try decode(["providers": [["id": "anthropic", "label": "Anthropic Claude", "unavailable": false,
+    "quotaDisplay": "remaining", "accounts": [["id": "a", "label": "a", "active": true, "unavailable": false,
+        "windows": [["id": "5h:0", "label": "5-hour limit", "percent": 75.9, "resetAt": 1_900_000_000]]]]]]]).providers[0]
+check(anthropicLeft.display == .remaining && NativeTrayFormat.percentText(anthropicLeft.accounts[0].windows[0].value, display: anthropicLeft.display) == "25% left",
+      "Non-OpenAI providers with remaining display show percent left")
+let laterDisplay = try decode(["providers": [["id": "p", "label": "P", "unavailable": false, "accounts": [], "quotaDisplay": "later"]]])
+check(laterDisplay.providers[0].display == .used, "An unknown display reads as consumed")
 
 // Account switching: only names cross to the host, and only for rows the runtime would accept.
 func switchRow(_ id: String, _ fields: [String: Any]) -> [String: Any] {

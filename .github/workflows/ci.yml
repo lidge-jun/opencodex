@@ -1,37 +1,31 @@
 # ============================================================================
-# CI POLICY (maintainer decision — do not change in a contributor PR)
-#  * Pull requests run the fast Ubuntu subset by default (gates + `test changed`).
-#  * Heavier checks are opt-in, by label: ci:full, ci:windows, ci:macos.
-#  * Release evidence comes ONLY from a manual lane=all dispatch on dev.
-#  * NEVER add a push trigger, or macOS/Windows jobs that run without a label.
+# CI POLICY (owner-approved 3-stage policy — do not change in a contributor PR)
+#  * Stage 1 (default PR): fast static + gates (affected GUI tests) + `test changed` + area smokes.
+#  * Stage 2 (`ci:train` / `ci:full` / `ci:windows` / `ci:macos`): expanded PR verification
+#    (4 hosted Ubuntu shards, full GUI tests, automatic Windows on `ci:train` when sensitive).
+#  * PR-scoped incremental slice reuse skips unchanged green jobs/shards on same-repo
+#    non-Dependabot PRs (`ci:no-reuse` forces fresh). External forks & Dependabot stay 100% hosted
+#    and never reuse.
+#  * Stage 3 (release evidence): ONLY a manual `lane=all` dispatch on `dev` — 100% fresh, ZERO reuse.
+#  * NEVER add a push trigger, or macOS/Windows jobs that run on Stage 1 PRs without a label.
 #  PRs that change this policy will be closed. See AGENTS.md "CI policy".
 # ============================================================================
+# Steps that several jobs share are written once and reused through YAML anchors (&name, *name). GitHub
+# expands them before it reads the workflow. It does not support merge keys (<<). The reasons behind
+# limits and lanes are in structure/ops/cross-platform-ci.md.
 name: Cross-platform CI
 run-name: ocx-ci-v1 lane=${{ github.event.inputs.lane || 'all' }} sha=${{ github.sha }}${{ github.event_name == 'pull_request' && format(' pr={0}', github.event.pull_request.number) || '' }}
 
 on:
-  # Always create the aggregate `ci` check for pull requests. Expensive jobs
-  # apply the former path allowlist through the `changes` job below, so a
-  # docs-only PR receives explicit positive evidence instead of no check at all.
+  # Every pull request gets the aggregate `ci` check. There is no path filter here, because a workflow
+  # that a filter skips leaves its checks pending forever. The `changes` job scopes the work instead.
+  # There is no base filter either: GitHub matches `branches:` against the base, so any list would leave
+  # out stacked pull requests, whose base is another pull request's branch (#951 to #955 merged untested).
+  # Label events are left out because each one would cancel the run in progress. pr-ci-labels.yml runs
+  # this workflow again when an opt-in label changes, and pr-close-cancel.yml stops it when the pull
+  # request closes.
   pull_request:
     types: [opened, reopened, synchronize]
-    # No base-branch filter on purpose. GitHub matches `branches:` against the
-    # BASE ref, so even `[dev]` would silently exclude stacked child PRs — whose
-    # base is another open PR's head branch, an intentional review workflow per
-    # AGENTS.md that `enforce-target` already exempts from the wrong-base gate.
-    # The #951-#955 stack merged with `enforce-target`, `label`, and
-    # `react-doctor` as its only check-runs: no test job ever queued for 24
-    # changed files under `src/`.
-    #
-    # An allowlist cannot express "base is another PR's head" — stacked bases
-    # carry contributor prefixes (`fix/`, `feat/`, `agent/`) as readily as
-    # `codex/`, and contributor stacks need CI most. The `changes` job below is
-    # the real scope gate for expensive jobs. Safe to
-    # widen here because this workflow is `pull_request` (not `pull_request_target`),
-    # declares `contents: read`, and reads no secrets.
-    #
-    # Labels are left out on purpose: every label would cancel the run in progress. When an opt-in label
-    # changes, pr-ci-labels.yml runs this pull request's run again if it had read the labels already.
   workflow_dispatch:
     inputs:
       lane:
@@ -44,163 +38,75 @@ permissions:
   contents: read
 
 concurrency:
-  # Pull requests want supersession: a newer head on the same ref
-  # makes the older one irrelevant, and cancelling it saves an hour of runners
-  # for an answer nobody will read.
-  #
-  # `workflow_dispatch` is the opposite. An operator dispatching a lane has
-  # asked for evidence about one specific commit, and the next merge into
-  # `dev` is not a newer answer to that question — it is an unrelated commit
-  # that happens to share `github.ref`. Keyed on the ref alone, the merge
-  # cancelled the dispatch, so the `macos control` lane — the longest job in
-  # this workflow at roughly fifty minutes — could not complete on any branch
-  # under active development. Run 35318264610 was cancelled in the same second
-  # its job started, three minutes after it was queued. Cancellations of that
-  # shape were read as runner capacity for months, and a maintainer dispatching
-  # the lane for release evidence usually got nothing back without noticing,
-  # because a cancelled job reports neither pass nor fail (#5037).
-  #
-  # `github.run_id` is unique per run, so each dispatch is a group of one: it
-  # cancels nothing and nothing cancels it, including a second dispatch of the
-  # same ref.
-  #
-  # The schedule branch of this expression is retained for selector compatibility;
-  # this workflow no longer declares a schedule trigger.
+  # A newer head of a pull request replaces the older run. A manual dispatch asks about one commit, so
+  # each dispatch is a group of its own: nothing cancels it, and a merge into dev cannot either (#5037).
   group: cross-platform-ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event_name == 'schedule' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.event_name != 'schedule' }}
 
 jobs:
-  # Which Windows runner this run is allowed to use.
-  #
-  # READ THIS BEFORE TREATING IT AS A SECURITY BOUNDARY: it is not one.
-  #
-  # On `pull_request` this workflow is loaded from the PR head, so the `case`
-  # below is owned by the proposed patch exactly like an `if:` guard would be.
-  # A hostile PR can delete the branch and hardcode the self-hosted labels into
-  # `$GITHUB_OUTPUT`, and `runs-on` will honour it. That this job runs on
-  # `ubuntu-latest` changes nothing — the untrusted part is its OUTPUT, not its
-  # host. `.github/workflows/ci.yml` is in the `changes` job's `ci` filter, so
-  # such an edit triggers every expensive verification job.
-  #
-  # What actually keeps untrusted code off a self-hosted runner lives OUTSIDE
-  # this file, where a PR cannot reach it: the fork-PR approval policy
-  # (`all_external_contributors`) and the judgement of whoever clicks approve.
-  # Runner groups would be the other lever, but they are an organisation
-  # feature and this repository is user-owned, so the approval policy is the
-  # only one available here. GitHub's own guidance is to avoid self-hosted
-  # runners on public repositories for this reason.
-  #
-  # So read the routing below as a STABILITY/OPERATIONS control that keeps
-  # honest pull requests on GitHub-hosted runners and lets trusted branch runs
-  # avoid the hosted-Windows Bun crashes. It is not the security boundary.
-  #
-  # `workflow_dispatch` requires write access, but a trusted author does not
-  # make candidate dependencies or postinstall hooks independently audited.
-  select-windows-runner:
-    name: select windows runner
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    outputs:
-      runner: ${{ steps.pick.outputs.runner }}
-      label: ${{ steps.pick.outputs.label }}
-    steps:
-      # This job also runs when the diagnostic lane skips changes.
-      - name: Validate dispatch source
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-        run: |
-          if [ "$EVENT_NAME" = workflow_dispatch ] && [ "$REF" != refs/heads/dev ]; then
-            echo '::error::manual cross-platform CI must run from dev'
-            exit 1
-          fi
-      - name: Pick runner
-        id: pick
-        env:
-          # Read through env rather than interpolating directly into the script:
-          # `github.event_name` is a fixed vocabulary, but keeping the habit means
-          # no future edit here can grow a script-injection sink.
-          EVENT_NAME: ${{ github.event_name }}
-          USE_SELF_HOSTED: ${{ vars.OCX_SELF_HOSTED_WINDOWS }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          trusted=no
-          case "$EVENT_NAME" in
-            push|workflow_dispatch|schedule) trusted=yes ;;
-          esac
-
-          # Repository variable OCX_SELF_HOSTED_WINDOWS is an OPERATIONAL switch,
-          # not a security control: a PR that rewrites this script ignores it for
-          # the same reason it ignores the event check above. Its job is to keep CI
-          # working when the box is off or busy. Anything other than `1` —
-          # including unset, the state before a runner exists — falls back to
-          # windows-latest.
-          if [ "$trusted" = "yes" ] && [ "${USE_SELF_HOSTED:-}" = "1" ]; then
-            echo 'runner=["self-hosted","Windows","X64","ocx-home"]' >> "$GITHUB_OUTPUT"
-            echo 'label=self-hosted (ocx-home)' >> "$GITHUB_OUTPUT"
-          else
-            echo 'runner="windows-latest"' >> "$GITHUB_OUTPUT"
-            echo 'label=windows-latest' >> "$GITHUB_OUTPUT"
-          fi
-
-  # Which areas the pull request actually touches.
-  #
-  # Deliberately a job-level filter rather than a wider workflow-level `paths:`
-  # one. A workflow skipped by path filtering leaves its checks Pending forever,
-  # so a PR requiring them can never merge; a skipped *job* reports success.
-  # That asymmetry is the whole reason this job exists instead of more entries
-  # in the `on:` block above.
+  # Decides which jobs this run needs. This is a job and not a workflow path filter, because a skipped
+  # job reports success while a skipped workflow never reports.
   changes:
     name: changes
     if: github.event_name != 'workflow_dispatch' || github.event.inputs.lane != 'windows-native-claim'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # The workflow grants only `contents: read`, and specifying any permission
-    # sets every unspecified one to `none`. paths-filter reads the PR's file list
-    # through the API on `pull_request`, so without this it fails outright — and
-    # a failed filter produces empty outputs, which every `== 'true'` condition
-    # below would read as "nothing changed, skip".
+    # paths-filter, the label script, and the PR slice-reuse planner read through the API.
+    # Naming permissions sets every other scope to none.
     permissions:
       contents: read
+      actions: read
       pull-requests: read
     outputs:
-      # Downstream jobs consume only the value re-emitted by the validation
-      # step. A missing or malformed filter output must fail this job instead
-      # of silently making every expensive job skip.
+      # Jobs read only values that a step below has validated, so a malformed filter output fails this job
+      # instead of skipping the work it selects.
       ci: ${{ steps.scope.outputs.ci }}
       desktop: ${{ steps.scope.outputs.desktop }}
-      fast: ${{ steps.lane.outputs.fast }} # true: `test changed` replaces the five shards
+      fast: ${{ steps.lane.outputs.fast }} # true: Stage 1 `test changed` + affected GUI tests replace the four shards
       native: ${{ steps.matrices.outputs.native }}
-      # Matrix include lists for keyring-smoke and npm-global-smoke, built and
-      # shape-checked by the same validation step as `native`.
       keyring_matrix: ${{ steps.matrices.outputs.keyring_matrix }}
       npm_global_matrix: ${{ steps.matrices.outputs.npm_global_matrix }}
       # A full manual dispatch selects every scope regardless of path filters.
       gui: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all')) && 'true' || steps.filter.outputs.gui }}
       packaging: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all')) && 'true' || steps.filter.outputs.packaging }}
       docs: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all')) && 'true' || steps.filter.outputs.docs }}
-      structure: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all')) && 'true' || steps.filter.outputs.structure }}
-      # Narrow scopes for two paths the ci filter leaves out on purpose. Both are re-emitted by the
-      # validation step below, so a malformed filter output fails this job instead of silently
-      # skipping the check it selects.
       setup_action: ${{ steps.narrow.outputs.setup_action }}
       remote_helper: ${{ steps.narrow.outputs.remote_helper }}
-      # Pull-request scope for the two smoke jobs that used to ride the whole ci filter.
-      # Manual dispatch runs both regardless; see the docker/keyring filters.
       docker: ${{ steps.narrow.outputs.docker }}
       keyring: ${{ steps.narrow.outputs.keyring }}
-      # Whether this pull request needs the Windows shards: the windows path
-      # filter below OR an added src/tests line naming a Windows marker. Computed
-      # by scripts/ci/windows-sensitive-diff.sh, which validates its input and
-      # treats the diff as data.
+      # A changed Windows path or an added Windows marker (scripts/ci/windows-sensitive-diff.sh).
       windows: ${{ steps.windows.outputs.windows }}
       want_full: ${{ steps.labels.outputs.full }} # the ci:full label
+      want_train: ${{ steps.labels.outputs.train }} # the ci:train label (Stage 2 batched train)
       want_windows: ${{ steps.labels.outputs.windows }} # the ci:windows label
       want_macos: ${{ steps.labels.outputs.macos }} # the ci:macos label
-      # The commit every test job checks out. Empty (the event's own commit)
-      # except on a schedule, where it is the one dev SHA resolved below.
+      want_no_reuse: ${{ steps.labels.outputs.no_reuse }} # the ci:no-reuse opt-out label
+      # PR-scoped incremental slice reuse plan (always disabled outside same-repo non-Dependabot PRs).
+      # Published through `reuse_final` so a failed manifest upload fails open to 100% fresh execution.
+      reuse_allowed: ${{ steps.reuse_final.outputs.reuse_allowed }}
+      manifest_artifact_name: ${{ steps.reuse_final.outputs.manifest_artifact_name }}
+      manifest_sha256: ${{ steps.reuse_final.outputs.manifest_sha256 }}
+      reuse_plan: ${{ steps.reuse_final.outputs.reuse_plan }}
+      run_static: ${{ steps.reuse_final.outputs.run_static }}
+      run_gates: ${{ steps.reuse_final.outputs.run_gates }}
+      run_test: ${{ steps.reuse_final.outputs.run_test }}
+      run_test_changed: ${{ steps.reuse_final.outputs.run_test_changed }}
+      run_docker_smoke: ${{ steps.reuse_final.outputs.run_docker_smoke }}
+      run_keyring_smoke: ${{ steps.reuse_final.outputs.run_keyring_smoke }}
+      run_npm_global_smoke: ${{ steps.reuse_final.outputs.run_npm_global_smoke }}
+      run_docs_site_build: ${{ steps.reuse_final.outputs.run_docs_site_build }}
+      run_desktop_shell: ${{ steps.reuse_final.outputs.run_desktop_shell }}
+      run_setup_action: ${{ steps.reuse_final.outputs.run_setup_action }}
+      run_remote_helper: ${{ steps.reuse_final.outputs.run_remote_helper }}
+      run_platform_windows: ${{ steps.reuse_final.outputs.run_platform_windows }}
+      run_platform_macos: ${{ steps.reuse_final.outputs.run_platform_macos }}
+      test_shards: ${{ steps.reuse_final.outputs.test_shards }}
+      windows_shards: ${{ steps.reuse_final.outputs.windows_shards }}
+      macos_shards: ${{ steps.reuse_final.outputs.macos_shards }}
+      # The Windows runner of this run, as JSON for runs-on, and its name for the log.
+      windows_runner: ${{ steps.pick.outputs.runner }}
+      windows_label: ${{ steps.pick.outputs.label }}
+      # The commit every job checks out. Empty means the event's own commit. Only a scheduled run sets it.
       checkout_ref: ${{ steps.nightly.outputs.checkout_ref }}
     steps:
       - name: Validate dispatch source
@@ -216,33 +122,41 @@ jobs:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
-          # No job here pushes, and the self-hosted box keeps its checkout
-          # between jobs, so leaving a usable token in .git/config is avoidable
-          # residue. Matches the convention already used by the other workflows.
           persist-credentials: false
-          # The pull request merge commit plus its first parent, the base tip,
-          # so the Windows marker scan can diff exactly this pull request.
+          # The merge commit and its first parent, the base tip, so the scans diff exactly this pull request.
           fetch-depth: 2
-
+      # Which Windows runner this run may use. This is NOT a security boundary: a pull request can edit this
+      # file, and `runs-on` would honour its output. What keeps untrusted code off a self-hosted runner is
+      # the approval policy for fork pull requests and the person who approves. The repository variable
+      # OCX_SELF_HOSTED_WINDOWS is an operational switch. Any value but 1 selects windows-latest.
+      - name: Pick runner
+        id: pick
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          USE_SELF_HOSTED: ${{ vars.OCX_SELF_HOSTED_WINDOWS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          trusted=no
+          case "$EVENT_NAME" in
+            push|workflow_dispatch|schedule) trusted=yes ;;
+          esac
+          if [ "$trusted" = "yes" ] && [ "${USE_SELF_HOSTED:-}" = "1" ]; then
+            echo 'runner=["self-hosted","Windows","X64","ocx-home"]' >> "$GITHUB_OUTPUT"
+            echo 'label=self-hosted (ocx-home)' >> "$GITHUB_OUTPUT"
+          else
+            echo 'runner="windows-latest"' >> "$GITHUB_OUTPUT"
+            echo 'label=windows-latest' >> "$GITHUB_OUTPUT"
+          fi
       - name: Detect changed areas
         id: filter
         uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
         with:
-          # Without this the action compares against the repository's DEFAULT
-          # branch, which is `dev`. For a non-PR event that diff starts at
-          # `dev` itself, so every area touched since the branch point keeps
-          # reading as "changed" — the scoped jobs would run on nearly every
-          # such event and the saving would silently not happen while CI stayed
-          # green.
-          #
-          # On `pull_request` the action ignores this and uses the PR's own file
-          # list. Otherwise `github.ref` keeps the diff scoped to this ref, which
-          # is the intent.
+          # On a pull request the action reads the file list and ignores this. Without it, another event
+          # would compare with the default branch and select nearly everything.
           base: ${{ github.ref }}
           filters: |
-            # Pull requests always
-            # start the workflow so the aggregate check exists, while these
-            # paths decide whether the expensive test jobs need to run.
+            # The areas that start the expensive jobs.
             ci:
               - 'Dockerfile'
               - 'compose.yaml'
@@ -260,6 +174,10 @@ jobs:
               - '.github/workflows/**'
               - '.gitattributes'
               - '.npmignore'
+              - '.oxlintrc.json'
+              - 'bunfig.toml'
+              - '**/*baseline*.json'
+              - '**/*ratchet*.json'
               - 'package.json'
               - 'bun.lock'
               - 'tsconfig.json'
@@ -268,12 +186,9 @@ jobs:
               - 'skills/**'
               - '.github/ISSUE_TEMPLATE/**'
               - 'LICENSE'
-            # Native-gated surface: platform-macos, widget and desktop-shell
-            # only run when the code they build or bundle could have changed.
-            # The listed src/ entries are what the bundled sidecar executes,
-            # package.json and bun.lock change what ships inside the bundle,
-            # and `.github/workflows/ci.yml` verifies this filter itself, the
-            # way docs and structure above do.
+              - 'native/ocx-e2e/vectors/**' # a Bun test reads them, rust-crates.yml runs the Rust half
+            # What platform-macos, widget and desktop-shell build or bundle. The src/ entries are what the bundled
+            # sidecar executes. ci.yml is in this and the other narrow filters so that an edit to it verifies itself.
             native:
               - 'app/**'
               - 'desktop/**'
@@ -289,14 +204,7 @@ jobs:
               - '.github/workflows/ci.yml'
             gui:
               - 'gui/**'
-            # Building both Linux package formats and booting their real payloads takes
-            # about 15 minutes, far more than the Rust-only desktop-shell check. On a
-            # pull request it runs only for inputs that change how the package is
-            # assembled or launched: the shell itself, the standalone sidecar build
-            # and its runtime locator, the native keyring staging, and the dependency
-            # set. Ordinary src/** and gui/** changes no longer select it on a pull
-            # request; a full manual dispatch requests this job after merge.
-            # The workflow names itself so edits to this lane cannot skip their own E2E.
+            # What changes how the Linux packages are assembled or launched. That end-to-end check takes 15 minutes.
             desktop:
               - 'desktop/**'
               - 'src/lib/standalone.ts'
@@ -308,63 +216,22 @@ jobs:
               - 'package.json'
               - 'bun.lock'
               - '.github/workflows/ci.yml'
-            # The docs site is built by nothing else on a pull request. `ci` above
-            # deliberately omits `docs-site/**` -- a prose edit has no business
-            # starting the cross-platform suite -- and `deploy-docs.yml` is
-            # dispatch-only. That left the Astro toolchain with no pull-request
-            # build gate at all, so a dependency bump under `docs-site/` could
-            # only be proven by an author's local run and would otherwise surface
-            # at release time.
-            #
-            # `.github/workflows/ci.yml` is here so an edit to the job below
-            # verifies itself. Without it this filter's own pull request would
-            # skip the thing it adds.
+            # `ci` omits docs-site/**, because prose must not start the suite. Nothing else builds the site on a pull request.
             docs:
               - 'docs-site/**'
               - '.github/workflows/ci.yml'
-            # `structure/` is the one directory whose entire purpose is a gate,
-            # and it was the one directory the gate never saw. `ci` above omits
-            # it for the same reason it omits `docs-site/**`, so a pull request
-            # touching only `structure/` skipped every expensive leg — including
-            # the suite that contains `tests/ci-workflows/structure-ssot.test.ts`,
-            # the only place CI runs `bun run structure:check`. The aggregate
-            # then reported success over nothing. #4999, a pure doc split, is the
-            # live example; it stayed invisible for so long because
-            # `structure/AGENTS.md` makes a `structure/` edit almost always
-            # arrive beside a `src/` one, which the `ci` filter does match.
-            #
-            # The job this feeds runs the gate alone rather than widening `ci`,
-            # so a prose edit still does not start the cross-platform matrix.
-            # `.github/workflows/ci.yml` is listed for the same reason `docs`
-            # lists it: without it this filter's own pull request would skip the
-            # job it adds.
-            # This list keeps pull-request scope narrow; full manual dispatches
-            # also select the structure gate.
-            structure:
-              - 'structure/**'
-              - '.github/workflows/ci.yml'
-            # The composite action every Bun job runs. `ci` omits .github/actions/** for the same
-            # reason it omits docs-site/** and structure/**: a change that touches only the action
-            # would otherwise start the full matrix. Without this filter it started nothing, and the
-            # aggregate reported success over skips. The job it feeds runs the action on the three
-            # runner families and checks what it installed. Pull-request scope, like docs and
-            # structure; ci.yml is listed so an edit here verifies itself.
+            # The composite Bun setup alone does not start the suite either. Its own job runs it and checks the result.
             setup_action:
               - '.github/actions/**'
               - '.github/workflows/ci.yml'
-            # The Rust crates: the remote-workspace helper (nothing else builds it; its sandbox is real only on
-            # macOS and Windows) and the lightweight Child with the conformance fixture its tests read.
+            # The remote-workspace helper, ocx-child, the crates it links and its fixture. rust-crates.yml checks the others.
             remote_helper:
               - 'native/remote-workspace-helper/**'
               - 'native/ocx-child/**'
+              - 'native/ocx-acp/**'
+              - 'native/ocx-protocol/**'
               - 'tests/fixtures/link/ocx-child-conformance.json'
-            # docker-smoke and keyring-smoke on a pull request. Both used to run on every PR the
-            # ci filter matched, which is nearly all of them, while each proves something narrow:
-            # the image builds, starts and survives recreation with its volume; the OS keyring
-            # binding creates, reads and deletes a secret. A pull request now runs each only when
-            # its own inputs move. Manual dispatch requests both unconditionally.
-            # ci.yml is listed so an edit to either job verifies itself. The setup action is left to
-            # its own setup-action job, as the docs and structure filters leave it.
+            # The image copies and runs src/ and builds the GUI, so those inputs count. GUI tests and documentation do not.
             docker:
               - 'Dockerfile'
               - 'compose.yaml'
@@ -373,8 +240,6 @@ jobs:
               - 'scripts/ci/docker-smoke.ts'
               - 'scripts/generate-compatibility-version.ts'
               - 'scripts/model-metadata.source.json'
-              # The image copies and runs src/, then builds the GUI with tsc and Vite.
-              # Include their inputs without selecting GUI tests or documentation alone.
               - 'src/**'
               - 'package.json'
               - 'bun.lock'
@@ -387,18 +252,14 @@ jobs:
               - 'gui/vite.config.ts'
               - 'gui/tsconfig*.json'
               - '.github/workflows/ci.yml'
-            # scripts/keyring-smoke.ts imports only src/lib/keyring-native.ts; the native binding
-            # itself arrives through package.json and bun.lock.
+            # scripts/keyring-smoke.ts imports only keyring-native.ts. The binding arrives through the two package files.
             keyring:
               - 'src/lib/keyring-native.ts'
               - 'scripts/keyring-smoke.ts'
               - 'package.json'
               - 'bun.lock'
               - '.github/workflows/ci.yml'
-            # Paths whose change selects the Windows suite shards on a pull
-            # request. These carry the Windows service, update, shim, intercept,
-            # ACL and process code, and the harness every Windows shard runs.
-            # scripts/ci/windows-sensitive-diff.sh adds the content markers.
+            # Code for the Windows service, update, shim, intercept, ACLs and processes, and the test harness.
             windows:
               - 'src/lib/windows-*'
               - 'src/lib/*acl*'
@@ -421,11 +282,7 @@ jobs:
               - '.github/workflows/ci.yml'
               - 'package.json'
               - 'bun.lock'
-            # Everything that ends up inside `npm pack`, or that decides what
-            # does. `src/**` belongs here because package.json ships `src` and
-            # bin/ocx.mjs executes it: without that entry an ordinary source PR
-            # would get no Windows verification at all, since the Windows suite
-            # now runs only at the shipping boundary.
+            # Everything that ends up inside `npm pack`, or decides what does. package.json ships src/.
             packaging:
               - 'package.json'
               - 'bun.lock'
@@ -434,14 +291,11 @@ jobs:
               - 'gui/**'
               - 'assets/**'
               - '.npmignore'
-              # `.gitattributes` decides how tracked package inputs are
-              # materialized on each runner, so an attribute change can put CRLF
-              # shebangs into the tarball without any source file moving.
+              # An attribute change can put CRLF shebangs into the tarball.
               - '.gitattributes'
               - 'README.md'
               - 'LICENSE'
               - 'scripts/prepare-package.ts'
-
       # .github/scripts/pr-ci-labels.cjs finds this step by its name and start time.
       - name: Read the opt-in labels
         id: labels
@@ -451,13 +305,12 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/pull-request-labels.sh
-
       - name: Assert the scope output is usable
         id: scope
         shell: bash
         env:
-          # The ci:full label counts on a pull request the filter leaves out, such as a docs-only one.
-          CI_SCOPE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all')) && 'true' || steps.labels.outputs.full == 'true' && 'true' || steps.filter.outputs.ci }}
+          # The ci:full and ci:train labels count on a pull request the filter leaves out, such as a docs-only one.
+          CI_SCOPE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all')) && 'true' || (steps.labels.outputs.full == 'true' || steps.labels.outputs.train == 'true') && 'true' || steps.filter.outputs.ci }}
           DESKTOP_SCOPE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all')) && 'true' || steps.filter.outputs.desktop }}
         run: |
           set -euo pipefail
@@ -479,7 +332,6 @@ jobs:
               exit 1
               ;;
           esac
-
       - name: Assert the native and matrix outputs are usable
         id: matrices
         shell: bash
@@ -497,12 +349,8 @@ jobs:
               exit 1
               ;;
           esac
-
-          # These strings are what the keyring-smoke and npm-global-smoke
-          # matrices consume through fromJSON. A pull request runs only the
-          # ubuntu leg; the windows and macos legs run after merge on push
-          # (and on dispatch and the schedule). Outside pull requests, ubuntu
-          # and windows always run and macos rides the native selection.
+          # keyring-smoke and npm-global-smoke read these lists through fromJSON. A pull request runs only
+          # ubuntu. Other events add windows, and macos when the native selection is true.
           if [ "$EVENT_NAME" = "pull_request" ]; then
             keyring_matrix='[{"name":"ubuntu","runner":"ubuntu-latest"}]'
             npm_global_matrix='[{"os":"ubuntu-latest"}]'
@@ -516,12 +364,8 @@ jobs:
             npm_global_matrix='[{"os":"ubuntu-latest"},{"os":"windows-latest"}]'
             min_legs_filter='length >= 2'
           fi
-
-          # GitHub turns an empty matrix include list into a job with no legs
-          # that still reports success, so the emitted value itself is
-          # validated: it must parse as a JSON array carrying the ubuntu leg,
-          # and outside pull requests the windows leg too. A malformed or
-          # empty matrix fails this job instead of passing over nothing.
+          # An empty matrix starts no job and still reports success, so the value itself is checked: a JSON
+          # array with the ubuntu leg, and outside pull requests also the windows leg.
           assert_matrix() {
             local label="$1" json="$2" jq_filter="$3"
             if ! printf '%s' "$json" | jq -e "$jq_filter" >/dev/null; then
@@ -540,10 +384,8 @@ jobs:
             "type == \"array\" and $min_legs_filter and any(.[]; .name == \"ubuntu\") and $keyring_windows"
           assert_matrix npm-global "$npm_global_matrix" \
             "type == \"array\" and $min_legs_filter and any(.[]; .os == \"ubuntu-latest\") and $npm_global_windows"
-
           printf 'keyring_matrix=%s\n' "$keyring_matrix" >> "$GITHUB_OUTPUT"
           printf 'npm_global_matrix=%s\n' "$npm_global_matrix" >> "$GITHUB_OUTPUT"
-
       - name: Assert the narrow scope outputs are usable
         id: narrow
         shell: bash
@@ -565,7 +407,6 @@ jobs:
                 ;;
             esac
           done
-
       - name: Choose the pull request test lane
         id: lane
         shell: bash
@@ -573,8 +414,8 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           CI_SCOPE: ${{ steps.scope.outputs.ci }}
           FULL_LABEL: ${{ steps.labels.outputs.full }}
+          TRAIN_LABEL: ${{ steps.labels.outputs.train }}
         run: bash scripts/ci/select-test-lane.sh
-
       - name: Decide whether the Windows shards run
         id: windows
         shell: bash
@@ -582,11 +423,132 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PATH_SELECTED: ${{ steps.filter.outputs.windows }}
         run: bash scripts/ci/windows-sensitive-diff.sh
-
-      # A scheduled run starts from the default branch's head, which is `dev`.
-      # Resolve dev ONCE so the nine Windows shards, the macOS control and every
-      # other job test one commit, however long the queue between them.
-      # contents: read already covers it.
+      # Only install Bun in `changes` when Windows shards are requested on a reuse-eligible PR so
+      # slice-reuse.mjs can compute exact per-shard Windows test ownership via windows-test-set.ts.
+      - name: Setup project Bun for Windows slice hashing
+        if: >-
+          github.event_name == 'pull_request' &&
+          steps.labels.outputs.no_reuse != 'true' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          !startsWith(github.actor, 'dependabot') &&
+          !startsWith(github.event.pull_request.user.login, 'dependabot') &&
+          !startsWith(github.actor, 'renovate') &&
+          !startsWith(github.event.pull_request.user.login, 'renovate') &&
+          (steps.labels.outputs.windows == 'true' || (steps.labels.outputs.train == 'true' && steps.windows.outputs.windows == 'true'))
+        uses: ./.github/actions/setup-project-bun
+      - name: Plan incremental slice reuse
+        id: reuse
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD_REPO_FULL_NAME: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          PR_BASE_REPO_ID: ${{ github.event.pull_request.base.repo.id }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          NO_REUSE_LABEL: ${{ steps.labels.outputs.no_reuse }}
+          CI_SCOPE: ${{ steps.scope.outputs.ci }}
+          FAST_LANE: ${{ steps.lane.outputs.fast }}
+          GUI_CHANGED: ${{ steps.filter.outputs.gui }}
+          PACKAGING_SCOPE: ${{ steps.filter.outputs.packaging }}
+          DOCS_SCOPE: ${{ steps.filter.outputs.docs }}
+          DESKTOP_SCOPE: ${{ steps.scope.outputs.desktop }}
+          NATIVE_SCOPE: ${{ steps.matrices.outputs.native }}
+          DOCKER_SCOPE: ${{ steps.narrow.outputs.docker }}
+          KEYRING_SCOPE: ${{ steps.narrow.outputs.keyring }}
+          SETUP_ACTION_SCOPE: ${{ steps.narrow.outputs.setup_action }}
+          REMOTE_HELPER_SCOPE: ${{ steps.narrow.outputs.remote_helper }}
+          WINDOWS_SENSITIVE: ${{ steps.windows.outputs.windows }}
+          WANT_FULL: ${{ steps.labels.outputs.full }}
+          WANT_TRAIN: ${{ steps.labels.outputs.train }}
+          WANT_WINDOWS: ${{ steps.labels.outputs.windows }}
+          WANT_MACOS: ${{ steps.labels.outputs.macos }}
+          LINUX_SHARDS: '4'
+          WINDOWS_SHARDS: '8'
+          MACOS_SHARDS: '4'
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/slice-reuse.mjs plan --workflow ci.yml --manifest-out .tmp/ci-slice-manifest.json
+      - name: Upload slice reuse manifest
+        id: upload_manifest
+        if: steps.reuse.outputs.manifest_ready == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ steps.reuse.outputs.manifest_artifact_name }}
+          path: .tmp/ci-slice-manifest.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Finalize slice reuse outputs (fail open if manifest upload failed)
+        id: reuse_final
+        shell: bash
+        env:
+          MANIFEST_READY: ${{ steps.reuse.outputs.manifest_ready }}
+          UPLOAD_OUTCOME: ${{ steps.upload_manifest.outcome }}
+          REUSE_ALLOWED: ${{ steps.reuse.outputs.reuse_allowed }}
+          MANIFEST_ARTIFACT_NAME: ${{ steps.reuse.outputs.manifest_artifact_name }}
+          MANIFEST_SHA256: ${{ steps.reuse.outputs.manifest_sha256 }}
+          REUSE_PLAN: ${{ steps.reuse.outputs.reuse_plan }}
+          RUN_STATIC: ${{ steps.reuse.outputs.run_static }}
+          RUN_GATES: ${{ steps.reuse.outputs.run_gates }}
+          RUN_TEST: ${{ steps.reuse.outputs.run_test }}
+          RUN_TEST_CHANGED: ${{ steps.reuse.outputs.run_test_changed }}
+          RUN_DOCKER_SMOKE: ${{ steps.reuse.outputs.run_docker_smoke }}
+          RUN_KEYRING_SMOKE: ${{ steps.reuse.outputs.run_keyring_smoke }}
+          RUN_NPM_GLOBAL_SMOKE: ${{ steps.reuse.outputs.run_npm_global_smoke }}
+          RUN_DOCS_SITE_BUILD: ${{ steps.reuse.outputs.run_docs_site_build }}
+          RUN_DESKTOP_SHELL: ${{ steps.reuse.outputs.run_desktop_shell }}
+          RUN_SETUP_ACTION: ${{ steps.reuse.outputs.run_setup_action }}
+          RUN_REMOTE_HELPER: ${{ steps.reuse.outputs.run_remote_helper }}
+          RUN_PLATFORM_WINDOWS: ${{ steps.reuse.outputs.run_platform_windows }}
+          RUN_PLATFORM_MACOS: ${{ steps.reuse.outputs.run_platform_macos }}
+          TEST_SHARDS: ${{ steps.reuse.outputs.test_shards }}
+          WINDOWS_SHARDS: ${{ steps.reuse.outputs.windows_shards }}
+          MACOS_SHARDS: ${{ steps.reuse.outputs.macos_shards }}
+        run: |
+          set -euo pipefail
+          if [ "$MANIFEST_READY" = "true" ] && [ "$UPLOAD_OUTCOME" != "success" ]; then
+            echo "::warning::slice reuse manifest upload failed (${UPLOAD_OUTCOME}); failing open to 100% fresh execution."
+            {
+              echo "reuse_allowed=false"
+              echo "manifest_artifact_name="
+              echo "manifest_sha256="
+              echo "reuse_plan={}"
+              for k in run_static run_gates run_test run_test_changed run_docker_smoke run_keyring_smoke run_npm_global_smoke run_docs_site_build run_desktop_shell run_setup_action run_remote_helper run_platform_windows run_platform_macos; do
+                echo "${k}=true"
+              done
+              echo "test_shards=[1,2,3,4]"
+              echo "windows_shards=[1,2,3,4,5,6,7,8]"
+              echo "macos_shards=[1,2,3,4]"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          {
+            echo "reuse_allowed=${REUSE_ALLOWED}"
+            echo "manifest_artifact_name=${MANIFEST_ARTIFACT_NAME}"
+            echo "manifest_sha256=${MANIFEST_SHA256}"
+            echo "reuse_plan=${REUSE_PLAN}"
+            echo "run_static=${RUN_STATIC}"
+            echo "run_gates=${RUN_GATES}"
+            echo "run_test=${RUN_TEST}"
+            echo "run_test_changed=${RUN_TEST_CHANGED}"
+            echo "run_docker_smoke=${RUN_DOCKER_SMOKE}"
+            echo "run_keyring_smoke=${RUN_KEYRING_SMOKE}"
+            echo "run_npm_global_smoke=${RUN_NPM_GLOBAL_SMOKE}"
+            echo "run_docs_site_build=${RUN_DOCS_SITE_BUILD}"
+            echo "run_desktop_shell=${RUN_DESKTOP_SHELL}"
+            echo "run_setup_action=${RUN_SETUP_ACTION}"
+            echo "run_remote_helper=${RUN_REMOTE_HELPER}"
+            echo "run_platform_windows=${RUN_PLATFORM_WINDOWS}"
+            echo "run_platform_macos=${RUN_PLATFORM_MACOS}"
+            echo "test_shards=${TEST_SHARDS}"
+            echo "windows_shards=${WINDOWS_SHARDS}"
+            echo "macos_shards=${MACOS_SHARDS}"
+          } >> "$GITHUB_OUTPUT"
+      # A scheduled run resolves dev once, so every job tests one commit however long the queue is.
       - name: Resolve the commit a scheduled run tests
         id: nightly
         shell: bash
@@ -608,166 +570,188 @@ jobs:
           printf 'Scheduled run: workflow from %s, testing dev at %s\n' "$GITHUB_SHA" "$sha" >> "$GITHUB_STEP_SUMMARY"
           printf 'scheduled run tests dev at %s (workflow %s)\n' "$sha" "$GITHUB_SHA"
 
-  # Bun runtime and test-runner roles both read their 1.5.0 defaults from package.json.
-  # Keep role validation after the historical isolate preload and spawnSync failures
-  # (#6713, #4956). Promotion requires a green full cross-platform lane=all run on
-  # the exact candidate head; focused local results do not replace that proof.
-  # The suite, split by file across five Linux runners.
-  #
-  # `scripts/ci/run-bun-test-batches.sh` assigns files to shards by the per-file
-  # durations recorded in `scripts/ci/test-durations.tsv` (sorted round-robin when
-  # nothing is recorded), then runs each shard in small batches so every batch gets
-  # a fresh Bun process. The helper prints the exact files before each batch. A batch with an
-  # ordinary test failure is repeated once, whole, and a pass is reported as flaky. A process
-  # timeout and a Bun runtime crash fail the shard at once and are never repeated.
-  # Storage-policy API tests and api-usage are deliberately excluded here and run
-  # in dedicated jobs below. Bun 1.3.14 can corrupt the Linux isolate/epoll state
-  # around those Worker-heavy harnesses; keeping them out of the general shards
-  # prevents one runtime failure from wedging ~150 unrelated files while preserving
-  # the same coverage in fresh Bun processes.
-  #
-  # Only the suite lives here. Typecheck, lint, build, and the scans run once in
-  # `gates` rather than five times — they are fixed cost, and paying it per shard
-  # would eat what the sharding saves.
-  # The heavy Linux jobs (test shards, test-changed, gates) take the lidge self-hosted pool on
-  # trusted runs while the repository variable LIDGE_RUNNERS is on: pushes, manual runs, branches of
-  # this repository, and pull requests by owners, members or collaborators. Everything else, and every
-  # run while the variable is off, stays on ubuntu-latest, so the hosted runners keep carrying the light
-  # jobs. As with the Windows box above, this routing is operational; the fork-PR approval policy and
-  # the box's scaler, which only creates runners for trusted runs, are the security boundary.
-  test:
-    name: test ${{ matrix.shard }}/5
+  # The checks that need seconds. They fail before any test job has finished its setup. Privacy and
+  # structure run on every pull request so documentation is scanned too; the rest need the `ci` scope.
+  # Concurrent Track A (typechecks) + Track B (scanners/linters) run every check without short-circuiting.
+  static:
+    name: static
     needs: changes
-    if: github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.fast != 'true')
-    runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
-    # A fifth of the suite. Green hosted shards took 13 to 19 minutes on
-    # 2026-12-22, and one was cancelled at the old 20-minute wall at batch 63/67
-    # with no failing test (#10006 shard 1; #8651 and others hit the 15-minute
-    # wall before it). A cancelled shard is neither a pass nor a fail. 30 also
-    # leaves time to repeat a failed batch. A shard far beyond that is wedged,
-    # not slow.
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5]
+    if: github.event_name != 'pull_request' || needs.changes.outputs.run_static != 'false'
+    # While LIDGE_RUNNERS is on, this expression sends manual runs, non-Dependabot same-repo PRs, and
+    # non-Dependabot owner/member/collaborator PRs to the self-hosted Linux pool. External forks,
+    # Dependabot PRs, and every run while LIDGE_RUNNERS is off stay 100% on ubuntu-latest.
+    runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || (!startsWith(github.actor, 'dependabot') && !startsWith(github.event.pull_request.user.login, 'dependabot') && !startsWith(github.actor, 'renovate') && !startsWith(github.event.pull_request.user.login, 'renovate') && (github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
-          # No job here pushes, and the self-hosted box keeps its checkout
-          # between jobs, so leaving a usable token in .git/config is avoidable
-          # residue. Matches the convention already used by the other workflows.
           persist-credentials: false
           ref: ${{ needs.changes.outputs.checkout_ref }}
-          # tests/ci-workflows/release-version-line.test.ts compares package.json against the
-          # newest release tag. actions/checkout fetches no tags by default, so
-          # without this the check reads an empty tag set and passes on anything -
-          # the exact regression it exists to catch would ride through CI green.
-          #
-          # Tags only, not full history: `fetch-depth: 0` would clone every commit to
-          # answer a question about refs. A shallow fetch still brings each tag and its
-          # target commit, which is all the check reads - the tag list, and whether the
-          # newest tag names HEAD. That second read only happens on a release commit,
-          # where the tag points at HEAD and the commit is present by definition.
-          fetch-tags: true
-
-      - name: Setup project Bun
+          fetch-depth: 2 # merge commit + base tip, whose test roster is compared below
+      - &setup_bun
+        name: Setup project Bun
+        uses: ./.github/actions/setup-project-bun
+      - &install
+        name: Install dependencies
+        id: install
+        run: bash scripts/ci/bun-install-frozen.sh . gui
+      - name: Guard baselines from trusted base
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && github.event_name == 'pull_request' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_SHA="$(git rev-parse --verify 'HEAD^1^{commit}')"
+          TRUSTED_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/trusted-baseline-tamper.XXXXXX")"
+          trap 'rm -rf "$TRUSTED_DIR"' EXIT
+          git archive "$BASE_SHA" -- scripts/check-baseline-tamper.ts scripts/lib/repo-snapshot.ts scripts/git-repository-env.ts | tar -x -C "$TRUSTED_DIR"
+          REPO_ROOT="${GITHUB_WORKSPACE:-$PWD}"
+          (cd "$TRUSTED_DIR" && bun -e 'const { checkBaselines } = await import(process.argv[1]); checkBaselines(process.argv[2], ["--base", process.argv[3]]);' \
+            "$TRUSTED_DIR/scripts/check-baseline-tamper.ts" "$REPO_ROOT" "$BASE_SHA")
+      - name: Run static checks (typecheck, privacy, structure, arch, roster, anti-bloat, lint)
+        if: &every_run ${{ !cancelled() && steps.install.outcome == 'success' }}
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CI_SCOPE: ${{ needs.changes.outputs.ci }}
+          GUI_CHANGED: ${{ needs.changes.outputs.gui }}
+        run: bun scripts/ci/run-static-checks.ts --event "$EVENT_NAME" --ci-scope "$CI_SCOPE" --gui "$GUI_CHANGED"
+      - name: Setup test-runner Bun for the JavaScript semantics corpus and repo-wide guards
+        if: &ci_scope ${{ !cancelled() && steps.install.outcome == 'success' && (github.event_name != 'pull_request' || needs.changes.outputs.ci == 'true') }}
         uses: ./.github/actions/setup-project-bun
         with:
-          role: test-runner # See the Bun roles contract above test.
+          role: test-runner
+      - name: Check the real-Bun JavaScript semantics corpus
+        if: *ci_scope
+        run: bun native/ocx-e2e/vectors/js-semantics/generate.ts --check
+      # Nine fast repo-wide `tests/`-scanning guards run here on Linux (excluded from general shards)
+      # so the four Linux shards remain mutually independent for test-file edits and slice reuse.
+      - name: Run repo-wide tests/ guards
+        if: *ci_scope
+        run: >-
+          bun test --isolate --parallel=2
+          ./tests/test-layout.test.ts
+          ./tests/ci-workflows/file-size-ratchet.test.ts
+          ./tests/ci-workflows/fixture-dir-uniqueness.test.ts
+          ./tests/ci-workflows/ci-windows-test-set.test.ts
+          ./tests/ci-workflows/ci-affected-tests.test.ts
+          ./tests/ci-workflows/cold-spawn-warmup.test.ts
+          ./tests/ci-workflows/test-home-guard.test.ts
+          ./tests/ci-workflows/repo-hygiene.test.ts
+          ./tests/ci-workflows/structure-ssot.test.ts
 
-      # The GUI install is NOT optional here, however unrelated it looks to a
-      # test shard. Several files under tests/ import JSX-bearing modules from
-      # gui/src (ProviderRail and friends), and React is declared only in
-      # gui/package.json. Without this the affected shards die on
-      # `Cannot find module 'react/jsx-dev-runtime'` while the other shards pass.
-      - name: Install dependencies
-        run: bash scripts/ci/bun-install-frozen.sh . gui
-
-      # Nor is the build. Tests that fetch the served dashboard read the session
-      # bootstrap meta tags out of `gui/dist/index.html`, so without a build the
-      # server has no index to serve and those assertions see an empty string.
-      # The old three-platform job happened to satisfy this because every leg ran
-      # the GUI build as part of the same job; splitting the suite away from the
-      # gates removed that coincidence, so the dependency has to be explicit.
-      - name: Build GUI
+  # The full Linux suite in four hosted shards. Running full shards on ubuntu-latest keeps the 2-slot
+  # self-hosted `lidge` pool dedicated to fast Stage 1 PR checks and cached Rust builds. On PRs,
+  # unchanged green shards are omitted from the dynamic matrix via verified slice reuse.
+  test:
+    name: test ${{ matrix.shard }}/4
+    needs: changes
+    if: github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.fast != 'true' && needs.changes.outputs.run_test != 'false')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && needs.changes.outputs.test_shards || '[1,2,3,4]') }}
+    steps:
+      - &checkout_with_tags
+        name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          # No job pushes, and a self-hosted machine keeps its checkout, so no token may stay in .git/config.
+          persist-credentials: false
+          ref: ${{ needs.changes.outputs.checkout_ref }}
+          # release-version-line.test.ts compares package.json with the newest release tag. Without tags its
+          # list is empty and it passes on anything. Tags are enough, the history is not needed.
+          fetch-tags: true
+      - &setup_test_bun
+        name: Setup project Bun
+        uses: ./.github/actions/setup-project-bun
+        with:
+          role: test-runner
+      # Tests under tests/ import JSX modules from gui/src, and React is declared only in gui/package.json.
+      - *install
+      # Tests that fetch the dashboard read the bootstrap tags out of gui/dist/index.html.
+      # `gates` runs the full `tsc -b && vite build`; test shards only need the Vite bundle (~3s vs ~29s).
+      - &build_gui_bundle
+        name: Build GUI bundle
         run: |
           cd gui
-          bun run build
-
-      # The Rust-backed tests (the compiled ocx-child end-to-end and conformance runs, the
-      # desktop-recovery rustc fixture) need cargo. ubuntu-latest ships it; the lidge
-      # self-hosted pool does not, so run 43343080374 failed link-ocx-child-e2e there
-      # ("neither cargo nor prebuilt ocx-child binary is available") while the conformance
-      # run skipped. Installing it here makes the prerequisite explicit on both runner kinds.
-      - name: Setup Rust
+          bun run build:bundle
+      # The Rust-backed tests need cargo, which the self-hosted pool does not have.
+      - &setup_rust
+        name: Setup Rust
         uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
         with:
           toolchain: stable
-
       - name: Test in fresh-process batches
         env:
-          TEST_SHARD: ${{ matrix.shard }}/5
-          BUN_TEST_SHARD_LIMIT_SECONDS: '1620' # the job limit minus setup and three minutes
+          TEST_SHARD: ${{ matrix.shard }}/4
+          BUN_TEST_SHARD_LIMIT_SECONDS: '2520' # the job limit minus setup and three minutes
+          # Hosted ubuntu-latest has 4 vCPUs; 2 workers balance speed without starving child spawns.
+          BUN_TEST_PARALLEL: '2'
+          BUN_TEST_BATCH_SIZE: '24'
+          BUN_TEST_BATCH_TIMEOUT_SECONDS: '240'
         run: bash scripts/ci/run-bun-test-batches.sh "$TEST_SHARD"
 
-  # Fast lane: the tests closest to the diff; the batched dev dispatch is the backstop.
+  # Stage 1 fast lane: the tests closest to the diff; Stage 2 (`ci:train`) and Stage 3 (`dev lane=all`) are the backstop.
   test-changed:
     name: test changed
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.fast == 'true'
-    runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
+    if: github.event_name == 'pull_request' && needs.changes.outputs.fast == 'true' && needs.changes.outputs.run_test_changed != 'false'
+    runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || (!startsWith(github.actor, 'dependabot') && !startsWith(github.event.pull_request.user.login, 'dependabot') && !startsWith(github.actor, 'renovate') && !startsWith(github.event.pull_request.user.login, 'renovate') && (github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           persist-credentials: false
           ref: ${{ needs.changes.outputs.checkout_ref }}
           fetch-depth: 2 # merge commit + base tip, which the selection diffs against
-      - uses: ./.github/actions/setup-project-bun
-        with:
-          role: test-runner # See the Bun roles contract above test.
-      - name: Install dependencies and build the GUI the tests serve
-        run: bash scripts/ci/bun-install-frozen.sh . gui && cd gui && bun run build
-      # Same cargo prerequisite as the test shards above (link-ocx-child-e2e and the conformance run).
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
-        with:
-          toolchain: stable
+      - *setup_test_bun
+      - *install
+      - *build_gui_bundle
+      - *setup_rust
       - name: Test the files this pull request reaches
         run: bash scripts/ci/run-changed-tests.sh
 
-  # Bun 1.3.14 has shown a Linux isolate/epoll race around the storage-policy
-  # harness. Keep the entire six-file family in one fresh process so a runtime
-  # failure is bounded to this job instead of poisoning a general test shard.
-  storage-policy:
-    name: storage policy
+  # What needs minutes besides the suite. The short steps come first and the GUI tests last.
+  gates:
+    name: gates
     needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.ci == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    if: github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.run_gates != 'false')
+    runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || (!startsWith(github.actor, 'dependabot') && !startsWith(github.event.pull_request.user.login, 'dependabot') && !startsWith(github.actor, 'renovate') && !startsWith(github.event.pull_request.user.login, 'renovate') && (github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           persist-credentials: false
           ref: ${{ needs.changes.outputs.checkout_ref }}
-
-      - name: Setup project Bun
-        uses: ./.github/actions/setup-project-bun
-        with:
-          role: test-runner # See the Bun roles contract above test.
-
-      - name: Install dependencies
-        run: bash scripts/ci/bun-install-frozen.sh . gui
-
-      - name: Build GUI
+          # Release history tests verify old tag and dev-baseline trees.
+          fetch-depth: 0
+      - *setup_test_bun
+      - *install
+      - name: Report tests that leave the Windows release set
+        if: github.event_name == 'pull_request'
+        run: bun scripts/ci/windows-test-set.ts --left 'HEAD^1'
+      - name: Test release evidence, history and docs deployment
+        run: node --test .github/scripts/*.test.cjs .github/workflows/deploy-docs.test.cjs
+      - name: Check release helper syntax
+        run: bun build scripts/release.ts --target=bun --outdir=.tmp/ci-release-script-check
+      - &cli_help
+        name: CLI help smoke
+        run: bun run src/cli/index.ts help
+      - name: GUI build
+        id: gui_build
         run: |
           cd gui
           bun run build
-
+      # Bun has corrupted its Linux isolate state around these worker-heavy files. Each family gets one fresh
+      # process, apart from the shards, and one failing does not hide the other.
       - name: Test storage policy API
+        if: &gui_is_built ${{ !cancelled() && steps.gui_build.outcome == 'success' }}
+        timeout-minutes: 5
         run: |
           bun test --isolate \
             ./tests/storage/api-storage-policy-already-running.test.ts \
@@ -776,114 +760,50 @@ jobs:
             ./tests/storage/api-storage-policy-run.test.ts \
             ./tests/storage/api-storage-policy.test.ts \
             ./tests/storage/api-storage.test.ts
-
-  # Bun 1.3.14 has shown a Linux isolate wedge around startServer() plus the user
-  # cost overlay reconciler. Keep api-usage in one fresh process so a runtime
-  # failure is bounded to this job instead of poisoning a general test shard.
-  api-usage:
-    name: api usage
-    needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.ci == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          persist-credentials: false
-          ref: ${{ needs.changes.outputs.checkout_ref }}
-
-      - name: Setup project Bun
-        uses: ./.github/actions/setup-project-bun
-        with:
-          role: test-runner # See the Bun roles contract above test.
-
-      - name: Install dependencies
-        run: bash scripts/ci/bun-install-frozen.sh . gui
-
-      - name: Build GUI
-        run: |
-          cd gui
-          bun run build
-
       - name: Test api usage API
+        if: *gui_is_built
+        timeout-minutes: 5
         run: bun test --isolate ./tests/server/api-usage.test.ts
-
-  # Everything that is not the suite: type safety, privacy, lint, build, smoke.
-  # One runner, once per push. Splitting these across the shards would repeat a
-  # fixed couple of minutes four times to save nothing.
-  gates:
-    name: gates
-    needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.ci == 'true'
-    runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          # No job here pushes, and the self-hosted box keeps its checkout
-          # between jobs, so leaving a usable token in .git/config is avoidable
-          # residue. Matches the convention already used by the other workflows.
-          persist-credentials: false
-          ref: ${{ needs.changes.outputs.checkout_ref }}
-          # Release history tests verify old tag and dev-baseline trees.
-          fetch-depth: 0
-
-      - name: Setup project Bun
-        uses: ./.github/actions/setup-project-bun
-        with:
-          role: test-runner # See the Bun roles contract above test.
-
-      - name: Install dependencies
-        run: bash scripts/ci/bun-install-frozen.sh . gui
-
-      - name: GUI lint
-        if: needs.changes.outputs.gui == 'true'
-        run: |
-          cd gui
-          bun run lint
-
-      - name: Typecheck
-        run: |
-          bun x tsc --noEmit
-          bun x tsc --noEmit -p tests/tsconfig.doctor-service-memory-contract.json
-          bun x tsc --ignoreConfig --noEmit --strict --target ESNext --module ESNext --moduleResolution bundler --types bun-types --skipLibCheck scripts/ci/docker-smoke.ts
-
       - name: GUI tests
-        run: cd gui && bun test --isolate tests
-
-      - name: Report tests that leave the Windows release set
-        if: github.event_name == 'pull_request'
-        run: bun scripts/ci/windows-test-set.ts --left 'HEAD^1'
-
-      - name: Privacy scan
-        run: bun run privacy:scan
-
-      # The ocx skill ships a capability -> route map generated from src/cli/capabilities.ts.
-      # `bun run test` already covers this via tests/ci-workflows/skill-ocx.test.ts; this step exists so the
-      # failure names the fix instead of surfacing as a byte-comparison diff in a test log.
-      - name: Check the generated ocx skill surface is current
-        run: bun run skill:surface:check
-
-      - name: Test release evidence, history and docs deployment
-        run: node --test .github/scripts/release-dispatch-guard.test.cjs .github/scripts/release-evidence.test.cjs .github/scripts/release-history.test.cjs .github/scripts/release-resume.test.cjs .github/workflows/deploy-docs.test.cjs
-
-      - name: Check release helper syntax
-        run: bun build scripts/release.ts --target=bun --outdir=.tmp/ci-release-script-check
-
-      - name: GUI build
-        if: needs.changes.outputs.gui == 'true'
+        if: *gui_is_built
+        shell: bash
+        env:
+          # One worker takes about four minutes. Only the self-hosted pool has the cores for four.
+          GUI_TEST_WORKERS: ${{ runner.environment == 'self-hosted' && '4' || '1' }}
+          EVENT_NAME: ${{ github.event_name }}
+          FAST_LANE: ${{ needs.changes.outputs.fast }}
         run: |
-          cd gui
-          bun run build
-
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$FAST_LANE" = "true" ]; then
+            selection="$(bun scripts/ci/affected-gui-tests.ts --base 'HEAD^1' --relative-to-gui)"
+            if [ "$selection" = "NONE" ]; then
+              echo "Stage 1 fast lane: 0 affected gui/tests for this diff (full suite runs on ci:train/ci:full and Stage 3)."
+              exit 0
+            elif [ "$selection" != "ALL" ]; then
+              gui_files=()
+              while IFS= read -r file; do
+                [ -z "$file" ] || gui_files+=("$file")
+              done <<< "$selection"
+              cd gui && bun test --isolate "--parallel=$GUI_TEST_WORKERS" "${gui_files[@]}"
+              exit 0
+            fi
+          fi
+          cd gui && bun test --isolate "--parallel=$GUI_TEST_WORKERS" tests
+      - name: React Doctor (scoped GUI gate)
+        if: ${{ !cancelled() && steps.gui_build.outcome == 'success' && github.event_name == 'pull_request' && needs.changes.outputs.gui == 'true' }}
+        working-directory: gui
+        shell: bash
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/ocx-react-doctor-npm-cache
+        run: |
+          set -euo pipefail
+          base_sha="$(git rev-parse 'HEAD^1^{commit}')"
+          npx --yes react-doctor@0.9.11 --verbose --scope changed --base "$base_sha" --no-telemetry
       - name: Record dashboard preview source
         if: needs.changes.outputs.gui == 'true'
         run: |
           git rev-parse HEAD > gui/dist/build-commit.txt
           git rev-parse HEAD:gui > gui/dist/build-gui-tree.txt
-
       - name: Upload dashboard preview
         if: needs.changes.outputs.gui == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -893,77 +813,41 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-      - name: CLI help smoke
-        run: bun run src/cli/index.ts help
-
   platform-macos:
     name: macos ${{ matrix.shard }}/4
     needs: changes
     # On a pull request only with the ci:macos label.
-    if: github.event_name != 'pull_request' || needs.changes.outputs.want_macos == 'true'
+    if: github.event_name != 'pull_request' || (needs.changes.outputs.want_macos == 'true' && needs.changes.outputs.run_platform_macos != 'false')
     runs-on: macos-latest
-    # Four shards. Three replaced two after run 38214884055 hit the cap with 68
-    # files left and no failing tests (#6978); four replaced three after dev run
-    # 40766068492 cancelled two of three at the cap. Four suite shards +
-    # widget/bundle already take all five macOS runner slots, so a fifth shard is
-    # not available. On 2026-11-14 dev run 43508374033 cancelled all four shards
-    # at the 20-minute cap with no failing tests (about 1m of setup and 19m of
-    # tests each; batches 67-78 of 75-83 reached), and the owner raised the cap
-    # to 30. A wedged shard (#4956) is now cut off ten minutes later. The
-    # full-membership control runs the same bounded batches without sharding,
-    # only on a lane=macos-control dispatch.
-    timeout-minutes: 30
+    # Four shards and widget take all five macOS runner slots, so there is no room for a fifth shard. At 20
+    # minutes all four were cancelled without a failing test (run 43508374033). At 30 minutes shards 2, 3 and 4
+    # of #10418 were cancelled in batches 87/94, 85/90 and 97/100 (run 52227922968). fail-fast is off, so each
+    # of them reached the limit on its own. The owner approved 45 minutes on 2026-12-28.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && needs.changes.outputs.macos_shards || '[1,2,3,4]') }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          # No job here pushes, and the self-hosted box keeps its checkout
-          # between jobs, so leaving a usable token in .git/config is avoidable
-          # residue. Matches the convention already used by the other workflows.
-          persist-credentials: false
-          ref: ${{ needs.changes.outputs.checkout_ref }}
-          # tests/ci-workflows/release-version-line.test.ts compares package.json against the
-          # newest release tag. actions/checkout fetches no tags by default, so
-          # without this the check reads an empty tag set and passes on anything -
-          # the exact regression it exists to catch would ride through CI green.
-          #
-          # Tags only, not full history: `fetch-depth: 0` would clone every commit to
-          # answer a question about refs. A shallow fetch still brings each tag and its
-          # target commit, which is all the check reads - the tag list, and whether the
-          # newest tag names HEAD. That second read only happens on a release commit,
-          # where the tag points at HEAD and the commit is present by definition.
-          fetch-tags: true
-
-      - name: Setup project Bun
-        uses: ./.github/actions/setup-project-bun
-        with:
-          role: test-runner # See the Bun roles contract above test.
-
-      - name: Install dependencies
+      - *checkout_with_tags
+      - *setup_test_bun
+      # Without GNU timeout, which the bounded script needs, macOS and Windows install directly.
+      - &install_unbounded
+        name: Install dependencies
         run: |
           bun install --frozen-lockfile
           cd gui
           bun install --frozen-lockfile
-
-      # Same reason as the shards: the suite serves gui/dist and reads it back.
-      - name: Build GUI
-        run: |
-          cd gui
-          bun run build
-
-      - name: Setup bounded batch utilities
+      - *build_gui_bundle
+      - &setup_gnu_tools
+        name: Setup bounded batch utilities
         run: |
           brew list coreutils >/dev/null 2>&1 || brew install coreutils
           echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
-
       - name: Test in fresh-process batches
         env:
           TEST_SHARD: ${{ matrix.shard }}/4
-          BUN_TEST_SHARD_LIMIT_SECONDS: '1560'
+          BUN_TEST_SHARD_LIMIT_SECONDS: '2460' # the job limit minus setup and three minutes
           BUN_TEST_FILE_SCOPE: all
           BUN_TEST_BATCH_SIZE: '12'
           BUN_TEST_PARALLEL: '1'
@@ -971,69 +855,23 @@ jobs:
           OCX_TEST_NO_QUEUE: '1'
           OCX_TEST_FULL_SUITE: '1'
         run: bash scripts/ci/run-bun-test-batches.sh "$TEST_SHARD"
+      - *cli_help
 
-      - name: CLI help smoke
-        run: bun run src/cli/index.ts help
-
+  # A diagnostic for defects that depend on sharding: the whole suite unsharded on one worker, in fresh
+  # batches, only on its own dispatch lane. lane=all does not repeat what the four shards passed.
   macos-control:
     name: macos control
     needs: changes
-    # Diagnostic-only: it runs on an explicit lane=macos-control dispatch and nowhere
-    # else, so a new lane defaults to skipping it. It used to ride lane=all as well,
-    # where it reran the whole suite that the four macOS shards had already passed
-    # on the same commit, on one worker, for 50-60 minutes, and every release waited
-    # for it. Dispatch it on its own when a sharding-sensitive defect is suspected.
     if: >-
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && github.event.inputs.lane == 'macos-control'
     runs-on: macos-latest
-    # Unsharded full-membership control, one worker in sequential fresh batches.
-    # Long-lived Bun isolate pools repeatedly wedged while synchronously reaping
-    # child processes. Batching bounds that lifetime without retrying failures or
-    # excluding tests. This no longer claims one whole-suite process as evidence.
-    timeout-minutes: 75
+    timeout-minutes: 75 # a complete run took 51 minutes
     steps:
-      - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          # No job here pushes, and the self-hosted box keeps its checkout
-          # between jobs, so leaving a usable token in .git/config is avoidable
-          # residue. Matches the convention already used by the other workflows.
-          persist-credentials: false
-          ref: ${{ needs.changes.outputs.checkout_ref }}
-          # tests/ci-workflows/release-version-line.test.ts compares package.json against the
-          # newest release tag. actions/checkout fetches no tags by default, so
-          # without this the check reads an empty tag set and passes on anything -
-          # the exact regression it exists to catch would ride through CI green.
-          #
-          # Tags only, not full history: `fetch-depth: 0` would clone every commit to
-          # answer a question about refs. A shallow fetch still brings each tag and its
-          # target commit, which is all the check reads - the tag list, and whether the
-          # newest tag names HEAD. That second read only happens on a release commit,
-          # where the tag points at HEAD and the commit is present by definition.
-          fetch-tags: true
-
-      - name: Setup project Bun
-        uses: ./.github/actions/setup-project-bun
-        with:
-          role: test-runner # See the Bun roles contract above test.
-
-      - name: Install dependencies
-        run: |
-          bun install --frozen-lockfile
-          cd gui
-          bun install --frozen-lockfile
-
-      # Same reason as the shards: the suite serves gui/dist and reads it back.
-      - name: Build GUI
-        run: |
-          cd gui
-          bun run build
-
-      - name: Setup bounded batch utilities
-        run: |
-          brew list coreutils >/dev/null 2>&1 || brew install coreutils
-          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
-
+      - *checkout_with_tags
+      - *setup_test_bun
+      - *install_unbounded
+      - *build_gui_bundle
+      - *setup_gnu_tools
       - name: Test in unsharded fresh-process batches
         env:
           TEST_SHARD: 1/1
@@ -1045,12 +883,10 @@ jobs:
           OCX_TEST_NO_QUEUE: '1'
           OCX_TEST_FULL_SUITE: '1'
         run: bash scripts/ci/run-bun-test-batches.sh "$TEST_SHARD"
+      - *cli_help
 
-      - name: CLI help smoke
-        run: bun run src/cli/index.ts help
-
-  # A diagnostic run deliberately bypasses changes and the full CI graph. Its
-  # title identifies it as a partial run, never release evidence.
+  # A diagnostic run bypasses `changes` and every other job. Its title names the lane, and it is never
+  # release evidence.
   windows-native-claim:
     name: windows native-main claim diagnostic
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev' && github.event.inputs.lane == 'windows-native-claim'
@@ -1082,136 +918,77 @@ jobs:
           OCX_TEST_WINDOWS_NATIVE_CLAIM_DIAGNOSTIC: '1'
         run: bun test tests/codex-integration/main-quota-provenance.test.ts --timeout 60000
 
-  # Windows shards run on a full manual dispatch, and on a pull request with the ci:windows label.
+  # On a full manual dispatch, on a pull request with `ci:windows`, or on a Windows-sensitive `ci:train` PR.
+  # These shards run the tests that can differ on Windows and core paths (scripts/ci/windows-test-set.ts).
   platform-windows:
     name: windows ${{ matrix.shard }}/8
-    needs: [changes, select-windows-runner]
+    needs: changes
     if: >-
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all') || github.event_name == 'pull_request' && needs.changes.outputs.want_windows == 'true'
-    runs-on: ${{ fromJSON(needs.select-windows-runner.outputs.runner) }}
-    # These shards run the tests that can differ on Windows, plus core paths
-    # (scripts/ci/windows-test-set.ts). windows-full.yml runs the complete suite without blocking.
-    # Eight shards hold about 16 recorded minutes each. A slow runner has doubled that before
-    # (run 50961789188), and a limit that cuts off a healthy shard is neither a pass nor a fail.
-    timeout-minutes: 45
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all') || github.event_name == 'pull_request' && (needs.changes.outputs.want_windows == 'true' || (needs.changes.outputs.want_train == 'true' && needs.changes.outputs.windows == 'true')) && needs.changes.outputs.run_platform_windows != 'false'
+    runs-on: ${{ fromJSON(needs.changes.outputs.windows_runner) }}
+    # A shard holds about 16 recorded minutes, and a slow runner has doubled that (run 50961789188). A passing
+    # shard has taken 41 minutes (run 52140295098). The owner approved 60 minutes on 2026-12-28.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && needs.changes.outputs.windows_shards || '[1,2,3,4,5,6,7,8]') }}
     steps:
       - name: Show selected runner
         shell: bash
-        run: echo "windows leg on ${{ needs.select-windows-runner.outputs.label }}"
-
-      # A self-hosted runner keeps its working directory between jobs. Without an
-      # explicit wipe, a file deleted in the commit under test survives on disk
-      # and the suite passes against a tree that no longer exists in git.
-      # `--ephemeral` registration de-registers the runner after each job but does
-      # not clean the workspace, so this step is what makes the checkout honest.
+        run: echo "windows leg on ${{ needs.changes.outputs.windows_label }}"
+      # A self-hosted runner keeps its working directory. Without this a file that the tested commit deleted
+      # would survive, and the suite would pass on a tree that is not in git. A failed clean fails the job.
       - name: Clean workspace (self-hosted only)
         if: runner.environment == 'self-hosted'
         shell: bash
-        # `|| true` used to swallow this, which defeats the point: a clean that
-        # fails on permissions leaves the deleted files in place and the checkout
-        # below then validates a tree that no longer exists in git. Only the
-        # not-a-repository case is tolerated — that is the first run on a fresh
-        # box, where there is nothing to clean.
         run: |
           if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
             git clean -xffd .
           fi
-
-      - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          # No job here pushes, and the self-hosted box keeps its checkout
-          # between jobs, so leaving a usable token in .git/config is avoidable
-          # residue. Matches the convention already used by the other workflows.
-          persist-credentials: false
-          ref: ${{ needs.changes.outputs.checkout_ref }}
-          # Same reason as the Linux shards and the macOS control: without tags a test that
-          # reads release tags sees an empty set and cannot fail.
-          fetch-tags: true
-
-      - name: Setup project Bun
-        uses: ./.github/actions/setup-project-bun
-        with:
-          role: test-runner # See the Bun roles contract above test.
-
-      - name: Install dependencies
-        run: |
-          bun install --frozen-lockfile
-          cd gui
-          bun install --frozen-lockfile
-
-      # Same reason as the shards: the suite serves gui/dist and reads it back.
-      - name: Build GUI
-        run: |
-          cd gui
-          bun run build
-
+      - *checkout_with_tags
+      - *setup_test_bun
+      - *install_unbounded
+      - *build_gui_bundle
+      # Six files and 480 seconds are measured: with 12 and 120, seven of 65 batches hit the limit (run
+      # 35171877721). The machine-wide queue is off, because a batch that waited behind a straggler of the
+      # batch before it would spend its time limit without running a test.
       - name: Test in fresh-process batches
-        # --timeout: the Linux batches and the macOS control both pass 60000; this leg was
-        # the only one left on Bun's 5s default, and it is the slowest hardware on the board.
-        # Three of its failures were the default firing on tests that had not hung — the
-        # composed-acceptance cases spawn a real `ocx start` and were still working at 41s.
-        #
-        # Six files and 480 seconds are measured Windows values: with Linux's 12 and 120, seven of
-        # 65 batches hit the limit (run 35171877721), and the slowest six-file half was projected at
-        # 422 seconds. An ordinary failure is repeated once, a timeout or a crash never.
-        #
-        # The preload's Windows-only user lock serializes separate test runners on one machine.
-        # These batches are already one dedicated job's sequential pieces, so treating each Bun
-        # process as a competing runner can queue batch N+1 behind a straggler from batch N until
-        # this step's 480s process bound fires without running a test. Disable that outer queue for
-        # this step only. Every process still creates its own isolated home and arms the live-home
-        # and service-manager guard before the lock boundary.
         shell: bash
         env:
           TEST_SHARD: ${{ matrix.shard }}/8
-          BUN_TEST_SHARD_LIMIT_SECONDS: '2340' # the job limit minus setup and three minutes
+          BUN_TEST_SHARD_LIMIT_SECONDS: '3240' # the job limit minus setup and three minutes
           BUN_TEST_FILE_SCOPE: windows
           BUN_TEST_BATCH_SIZE: "6"
           BUN_TEST_BATCH_TIMEOUT_SECONDS: "480"
           OCX_TEST_NO_QUEUE: "1"
         run: bash scripts/ci/run-bun-test-batches.sh "$TEST_SHARD"
+      - *cli_help
 
-      - name: CLI help smoke
-        run: bun run src/cli/index.ts help
-
-  # Keep every OS credential-store check on a disposable GitHub-hosted machine.
-  # A force-cancelled process cannot run its in-process finally cleanup, so no
-  # keyring matrix leg may use the persistent self-hosted Windows runner.
+  # Every leg runs on a disposable hosted machine. A cancelled process cannot clean up the credential store,
+  # so no leg may use a self-hosted runner.
   keyring-smoke:
     name: keyring ${{ matrix.name }}
     needs: changes
-    if: github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.keyring == 'true')
+    if: github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.keyring == 'true' && needs.changes.outputs.run_keyring_smoke != 'false')
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
-        # The leg list arrives as JSON from the changes job: ubuntu and
-        # windows always run, macos only when the native selection is true.
-        # Entries keep the {name, runner} shape this job reads, and the
-        # changes job validates the list because an empty include matrix
-        # reports success over zero legs.
         include: ${{ fromJSON(needs.changes.outputs.keyring_matrix) }}
     steps:
-      - name: Checkout
+      - &checkout
+        name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           persist-credentials: false
           ref: ${{ needs.changes.outputs.checkout_ref }}
-
-      - name: Setup project Bun
-        uses: ./.github/actions/setup-project-bun
-
-      - name: Install dependencies
+      - *setup_bun
+      - &install_root
+        name: Install dependencies
         run: bun install --frozen-lockfile
-
-      # Linux hosted runners do not provide an unlocked desktop keyring session.
-      # Run Secret Service with temporary state instead of skipping Linux.
+      # Hosted Linux has no unlocked desktop keyring, so this runs Secret Service with temporary state.
       - name: Install Secret Service dependencies (Linux)
         if: matrix.name == 'ubuntu'
         shell: bash
@@ -1219,7 +996,6 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends dbus-x11 gnome-keyring
-
       - name: OS keyring create/read/delete smoke
         shell: bash
         run: |
@@ -1243,122 +1019,79 @@ jobs:
             bun run scripts/keyring-smoke.ts
           '
 
-  # Exercise the source-build Compose contract, including real volume reuse.
-  # Host fixtures cannot prove image construction or container recreation.
+  # The source-build Compose contract with real volume reuse. It needs Docker, so it stays on hosted runners.
   docker-smoke:
     name: docker smoke
     needs: changes
-    if: github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.docker == 'true')
+    if: github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.docker == 'true' && needs.changes.outputs.run_docker_smoke != 'false')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          persist-credentials: false
-          ref: ${{ needs.changes.outputs.checkout_ref }}
-
-      - name: Setup project Bun
-        uses: ./.github/actions/setup-project-bun
-
+      - *checkout
+      - *setup_bun
       - name: Build, start, and recreate the container
         run: bun scripts/ci/docker-smoke.ts
 
-  # Proves the Astro toolchain still builds the site, on the only event that can
-  # prove it before release.
-  #
-  # Linux only, and one leg. The site is static output from a Node/Bun toolchain
-  # with no OS-specific behaviour to promise, so a Windows or macOS leg would buy
-  # queue time rather than coverage. `docs-site` keeps its own manifest and
-  # lockfile, so this installs there and nowhere else.
-  #
-  # `--frozen-lockfile` is the point of the job as much as the build is: it fails
-  # on a manifest and lockfile that disagree, which is exactly the shape a
-  # hand-edited override introduces.
+  # The parity suites skip their network namespace cases on the self-hosted pool, which refuses namespaces.
+  # This job runs them on a hosted machine and fails when one is skipped. Pull requests get it from rust-crates.yml.
+  netns-parity:
+    name: netns parity
+    needs: changes
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *setup_test_bun
+      # One suite builds ocx-child and links it to the TypeScript proxy.
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
+        with:
+          toolchain: stable
+      - *install_root
+      # Without this a missing program shows up only as a failure inside a case.
+      - name: Require the programs of the suites
+        run: which unshare setpriv ip openssl
+      # Ubuntu's AppArmor keeps ordinary users from using a namespace. The machine is discarded after the job.
+      - name: Allow network namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Run the network namespace suites
+        run: bun scripts/ci/netns-parity-e2e.ts
+
+  # Nothing else builds the site on a pull request. The frozen install also fails when the manifest and the
+  # lockfile of docs-site disagree.
   docs-site-build:
     name: docs site build
     needs: changes
-    if: needs.changes.outputs.docs == 'true'
-    runs-on: ubuntu-latest
+    if: needs.changes.outputs.docs == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.run_docs_site_build != 'false')
+    runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || (!startsWith(github.actor, 'dependabot') && !startsWith(github.event.pull_request.user.login, 'dependabot') && !startsWith(github.actor, 'renovate') && !startsWith(github.event.pull_request.user.login, 'renovate') && (github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
-      - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          persist-credentials: false
-          ref: ${{ needs.changes.outputs.checkout_ref }}
-
-      - name: Setup project Bun
-        uses: ./.github/actions/setup-project-bun
-
+      - *checkout
+      - *setup_bun
       - name: Install docs-site dependencies
         working-directory: docs-site
         run: bun install --frozen-lockfile
-
       - name: Build the docs site
         working-directory: docs-site
         run: bun run build
 
-  # The gate for the directory that is itself a gate.
-  #
-  # `structure:check` normally reaches CI only through
-  # `tests/ci-workflows/structure-ssot.test.ts`, inside the suite the `ci` filter
-  # decides whether to run. A pull request touching only `structure/` does not
-  # match that filter, so on #4999 every expensive leg reported `skipped` and the
-  # aggregate reported success while nothing had read the change (#5001).
-  #
-  # Running the gate directly here, rather than adding `structure/**` to `ci`,
-  # keeps a prose edit from starting the Windows shards and macOS shards for
-  # a check that takes seconds. It runs whenever `structure/` changes, including
-  # alongside a `src/` change where the suite covers it too; a duplicate of a
-  # seconds-long check is not worth a condition that could be wrong.
-  structure-gate:
-    name: structure gate
-    needs: changes
-    if: needs.changes.outputs.structure == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          persist-credentials: false
-          ref: ${{ needs.changes.outputs.checkout_ref }}
-
-      - name: Setup project Bun
-        uses: ./.github/actions/setup-project-bun
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Structure doc-map, ownership, and invariant bindings
-        run: bun run structure:check
-
-  # The composite Bun setup, run on each runner family it serves, when a change touches only the
-  # action (see the setup_action filter). Each role proves its resolved and installed
-  # version matches package.json; nothing else runs, so this never grows into a suite.
+  # The composite Bun setup on each runner family. Each role must install the version package.json names.
   setup-action:
     name: setup action ${{ matrix.os }}
     needs: changes
-    if: needs.changes.outputs.setup_action == 'true'
+    if: needs.changes.outputs.setup_action == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.run_setup_action != 'false')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
-        # Pull requests run the ubuntu leg only; windows and macos run after merge.
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          persist-credentials: false
-          ref: ${{ needs.changes.outputs.checkout_ref }}
-
+      - *checkout
       - name: Setup project Bun
         id: bun
         uses: ./.github/actions/setup-project-bun
-
       - name: Require the runtime package.json declares
         shell: bash
         env:
@@ -1372,13 +1105,11 @@ jobs:
             echo "::error::setup-project-bun resolved '$RESOLVED' and installed '$installed', but package.json declares '$declared'"
             exit 1
           fi
-
       - name: Setup project Bun test runner
         id: bun-test-runner
         uses: ./.github/actions/setup-project-bun
         with:
           role: test-runner
-
       - name: Require the test runner package.json declares
         shell: bash
         env:
@@ -1393,42 +1124,31 @@ jobs:
             exit 1
           fi
 
-  # The Rust crates, when a change touches either (remote_helper filter). The helper: formatting once, then
-  # clippy and tests on each platform (its sandbox compiles only on macOS and Windows). ocx-child: Linux only.
+  # The remote-workspace helper on every system, and ocx-child with it on Linux.
   remote-helper:
     name: remote helper ${{ matrix.os }}
     needs: changes
-    if: needs.changes.outputs.remote_helper == 'true'
+    if: needs.changes.outputs.remote_helper == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.run_remote_helper != 'false')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        # Pull requests run the ubuntu leg only; macos and windows run after merge.
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          persist-credentials: false
-          ref: ${{ needs.changes.outputs.checkout_ref }}
-
+      - *checkout
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
         with:
           toolchain: stable
           components: rustfmt, clippy
-
       - name: Check Rust formatting
         if: runner.os == 'Linux'
         run: cargo fmt --manifest-path native/remote-workspace-helper/Cargo.toml --check
-
       - name: Run Rust clippy
         run: cargo clippy --locked --manifest-path native/remote-workspace-helper/Cargo.toml --all-targets -- -D warnings
-
       - name: Run Rust tests
         run: cargo test --locked --manifest-path native/remote-workspace-helper/Cargo.toml
-
       - name: Check, lint and test ocx-child
         if: runner.os == 'Linux'
         run: |
@@ -1436,216 +1156,109 @@ jobs:
           cargo clippy --locked --manifest-path native/ocx-child/Cargo.toml --all-targets -- -D warnings
           cargo test --locked --manifest-path native/ocx-child/Cargo.toml
 
-  # `gates` already runs `privacy:scan` on every event it runs for, so this job
-  # covers exactly the pull requests `gates` skips -- its condition is the
-  # complement of `gates`' own, with no path list: every pull request runs the
-  # scan once, in one job or the other. A push or dispatch always runs `gates`.
-  # The aggregate below derives the same expectation from `scoped`.
-  privacy-gate:
-    name: privacy gate
-    needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.ci != 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          persist-credentials: false
-          ref: ${{ needs.changes.outputs.checkout_ref }}
-
-      - name: Setup project Bun
-        uses: ./.github/actions/setup-project-bun
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Privacy scan
-        run: bun run privacy:scan
-
+  # What `npm install -g` gives a user. Every leg stays on hosted runners: the install writes into the global
+  # prefix, which a self-hosted machine would keep together with a warm npm cache.
   npm-global-smoke:
     name: npm-global ${{ matrix.os }}
     needs: changes
-    if: needs.changes.outputs.packaging == 'true'
+    if: needs.changes.outputs.packaging == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.run_npm_global_smoke != 'false')
     runs-on: ${{ matrix.os }}
-    # 8 minutes was too tight for the Windows leg: dependency installation alone takes
-    # about 7 there, leaving under a minute for pack, verify, global install, and the
-    # help smoke. The job was cancelled at the wall rather than failing, so whichever
-    # step happened to be running was reported `cancelled` — observed on step 8 four
-    # times and on step 7 once, which is what made it read as a flaky global install
-    # instead of a budget that one OS cannot meet (#3441).
-    timeout-minutes: 20
+    timeout-minutes: 20 # installing the dependencies takes about 7 on Windows (#3441)
     strategy:
       fail-fast: false
       matrix:
-        # Deliberately NOT routed to the self-hosted box. This job runs
-        # `npm install -g`, which writes into the machine's global prefix and
-        # would leave an `ocx` on a maintainer's personal PATH. It is an
-        # short job on Linux and macOS, so there is nothing to win by moving it.
-        #
-        # The leg list arrives as JSON from the changes job: ubuntu-latest and
-        # windows-latest always run, macos-latest only when the native
-        # selection is true. The changes job validates the list because an
-        # empty include matrix reports success over zero legs.
         include: ${{ fromJSON(needs.changes.outputs.npm_global_matrix) }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          # No job here pushes, and the self-hosted box keeps its checkout
-          # between jobs, so leaving a usable token in .git/config is avoidable
-          # residue. Matches the convention already used by the other workflows.
-          persist-credentials: false
-          ref: ${{ needs.changes.outputs.checkout_ref }}
-
-      # Deliberately NO setup-bun: prove `npm install -g` works without a
-      # separately-installed Bun. The launcher uses the bundled `bun` dependency.
+      - *checkout
+      # There is no Bun setup on purpose: the launcher has to work with the bundled one.
       - name: Setup Node
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version: 20
-
       - name: Install package dependencies
         run: npm install
-
       - name: Build package assets
         run: npm run build:gui
-
       - name: Pack
         shell: bash
         run: npm pack --json > pack.json
-
       - name: Verify packed GUI asset
         run: node -e "const p=require('./pack.json')[0]; if (!p.files.some(f => f.path === 'gui/dist/index.html')) { console.error('missing gui/dist/index.html in npm pack'); process.exit(1); }"
-
       - name: Install globally (downloads bundled bun)
         shell: bash
         run: npm install -g ./bitkyc08-opencodex-*.tgz
-
       - name: ocx help via bundled bun
         run: ocx help
 
-  # The one check name that means "CI passed".
-  #
-  # Shard names move whenever the shard count changes, and the platform legs come
-  # and go by trigger. Neither is a stable thing to require in branch protection.
-  # This job is: it depends on every other job and asserts each result. `dev` has
-  # no branch protection configured today, so nothing has to be re-pointed — but
-  # whoever enables it has one obvious check to require.
-  #
-  # Pull requests always trigger this workflow. The `changes` job keeps
-  # expensive jobs scoped, but this aggregate still records explicit success
-  # when every producer is deliberately skipped for an out-of-scope docs change.
-  #
-  # `if: always()` is load-bearing. Without it, a failed or skipped dependency
-  # skips this job too — and GitHub reports a skipped job as success, so the gate
-  # would go green precisely when something went wrong.
+  # The widget extension and the app bundle. Never on a pull request.
   widget:
     name: macos widget + bundle
-    needs: [changes, gates]
-    # Never on pull requests, like platform-macos: the widget extension and
-    # app bundle are rebuilt through manual dispatch.
+    needs: [changes, static, gates]
     if: github.event_name != 'pull_request'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          persist-credentials: false
-          ref: ${{ needs.changes.outputs.checkout_ref }}
-
-      - name: Setup project Bun
-        uses: ./.github/actions/setup-project-bun
-
+      - *checkout
+      - *setup_bun
       - name: Install dependencies
         run: |
           bun install --frozen-lockfile
           cd desktop
           bun install --frozen-lockfile
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
-        with:
-          toolchain: stable
-
+      - *setup_rust
       - name: Test MenuBarCore
         run: |
           bun run test:macos
           swift run --package-path app NativeTrayTests
-
       - name: Build dashboard
         run: bun run build:gui
-
       - name: Prepare desktop sidecar
         run: bun desktop/scripts/prepare-sidecar.ts
-
       - name: Build WidgetKit appex
         run: bash desktop/scripts/build-widget.sh
-
+      # Updater artifacts are off, because a plain build stops without the release signing key. release.yml
+      # signs. This job proves that the extension and the app build and that the widget is embedded.
       - name: Build unsigned desktop app
         working-directory: desktop
-        # `createUpdaterArtifacts` is on and the updater public key is committed, so a plain
-        # `tauri build` stops with "A public key has been found, but no private key" unless
-        # TAURI_SIGNING_PRIVATE_KEY is set. This job proves the appex and the app bundle build
-        # and that the widget is embedded; it does not ship an update, and a verification
-        # build has no business holding the release key. Updater artifacts are therefore off
-        # here and the signing path stays in release.yml, which already reads the secret and
-        # refuses to publish a manifest when it is absent.
         run: bunx tauri build --ci --bundles app --config '{"bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-"}}}'
-
+      # The executable name comes from the bundle, so the check follows the Tauri config. The last check finds
+      # a widget bundle that the linker dropped: everything else would still build, sign and register.
       - name: Verify WidgetKit appex and desktop app
         run: |
           app=desktop/src-tauri/target/release/bundle/macos/OpenCodex.app
-          # Tauri renames the main binary only when `mainBinaryName` is set, and this config
-          # does not set it, so the bundled executable keeps the Cargo bin name rather than
-          # the product name. Read the name the bundle itself declares instead of restating
-          # it here, so this check follows the config instead of drifting from it.
           executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
           test -n "$executable"
           test -x "$app/Contents/MacOS/$executable"
           test -x "$app/Contents/PlugIns/OpenCodexWidget.appex/Contents/MacOS/OpenCodexWidget"
           test -x "$app/Contents/MacOS/ocx"
-          # Verify actual entitlements and execute the signed Bun sidecar as well as the seal.
           bash desktop/scripts/verify-macos-runtime.sh "$app"
           codesign -dv "$app/Contents/PlugIns/OpenCodexWidget.appex"
-          # The widget is only offered in the gallery when its bundle is actually linked in, and
-          # nothing else here would notice its absence: the appex builds, signs and registers
-          # exactly the same way with the WidgetBundle dropped by the linker.
           nm -a "$app/Contents/PlugIns/OpenCodexWidget.appex/Contents/MacOS/OpenCodexWidget" \
             | grep -q "OpenCodexWidget0abC6BundleV" \
             || { echo "::error::the widget bundle is not linked into the extension"; exit 1; }
 
+  # Native shell changes run the Rust checks. Changes that affect the package also build both Linux packages
+  # and start them. Depends directly on `changes` so PR slice reuse of `static`/`gates` never skips it.
   desktop-shell:
     name: desktop shell
-    needs: [changes, gates]
-    # Native shell changes run the Rust checks; package-affecting changes also run the real Linux
-    # bundle acceptance. The aggregate gate below mirrors this union exactly.
-    if: github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && (needs.changes.outputs.native == 'true' || needs.changes.outputs.desktop == 'true'))
+    needs: changes
+    if: github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && (needs.changes.outputs.native == 'true' || needs.changes.outputs.desktop == 'true') && needs.changes.outputs.run_desktop_shell != 'false')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          persist-credentials: false
-          ref: ${{ needs.changes.outputs.checkout_ref }}
-
+      - *checkout
       - name: Install Tauri Linux dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf dbus-x11 xvfb xauth wmctrl xdotool openbox
-
       - name: Setup Bun for packaged E2E
         if: needs.changes.outputs.desktop == 'true'
         uses: ./.github/actions/setup-project-bun
-
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master
         with:
           toolchain: stable
           components: rustfmt, clippy
-
       - name: Prepare desktop check resources
         run: |
           set -euo pipefail
@@ -1655,35 +1268,26 @@ jobs:
           chmod +x "desktop/src-tauri/binaries/ocx-${triple}"
           : > desktop/src-tauri/resources/gui/dist/.keep
           : > desktop/src-tauri/resources/keyring/.keep
-
       - name: Check Rust formatting
         run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --check
-
       - name: Run Rust clippy
         run: cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
-
       - name: Run Rust tests
         run: cargo test --manifest-path desktop/src-tauri/Cargo.toml
-
       - name: Install packaged E2E dependencies
         if: needs.changes.outputs.desktop == 'true'
         run: |
           bun install --frozen-lockfile
           cd desktop
           bun install --frozen-lockfile
-
       - name: Build dashboard and bundled sidecar
         if: needs.changes.outputs.desktop == 'true'
         run: |
           bun run build:gui
           bun desktop/scripts/prepare-sidecar.ts --target x86_64-unknown-linux-gnu
-
-      # Build separately. One format failing must not delete or hide the other
-      # format's evidence, and neither verification artifact needs an updater key.
       - name: Preserve the compiled Linux sidecar
         if: needs.changes.outputs.desktop == 'true'
         run: chmod +x desktop/scripts/appimage-patchelf.py
-
       - name: Build Linux AppImage
         if: needs.changes.outputs.desktop == 'true'
         working-directory: desktop
@@ -1691,14 +1295,12 @@ jobs:
           CARGO_TARGET_DIR: ${{ runner.temp }}/opencodex-appimage-target
           PATCHELF: ${{ github.workspace }}/desktop/scripts/appimage-patchelf.py
         run: bunx tauri build --ci --bundles appimage --config '{"bundle":{"createUpdaterArtifacts":false}}'
-
       - name: Build Linux deb
         if: needs.changes.outputs.desktop == 'true'
         working-directory: desktop
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/opencodex-deb-target
         run: bunx tauri build --ci --bundles deb --config '{"bundle":{"createUpdaterArtifacts":false}}'
-
       - name: Stage isolated Linux bundles
         if: needs.changes.outputs.desktop == 'true'
         env:
@@ -1711,13 +1313,11 @@ jobs:
           cp -a "$APPIMAGE_BUNDLE/." "$BUNDLE_ROOT/appimage/"
           cp -a "$DEB_BUNDLE/." "$BUNDLE_ROOT/deb/"
           chmod -R a-w "$BUNDLE_ROOT"
-
       - name: Verify packaged Linux sidecar keyring
         if: needs.changes.outputs.desktop == 'true'
         env:
           BUNDLE_ROOT: ${{ runner.temp }}/opencodex-linux-bundles
         run: bash desktop/scripts/verify-linux-sidecar.sh "$BUNDLE_ROOT/appimage"
-
       - name: Run Linux packaged-shell E2E
         if: needs.changes.outputs.desktop == 'true'
         env:
@@ -1734,7 +1334,6 @@ jobs:
               --report "$REPORT_PATH" \
               --version "$(jq -r .version package.json)"
           '
-
       - name: Upload Linux packaged-shell E2E report
         if: always() && needs.changes.outputs.desktop == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -1744,23 +1343,24 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  # The one check name that means "CI passed". It depends on every other job and asserts each result, so
+  # shard names and platform legs can change. always() is essential: GitHub reports a skipped job as success.
   ci:
     name: ci
     if: always() && (github.event_name != 'workflow_dispatch' || github.event.inputs.lane != 'windows-native-claim')
-    # Every producer, including the ones that only feed other jobs. `needs` holds
-    # direct dependencies only, so a failing `select-windows-runner` would
-    # otherwise reach this gate as nothing at all while its dependents report
-    # `skipped`, which is the shape the step below is written to catch.
-    needs: [changes, select-windows-runner, test, test-changed, storage-policy, api-usage, gates, platform-macos, macos-control, platform-windows, keyring-smoke, docker-smoke, docs-site-build, structure-gate, privacy-gate, npm-global-smoke, widget, desktop-shell, setup-action, remote-helper]
+    needs: [changes, static, test, test-changed, gates, platform-macos, macos-control, platform-windows, keyring-smoke, docker-smoke, netns-parity, docs-site-build, npm-global-smoke, widget, desktop-shell, setup-action, remote-helper]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
-      # Read-only, and only for this job: the Windows assertion below reads the run's own
-      # job list through the Actions API. The workflow default stays `contents: read`.
-      actions: read
+      actions: read # the Windows assertion reads this run's own job list
       pull-requests: read # the labels, read again at the end
     steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          ref: ${{ needs.changes.outputs.checkout_ref }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci
       - name: Assert every job this event requested succeeded
         shell: bash
         env:
@@ -1771,225 +1371,39 @@ jobs:
           CHANGES_FAST: ${{ needs.changes.outputs.fast }}
           CHANGES_PACKAGING: ${{ needs.changes.outputs.packaging }}
           CHANGES_DOCS: ${{ needs.changes.outputs.docs }}
-          CHANGES_STRUCTURE: ${{ needs.changes.outputs.structure }}
           CHANGES_SETUP_ACTION: ${{ needs.changes.outputs.setup_action }}
           CHANGES_REMOTE_HELPER: ${{ needs.changes.outputs.remote_helper }}
           CHANGES_DOCKER: ${{ needs.changes.outputs.docker }}
           CHANGES_KEYRING: ${{ needs.changes.outputs.keyring }}
           CHANGES_NATIVE: ${{ needs.changes.outputs.native }}
           CHANGES_DESKTOP: ${{ needs.changes.outputs.desktop }}
+          CHANGES_WINDOWS: ${{ needs.changes.outputs.windows }}
+          WANT_TRAIN: ${{ needs.changes.outputs.want_train }}
           WANT_WINDOWS: ${{ needs.changes.outputs.want_windows }}
           WANT_MACOS: ${{ needs.changes.outputs.want_macos }}
+          WANT_NO_REUSE: ${{ needs.changes.outputs.want_no_reuse }}
+          REUSE_ALLOWED: ${{ needs.changes.outputs.reuse_allowed }}
+          REUSE_PLAN: ${{ needs.changes.outputs.reuse_plan }}
+          MANIFEST_ARTIFACT_NAME: ${{ needs.changes.outputs.manifest_artifact_name }}
+          MANIFEST_SHA256: ${{ needs.changes.outputs.manifest_sha256 }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD_REPO_FULL_NAME: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          PR_BASE_REPO_ID: ${{ github.event.pull_request.base.repo.id }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          GITHUB_ACTOR: ${{ github.actor }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          echo "$RESULTS" | jq .
-
-          # This gate used to accept `skipped` from any job, unconditionally, because that is
-          # how a trigger-scoped job reports when the workflow declines to run it. The cost of
-          # that shortcut is that it cannot tell "this event did not ask for the job" apart
-          # from "this event asked and the job never started" — and the second one is real:
-          # on run 35112645195 a Windows job reported `skipped` with zero steps while the
-          # aggregate concluded success.
-          #
-          # So derive what THIS event asked for, from the same conditions the jobs carry, and
-          # require `success` from every requested job and `skipped` from every other one.
-          # Both directions are checked: a job that runs when the gate did not expect it means
-          # this list and that job's `if:` have drifted, which is worth a human reading.
-          scoped=requested
-          if [ "$EVENT_NAME" = "pull_request" ] && [ "$CHANGES_CI" != "true" ]; then
-            scoped=not-requested
-          fi
-          full_tests=$scoped # the fast lane swaps the shards for test changed; unset = full
-          changed_tests=not-requested
-          if [ "$EVENT_NAME" = "pull_request" ] && [ "$scoped" = requested ] && [ "${CHANGES_FAST:-false}" = "true" ]; then
-            full_tests=not-requested
-            changed_tests=requested
-          fi
-          # widget never runs on a pull request, and platform-macos only with its label.
-          # desktop-shell (ubuntu) carries the ordinary scope gate AND the native or
-          # package-E2E path filters. This mirrors those expressions exactly; where it
-          # disagrees with the jobs' own `if:`, the gate fails by name instead of demanding
-          # success from a job that was deliberately left unselected.
-          native=not-requested
-          if [ "$EVENT_NAME" != "pull_request" ]; then
-            native=requested
-          fi
-          macos=$native
-          if [ "${WANT_MACOS:-false}" = "true" ]; then
-            macos=requested
-          fi
-          desktop_shell=not-requested
-          if [ "$EVENT_NAME" != "pull_request" ] || { [ "$CHANGES_CI" = "true" ] && { [ "$CHANGES_NATIVE" = "true" ] || [ "$CHANGES_DESKTOP" = "true" ]; }; }; then
-            desktop_shell=requested
-          fi
-          packaging=not-requested
-          if [ "$CHANGES_PACKAGING" = "true" ]; then
-            packaging=requested
-          fi
-          docs=not-requested
-          if [ "$CHANGES_DOCS" = "true" ]; then
-            docs=requested
-          fi
-          structure=not-requested
-          if [ "$CHANGES_STRUCTURE" = "true" ]; then
-            structure=requested
-          fi
-          setup_action=not-requested
-          if [ "$CHANGES_SETUP_ACTION" = "true" ]; then
-            setup_action=requested
-          fi
-          remote_helper=not-requested
-          if [ "$CHANGES_REMOTE_HELPER" = "true" ]; then
-            remote_helper=requested
-          fi
-          # docker-smoke and keyring-smoke follow the ci scope, narrowed on a pull request to
-          # their own filters. Mirrors their `if:` exactly, like desktop_shell above.
-          docker=$scoped
-          if [ "$EVENT_NAME" = "pull_request" ] && [ "$CHANGES_DOCKER" != "true" ]; then
-            docker=not-requested
-          fi
-          keyring=$scoped
-          if [ "$EVENT_NAME" = "pull_request" ] && [ "$CHANGES_KEYRING" != "true" ]; then
-            keyring=not-requested
-          fi
-          # privacy-gate runs exactly where `gates` (scoped) does not, on every
-          # pull request the ci filter declines. Deriving it from `scoped` keeps
-          # the two scans complementary here as they are in the jobs' own
-          # conditions.
-          privacy=not-requested
-          if [ "$scoped" = not-requested ]; then
-            privacy=requested
-          fi
-          dispatch=not-requested
-          windows=not-requested
-          if [ "$EVENT_NAME" = "schedule" ]; then
-            # The nightly safety net is the full lane=all matrix.
-            dispatch=requested
-            windows=requested
-          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            # Mirror the diagnostic job allowlist: only lane=macos-control requests the
-            # unsharded control; release-gates requests neither suite.
-            if [ "$LANE" = "macos-control" ]; then
-              dispatch=requested
-            fi
-            # Only the default/all lane requests the Windows suite shards.
-            if [ -z "$LANE" ] || [ "$LANE" = "all" ]; then
-              windows=requested
-            fi
-          elif [ "$EVENT_NAME" = "pull_request" ] && [ "${WANT_WINDOWS:-false}" = "true" ]; then
-            windows=requested
-          fi
-
-          # One line per job, mirroring that job's own `if:`. Adding a job to this workflow
-          # without adding it here fails the gate by name rather than passing unnoticed.
-          GATED_JOBS="changes select-windows-runner test test-changed storage-policy api-usage gates"
-          GATED_JOBS="$GATED_JOBS platform-macos keyring-smoke docker-smoke npm-global-smoke"
-          GATED_JOBS="$GATED_JOBS macos-control platform-windows docs-site-build"
-          GATED_JOBS="$GATED_JOBS structure-gate widget"
-          GATED_JOBS="$GATED_JOBS desktop-shell"
-          GATED_JOBS="$GATED_JOBS setup-action remote-helper"
-          GATED_JOBS="$GATED_JOBS privacy-gate"
-
-          expected_for() {
-            case "$1" in
-              changes|select-windows-runner) echo requested ;;
-              test) echo "$full_tests" ;;
-              test-changed) echo "$changed_tests" ;;
-              storage-policy|api-usage|gates)
-                echo "$scoped" ;;
-              docker-smoke) echo "$docker" ;;
-              keyring-smoke) echo "$keyring" ;;
-              platform-macos) echo "$macos" ;;
-              widget) echo "$native" ;;
-              desktop-shell) echo "$desktop_shell" ;;
-              npm-global-smoke) echo "$packaging" ;;
-              docs-site-build) echo "$docs" ;;
-              structure-gate) echo "$structure" ;;
-              setup-action) echo "$setup_action" ;;
-              remote-helper) echo "$remote_helper" ;;
-              privacy-gate) echo "$privacy" ;;
-              macos-control) echo "$dispatch" ;;
-              platform-windows) echo "$windows" ;;
-              *) echo undeclared ;;
-            esac
-          }
-
-          bad=""
-          fail() {
-            bad="${bad}$1
-          "
-          }
-
-          while IFS='=' read -r job result; do
-            [ -n "$job" ] || continue
-            case "$(expected_for "$job")" in
-              undeclared)
-                fail "$job has no expectation in this gate; add it here when you add the job" ;;
-              requested)
-                [ "$result" = "success" ] \
-                  || fail "$job was requested by $EVENT_NAME but reported '$result'" ;;
-              *)
-                [ "$result" = "skipped" ] \
-                  || fail "$job was not requested by $EVENT_NAME but reported '$result'" ;;
-            esac
-          done <<RESULTS_EOF
-          $(echo "$RESULTS" | jq -r 'to_entries | .[] | "\(.key)=\(.value.result)"')
-          RESULTS_EOF
-
-          # The inverse: a job named here that has left `needs` would otherwise go unchecked.
-          for job in $GATED_JOBS; do
-            echo "$RESULTS" | jq -e --arg job "$job" 'has($job)' >/dev/null \
-              || fail "$job is expected by this gate but is missing from its needs list"
-          done
-
-          # A matrix reports one rolled-up result, and that rollup cannot see a leg that never
-          # started: five successes and one skipped leg roll up to `success`. No matrix here
-          # carries a per-leg `if:`, so a leg can only be skipped when its whole job is, which
-          # the expectation table above already catches. What that table cannot catch is a
-          # matrix that produced FEWER legs than the eight a dispatch is run to read, so count
-          # them by name.
-          if [ "$windows" = requested ]; then
-            shards=8
-            # `filter=latest` (the default) is the latest execution of each job in the run,
-            # which is what a human reading the run sees. Asking for one ATTEMPT instead would
-            # fail every partial re-run: "Re-run failed jobs" puts only the repaired shard in
-            # the new attempt, so the five that already passed would read as missing.
-            legs="$(gh api --paginate \
-              "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?filter=latest&per_page=100" \
-              --jq '.jobs[] | select(.name | test("^windows [0-9]+/[0-9]+$")) | "\(.name)=\(.conclusion)"' \
-              | LC_ALL=C sort -u)"
-            printf 'windows legs:\n%s\n' "$legs"
-            shard=1
-            while [ "$shard" -le "$shards" ]; do
-              printf '%s\n' "$legs" | grep -Fqx "windows ${shard}/${shards}=success" \
-                || fail "windows ${shard}/${shards} did not report success"
-              shard=$(( shard + 1 ))
-            done
-            found="$(printf '%s\n' "$legs" | grep -c . || true)"
-            [ "$found" -eq "$shards" ] \
-              || fail "expected ${shards} windows shard results, found ${found}"
-          fi
-
-          if [ -n "$bad" ]; then
-            printf '%s' "$bad" | sed -e 's/^ *//' -e '/^$/d' -e 's/^/::error::/'
-            exit 1
-          fi
-          echo "Every job requested by ${EVENT_NAME} succeeded; every job it did not request was skipped."
-
-      # The labels as they are now must be the ones this run read, or a green `ci` would answer for
-      # lanes that never ran. This also covers "Re-run failed jobs", which keeps the old reading.
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        if: github.event_name == 'pull_request'
-        with:
-          ref: ${{ needs.changes.outputs.checkout_ref }}
-          persist-credentials: false
-          sparse-checkout: scripts/ci
+        run: bash scripts/ci/assert-requested-jobs.sh
+      # A green `ci` must not answer for lanes that never ran, so the labels have to be the ones this run read.
+      # This also covers "Re-run failed jobs", which keeps the old reading.
       - name: Assert the opt-in labels are still the ones this run read
         if: github.event_name == 'pull_request'
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           GH_TOKEN: ${{ github.token }}
-          USED: full=${{ needs.changes.outputs.want_full }} windows=${{ needs.changes.outputs.want_windows }} macos=${{ needs.changes.outputs.want_macos }}
+          USED: full=${{ needs.changes.outputs.want_full }} train=${{ needs.changes.outputs.want_train }} windows=${{ needs.changes.outputs.want_windows }} macos=${{ needs.changes.outputs.want_macos }} no_reuse=${{ needs.changes.outputs.want_no_reuse }}
         run: bash scripts/ci/pull-request-labels.sh --unchanged "$USED"

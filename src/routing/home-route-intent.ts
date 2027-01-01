@@ -1,4 +1,6 @@
 /** Upgrade bridge: existing journaled integrations are Home intent, never unowned file guesses. */
+import { readRawConfigJson } from "../config/persist-unlocked";
+import { assertPersistedConfigNotNewer } from "../config/persisted-mutation";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
@@ -7,7 +9,7 @@ import { listAsideProfileStores } from "../integrations/aside-profile-context";
 import { asideHomeDir } from "../clients/config-export";
 import { parseRouteClientIntent, projectHomeRouteIntent, ROUTE_CLIENT_IDS, type HomeRouteIntentDocument, type RouteClientId, type RouteClientIntent, type RouteIntentState } from "../link/route-intent";
 import { dropHomeNativeOverrides, homeRouteIntentInUse, readRouteIntentState, setRouteClientIntent, updateRouteIntentState } from "./route-intent-state";
-import { captureHomeRouteDefaults, durableHomeNativeRouteDefaults, fillHomeNativeRouteDefaults, homeHasLinks, type CaptureHomeRouteDefaultsOptions } from "./home-route-capture";
+import { captureHomeRouteDefaults, durableHomeNativeRouteDefaults, fillHomeNativeRouteDefaults, homeHasLinks, nativeRouteDefaultsCaptured, type CaptureHomeRouteDefaultsOptions } from "./home-route-capture";
 import { withConfigMutationLockSync } from "../config/mutation-lock";
 import { readConfigDiagnostics } from "../config";
 import { packageVersion } from "../lib/package-version";
@@ -42,9 +44,7 @@ export function readHomeRouteIntentState(config: OcxConfig, options: { store?: I
 
 /**
  * For status reads and the Home's own sync: existing Aside ownership that cannot be named by stable
- * userIds leaves the Children's Aside default unresolved. The returned state then carries a
- * placeholder off default only so a document can be projected; a device without its own Aside entry
- * must be reported as unresolved (`routeToAsideUnresolved`), never as off.
+ * userIds leaves the Children's Aside default unresolved.
  */
 export function readHomeRouteIntentStateAsideTolerant(config: OcxConfig, options: { state?: RouteIntentState } = {}): { state: RouteIntentState; asideUnresolved: boolean } {
   try { return { state: readHomeRouteIntentState(config, options), asideUnresolved: false }; }
@@ -59,8 +59,6 @@ export function readHomeRouteIntentStateAsideTolerant(config: OcxConfig, options
 /**
  * The Aside intent the Home's current Aside ownership amounts to: the stable userIds of every owned
  * profile, all profiles under the all-profiles policy, or undefined when nothing is owned.
- * `extraProfileIds` adds profiles about to be enabled, so a caller can refuse before writing
- * anything when one of them has no stable userId. Throws HomeAsideIntentDerivationError.
  */
 export function deriveHomeAsideIntent(config: OcxConfig, options: { store?: IntegrationStateStore; home?: string; extraProfileIds?: readonly number[] | "all" } = {}): RouteClientIntent | undefined {
   const store = options.store ?? createIntegrationStateStore();
@@ -100,8 +98,7 @@ export function deriveHomeAsideIntent(config: OcxConfig, options: { store?: Inte
 /**
  * Records a Home Aside profile change (the dashboard, `ocx integration client enable --client aside
  * --profile N`, an Aside restore) as the Home's `devices.home.aside` decision, naming the stable
- * userIds of every profile it owns afterwards, so ocx sync keeps it. Only once the Home uses route
- * intent; returns whether a decision was recorded. Throws HomeAsideIntentDerivationError.
+ * userIds of every profile it owns afterwards, so ocx sync keeps it.
  */
 export function recordHomeAsideDecision(config: OcxConfig): boolean {
   return withConfigMutationLockSync(() => {
@@ -111,14 +108,13 @@ export function recordHomeAsideDecision(config: OcxConfig): boolean {
   });
 }
 
-/**
- * Capture defaults before a local materializer changes native switches or owners. The native
- * defaults come from the shared one-time capture; every other client from ownership or builtin.
- * A Home-only decision passes `whenLinked`, the rule every Home-only switch writer follows: a Home
- * without links has no Child to protect, so nothing reads or writes route-intent.json for it. Saving
- * ownership defaults there would pin clients the dashboard later turns on (ocx sync applies saved
- * defaults), and a damaged file would block a toggle that never needed it.
- */
+/** Whether the all-profiles policy, which decides the Children's Aside default, reads differently in the file. */
+function asidePolicyDiffersFromFile(config: OcxConfig): boolean {
+  const saved = readRawConfigJson()?.asideProfileSync as { allProfiles?: unknown } | undefined;
+  return (saved?.allProfiles === true) !== (config.asideProfileSync?.allProfiles === true);
+}
+
+/** Capture defaults before a local materializer changes native switches or owners. */
 export function initializeHomeRouteIntentDefaults(config: OcxConfig, version: string, decidingDefault?: RouteClientId,
   options: CaptureHomeRouteDefaultsOptions = {}): void {
   if (options.whenLinked && !homeHasLinks()) return;
@@ -126,6 +122,9 @@ export function initializeHomeRouteIntentDefaults(config: OcxConfig, version: st
     // Every default is derived before anything is written: an Aside refusal leaves the file as it was.
     const native = durableHomeNativeRouteDefaults(config);
     const prior = readRouteIntentState();
+    // A default is saved once and for good, so it must not come from the memory of a server whose file
+    // a later build has replaced.
+    if ((native && !nativeRouteDefaultsCaptured(prior)) || (prior.defaults.aside === undefined && asidePolicyDiffersFromFile(config))) assertPersistedConfigNotNewer();
     if (native) fillHomeNativeRouteDefaults(prior, native);
     if (decidingDefault) prior.defaults[decidingDefault] = { enabled: false };
     const inherited = projectHomeRouteIntent(config, version, undefined, readHomeRouteIntentState(config, { state: prior }));
@@ -140,11 +139,8 @@ export function initializeHomeRouteIntentDefaults(config: OcxConfig, version: st
 }
 
 /**
- * The link listener's capture of every default a Child inherits, from the Home's durable config:
- * the native switches and the file clients' ownership, frozen in one write. An upgraded Home that
- * saved only the native defaults gets the rest here, so a later dashboard toggle cannot move a
- * Child's default. When existing Aside ownership cannot be resolved nothing else is saved; the
- * native defaults are then captured on their own and the error is raised so the listener retries.
+ * The link listener's capture of every default a Child inherits, from the Home's durable config: the
+ * native switches and the file clients' ownership, frozen in one write.
  */
 export function captureChildRouteDefaults(): void {
   const latest = readConfigDiagnostics();
@@ -158,10 +154,7 @@ export function captureChildRouteDefaults(): void {
   }
 }
 
-/**
- * What a Child inherits. Never reads the Home's live native switches; see home-route-capture.
- * A pure read: enrollment and the link listener's start have already captured the native defaults.
- */
+/** What a Child inherits. Never reads the Home's live native switches; see home-route-capture. */
 export function projectChildRouteIntent(config: OcxConfig, version: string, deviceId: string): HomeRouteIntentDocument {
   const { state, asideUnresolved } = readHomeRouteIntentStateAsideTolerant(config);
   if (asideUnresolved && state.devices[deviceId]?.aside === undefined) throw new HomeAsideIntentDerivationError(undefined);

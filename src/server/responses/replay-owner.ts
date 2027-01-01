@@ -1,3 +1,5 @@
+import { expandPreviousResponseInput, previousResponseRestoredBytes } from "../../responses/state";
+import { requestBodyFactsHolder } from "../request-body-facts";
 import { responseReplayOwnerKey } from "../../responses/state/replay-owner";
 import { connectionReplayScopeForThread, connectionReplayScopeOwnerKey } from "../../responses/state/connection-scope";
 import type { HandleResponsesOptions } from "./core-options";
@@ -88,4 +90,11 @@ export function selectResponseReplayOwner(
     replayOwnerKey: strict ? credentialOwnerKey ?? connectionReplayScopeOwnerKey(replayConnectionScope) ?? null : undefined,
     replayConnectionScope,
   };
+}
+
+export function expandRequestHistory(req: Request, body: unknown, threadId: string | undefined, ownerKey: string | null | undefined): unknown {
+  const expanded = expandPreviousResponseInput(body, threadId, ownerKey);
+  const restored = previousResponseRestoredBytes(expanded);
+  if (restored > 0) requestBodyFactsHolder(req).extraBytes = restored;
+  return expanded;
 }

@@ -480,12 +480,10 @@ describe("stateful paths", () => {
       channel.observe({ type: "response.completed", response: { id: parent, output: [
         { type: "function_call", call_id: "c", name: "fixture", arguments: "{}" },
       ] } });
-      // The client can omit the pinned model, but the upstream frame still includes it.
       const over = { type: wire.type, previous_response_id: parent, input: [{ ...result, output: result.output + "!" }] };
       expect(bytes(JSON.stringify(over))).toBeLessThan(limit);
       expect(() => channel.continue(over)).toThrow(NativeSteeringError);
       expect(journal).toEqual(["response.steer"]);
-      // WebSocket streaming is implicit. The extra client field never goes on the wire.
       expect(channel.continue({ ...wire, stream: true })).toBe(true);
       await received(3);
       expect(journal).toEqual(["response.steer", "response.create"]);

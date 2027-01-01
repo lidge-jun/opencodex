@@ -1,3 +1,4 @@
+import { launcherServiceSource } from "../helpers/launcher-service-source";
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -9,6 +10,8 @@ import { isProcessAlive, killProxy } from "../../src/lib/process-control";
 import { createIsolatedTestEnvironment } from "../../scripts/test";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoRoot as resolveRepoRoot } from "../helpers/repo-root";
+import { npmStubCases, npmStubInstallCase } from "../helpers/npm-registry-stub";
+import { copyRuntimeDependencies, copyUpdateRuntime, linkUpdateSource } from "../helpers/update-runtime-tree";
 
 const repoRoot = resolveRepoRoot();
 
@@ -40,7 +43,8 @@ function freePort(): Promise<number> {
  * exists to stop a HUNG proxy, not to assert a boot deadline the suite never intended to
  * enforce — a slow-but-live proxy must still pass.
  */
-const UPDATE_SPAWN_TIMEOUT_MS = 30_000;
+// The updater alone waits up to 30s for the proxy that it starts again.
+const UPDATE_SPAWN_TIMEOUT_MS = 60_000;
 // 45s exhausted repeatedly on loaded shared runners (46-47s failures recorded
 // on at least four unrelated PRs; the detached Bun proxy can take >45s to
 // serve /healthz there). 90s keeps the derived case budget honest below.
@@ -242,10 +246,7 @@ function instrumentRecoveryLauncher(source: string, directory: string, serviceHo
     source = source.replace(needle, () => replacement);
   };
   replaceOnce('import { probeSpawn, probeSpawnSync } from "../src/update/mutation-guard.mjs";', recoveryInstrumentationPrelude(directory));
-  const boot = 'const probe = bootRestoreProbe(resolve(here, ".."));';
-  replaceOnce(boot, `fixtureStatus("boot-restore-enter");\n    ${boot}\n    fixtureStatus("boot-restore-result", { action: probe.action });`);
-  replaceOnce('} catch { /* the probe must never block launch */ }', '} catch (error) { fixtureStatus("boot-restore-error", recoveryErrorFields(error)); /* the probe must never block launch */ }');
-  const runtime = 'const bunRuntime = resolveBun({ allowInstall: !passiveSync && !orchestratedUpdate && !passiveCapabilities && !codexCliUpdateInspection, allowMissing: orchestratedUpdate || passiveSync });';
+  const runtime = 'const bunRuntime = resolveBun({ allowInstall: !passiveSync && !orchestratedUpdate && !passiveDiscovery && !codexCliUpdateInspection, allowMissing: orchestratedUpdate || passiveSync });';
   replaceOnce(runtime, `fixtureStatus("runtime-resolution-enter");\n${runtime}\nfixtureStatus("runtime-resolved", { source: bunRuntime.source });`);
   const install = 'const r = probeSpawnSync(process.execPath, [installJs], { stdio: "inherit" });';
   replaceOnce(install, `fixtureStatus("runtime-install-enter");\n    ${install}\n    fixtureStatus("runtime-install-result", { exitCode: r.status, signal: r.signal, ...recoveryErrorFields(r.error) });`);
@@ -257,6 +258,8 @@ function instrumentRecoveryLauncher(source: string, directory: string, serviceHo
   replaceOnce('child.on("error", err => {', `child.on("error", err => {
   fixtureStatus("runtime-spawn-error", recoveryErrorFields(err));`);
   replaceOnce('forwarding.attach(child);', 'forwarding.attach(child);\nchild.on("spawn", () => fixtureStatus("runtime-spawned", { pid: child.pid }));');
+  // The download succeeds beside the proxy. What fails is the first move after the stop.
+  if (serviceHome) replaceOnce("deps: adapter.deps,", 'deps: { rename() { throw Object.assign(new Error("fixture: the package folder is locked"), { code: "EXDEV" }); } },');
   // Host service-manager availability must not choose this fixture's recovery policy.
   if (serviceHome) replaceOnce('() => readNodeUpdateHome(authorityLauncher)', `() => ({ kind: ${JSON.stringify(serviceHome)} })`);
   return source;
@@ -346,9 +349,7 @@ describe("bounded recovery diagnostics", () => {
   test("instrumentation fails closed if any selected launcher seam disappears or duplicates", () => {
     const seams = [
       'import { probeSpawn, probeSpawnSync } from "../src/update/mutation-guard.mjs";',
-      'const probe = bootRestoreProbe(resolve(here, ".."));',
-      '} catch { /* the probe must never block launch */ }',
-      'const bunRuntime = resolveBun({ allowInstall: !passiveSync && !orchestratedUpdate && !passiveCapabilities && !codexCliUpdateInspection, allowMissing: orchestratedUpdate || passiveSync });',
+      'const bunRuntime = resolveBun({ allowInstall: !passiveSync && !orchestratedUpdate && !passiveDiscovery && !codexCliUpdateInspection, allowMissing: orchestratedUpdate || passiveSync });',
       'const r = probeSpawnSync(process.execPath, [installJs], { stdio: "inherit" });',
       'const child = probeSpawn(bun,', 'child.on("exit", (code, signal) => {',
       'child.on("error", err => {', 'forwarding.attach(child);',
@@ -427,16 +428,16 @@ describe("bounded recovery diagnostics", () => {
   });
 
   test("instrumented inert launcher records milestones without changing error/exit handlers", () => {
-    const inertSource = `import { probeSpawn, probeSpawnSync } from "../src/update/mutation-guard.mjs";
+  const inertSource = `import { probeSpawn, probeSpawnSync } from "../src/update/mutation-guard.mjs";
 try {
-  const probe = bootRestoreProbe(resolve(here, ".."));
-} catch { /* the probe must never block launch */ }
+  runLauncherUpdateStartup({ home: configDir(), packageDir: resolve(here, ".."), updaterIsRunning });
+} catch { /* startup recovery never blocks launch */ }
 function resolveBun() {
   const r = probeSpawnSync(process.execPath, [installJs], { stdio: "inherit" });
   return { source: "bundled", path: "fixture-bun" };
 }
 const passiveSync = false;
-const bunRuntime = resolveBun({ allowInstall: !passiveSync && !orchestratedUpdate && !passiveCapabilities && !codexCliUpdateInspection, allowMissing: orchestratedUpdate || passiveSync });
+const bunRuntime = resolveBun({ allowInstall: !passiveSync && !orchestratedUpdate && !passiveDiscovery && !codexCliUpdateInspection, allowMissing: orchestratedUpdate || passiveSync });
 const bun = bunRuntime.path;
 const forwarding = { attach() {}, clear() { events.push("clear"); } };
 const child = probeSpawn(bun, ["fixture-cli", "start"], childOptions);
@@ -470,7 +471,7 @@ return child;`;
       process: { argv: ["node", "fixture", "start"], pid: 123, execPath: "node", on: () => {},
         exit: (code: number) => events.push(code), kill: (pid: number, signal: string) => events.push([pid, signal]) },
       bootRestoreProbe: () => ({ action: "none" }), resolve: () => "/fixture", here: "/fixture",
-      installJs: "fixture-install", orchestratedUpdate: false, passiveCapabilities: false,
+      installJs: "fixture-install", orchestratedUpdate: false, passiveDiscovery: false,
       codexCliUpdateInspection: false, childOptions, events,
     };
     const execute = new Function("io", `const { ${Object.keys(io).join(", ")} } = io;\n${source}`);
@@ -485,7 +486,7 @@ return child;`;
     expect(events.slice(-3)).toEqual(["clear", failure, 1]);
     const decoded = recoveryStatusRecords(records.join(""));
     expect(decoded.map(row => row.event)).toEqual([
-      "launcher-start", "boot-restore-enter", "boot-restore-result", "runtime-resolution-enter",
+      "launcher-start", "runtime-resolution-enter",
       "runtime-install-enter", "runtime-install-result", "runtime-resolved", "runtime-spawn-call",
       "runtime-spawned", "runtime-exit", "runtime-exit", "runtime-spawn-error",
     ]);
@@ -587,7 +588,8 @@ describe("update stops the running proxy before replacing files", () => {
     expect(launcherGate).toBeLessThan(launcherTrayStop);
     expect(launcherGate).toBeLessThan(launcherProxyStop);
     // #6288: the stage installs into the very cache root the gate checked.
-    expect(launcherSource.indexOf("cachePath: npmCachePath,")).toBeGreaterThan(launcherSource.indexOf("transactionalNpmUpdate({"));
+    const preparation = launcherSource.slice(launcherSource.indexOf("await prepareNpmUpdate({"), launcherSource.indexOf("preparedNpm = preparation.prepared"));
+    expect(preparation).toContain("cachePath: npmCachePath,");
   });
 
   test("npm launcher update path stops via its own launcher path before npm install", () => {
@@ -595,7 +597,12 @@ describe("update stops the running proxy before replacing files", () => {
     const stopAt = launcherSource.indexOf('guardedSpawnSync(homePolicy.authorizeMutation, serviceWasInstalled ? "service" : "runtime", process.execPath, stopArgs');
     // #1942: the destructive step is now the transactional staged update, not a direct
     // global npm install. The stop must still precede it.
-    const installAt = launcherSource.indexOf("transactionalNpmUpdate({");
+    const installAt = launcherSource.indexOf("transactionalNpmUpdateAsync({");
+    // U-09a: the download and its checks come first, so that a failure there never stops the proxy.
+    const prepareAt = launcherSource.indexOf("await prepareNpmUpdate({");
+    expect(prepareAt).toBeGreaterThan(-1);
+    expect(prepareAt).toBeLessThan(stopAt);
+    expect(launcherSource.slice(prepareAt, launcherSource.indexOf("preparedNpm = preparation.prepared"))).not.toContain('"stop"');
     expect(stopAt).toBeGreaterThan(-1);
     expect(installAt).toBeGreaterThan(-1);
     expect(stopAt).toBeLessThan(installAt);
@@ -628,18 +635,19 @@ describe("update stops the running proxy before replacing files", () => {
     // stop a working proxy and then fail to bring its service back.
     expect(updateSource).toContain("serviceReinstallArgs()");
     expect(launcherSource).toContain("aborting the update");
-    expect(launcherSource).toContain('"service", "repair"');
+    expect(launcherServiceSource).toContain('"service", "repair"');
     // The launcher reads the shared active/default state-path set for service-installed
     // detection and the authoritative backend on the genuinely-absent install fallback.
     expect(launcherSource).toContain("serviceStateFilesFor");
     // That marker can be STALE, so the fallback asks for structured state rather than
     // parsing a failure message; bin/ocx.mjs is plain Node and cannot import
     // diagnoseService(), so it reads startup.serviceInstalled from `status --json`.
-    expect(launcherSource).toContain("startup?.serviceInstalled");
+    expect(launcherServiceSource).toContain("startup?.serviceInstalled");
     expect(updateSource).toContain("OCX_BAKE_PORT");
     expect(launcherSource).toContain("OCX_BAKE_PORT");
+    expect(launcherServiceSource).toContain("OCX_BAKE_PORT");
     // Live runtime port 10100 must not be discarded as a missing-port sentinel.
-    expect(launcherSource).toContain("sawRuntimePort");
+    expect(launcherServiceSource).toContain("sawRuntimePort");
     expect(updateSource).toContain("runtimeTrusted");
   });
 
@@ -679,7 +687,7 @@ describe("update stops the running proxy before replacing files", () => {
         }
         writeFileSync(launcher, instrumentRecoveryLauncher(launcherSource, diagnostics, "unknown"));
         chmodSync(launcher, 0o755);
-        symlinkSync(join(repoRoot, "src"), join(packageRoot, "src"), "dir");
+        linkUpdateSource(packageRoot);
         symlinkSync(bundledBun, join(packageRoot, "node_modules", "bun"), "dir");
         writeFileSync(join(packageRoot, "package.json"), JSON.stringify({
           name: "@bitkyc08/opencodex",
@@ -688,17 +696,22 @@ describe("update stops the running proxy before replacing files", () => {
         }));
         writeFileSync(join(opencodexHome, "config.json"), JSON.stringify({ port }));
         writeFileSync(join(opencodexHome, "runtime-port.json"), JSON.stringify({ port, pid: 999_999_999 }));
+        const published = join(root, "published");
+        mkdirSync(published);
+        copyUpdateRuntime(published);
+        copyRuntimeDependencies(published);
+        writeFileSync(join(published, "package.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")), version: "2.0.0" }));
         writeFileSync(fakeNpm, `#!/bin/sh
 case "$1" in
-  view)
-    if [ "$3" = "dist.integrity" ]; then printf 'sha512-testfixturevalue000000000\\n'; else printf '2.0.0\\n'; fi
-    ;;
+${npmStubCases("2.0.0")}
   config) printf '%s\\n' "$OCX_FAKE_NPM_CACHE" ;;
-  install) exit 1 ;;
+${npmStubInstallCase(published)}
   *) exit 1 ;;
 esac
 `);
         chmodSync(fakeNpm, 0o755);
+        // The staged version asks for itself. Without this it would see a service of the machine that runs the test.
+        writeFileSync(join(fakeBin, "systemctl"), '#!/bin/sh\nprintf "LoadState=not-found\\nActiveState=inactive\\nFragmentPath=\\nNeedDaemonReload=no\\n"\n', { mode: 0o755 });
 
         // Resolve wrapper-managed Node to its actual executable: wrappers can prepend
         // their own npm directory to PATH and bypass the fixture's failing npm.
@@ -712,7 +725,10 @@ esac
         });
         const refusal = refused.stdout.toString() + refused.stderr.toString();
         expect(refused.exitCode, refusal).toBe(1);
-        expect(refusal).toContain("service registration ownership could not be verified");
+        // Nothing was stopped for an unknown service, so there is nothing to bring back either.
+        expect(refusal).toContain("update failed (swap-backup)");
+        expect(refusal).toContain("The previous version is still installed.");
+        expect(refusal).not.toContain("restarting the previous version");
         expect(refusal).not.toContain("Stopping the running proxy before updating");
         expect(refusal).not.toContain(`Attempting to restart the proxy on port ${port}.`);
         writeFileSync(launcher, instrumentRecoveryLauncher(launcherSource, diagnostics, "absent"));
@@ -822,7 +838,7 @@ esac
     expect(launcherSource).toContain('name.startsWith("codex-history-backup-") && name.endsWith(".json")');
     expect(launcherSource).toContain("if (historyOnlyStop || historyRestoreIncomplete())");
     const warnAt = launcherSource.indexOf("Codex resume-history metadata restore is incomplete");
-    const installAt = launcherSource.indexOf("transactionalNpmUpdate({");
+    const installAt = launcherSource.indexOf("transactionalNpmUpdateAsync({");
     expect(warnAt).toBeGreaterThan(-1);
     expect(installAt).toBeGreaterThan(-1);
     expect(warnAt).toBeLessThan(installAt);
@@ -846,7 +862,7 @@ esac
   });
 
   test("the Node updater holds one authority from stop permission through replacement", () => {
-    const leaseAt = launcherSource.indexOf("let updateLease = acquireOwnershipMutationLease(");
+    const leaseAt = launcherSource.indexOf("reacquireUpdateLease();", launcherSource.indexOf("const stopForReplacement = async"));
     const lockedPlanAt = launcherSource.indexOf("const lockedPlan = planUpdateRuntimeHandling(", leaseAt);
     const stopAt = launcherSource.indexOf('[launcher, "stop"]', lockedPlanAt);
     const replacementAt = launcherSource.indexOf("const replacementOwnership = readOwnership()", stopAt);
@@ -862,11 +878,13 @@ esac
     expect(launcherSource.slice(stopEnvAt, replacementAt)).toContain("env: stopEnv");
     expect(launcherSource.slice(lockedPlanAt, stopAt)).toContain("!runtimePlan.mayStopRuntime");
     const packageReplacement = launcherSource.slice(stopAt, launcherSource.indexOf("const postInstallPlan", stopAt));
-    expect(packageReplacement.match(/unprivilegedOwnershipMutationEnvironment/g)).toHaveLength(5); // Windows npm, both POSIX npm paths, both pnpm paths.
+    expect(packageReplacement.match(/unprivilegedOwnershipMutationEnvironment/g)).toHaveLength(2); // Both pnpm paths. npm does not run after the stop.
+    const npmInstaller = launcherSource.slice(launcherSource.indexOf("const installWithNpm = "), launcherSource.indexOf("const unconfirmedInstaller"));
+    expect(npmInstaller.match(/unprivilegedOwnershipMutationEnvironment/g)).toHaveLength(2); // Windows and POSIX.
   });
 
   test("replacement refusal reaches owner-aware recovery before releasing authority", () => {
-    const refusalAt = launcherSource.indexOf("replacementOwnership.subjectToken !== initialOwnership.subjectToken");
+    const refusalAt = launcherSource.indexOf("replacementOwnership.subjectToken !== admittedToken");
     const recoverAt = launcherSource.indexOf('recoverStoppedRuntimeAfterFailure("replacement was refused")', refusalAt);
     const releaseAt = launcherSource.indexOf("releaseUpdateLease()", recoverAt);
     expect(refusalAt).toBeGreaterThan(-1);

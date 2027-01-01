@@ -1,11 +1,11 @@
 /** @jsxImportSource react */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import ApiKeysWorkspace, { type ApiKeysWorkspaceProps } from "../src/components/apikeys-workspace/ApiKeysWorkspace";
 import { LanguageProvider } from "../src/i18n/provider";
-import type { ApiEndpointInfo, RevealKeyResult } from "../src/pages/api-keys-utils";
+import type { ApiEndpointInfo, RevealKeyResult } from "../src/pages/api-key-policy";
 
 // The key table's own row actions: a delete that is visible without hovering
 // and confirms in place, and a key that reveals its full value on click.
@@ -23,34 +23,22 @@ const AUTH_MATRIX = [
   { endpoint: "/v1/models", bearer: "accepted", dedicated: "accepted", xApiKey: "accepted" },
 ] as const;
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
-let testWindow: Window;
+let dom: DomHarness;
 let active: Root | null = null;
 let rerender: (props: Partial<ApiKeysWorkspaceProps>) => Promise<void> = async () => {};
 
-beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-});
+beforeEach(() => { dom = installDom(); });
 
 afterEach(async () => {
-  if (active) {
-    const root = active;
-    active = null;
-    rerender = async () => {};
-    await act(async () => { root.unmount(); });
-  }
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+  try {
+    if (active) {
+      const root = active;
+      active = null;
+      rerender = async () => {};
+      await act(async () => { root.unmount(); });
+    }
+  } finally {
+    await dom.teardown();
   }
 });
 
@@ -93,7 +81,7 @@ async function mount(props: Partial<ApiKeysWorkspaceProps>): Promise<HTMLDivElem
     onDismissNewKey: () => {},
     onCopyKey: () => {},
     onDelete: async () => true,
-    onRename: async () => true,
+    onRename: async () => ({ ok: true }),
     onModelQueryChange: () => {},
     onRetryModels: () => {},
     onCopyModelId: () => {},

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { parseSkydiveArgs, skydiveHandler, SKYDIVE_USAGE } from "../../src/chatgpt/skydive";
-import { visionIds } from "../../src/chatgpt/skydive-model";
-import { ASK_USAGE, parseAsk } from "../../src/chatgpt/skydive-ask";
+import { ASK_USAGE, parseAsk, parseSkydiveArgs, SKYDIVE_USAGE } from "../../src/chatgpt/skydive-options";
+import { skydiveHandler } from "../../src/chatgpt/skydive-relay";
+import { visionIds } from "../../src/chatgpt/skydive-selector";
 import { skipsCodexShimAutoRestore } from "../../src/cli/preflight-exemptions";
 import { CAPABILITIES } from "../../src/cli/capabilities";
 import { handleChatgptCommand } from "../../src/cli/chatgpt-command";

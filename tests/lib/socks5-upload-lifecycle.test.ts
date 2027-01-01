@@ -139,9 +139,6 @@ function uploadObserver(): { server: TcpServer; uploading: Promise<void> } {
   return { server, uploading };
 }
 
-// A peer may answer a request it has not finished receiving, and a request body may stall. The
-// upload loop used to await the caller's body reader before looking at the socket at all, so
-// those two facts together produced a fetch that never settled with the answer already buffered.
 describe("SOCKS5 upload lifecycle", () => {
   test("an early final response resolves and stops the upload", async () => {
     const uploaded: Buffer[] = [];
@@ -194,7 +191,6 @@ describe("SOCKS5 upload lifecycle", () => {
     try {
       const pending = post(targetPort, proxyPort, body.stream, controller.signal);
       const outcome = pending.then(() => "resolved" as const, (error: unknown) => error);
-      // The upload is now parked on a read the caller's stream will never fulfil.
       expect(await settlesWithin(uploading)).toBe(true);
       controller.abort(reason);
       expect(await settlesWithin(outcome)).toBe(true);
@@ -287,18 +283,6 @@ describe("SOCKS5 upload lifecycle", () => {
     }
   });
   test("interim informational answers are consumed and the upload runs to completion", async () => {
-    /*
-     * A peer may answer 100 and 103 before the request body is finished, and those are not the
-     * answer. The transport consumes them and reads on for the real one while the upload keeps
-     * going; one that treated the first head it saw as final would hand the caller an empty 100
-     * and stop writing mid-body.
-     *
-     * The ordering is arranged rather than hoped for. The rest of the body is withheld until both
-     * interim heads have arrived at this side of the tunnel and the reader has had a scheduling
-     * turn to consume them, and the fetch is required to be unsettled at that moment. So
-     * everything asserted afterwards about the remainder of the upload genuinely happened after
-     * the transport had those answers in hand and had not mistaken either for the final one.
-     */
     let received = "";
     let receivedWhenInformed: number | undefined;
     let markPeerClosed: () => void = () => { /* replaced below */ };

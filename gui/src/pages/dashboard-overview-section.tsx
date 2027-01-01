@@ -6,10 +6,6 @@ import { SectionIndex } from "@/components/v2-proxy/section-index";
 
 type Dash = ReturnType<typeof useDashboardData>;
 
-/*
- * Proxy details overview: the state strip, then the expert settings as titled sections with a
- * sticky index beside them (a scrolling strip above them on narrow screens).
- */
 export function DashboardOverviewSection({ readOnly = false, ...d }: Dash & { readOnly?: boolean }) {
   const items = PROXY_SECTION_IDS.map(([id, key]) => ({ id, label: d.t(key) }));
   return (

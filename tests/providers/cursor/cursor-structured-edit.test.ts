@@ -636,25 +636,23 @@ describe("translateStructuredEditCall", () => {
   });
 
   test("infers Update File + Move to from a git rename", () => {
-    expect(sanitizeCodexApplyPatch([
-      "diff --git a/old.txt b/new.txt",
-      "similarity index 80%",
-      "rename from old.txt",
-      "rename to new.txt",
-      "--- a/old.txt",
-      "+++ b/new.txt",
-      "@@ -1 +1 @@",
-      "-old",
-      "+new",
-    ].join("\n"))).toBe([
-      "*** Begin Patch",
-      "*** Update File: old.txt",
-      "*** Move to: new.txt",
-      "@@",
-      "-old",
-      "+new",
-      "*** End Patch",
-    ].join("\n"));
+    const body = "@@ -1 +1 @@\n-old\n+new";
+    const rename = (diff: string, names: string, files: string) =>
+      [`diff --git ${diff}`, "similarity index 80%", names, files, body].join("\n");
+    expect(sanitizeCodexApplyPatch(rename("a/old.txt b/new.txt", "rename from old.txt\nrename to new.txt", "--- a/old.txt\n+++ b/new.txt")))
+      .toBe("*** Begin Patch\n*** Update File: old.txt\n*** Move to: new.txt\n@@\n-old\n+new\n*** End Patch");
+    const escaped = String.raw`caf\303\251.txt`, normalized = "caf/303/251.txt";
+    for (const source of [true, false]) {
+      const a = source ? normalized : "old.txt", b = source ? "new.txt" : normalized;
+      const diff = source ? `"a/${escaped}" b/${b}` : `a/${a} "b/${escaped}"`;
+      const names = `rename from ${a}\nrename to ${b}`, files = `--- a/${a}\n+++ b/${b}`;
+      const quotedNames = names.replace(normalized, `"${escaped}"`);
+      const quotedFiles = files.replace(source ? `a/${a}` : `b/${b}`, source ? `"a/${escaped}"` : `"b/${escaped}"`);
+      for (const patch of [
+        rename(diff, quotedNames, quotedFiles), rename(diff, names, files),
+        rename(`a/${a} b/${b}`, quotedNames, files), rename(`a/${a} b/${b}`, names, quotedFiles),
+      ]) expect(sanitizeCodexApplyPatch(patch)).toBe(patch);
+    }
   });
 
   test("splits a multi-file git diff into one Codex file operation per path", () => {
@@ -708,99 +706,104 @@ describe("translateStructuredEditCall", () => {
   });
 
   test("unquotes a git path with spaces", () => {
-    expect(sanitizeCodexApplyPatch([
-      'diff --git "a/my file.txt" "b/my file.txt"',
-      '--- "a/my file.txt"',
-      '+++ "b/my file.txt"',
-      "@@ -1 +1 @@",
-      "-hello",
-      "+HELLO",
-    ].join("\n"))).toBe([
-      "*** Begin Patch",
-      "*** Update File: my file.txt",
-      "@@",
-      "-hello",
-      "+HELLO",
-      "*** End Patch",
-    ].join("\n"));
+    for (const name of ["a.txt", "my file.txt", "dir b/x", "sub b/dir b/end.txt"]) {
+      const a = `a/${name}`, b = `b/${name}`, body = "@@ -1 +1 @@\n-hello\n+HELLO";
+      for (const [from, to, old, next] of [[a, b, a, b], [`"${a}"`, `"${b}"`, `"${a}"`, `"${b}"`], [`"${a}"`, b, a, b], [a, `"${b}"`, a, b]]) {
+        const patch = `diff --git ${from} ${to}\n--- ${old}\n+++ ${next}\n${body}`;
+        expect(sanitizeCodexApplyPatch(patch)).toBe(`*** Begin Patch\n*** Update File: ${name}\n@@\n-hello\n+HELLO\n*** End Patch`);
+        const mismatch = patch.replace(from === a ? b : a, from === a ? "b/other" : "a/other");
+        expect(sanitizeCodexApplyPatch(mismatch)).toBe(mismatch);
+      }
+    }
   });
 
   test("strips a trailing CR from CRLF-encoded git patch lines", () => {
-    const lf = [
-      "diff --git a/a.txt b/a.txt",
-      "--- a/a.txt",
-      "+++ b/a.txt",
-      "@@ -1 +1 @@",
-      "-old",
-      "+new",
-    ].join("\n");
-    expect(sanitizeCodexApplyPatch(["diff --git a/a.txt b/a.txt", "--- a/a.txt", "+++ b/a.txt", "@@ -1 +1 @@", "-old", "+new"].join("\r\n"))).toBe(sanitizeCodexApplyPatch(lf));
+    const lf = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new";
+    expect(sanitizeCodexApplyPatch(lf.replaceAll("\n", "\r\n"))).toBe(sanitizeCodexApplyPatch(lf));
   });
 
   test("does not invent an Update File for a git binary diff", () => {
-    const binary = [
-      "diff --git a/x.bin b/x.bin",
-      "index 111..222",
-      "Binary files a/x.bin and b/x.bin differ",
-    ].join("\n");
+    const binary = "diff --git a/x.bin b/x.bin\nindex 111..222\nBinary files a/x.bin and b/x.bin differ";
     expect(sanitizeCodexApplyPatch(binary)).toBe(binary);
     expect(sanitizeCodexApplyPatch(binary).startsWith("*** Begin Patch")).toBe(false);
   });
 
   test("does not drop a binary file from a mixed git diff", () => {
-    const mixed = [
-      "diff --git a/a.txt b/a.txt",
-      "--- a/a.txt",
-      "+++ b/a.txt",
-      "@@ -1 +1 @@",
-      "-old",
-      "+new",
-      "diff --git a/x.bin b/x.bin",
-      "Binary files a/x.bin and b/x.bin differ",
-    ].join("\n");
-    expect(sanitizeCodexApplyPatch(mixed)).toBe(mixed);
+    const diff = "diff --git a/a.txt b/a.txt\n", names = "--- a/a.txt\n+++ b/a.txt\n", edit = "@@ -1 +1 @@\n-old\n+new";
+    const git = names + edit, plain = "--- b.txt\n+++ b.txt\n@@ -1 +1 @@\n-x\n+y", add = "@@ -0,0 +1 @@\n+z";
+    const deletion = "+++ /dev/null\n@@ -1 +0,0 @@\n-x", removed = "--- b.txt\n" + deletion;
+    const modes = "old mode 100644\nnew mode 100755\n", other = "--- a/g\n+++ b/g\n" + edit;
+    const mail = "From " + "a".repeat(40) + " Mon Sep 17 00:00:00 2001\nFrom: Test <test@example.test>\nDate: Tue, 1 Jan 2030 00:00:00 +0000\nSubject: [PATCH] Edit\n\n";
+    expect(sanitizeCodexApplyPatch(diff + names + "@@ -1 +0,0 @@\n-- ")).toBe("*** Begin Patch\n*** Update File: a.txt\n@@\n-- \n*** End Patch");
+    for (const patch of [
+      mail + "- Fix typo\n---\n a.txt | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n\n" + diff + "index 3367afd..3e75765 100644\n" + git + "\n-- \n2.47.0\n\n",
+      "- Fix typo\n\n" + diff + git + "\n-- \n2.47.0\n",
+      diff + git + "\ndiff --git a/x.bin b/x.bin\nBinary files a/x.bin and b/x.bin differ",
+      plain + "\n" + git, edit + "\n" + diff + git, "--- /dev/null\n+++ b/c.txt\n" + add + "\n" + plain,
+      diff + git + "\ndiff --git b.txt b.txt\n" + plain, diff + names + plain,
+      git + "\n" + removed, diff + git + "\n" + removed, diff + modes + removed,
+      diff + "--- /dev/null\n+++ a.txt\n" + add, diff + "new file mode 100644\n+++ a.txt\n+z",
+      diff + git + "\n--- g\n+++ g\n-x\n+y", git + "\n--- g\n+++ g\n-x\n+y",
+      ...["-1 +1", "-2 +2"].map(range => diff + names + "@@ -1,2 +1,2 @@\n-old\n+new\n--- g\n+++ g\n@@ " + range + " @@\n-x\n+y"),
+      diff + names + "@@ -4,3 +4,2 @@\n-old\n keep\n--- g\n+++ g\n@@ -5,0 +6 @@\n+y",
+      diff + names + "@@ -4,2 +4,3 @@\n+new\n keep\n--- g\n+++ g\n@@ -6 +5,0 @@\n-x",
+      diff + git + "\n--- b/g\n+++ b/g\n-x\n+y",
+      diff + git + "\n--- b/g\n+++ b/g\n@@ -1 +1,2 @@\n keep\n+tail",
+      diff + git + "\n--- a/g\n+++ a/g\n" + edit, diff + git + "\n--- b/g\n" + deletion,
+      diff + "deleted file mode 100644\nindex e69de29..0000000\n" + other, diff + "new file mode 100644\n" + other,
+      diff + "deleted file mode 100644\n" + git, diff + "new file mode 100644\n--- a/a.txt\n" + deletion,
+      diff + other, diff + "--- a/g\n" + deletion, diff + "--- /dev/null\n+++ b/g\n" + add,
+      diff + "rename from a.txt\nrename to g\n" + git, diff + "--- /dev/null\n" + deletion,
+    ]) expect(sanitizeCodexApplyPatch(patch)).toBe(patch);
+    expect(sanitizeCodexApplyPatch("- Fix typo\n+ Add note\n\n" + diff + git)).toBe("*** Begin Patch\n*** Update File: a.txt\n@@\n-old\n+new\n*** End Patch");
+    expect(sanitizeCodexApplyPatch(diff + git + "\n--- a/b.txt\n" + deletion)).toBe("*** Begin Patch\n*** Update File: a.txt\n@@\n-old\n+new\n*** Delete File: b.txt\n*** End Patch");
+    expect(sanitizeCodexApplyPatch(diff + modes + "diff --git a/b.txt b/b.txt\ndeleted file mode 100644\nindex e69de29..0000000"))
+      .toBe("*** Begin Patch\n*** Delete File: b.txt\n*** End Patch");
+    expect(sanitizeCodexApplyPatch("diff --git a/b.txt b/b.txt\n" + removed)).toBe("*** Begin Patch\n*** Delete File: b.txt\n*** End Patch");
   });
 
   test("does not treat a git copy as a Move (source must stay)", () => {
-    const copy = [
-      "diff --git a/old.txt b/new.txt",
-      "similarity index 100%",
-      "copy from old.txt",
-      "copy to new.txt",
-    ].join("\n");
+    const copy = "diff --git a/old.txt b/new.txt\nsimilarity index 100%\ncopy from old.txt\ncopy to new.txt";
     // A 100% copy has no hunk bytes. Inventing Move would delete the source;
     // inventing an empty Add File would not copy contents. Leave the original.
     expect(sanitizeCodexApplyPatch(copy)).toBe(copy);
   });
 
   test("keeps unified-diff context lines on an Update File", () => {
-    expect(sanitizeCodexApplyPatch([
-      "diff --git a/a.txt b/a.txt",
-      "--- a/a.txt",
-      "+++ b/a.txt",
-      "@@ -1,3 +1,3 @@",
-      " keep",
-      "-old",
-      "+new",
-      " also",
-    ].join("\n"))).toBe([
-      "*** Begin Patch",
-      "*** Update File: a.txt",
-      "@@",
-      " keep",
-      "-old",
-      "+new",
-      " also",
-      "*** End Patch",
-    ].join("\n"));
+    const hunk = [" keep", "---", "--- a/b ratio", "+-- b/a ratio", "-old", "+++ b/new", " also"];
+    const patch = ["*** Begin Patch", "*** Update File: a.txt", "@@", ...hunk, "*** End Patch"].join("\n");
+    const unified = ["--- a/a.txt", "+++ b/a.txt", "@@ -1,5 +1,4 @@", ...hunk].join("\n");
+    expect(sanitizeCodexApplyPatch(patch)).toBe(patch);
+    expect(sanitizeCodexApplyPatch(unified)).toBe(patch);
+    expect(sanitizeCodexApplyPatch(`diff --git a/a.txt b/a.txt\n${unified}`)).toBe(patch);
+    expect(sanitizeCodexApplyPatch(patch.replace("@@", unified.slice(0, unified.indexOf("\n "))))).toBe(patch);
+  });
+
+  test("keeps --- a/ and +++ b/ edits inside counted unified hunks and Update File bodies", () => {
+    const body = [" keep", "--- a/old", "+++ b/new", " also"];
+    const expected = ["*** Begin Patch", "*** Update File: a.txt", "@@", ...body, "*** End Patch"].join("\n");
+    expect(sanitizeCodexApplyPatch(["--- a/a.txt", "+++ b/a.txt", "@@ -1,3 +1,3 @@", ...body].join("\n"))).toBe(expected);
+    expect(sanitizeCodexApplyPatch(["diff --git a/a.txt b/a.txt", "--- a/a.txt", "+++ b/a.txt", "@@ -1,3 +1,3 @@", ...body].join("\n"))).toBe(expected);
+    expect(sanitizeCodexApplyPatch(expected)).toBe(expected);
+    for (const pair of [["--- a/x", "+++ b/x"], ["--- a/x", "+++ /dev/null"]]) for (const more of [[], ["@@ -9 +9 @@", "-x", "+y"]]) {
+      expect(sanitizeCodexApplyPatch(["diff --git a/a.txt b/a.txt", "--- a/a.txt", "+++ b/a.txt", "@@ -1 +1 @@", ...pair, ...more].join("\n")))
+        .toBe(["*** Begin Patch", "*** Update File: a.txt", "@@", ...pair, ...more.map(line => line.replace(/^@@.*/, "@@")), "*** End Patch"].join("\n"));
+    }
+    expect(sanitizeCodexApplyPatch(["--- a/a.txt", "+++ b/a.txt", "@@ -1,1 +1,1 @@", "--- a/old", "+++ b/new", "--- a/b.txt", "+++ b/b.txt", "@@ -1 +1 @@", "-x", "+y"].join("\n")))
+      .toBe(["*** Begin Patch", "*** Update File: a.txt", "@@", "--- a/old", "+++ b/new", "*** Update File: b.txt", "@@", "-x", "+y", "*** End Patch"].join("\n"));
+    expect(sanitizeCodexApplyPatch(["--- a/a.txt", "+++ b/a.txt", "@@ -1,1 +1,1 @@", "--- a/old", "+++ b/new", "@@ -10,1 +10,1 @@", "-x", "+y"].join("\n")))
+      .toBe(["*** Begin Patch", "*** Update File: a.txt", "@@", "--- a/old", "+++ b/new", "@@", "-x", "+y", "*** End Patch"].join("\n"));
+    expect(sanitizeCodexApplyPatch("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -4,3 +4,2 @@\n-old\n keep\n--- g\n+++ g\n@@ -6,0 +6 @@\n+y"))
+      .toBe("*** Begin Patch\n*** Update File: a.txt\n@@\n-old\n keep\n--- g\n+++ g\n@@\n+y\n*** End Patch");
+    const adjacent = (hunk: string): string => ["-old", "--- a/x", "+++ /dev/null", hunk, "-tail"].join("\n");
+    expect(sanitizeCodexApplyPatch(`--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1 @@\n${adjacent("@@ -3 +1,0 @@")}`))
+      .toBe(`*** Begin Patch\n*** Update File: a.txt\n@@\n${adjacent("@@")}\n*** End Patch`);
+    expect(sanitizeCodexApplyPatch(["*** Begin Patch", "*** Delete File: gone.txt", "--- a/gone.txt", "+++ /dev/null", "*** End Patch"].join("\n")))
+      .toBe(["*** Begin Patch", "*** Delete File: gone.txt", "*** End Patch"].join("\n"));
   });
 
   test("does not invent an empty Update File for a mode-only git diff", () => {
-    const modeOnly = [
-      "diff --git a/a.txt b/a.txt",
-      "old mode 100644",
-      "new mode 100755",
-    ].join("\n");
+    const modeOnly = "diff --git a/a.txt b/a.txt\nold mode 100644\nnew mode 100755";
     expect(sanitizeCodexApplyPatch(modeOnly)).toBe(modeOnly);
   });
 
@@ -866,29 +869,20 @@ describe("translateStructuredEditCall", () => {
   });
 
   test("splits two unified diffs that have no diff --git lines", () => {
-    expect(sanitizeCodexApplyPatch([
-      "--- a/a.txt",
-      "+++ b/a.txt",
-      "@@ -1 +1 @@",
-      "-old",
-      "+new",
-      "--- a/b.txt",
-      "+++ b/b.txt",
-      "@@ -1 +1 @@",
-      "-x",
-      "+y",
-    ].join("\n"))).toBe([
-      "*** Begin Patch",
-      "*** Update File: a.txt",
-      "@@",
-      "-old",
-      "+new",
-      "*** Update File: b.txt",
-      "@@",
-      "-x",
-      "+y",
-      "*** End Patch",
-    ].join("\n"));
+    const date = "\t2026-01-02 12:00:00.000000000 +0000";
+    const first = ["*** Update File: a.txt", "@@", " keep", "-old", "+new"];
+    for (const [names, hunk, body, op] of [
+      [["a/b.txt", "b/b.txt"], "-90 +90", ["-x", "+y"], ["*** Update File: b.txt", "@@", "-x", "+y"]],
+      [["a/b.txt", "b/c.txt"], "-1 +1", ["-x", "+y"], ["*** Update File: b.txt", "*** Move to: c.txt", "@@", "-x", "+y"]],
+      [["a/b.txt", "/dev/null"], "-1 +0,0", ["-x"], ["*** Delete File: b.txt"]],
+      [["/dev/null", "b/b.txt"], "-0,0 +1", ["+y"], ["*** Add File: b.txt", "+y"]],
+    ] as const) for (const counts of ["-1,2 +1,2", "-1,3 +1,3", "-1,3 +1,2", "-1,2 +1,1"]) for (const end of ["", date]) {
+      expect(sanitizeCodexApplyPatch([`--- a/a.txt${end}`, `+++ b/a.txt${end}`, `@@ ${counts} @@`, " keep", "-old", "+new",
+        `--- ${names[0]}${end}`, "", `+++ ${names[1]}${end}`, `@@ ${hunk} @@`, ...body].join("\n")))
+        .toBe(["*** Begin Patch", ...first, ...op, "*** End Patch"].join("\n"));
+    }
+    expect(sanitizeCodexApplyPatch(["--- a/a.txt", "+++ /dev/null", "@@ -1,2 +0,0 @@", "-old", "--- a/b.txt", "+++ b/c.txt", "@@ -9 +9 @@", "-x", "+y"].join("\n")))
+      .toBe(["*** Begin Patch", "*** Delete File: a.txt", "*** Update File: b.txt", "*** Move to: c.txt", "@@", "-x", "+y", "*** End Patch"].join("\n"));
   });
 
   test("strips markdown fences and leading/trailing prose from a Codex patch", () => {
@@ -1065,32 +1059,20 @@ describe("translateStructuredEditCall", () => {
   });
 
   test("prefixes unprefixed Add File body lines with +", () => {
-    expect(sanitizeCodexApplyPatch([
-      "*** Begin Patch",
-      "*** Add File: hello.txt",
-      "hello world",
-      "second line",
-      "*** End Patch",
-    ].join("\n"))).toBe([
-      "*** Begin Patch",
-      "*** Add File: hello.txt",
-      "+hello world",
-      "+second line",
-      "*** End Patch",
-    ].join("\n"));
+    expect(sanitizeCodexApplyPatch(["*** Begin Patch", "*** Add File: hello.txt", "---", "title: hello", "---", "*** End Patch"].join("\n")))
+      .toBe(["*** Begin Patch", "*** Add File: hello.txt", "+---", "+title: hello", "+---", "*** End Patch"].join("\n"));
+  });
+
+  test("keeps Add File lines starting with +++ b/ while stripping bogus git headers", () => {
+    const addPatch = ["*** Begin Patch", "*** Add File: notes.md", "+++ b/tree", "+next", "*** End Patch"].join("\n");
+    expect(sanitizeCodexApplyPatch(addPatch)).toBe(addPatch);
+    expect(sanitizeCodexApplyPatch(["*** Begin Patch", "*** Add File: notes.md", "--- /dev/null", "+++ b/notes.md", "@@ -0,0 +1,2 @@", "+++ b/tree", "+next", "*** End Patch"].join("\n"))).toBe(addPatch);
+    expect(sanitizeCodexApplyPatch(["--- /dev/null", "+++ b/notes.md", "@@ -0,0 +1,2 @@", "+++ b/tree", "+next"].join("\n"))).toBe(addPatch);
   });
 
   test("infers Add File from +++ b/ with only added lines and no --- a/", () => {
-    expect(sanitizeCodexApplyPatch([
-      "+++ b/hello.txt",
-      "@@ -0,0 +1 @@",
-      "+hello",
-    ].join("\n"))).toBe([
-      "*** Begin Patch",
-      "*** Add File: hello.txt",
-      "+hello",
-      "*** End Patch",
-    ].join("\n"));
+    expect(sanitizeCodexApplyPatch(["+++ b/hello.txt", "@@ -0,0 +1 @@", "+hello"].join("\n")))
+      .toBe(["*** Begin Patch", "*** Add File: hello.txt", "+hello", "*** End Patch"].join("\n"));
   });
 
   test("joins array old_string/new_string into a replacement", () => {
@@ -1428,11 +1410,6 @@ describe("cursor protobuf event translation", () => {
         new_string: encoder.encode(JSON.stringify("y")),
       },
     });
-    // The stateless branch carries no request state, so it has no record of whether WE
-    // advertised `edit_file` on this request. Converting on the name alone would rewrite a
-    // client or MCP tool of the same name into an apply_patch it never asked for (#1036
-    // review), so this path relays the call untouched. The live transport always seeds
-    // state, so real traffic still converts — see the stateful tests above.
     const events = mapSyntheticMcpExecToToolEvents(args, "fallback");
     expect(events[0]).toEqual({ type: "tool_call_start", id: "call_2", name: CURSOR_EDIT_FILE_TOOL });
     expect(JSON.stringify(events)).not.toContain("*** Begin Patch");
@@ -1516,8 +1493,6 @@ describe("cursor protobuf event translation", () => {
   });
 
   test("translates a non-identity wire-name mapping (Cursor display name -> Codex tool name) for multi_edit", () => {
-    // Cursor advertises the Responses tool as `mcp_opencodex-responses_multi_edit`; the adapter must
-    // map that display name back to the advertised `multi_edit` before translating (#399 pattern).
     const state = createCursorProtobufEventState({
       clientToolNames: [CURSOR_MULTI_EDIT_TOOL, "apply_patch"],
       syntheticStructuredEditToolNames: [CURSOR_MULTI_EDIT_TOOL],

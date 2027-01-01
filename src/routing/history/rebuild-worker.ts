@@ -1,12 +1,4 @@
-/**
- * Rebuild worker for the request-history index (#6990).
- *
- * A full rebuild reads the whole ledger and commits every row; one rebuild of
- * a 2.34 GB ledger held the serving event loop for 487 s. This thread does
- * that work instead: it sweeps abandoned builds, creates the private build,
- * ingests the ledger snapshot the refresh recorded, switches it to WAL and
- * closes it. The serving thread then swaps the finished file in.
- */
+/** Rebuild worker for the request-history index. */
 
 import { Database } from "bun:sqlite";
 import { appendToIndexFile, buildIndexFile, removeAbandonedBuilds } from "./build-file";

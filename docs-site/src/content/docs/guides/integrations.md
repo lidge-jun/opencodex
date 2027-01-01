@@ -1,9 +1,9 @@
 ---
 title: Integrations
-description: Connect opencodex to OpenCode, Pi, Gentle Shell, OMP, Hermes, OpenClaw, Kimi Code, gjc, DeepSeek Harness, MiniMax Code, ZCode, Prime Agent, Aside, Raycast, omo, Qoder, Cline CLI, Kilo, Command Code, Factory Droid and T3 Code from the dashboard — one switch per client, with a backup taken before every write.
+description: Connect opencodex to OpenCode, Pi, Gentle Shell, OMP, Hermes, OpenClaw, Kimi Code, gjc, DeepSeek Harness, MiniMax Code, ZCode, Prime Agent, Aside, Raycast, omo, Qoder, Cline CLI, Kilo, Command Code, Factory Droid, T3 Code and Gemini CLI from the dashboard — one switch per client, with a backup taken before every write.
 ---
 
-The **Connect** page writes opencodex's provider block into a client's own config
+The **Route** page writes opencodex's provider block into a client's own config
 file, and removes it again. Each client below has its own switch:
 
 | Client | Config file | Format | When the change takes effect | Credential |
@@ -16,7 +16,8 @@ file, and removes it again. Each client below has its own switch:
 | OpenClaw | `~/.openclaw/openclaw.json` | JSON5 | immediately, on a running gateway | `OPENCODEX_OPENCLAW_API_KEY` |
 | Kimi Code | `~/.kimi-code/config.toml` | TOML | on restart, or `/reload` | loopback placeholder |
 | gjc | `~/.gjc/agent/models.yml` | YAML | new sessions, or when you open `/model` |non-secret loopback placeholder |
-| DeepSeek Harness (DSH) | `$DSH_HOME/profiles/desktop/cordis.patch.yml` (default `~/.dsh/profiles/desktop/cordis.patch.yml`); `$DSH_HOME/settings.yaml` until DSH Desktop creates that profile | YAML | hot reload | non-secret loopback bearer placeholder |
+| DeepSeek Harness Desktop (`dsh`) | `$DSH_HOME/profiles/desktop/cordis.patch.yml` (default `~/.dsh/profiles/desktop/cordis.patch.yml`) | YAML | hot reload | non-secret loopback bearer placeholder |
+| DeepSeek Harness TUI (`dsh-tui`) | `$DSH_HOME/profiles/dsh-tui/cordis.patch.yml` (default `~/.dsh/profiles/dsh-tui/cordis.patch.yml`) | YAML | hot reload | non-secret loopback bearer placeholder |
 | MiniMax Code | `~/.minimax/config.yaml` | YAML | new sessions, or after opening the model picker | loopback placeholder |
 | Prime Agent | `~/.prime/agent/models.json` | JSON | new sessions | loopback placeholder |
 | ZCode | `~/.zcode/v2/provider_config.json` (schemaVersion 1); legacy fallback: `~/.zcode/v2/config.json` | JSON | on restart | loopback placeholder |
@@ -33,14 +34,15 @@ file, and removes it again. Each client below has its own switch:
 | Factory Droid | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` on Windows) | JSON | immediately via file watching | none — keyless loopback |
 | T3 Code | `$T3CODE_HOME/userdata/settings.json` (default `~/.t3/userdata/settings.json`) | JSON | immediately — T3 Code watches the file | non-secret loopback marker |
 | GitHub Copilot Desktop App | `~/.copilot/data.db` | SQLite | reopen the desktop app if its picker has not refreshed | none — keyless loopback |
+| Gemini CLI | `~/.gemini/.env` and `settings.json` beside it (`GEMINI_CLI_HOME` moves both) | dotenv and JSON | next launch | loopback placeholder, or the key already there |
 
 See the [GitHub Copilot Desktop App setup guide](/guides/github-copilot-app/) for database requirements and session protection.
 
-From the CLI, `ocx integration client enable|disable --client <id>` changes this machine only, like the dashboard toggle. On a Remote Link Home that uses route intent, the change is recorded as the Home's own decision, so `ocx sync` keeps it, and linked Children keep their defaults. To change what Children inherit, use `ocx route to <client> on|off`. On a Remote Link Child a plain toggle is refused and prints the Home command for that device; use `ocx route to <client> off --local` there to opt that Child out. See [Remote Link](/guides/remote-link/#route-clients-per-device).
+From the CLI, `ocx client on|off <id>` (or `ocx integration client enable|disable --client <id>`) changes this machine only, like the dashboard toggle. On a Remote Link Home that uses route intent, the change is recorded as the Home's own decision, so `ocx sync` keeps it, and linked Children keep their defaults. To change what Children inherit, use `ocx route to <client> on|off`. On a Remote Link Child a plain toggle is refused and prints the Home command for that device; use `ocx route to <client> off --local` there to opt that Child out. See [Remote Link](/guides/remote-link/#route-clients-per-device).
 
 ## Gentle Shell
 
-Choose **Connect → Gentle Shell**, or use the same managed-integration commands:
+Choose **Route → Gentle Shell**, or use the same managed-integration commands:
 
 ```bash
 ocx export --client gentle-shell --json
@@ -61,7 +63,7 @@ These environment variables must be set on the **OpenCodex process**, not just i
 later shell. Selectors must be absolute paths; literal `~` and relative paths refuse.
 One-off `gentle-shell --home` flags cannot be discovered by a background proxy.
 
-Link mode or a home aliasing Pi refuses with a Pi-integration remedy; use **Connect → Pi**
+Link mode or a home aliasing Pi refuses with a Pi-integration remedy; use **Route → Pi**
 for that shared file instead. OpenCodex does not change launcher preferences. An
 unreadable/unsafe launcher config refuses; malformed JSON falls back to isolated,
 matching the launcher. If you move a connected home, disable it using its original
@@ -74,6 +76,18 @@ This integration retains Pi’s loopback-only export policy and stores no real A
 [omo (Codex / LazyCodex) role models](#omo-codex--lazycodex-role-models). OpenCode-based omo
 (oh-my-opencode) keeps its own config under OpenCode; opencodex does not read or write it.
 
+If the **omo** tab says the CLI is missing, check the agent directory first. It defaults to
+`~/.omo/agent`. If you set `OMO_CODING_AGENT_DIR`, `SENPI_CODING_AGENT_DIR`, or
+`PI_CODING_AGENT_DIR` (in that order of precedence), use the same absolute path in the shell
+and the proxy. Avoid `~` because the clients can resolve it differently. Restart the proxy after
+changing its environment.
+
+Once the paths agree, run `omo --help` as the user who runs opencodex, then refresh the tab.
+The launcher can answer `omo --version` before the engine creates the directory OpenCodex checks.
+Check the resolved path with `ocx integration client status --client omo --json`.
+A result of `installed: true` with `state: "absent"` means the engine directory was found
+and the managed provider block is absent. Enable the route if you want to add it.
+
 The managed Pi-based omo block uses the Chat dialect (`api: "openai-completions"`) by default. Chat
 drops the previous step's reasoning across tool calls, which long omo tool loops notice. To have
 enable and every refresh write the Responses dialect instead, set this config-file-only key in
@@ -83,18 +97,18 @@ your opencodex config:
 { "omoClientExport": { "api": "openai-responses" } }
 ```
 
-Restart the proxy to load the edited config (`ocx service restart` for a service install, or `ocx stop`, then `ocx start`), then refresh the omo integration from **Connect → omo** in the dashboard.
+Restart the proxy to load the edited config (`ocx service restart` for a service install, or `ocx stop`, then `ocx start`), then refresh the omo integration from **Route → omo** in the dashboard.
 Refreshing alone uses the running proxy's config and does not reload the config file.
 
 The setting applies only to omo; Pi, Gentle Shell and the other Pi-format clients keep
 `openai-completions`. To return to Chat, remove the key, restart the proxy in the same way, then
-refresh **Connect → omo**. An unknown value is ignored.
+refresh **Route → omo**. An unknown value is ignored.
 opencodex still owns only `providers.opencodex` in `~/.omo/agent/models.json`, so other providers
 in that file are left as they are.
 
 ### Qoder CN and WorkBuddy editions
 
-In **Connect**, enable **Qoder CN**, **WorkBuddy (CN)** or **WorkBuddy AI**, then choose
+In **Route**, enable **Qoder CN**, **WorkBuddy (CN)** or **WorkBuddy AI**, then choose
 an OpenCodex model in the client's custom-model picker. The proxy must stay running.
 The first enable saves a snapshot; disable removes only the generated contribution,
 and Undo restores the snapshot. Existing models and unrelated settings remain intact.
@@ -205,6 +219,11 @@ one fails. If compensation also fails, a client file may be left in an intermedi
 the reported client files and retained recovery snapshots before retrying; retained state does not
 mean every client was restored or left unchanged.
 
+If you already removed the OpenCodex entries from a client's config yourself, disabling the client or running `ocx uninstall`
+only drops OpenCodex's record of them and leaves the file alone. It stops when part of an entry is left, when an entry under
+another name still uses the address of OpenCodex, when Kilo or OpenCode has the entry in another of its global config files, or when the client's config directory is missing. The message names the file.
+If the client is gone for good, create that directory again, empty, and run `ocx uninstall` once more.
+
 For Gajae built-in presets, keep the routing choice in `~/.gjc/agent/config.yml`:
 
 ```yaml
@@ -228,9 +247,10 @@ providers, agents, keybinds, and MCP entries stay untouched.
 Both fragments are built from the effective canonical model metadata — as are the Kilo export and
 the `ocx opencode` launcher. An explicit custom override always wins, and a ladder you cleared to
 empty stays empty; a reasoning ladder or default is never invented for a model that declares none.
-An authoritative context limit is carried with an output budget beside it: a known output value —
-explicit or from catalog metadata — wins, otherwise the schema-required 32000 fallback clamped to
-the context, and without an authoritative context the whole limit block is omitted. Capabilities,
+When the context window is known, the export includes an output budget. An explicit or catalog
+output limit wins. Otherwise the export caps `defaultMaxOutputTokens` at half the window
+(rounded down), takes the larger of that value and 32000, and clamps the result to the window. Without a known context
+window the export omits the entire limit block. Capabilities,
 effort ladders, defaults, and an optional input limit appear only when known; the V2 block's
 native capabilities object requires a known tools value, so when tool support is unknown it is
 omitted entirely rather than written partially, and the legacy modality declarations stand.
@@ -244,18 +264,32 @@ default — `none` included, offered only when the model's own declared ladder c
 the client selects, the proxy's pinned upstream reasoning policy still governs the request that
 leaves it.
 
-Managed DSH support has a compatibility floor of **DSH 0.1.0-rc.6**. DSH 0.1.7+ reads provider
-routes from `[id=llm-pi-ai].config.providers.opencodex` in the Desktop profile patch,
-`$DSH_HOME/profiles/desktop/cordis.patch.yml`, which DSH hot reloads. OpenCodex writes that row when the Desktop profile and its patch exist. If
-`$DSH_HOME/profiles/desktop/package.json` exists but `cordis.patch.yml` is missing, Apply refuses:
-create `cordis.patch.yml` containing `[]` (the empty patch DSH writes for a new profile), then
-enable the integration again. Only when there is no Desktop profile does OpenCodex use
-`llm-pi-ai.providers.opencodex` in `$DSH_HOME/settings.yaml`. OpenCodex owns only that provider
-fragment: Apply and Refresh replace it, Disable removes it, and Restore puts back a recorded
-snapshot. These operations do not change the user's default model or the native
-`deepseek-official` provider.
-The managed DSH integration is currently loopback-only and never writes a real credential.
-With a live proxy, explicit sync and background catalog refresh update an already-connected DSH block.
+**DeepSeek Harness (DSH)**
+
+Managed DSH requires **DSH 0.1.0-rc.6** or later. Choose `dsh` for Desktop or `dsh-tui` for the TUI.
+DSH 0.1.7+ hot reloads `[id=llm-pi-ai].config.providers.opencodex` from each profile’s
+`cordis.patch.yml`. You can enable and refresh the two profiles independently.
+
+**If the patch is missing**, Desktop checks `profiles/desktop/package.json` under `$DSH_HOME`.
+The TUI checks that file, `profiles/dsh-tui/package.json` and the Desktop patch. The TUI uses legacy settings
+only if it can confirm all three are absent. Start the corresponding app once. If its profile still lacks a patch, create
+`cordis.patch.yml` in that profile with `[]` as its contents. Leave existing patches intact.
+
+If the Desktop patch and manifest are missing, Desktop can use `llm-pi-ai.providers.opencodex`
+in `$DSH_HOME/settings.yaml`. The TUI uses `$DSH_HOME/settings.yaml` only when both profiles lack a patch and a manifest. Disabling the integration can leave an empty `providers: {}` map in that file. Only one integration can own the legacy block at a time.
+The other reports a `conflict` if it targets that block.
+
+**Moving to a profile.** If the patch appears while the integration still owns the block in
+`settings.yaml`, Apply reports `superseded_store`. Use Disable on the owner. Enable the profile
+only after removal succeeds. If Disable reports `conflict` or `unsafe`, stop and inspect the
+reported file. If DSH already imported the block into the profile, review that entry before
+taking ownership.
+
+If you removed the block by hand, the dashboard can show the integration as off while OpenCodex still records its owner. Finish any interrupted change first. Run `ocx client off dsh` for a Desktop owner or `ocx client off dsh-tui` for a TUI owner. Wait for that command to succeed before enabling the other integration. Use the original `DSH_HOME` path, including any directory link, to release a record or finish an interrupted change.
+
+Apply and Refresh edit only the managed YAML block and preserve the default model and `deepseek-official`. Restore replaces the whole file with the recorded snapshot. If the file has changed, Restore requires confirmation and backs it up first. This can undo later changes to the default model or `deepseek-official`.
+Both integrations use loopback only and never write real credentials.
+With a live proxy, explicit sync and background catalog refresh update already-connected DSH blocks.
 
 MiniMax Code follows `MINIMAX_DATA_DIR`, then `MAVIS_DATA_DIR`, before falling
 back to `~/.minimax`. Its managed block owns only `custom_provider.opencodex`.
@@ -283,7 +317,7 @@ restart. Aside's block is loopback-only and never carries a real credential. The
 
 The managed Raycast integration supports **macOS and Windows**. Custom Providers
 is a **Raycast Pro** feature: on a free plan the file is still written, but
-`ocx integration client status --client raycast` and the **Connect** page report
+`ocx integration client status --client raycast` and the **Route** page report
 a warning, because Raycast will not read it. On macOS or Windows, open Raycast →
 Settings → AI → **Reveal Providers Config** once so the `ai` folder exists.
 On these supported platforms, opencodex uses that folder as its install signal
@@ -366,6 +400,47 @@ opencodex reads these from its own environment. If your gateway runs with a prof
 or a relocated home, start opencodex with the same variables set, or it will
 correctly follow a different installation.
 
+## Orca
+
+With OpenCodex running from npm or source on Windows x64, open **Route → Orca**
+or the **Orca** card next to Codex. Finish any active work and quit Orca completely.
+Choose the proxy setting and click **Launch Orca**. Changes take effect on the next
+launch from this button. Saving the setting leaves running sessions alone.
+
+If the dashboard cannot read the setting, select **Retry** on the card or tab.
+This checks the setting again without changing it or starting Orca.
+
+When you click **Launch Orca**, OpenCodex uses its own Bun runtime to build a private
+helper under `<OPENCODEX_HOME>/orca-launcher/`. Allow about 350 MB of free disk space
+while it replaces the previous build. The compiled standalone release keeps the
+shared route.
+
+In Orca's usage menu select the **local** computer. Following a remote workspace
+shows that host's own usage, even when the local proxy switch is on.
+Orca and the dashboard refresh at different times. Refresh Codex usage in Orca
+before comparing the same quota window. Orca shows the percentage used.
+For example, 20% used corresponds to 80% left.
+
+If Orca was open during an OpenCodex update, finish any active work, quit Orca
+and use **Launch Orca** again to load the updated helper.
+
+- **On** routes Orca's built-in Codex chats through OpenCodex. The default account's
+  usage panel shows fresh capacity-weighted GPT usage for matching weekly or five-hour
+  windows. A pooled percentage has no shared reset time. Account labels, reset credits
+  and account restrictions still refer to the original account. A missing or stale
+  total leaves the corresponding account reading in place.
+- **Off** uses the default ChatGPT connection and the account's own usage, even when
+  the separate Codex route is on.
+
+This requires a standalone loopback dashboard, the standard per-user Orca and npm
+Codex builds, and the default ChatGPT provider. Other launch methods still use the
+[Codex home](/guides/codex-integration/) selected by Orca. **Shares Codex settings**
+indicates the launcher is unavailable. No Orca files, shortcuts or global Codex
+settings are changed. Remote, WSL and custom providers are outside this launch mode.
+
+Send a message in an Orca Codex chat, then [filter Usage by app](/guides/web-dashboard/#usage-by-app)
+and choose **Orca**. Running the ordinary Codex CLI in an Orca terminal may still count as Codex.
+
 ## The other five surfaces are not switches
 
 **API Keys** manages opencodex's own credentials and is not a client at all. **Codex
@@ -390,20 +465,20 @@ always recoverable:
 
 Disable removes only the entries opencodex recorded as its own. If your file changed
 after we wrote it, what happens depends on whether our own entries are still intact
-and on the file's format. For strict-JSON configs (OpenCode, Pi), an edit **next to**
+and on the file's format. For strict-JSON configs (such as Pi), an edit **next to**
 our block — adding an MCP server, a provider of your own — shows as **Update needed**:
 refreshing merges around your entries and keeps them, though formatting may be
 normalized. The exception is something JSON cannot rewrite exactly — a non-finite
 number like `1e999`, a number a rewrite would round (a very large integer, or one
 so small it collapses to zero), `-0`, the same key written twice in one object, or nesting deeper
 than 1000 levels — which locks the switch instead, so nothing is silently changed or dropped.
-**OMP, DSH, Hermes and Kimi Code** are unaffected by sibling edits too, for a different reason: their writers
-patch only their own managed provider ranges byte-wise, so the rest of the
+**OpenCode, OpenClaw, OMP, DSH, Hermes, Kimi Code and Gemini CLI** are unaffected by sibling edits: their writers
+patch only their own managed ranges byte-wise, so the rest of the
 file is never rewritten. For the remaining formats that can carry comments
-(OpenClaw, gjc, MiniMax Code, Raycast — JSON5
-written as whole documents, or generic YAML without source preservation), or
+(gjc, MiniMax Code, Raycast — generic YAML without source preservation), or
 whenever our own entries were edited, the switch locks and disable refuses rather
-than guessing which edits were yours.
+than guessing which edits were yours. [Gemini CLI](#gemini-cli) is the exception: its switch still
+turns off, and leaves the settings you changed.
 
 That lock is no longer a dead end. A conflicted client shows **Replace** next to its
 switch, on both the overview card and the client's own page. It replaces whatever
@@ -412,6 +487,74 @@ dialog names the file, says what is lost, and points at the snapshot that makes 
 undoable. The switch itself stays locked, because the switch cannot know which edits
 you meant to keep — only you can say so. Nothing else is relaxed: a file we cannot
 parse, or one whose structure we cannot reason about, still refuses.
+
+## Writes from more than one process
+
+The proxy, the `ocx` command and a client's own writer can all change the same file. Before opencodex
+connects, refreshes, disconnects or restores a client, it creates `<config>.lock` next to the config and
+removes it when the change is done, so two opencodex processes never make these changes to one client at the
+same time. Advisor edits only its own MCP entry and does not take this lock. If another process holds the lock for
+longer than two seconds, the change is not made and opencodex reports that the integration is busy. Try again.
+
+A lock left behind by a process that crashed is recovered automatically. In a few cases opencodex cannot
+prove that the process is gone, for example after a container restart or a host rename. It then keeps
+reporting busy and names the lock files in its log. Check that nothing is writing the config, then delete
+every file it names.
+
+## Interrupted changes
+
+If opencodex is killed or the machine loses power while it changes a client's config, a record of that change
+stays in the `integrations` folder of the opencodex config directory. The next `ocx start`, change to the same client
+or `ocx uninstall` uses it to finish or undo the change. Edits you made to the file in the meantime are kept.
+
+Until then the dashboard shows the client as recovering. **Retry**, or `ocx client recover <client>` in a terminal, finishes or undoes the change right away. If the operation
+never took effect, its usual confirmation opens so you can run it again. No confirmation opens when the client uses another
+config file by now, or when the backup an interrupted undo needs has expired. An Aside profile is only settled: Retry keeps your
+sync choice as it is and opens nothing.
+
+`ocx uninstall` stops before it deletes the opencodex config directory when such a change cannot be settled, because the
+record may be the only proof that a block in the client's file came from opencodex. The service and proxy can already be
+stopped and removed at that point. The message names the client, the reason and, where it matters, the record.
+
+| Reason in the message | What to do |
+| --- | --- |
+| The client's directory **is missing** | Reconnect the drive or put the directory back, then run `ocx uninstall` again. If the client is gone for good, delete the record named in the message and run it again. If the directory comes back after that, you have to remove the opencodex block from it yourself. |
+| **A newer opencodex version wrote it** | Install that version or a later one and run `ocx uninstall` with it. Do not delete the record: an older version cannot tell what the change did. |
+| The file **is not a file this configuration names** | Set the variable that was used for the change again, for example `OPENCODE_CONFIG`, or make the directory writable. Then run `ocx uninstall` again. |
+| `integration_mutation_busy` | Another process is changing the client. Wait for it, then run `ocx uninstall` again. |
+
+A record holds copies of the client's config and can contain credentials, so do not share it. A damaged record is kept
+beside the others with `.corrupt` at the end of its name and stops nothing. Cline is the exception, because its change covers two files:
+a damaged record, or an edit to one of the files after the interruption, stops the uninstall. Close Cline and follow the message.
+A damaged record, or one whose directory is missing, also stops every other change to Cline. The message names the record. Delete it
+only when the two files are in order or the directory is gone for good.
+
+### Codex
+
+Codex shows `recovering` when OpenCodex was killed while it changed your Codex configuration. `ocx status` and `ocx doctor` say what was interrupted and what to do.
+
+- **Connecting was interrupted.** The next `ocx start`, `ocx sync` or `ocx restore` finishes or undoes it. Edits you made since then stay.
+- **Restoring was interrupted.** OpenCodex changes nothing by itself. Run `ocx restore` to finish, or connect Codex again with its switch, or with `ocx sync` while Codex is switched on. If you added your own `[model_providers.opencodex]` table in the meantime, it stays.
+- **OpenCodex cannot tell which values it wrote.** This can happen when `config.toml` was edited at the same moment, or after a crash of version 2.100.38. Run:
+
+```bash
+ocx restore --set-aside-interrupted
+```
+
+The command saves a private backup in your Codex home and clears the interrupted record. It leaves `config.toml` as it is, so check `openai_base_url`, `experimental_realtime_ws_base_url` and `web_search` yourself. The backup holds the earlier values. Then run `ocx restore`, which removes the routing that still carries the OpenCodex marker. That also switches Codex off. To connect it again, use its switch or run `ocx restore back` while the proxy is running.
+
+### Before you go back to an older opencodex version
+
+An older version cannot read what a newer one left behind. Do this with the newer version first:
+
+1. Run `ocx start` or **Retry** until no client shows as recovering. Version 2.100.38 and older ignore the records of interrupted
+   changes, and their `ocx uninstall` would delete them.
+2. Turn off every client the older version does not have, such as Gemini CLI. Their `ocx uninstall` refuses while such a
+   client is still connected.
+
+The history keeps the entries of those clients. Version 2.100.38 and older cannot finish an interrupted Cline change beside such an
+entry. If that happens, start the newer version again to settle it. Versions that include Gemini CLI report a record of a client they
+do not know at every start, and their `ocx uninstall` stops instead of deleting it.
 
 ## Hermes session affinity
 
@@ -429,7 +572,7 @@ Older versions may ignore or discard the option; a valid configuration alone doe
 Hermes sends the header. Conversation isolation, compaction lineage and auxiliary/child requests
 follow Hermes' affinity semantics. This setting does not guarantee a particular cache-hit rate.
 
-For an existing managed integration, open **Connect → Hermes**, review **Apply**, and confirm
+For an existing managed integration, open **Route → Hermes**, review **Apply**, and confirm
 the update. Until then, it shows **Update needed** and implicit catalog refresh leaves it unchanged,
 including its model list. Reading the page does not upgrade the configuration. After Apply, normal
 catalog refresh resumes and retains the setting; **Replace** also includes it.
@@ -443,7 +586,7 @@ remain untouched, and the existing snapshot and Restore workflow applies to the 
 ## Hermes usage attribution
 
 The exported Hermes provider sends `extra_headers.originator: hermes` to OpenCodex.
-For an existing managed default profile, review and apply the update in **Connect → Hermes**.
+For an existing managed default profile, review and apply the update in **Route → Hermes**.
 For a named profile, apply it on that profile's page. OpenCodex shows recognized requests
 as **Hermes Agent** in the Usage app filter, the Apps breakdown, and request logs.
 
@@ -455,7 +598,7 @@ and each named profile created with `hermes profile create <name>` uses
 `<Hermes home>/profiles/<name>/config.yaml`. See Hermes'
 [profiles guide](https://hermes-agent.nousresearch.com/docs/user-guide/profiles).
 
-When named profiles exist, **Connect → Hermes** lists every profile with its own status. Select a
+When named profiles exist, **Route → Hermes** lists every profile with its own status. Select a
 profile to apply, disable, replace, or restore OpenCodex for that profile alone; each profile keeps its
 own backups and rollback history, and the other profiles stay unchanged. Every profile keeps its own
 `model.default` and other providers: OpenCodex adds only `providers.opencodex`. With no named profiles,
@@ -463,7 +606,7 @@ the page works as before and changes the default profile.
 
 Catalog changes and `ocx sync` automatically refresh only the default profile resolved from the
 running proxy's environment (including `HERMES_HOME`). Named profiles keep their previous catalog.
-After changing the model selection, open **Connect → Hermes**, select each named profile showing
+After changing the model selection, open **Route → Hermes**, select each named profile showing
 **Update needed**, and review and confirm **Apply**. The CLI has no named-profile selector.
 With an unchanged catalog, refresh stays **Current** after edits to comments or settings outside
 `providers.opencodex`; it changes neither the file nor the recorded baseline. When a catalog update
@@ -498,7 +641,7 @@ retains the catalog, never a preview that gathers models — and then asks for t
 
 Aside uses the same preview and confirmation flow for one selected profile at a time, and a plan
 describes exactly that profile's file. Because one plan cannot describe several independently
-changing files, the Overview card for a conflicted Aside integration opens **Connect → Aside** with
+changing files, the Overview card for a conflicted Aside integration opens **Route → Aside** with
 **Choose profile** rather than a Replace action; replace the block on the profile's own page. **Sync
 all profiles** remains a separate bulk action and is not bound to one combined preview.
 
@@ -515,16 +658,22 @@ limit even when each individual file is smaller than 4 MiB.
 
 Back up the client configuration yourself, then remove unneeded entries or reduce the
 exported model list before retrying. **Replace** does not bypass the limit. If the
-configuration must stay larger, manage it manually instead of using the Connect switch.
+configuration must stay larger, manage it manually instead of using the client's switch on the Route page.
+
+**These files must be UTF-8 text.** A file in another encoding, for example a `.env` with a comment that was
+saved in a Windows code page, is left unchanged. Connect, Replace, disconnect and restore then refuse, and the
+message names the file. Save it as UTF-8 in your editor and try again.
 
 For GitHub Copilot Desktop App, the 4 MiB limit applies to the serialized managed provider
 and model rows, not to the size of `data.db`. Do not reduce the database to meet this limit.
 
 **Formatting is generally not preserved.** Applying parses a config and writes it back
-out, so JSON and JSON5 may be reformatted and comments in JSON5 are lost.
-OMP, DSH, Hermes and Kimi Code are the exceptions: OMP and Hermes patch only `providers.opencodex`.
-DSH patches only `[id=llm-pi-ai].config.providers.opencodex` in the Desktop profile patch,
-or `llm-pi-ai.providers.opencodex` in `settings.yaml` when there is no Desktop profile.
+out, so JSON may be reformatted.
+OpenCode, OpenClaw, OMP, DSH, Hermes, Kimi Code and Gemini CLI are the exceptions. For OpenCode, OpenClaw and Gemini CLI, only
+the entries opencodex manages change, and comments, key order and unknown keys stay. If one of
+your comments is inside an entry that would be removed, the operation refuses instead. OMP and Hermes patch only `providers.opencodex`.
+DSH patches only `[id=llm-pi-ai].config.providers.opencodex` in the selected profile patch
+or `llm-pi-ai.providers.opencodex` in the legacy `settings.yaml`.
 Their YAML writers preserve unrelated provider comments and formatting byte-for-byte. If that exact
 source range cannot be identified safely, the operation refuses instead. Kimi Code's writer replaces
 only its own `[providers.opencodex]` and `[models."opencodex/…"]` tables in `config.toml`, keeping
@@ -550,7 +699,9 @@ typed values into quoted strings. This includes values inside arrays and inline
 tables. Quoted date strings remain supported; an unquoted date must be preserved
 by editing the configuration manually.
 
-**Pi, Kimi Code, gjc, MiniMax Code, Prime Agent, Aside, Raycast, omo and the managed DSH integration only work against a loopback bind.**
+**Gemini CLI only works against a loopback bind.** It has one key field and would send the placeholder.
+
+**Pi, Kimi Code, gjc, MiniMax Code, Prime Agent, Aside, Raycast, omo and both managed DSH integrations only work against a loopback bind.**
 The first four have no config field for the `x-opencodex-api-key` header a non-loopback bind
 requires. DSH has a generic headers map, but rc.6 does not document that dedicated admission
 header as a supported integration contract, so the managed writer fails closed instead of
@@ -575,14 +726,37 @@ reasoning choices. The switch here is what matters when you launch `opencode` di
 
 ## From the terminal
 
-The same operations are available headlessly:
+`ocx client` covers every client on this page, and also Codex, Claude Code, Claude Desktop, Grok,
+Antigravity and `agy`. It sends the same requests as the dashboard:
+
+```bash
+ocx client list                       # every client with its state
+ocx client on hermes --preview        # what would change, without changing it
+ocx client on hermes                  # connect; adds only OpenCodex's own settings
+ocx client off hermes                 # disconnect; removes only those
+ocx client status hermes --json       # one client in full
+ocx client doctor                     # what needs attention, with the command for it
+ocx client recover hermes             # settle an interrupted change, like Retry
+ocx client history hermes
+ocx client restore --op <opId> [--confirm-drift]
+```
+
+- `--profile` selects an Aside account ID or a Hermes profile name. `ocx client profiles aside` and
+  `ocx client profiles hermes` list them.
+- A conflict is refused. Add `--overwrite-conflict` to `on` only when you want to replace the settings
+  that are there.
+- `ocx client doctor --retry` settles every interrupted change. When a change did not take effect, it
+  prints the command that repeats it and leaves the decision to you.
+- Cursor is listed, but it is connected [inside Cursor](/guides/cursor-private-inference/).
+- Exit codes: 0 done or nothing to fix, 1 something needs attention or failed, 2 wrong usage, 4 not
+  found, 5 refused.
+
+The older `ocx integration client` commands keep working, as in the examples below:
 
 ```bash
 ocx integration client status
 ocx integration client enable --client hermes
 ocx integration client disable --client hermes
-ocx integration client history --client hermes
-ocx integration client restore --op <opId> [--confirm-drift]
 ```
 
 ### Opt-in alias model names
@@ -732,7 +906,7 @@ Aside refresh requires a [compatible running proxy](#aside-profile-controls).
 If Models reports **“Model selection saved”** together with a client-refresh warning, the
 selection is already saved; one or more client files could not be updated. The warning names
 the affected client and Aside profile, when applicable, and explains the refusal. Open
-**Connect** to inspect that client or profile before starting a new session. Resolve the
+**Route** to inspect that client or profile before starting a new session. Resolve the
 reported issue, then retry `ocx sync`; an overlapping operation must finish first. If the
 warning includes a backup path or says recovery did not finish, inspect that recovery state
 before retrying. A successful selection save alone does not confirm client-file recovery.
@@ -901,7 +1075,7 @@ OpenCodex. A primary path named `models.json` is refused because the files must 
 Each file replacement is atomic, but no filesystem operation replaces both simultaneously.
 One journal operation snapshots both original files; a write or bookkeeping failure compensates
 both. An interrupted operation retains a private recovery record. Status reports incomplete
-recovery as unsafe, and the next explicit mutation recovers only if neither file nor its
+recovery as recovering, and Retry or the next explicit mutation recovers only if neither file nor its
 ownership has an unrelated edit. If recovery refuses, preserve the files and the recovery path
 reported by the operation; resolve the conflict before retrying.
 
@@ -924,6 +1098,36 @@ configure the desktop app to use OpenCodex's local Responses endpoint. See the
 and how the integration protects session associations. This is separate from the upstream
 `github-copilot` provider, which uses a Copilot subscription as a backend for OpenCodex.
 
+## Gemini CLI
+
+Run Gemini CLI once, so that opencodex finds it, then use the dashboard toggle or
+`ocx integration client enable --client gemini-cli`. Start it with a model opencodex serves:
+
+```bash
+gemini -m openai/gpt-5.5
+```
+
+opencodex writes `GOOGLE_GEMINI_BASE_URL` and a placeholder `GEMINI_API_KEY` to `~/.gemini/.env`, and sets
+`security.auth.selectedType` to `gemini-api-key` in `~/.gemini/settings.json`, because Gemini CLI ignores the address in its
+other sign-in modes. A `GEMINI_API_KEY` you already have there stays and is never removed.
+
+Both files are in the home directory Gemini CLI uses, which is `~` unless you set `GEMINI_CLI_HOME`. With it they are
+`$GEMINI_CLI_HOME/.gemini/.env` and `$GEMINI_CLI_HOME/.gemini/settings.json`, and opencodex has to run with the same value.
+
+- **You signed in with Google.** That is another sign-in mode, so the client shows a conflict. **Replace** switches it, and
+  **Undo** brings your sign-in back.
+- **You keep variables in `~/.env`, or in `$GEMINI_CLI_HOME/.env` if you set that.** Gemini CLI reads only the first file it finds and would
+  stop reading that one. opencodex refuses until you create `.gemini/.env` in the same directory with the variables you need.
+- **Your organisation sets another sign-in mode.** opencodex refuses, because the connection would have no effect.
+- **A project has its own `.env` or `.gemini/.env`.** Gemini CLI reads that one instead, so it does not use opencodex there.
+- **Gemini CLI does not trust the folder.** It then does not use the connection. Trust the folder in Gemini CLI.
+
+If you change one of the three settings while connected, turning the switch off removes the others and leaves yours.
+
+If opencodex stopped between the two files and you edited `~/.gemini/.env` (`$GEMINI_CLI_HOME/.gemini/.env` if you set that) before the
+next start, **Retry** can name lines in it that hold what opencodex was writing. If you still need one of those values, save it first.
+Delete the lines it names from that file, keep everything else, retry, and then put your own value back.
+
 ## omo (Codex / LazyCodex) role models
 
 When LazyCodex is installed, the omo tab shows an **omo (Codex / LazyCodex)** section below the Pi-based omo controls, listing
@@ -943,9 +1147,11 @@ the role keeps inheriting its model:
   The role's instructions, other comments, and other keys are left exactly as they were.
 - The model is written to `[codex].agents.<role>.model` in `~/.omo/omo.jsonc`, which
   LazyCodex 5.1.1 and later reads, and a changed effort LazyCodex supports goes to
-  `[codex].agents.<role>.reasoning` in the same entry. If that file does not exist it is not created. If it contains
-  comments it is left untouched, because saving would remove them; the tab says so, and you can
-  set the value there by hand. Symlinks and non-regular files are rejected; on macOS and Linux,
+  `[codex].agents.<role>.reasoning` in the same entry. If that file does not exist it is not created. A save
+  changes only those values in the text of the file, so its comments, key order and formatting stay
+  as they are. If the file is not valid, repeats the key to change, or has a comment between the name
+  and value of a key to remove, it is left alone and a message says so; edit that entry by hand.
+  Symlinks and non-regular files are rejected; on macOS and Linux,
   a FIFO is rejected without waiting for a writer. A skipped mirror does not undo the role-file save.
 
 If the role-file save succeeds but the omo.jsonc write fails, the row's button becomes
@@ -1040,6 +1246,8 @@ The effort is placed on the chosen model's own levels: its lowest, its default, 
 default, or its highest. An empty ladder gives no effort proposal (`proposedEffort: null`);
 Apply omits `effort` and leaves any existing effort pin as it was. A null proposal never clears a pin.
 
+**Apply all** counts saved role files. If `omo.jsonc` could not be updated for a role, the dashboard keeps that role’s warning visible even after the next role saves successfully.
+
 ```bash
 ocx agent roles suggest
 ocx agent roles suggest --model xai/grok-4.5 --apply
@@ -1050,7 +1258,9 @@ refused before any role update; preview it and apply individual choices with `oc
 An interrupted operation reports confirmed writes and the unconfirmed request, and leaves earlier
 writes applied. See the [CLI apply and recovery contract](/reference/cli/agents/) before retrying.
 
-Under the table, **Change history** lists the newest changes a save, an auto-assign apply or `ocx agent roles set` wrote, newest first, in whole batches and never more than 50, so an Apply all is listed with every role it wrote or not at all, with each role's model and effort before and after. One Apply all is one entry. **Restore** writes the earlier values back through the same save, so a restore is listed too. A save never removes a model pin, so a role that had none keeps its current model and gets only its effort back. The history lives in `integrations/codex-agent-roles.jsonl` under the opencodex config directory, which retains at most 256 KiB and 1000 rows by dropping its oldest whole batches. Compaction targets 128 KiB and preserves a Restore together with its complete source batch when they fit both limits, making room by dropping unrelated older batches; history can still expire as later writes arrive. The writer captures the bounded history before appending so a Restore does not evict its own source at the retention boundary; the omo card's Restore center above tracks only `~/.omo/agent/models.json`. Each change records the Codex home it was made in, and only the current home's changes are listed or restored, so after pointing `CODEX_HOME` elsewhere the list starts empty and a Restore from another home's history is refused. If the history file cannot be read, the section says so in place of the list, and the role table keeps working.
+The **Restore center** combines `models.json` operations with role changes for the current `CODEX_HOME`. Expand a row to inspect its files. The route shows changed provider fields when the saved result can be verified. A role batch lists every model and effort change and identifies a recorded `omo.jsonc` update. The latest entry in each history is protected. Deleting an older entry removes it from the list without editing your settings.
+
+Review the preview before restoring. Each history uses the first retained operation at or after the selected time. Files with no such operation stay as they are. Restoring a role with no previous pin removes the pin. The route writes first, then the roles. If the second step fails, check the role files and use **Undo models.json** when available. Otherwise find the matching route restore and verify its preview before undoing it. A newer entry can belong to another operation. A deleted role point blocks a combined restore that needs it. The role log in `integrations/codex-agent-roles.jsonl` retains up to 256 KiB and 1000 rows. Incomplete points cannot be restored.
 
 ## Kilo
 
@@ -1154,7 +1364,7 @@ custom models remain yours.
 If Droid normalizes a `customModels` row by adding `id` or `index`, OpenCodex ignores those two
 client fields when checking ownership so saved reasoning defaults remain available.
 
-Open **Connect → Factory Droid** (`/#integrations/droid`) to set a reasoning
+Open **Route → Factory Droid** (`/#integrations/droid`) to set a reasoning
 default for each connected model. Choose from the model's supported efforts,
 review the changes, then confirm. **No default** clears that model's draft setting;
 use **Save / review changes** and confirm to apply the removal.

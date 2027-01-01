@@ -4,6 +4,7 @@ import { registerCodexLowQuotaProtection, type LowQuotaRegistration } from "../c
 import { resolveLowQuotaDesktopSink } from "../codex/low-quota-desktop-notifier";
 import type { LowQuotaEvent } from "../codex/low-quota-events";
 import { startStateStoreSweeper } from "../lib/state-store-sweeper";
+import { reportNativeSetAtStartup } from "../lib/native-set";
 import {
   abortStorageCleanupPolicyJobAsync,
   setStorageCleanupPolicyJobLiveApply,
@@ -39,6 +40,7 @@ import { homeServesKeyedPassiveUsage, startUsageIndexMaintenance, type UsageInde
 import { startConfiguredLedgerCompaction } from "./usage-ledger-retention";
 import type { UsageLedgerCompaction } from "./usage-ledger-compaction";
 import { ensureQuotaPoolIdentity } from "../quota-pool/identity";
+import { warmOcxCoreBrain } from "../lib/ocx-core-brain";
 import { installApiKeyCooldownPersistence, uninstallApiKeyCooldownPersistence } from "../providers/api-key-cooldown-store";
 import { getConfigDir } from "../config/paths";
 import { isTelemetryEnvOptOut } from "../telemetry/consent";
@@ -48,7 +50,6 @@ import {
   unbindCodexAccountEgressConfig,
   type CodexAccountEgressBinding,
 } from "../codex/account-egress-runtime";
-// The state module alone: the scheduler and its aggregation stay behind the dynamic import below.
 import { TELEMETRY_ENV_OPT_OUT_REFRESH_MS, endTelemetryEnvOptOut, recordTelemetryEnvOptOut } from "../telemetry/state";
 import { telemetryProfilePath } from "../telemetry/profile/paths";
 
@@ -95,12 +96,7 @@ let stopTelemetryLoop: (() => void) | null = null;
 let stopProfileLoop: (() => void) | null = null;
 // This process started under an env opt-out; its clean stop closes the opt-out period (D2).
 let telemetryEnvOptOutObserved = false;
-let telemetryEnvOptOutRefreshMsOverride: number | null = null;
 let telemetryEnvOptOutRefresh: ReturnType<typeof setInterval> | null = null;
-
-export function setTelemetryEnvOptOutRefreshMsForTests(ms: number | null): void {
-  telemetryEnvOptOutRefreshMsOverride = ms;
-}
 
 function clearTelemetryEnvOptOutRefresh(): void {
   if (telemetryEnvOptOutRefresh) clearInterval(telemetryEnvOptOutRefresh);
@@ -113,7 +109,9 @@ function setLivePolicyOwner(applyPolicy: PolicyApply | null): void {
 }
 
 /** Resolve the current process owner at delivery time so lease hand-over cannot retain an old port. */
-async function refreshConnectedClientsAfterCatalogChange(isCurrent: () => boolean) {
+async function refreshConnectedClientsAfterCatalogChange(
+  isCurrent: () => boolean, invalidated?: (ownerCurrent: () => boolean) => void,
+) {
   const captured = owners.findLast(owner => !owner.fanoutRevoked);
   if (!captured) return [];
   const current = () => isCurrent() && !captured.fanoutRevoked && owners.includes(captured);
@@ -126,9 +124,10 @@ async function refreshConnectedClientsAfterCatalogChange(isCurrent: () => boolea
     ]);
   const runtime = readRuntimePort(process.pid);
   const config = loadConfig();
-  // An explicit catalog tick on a hub is not permission to enroll its local clients.
   if (!runtime || !current() || !localClientSyncAllowed(config)) return [];
-  return syncEnabledClientIntegrations(runtime.port, config, {}, { unattended: { isCurrent: current } });
+  const onConfigInvalidated = () => invalidated?.(() =>
+    current() && owners.findLast(owner => !owner.fanoutRevoked) === captured);
+  return syncEnabledClientIntegrations(runtime.port, config, {}, { unattended: { isCurrent: current, onConfigInvalidated } });
 }
 
 /** The opt-in compression of old usage rows. Its code loads only when there is something to do. */
@@ -162,17 +161,11 @@ function startProcessLoops(applyPolicy: PolicyApply): ProcessLoops {
     // Opt-in: the tick itself is a no-op unless config.quotaResetNotify is enabled with a
     // sink, and the interval is unref'd, so a default install pays one dormant timer.
     startQuotaResetPoller();
-    // The configured cadence is resolved out of band: reading it here would put a static edge
-    // to the config barrel on the load-time path the quota boundary guard pins.
     void import("../quota/reset-poller")
       .then(poller => poller.syncQuotaResetPollerCadence())
       .catch(() => {
         // The next tick adopts it.
       });
-    // Default-on: explicit false or a zero cadence makes ticks dormant. Both startup
-    // and interval timers are unref'd. The scheduler
-    // module keeps every heavy import inside its tick, so naming it statically here
-    // costs a module record and nothing else.
     setCatalogAutoRefreshClientFanout(refreshConnectedClientsAfterCatalogChange);
     startCatalogAutoRefresh();
     const configDir = getConfigDir();
@@ -212,7 +205,7 @@ function startProcessLoops(applyPolicy: PolicyApply): ProcessLoops {
       try { recordTelemetryEnvOptOut(undefined, undefined, process.pid); } catch { /* best-effort */ }
       telemetryEnvOptOutRefresh = setInterval(() => {
         try { recordTelemetryEnvOptOut(undefined, undefined, process.pid); } catch { /* best-effort */ }
-      }, telemetryEnvOptOutRefreshMsOverride ?? TELEMETRY_ENV_OPT_OUT_REFRESH_MS);
+      }, TELEMETRY_ENV_OPT_OUT_REFRESH_MS);
       telemetryEnvOptOutRefresh.unref?.();
     }
     // The opt-in public profile loop runs only when a profile file exists, and independently of
@@ -330,14 +323,6 @@ function releaseOwnerSynchronously(owner: LeaseOwner): "inactive" | "shared" | "
   return "last";
 }
 
-/**
- * Acquire one server's lease on process-wide singleton loops.
- *
- * The first live server starts the loops. Later servers only add a reference and
- * become the current policy sink; out-of-order release restores the newest
- * remaining sink. The final release owns timer and Worker teardown. Resources
- * registered while this server starts are released with this exact lease.
- */
 export function acquireServerBackgroundLifecycle(
   applyPolicy: PolicyApply,
   config: OcxConfig,
@@ -345,9 +330,15 @@ export function acquireServerBackgroundLifecycle(
   if (cleanupInProgress) {
     throw new Error("server background lifecycle cleanup is still in progress");
   }
+  // Refused native files are reported here, at startup, and not on the first request that needs one.
+  reportNativeSetAtStartup();
   // The quota-pool identity (homeId and the accountRef key) is minted here, per server and off
   // the request path, so GET /api/quota-pool only ever reads it.
   try { ensureQuotaPoolIdentity(); } catch { /* the read reports quota_pool_identity_unavailable */ }
+  // Opt-in pure-brain WASM bridge warmup (D14): zero-I/O no-op unless OCX_WASM_BRAIN=1 is set;
+  // falls back deterministically to ts-fallback when `.wasm` is absent, and fails startup loud
+  // when OCX_WASM_BRAIN_REQUIRE=1 is explicitly requested without a usable `.wasm` artifact.
+  warmOcxCoreBrain();
   // Pool accounts' background calls (refresh, usage, warmup, reset credits) read this server's
   // account routes while it is the newest owner; a release restores the surviving owner's and the
   // final release (stopProcessLoops) detaches them.
@@ -408,8 +399,6 @@ export function acquireServerBackgroundLifecycle(
     },
     release() {
       if (releaseFlight) return releaseFlight;
-      // Default installs have no low-quota write. Preserve synchronous owner removal;
-      // an unconditional await here extends process-global ownership into later starts.
       if (!owner.lowQuota.hasPendingSave()) releaseFlight = finishRelease();
       else releaseFlight = owner.lowQuota.flush().then(finishRelease, finishRelease);
       return releaseFlight;

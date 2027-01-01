@@ -6,6 +6,7 @@ const text = z.string().max(4096);
 export const accountId = z.string().refine(id => id === MAIN_CODEX_ACCOUNT_ID || isValidCodexAccountId(id));
 export const threshold = z.number().int().min(0).max(100);
 const nullableThreshold = threshold.nullable();
+export const failoverThreshold = z.number().int().min(0).max(20);
 const row = z.object({
   id: accountId, alias: text.optional(), autoSwitchThresholdOverride: nullableThreshold.optional(),
   useRemainingQuota: z.boolean().optional(),
@@ -15,16 +16,21 @@ const row = z.object({
     fiveHourEnabled: z.boolean(), weeklyEnabled: z.boolean() }).optional(),
 });
 export const rosterSchema = z.object({ accounts: z.array(row).refine(rows => new Set(rows.map(r => r.id)).size === rows.length) });
-const fields = z.enum(["enabled", "strategy", "stickyLimit", "autoSwitchThreshold", "quotaWindow", "maxConcurrentPerAccount", "routes", "nativeMessages"]);
+const fields = z.enum(["enabled", "strategy", "stickyLimit", "autoSwitchThreshold", "quotaWindow", "maxConcurrentPerAccount", "routes", "nativeMessages", "cacheAffinity"]);
+const circuitStateSchema = z.enum(["closed", "open", "half-open"]);
 export const poolSchema = z.object({
-  provider: z.string(), kind: z.enum(["codex", "anthropic", "generic"]), supported: z.array(fields),
+  provider: z.string(), kind: z.enum(["codex", "anthropic", "generic", "api-key"]), supported: z.array(fields),
   enabled: z.boolean().nullable(), enabledEffective: z.boolean(),
-  strategy: z.enum(["quota", "round-robin", "fill-first", "reset-near-weighted", "reset-first", "preserve-long-quota", "least-loaded"]).nullable(),
+  strategy: z.enum(["quota", "round-robin", "fill-first", "reset-near-weighted", "reset-first", "preserve-long-quota", "least-loaded", "sticky-cache"]).nullable(),
   stickyLimit: z.number().int().min(1).max(100).nullable(), autoSwitchThreshold: nullableThreshold,
+  upstreamFailoverThreshold: failoverThreshold.nullable().optional(),
   quotaWindow: z.enum(["five-hour", "weekly", "max-utilization"]).nullable(),
   maxConcurrentPerAccount: z.number().int().min(1).max(100).nullable(),
   // Anthropic native Messages preference; null for kinds that do not honour it. Optional for older servers.
   nativeMessages: z.boolean().nullable().optional(),
+  cacheAffinity: z.enum(["auto", "session", "turn", "off"]).nullable().optional(),
+  circuitState: circuitStateSchema.optional(),
+  accountCircuitStates: z.record(z.string(), circuitStateSchema).optional(),
   routes: z.unknown().transform((value, ctx) => {
     if (value === null) return null;
     const parsed = parseAnthropicModelRoutes(value);

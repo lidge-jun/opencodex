@@ -1,18 +1,13 @@
-/**
- * OCX-11 fallback state: the `ocx.fallback/1` read model and the one scoped write.
- *
- * Off the request path: the management route, `ocx fallback` and `ocx status --json` use it.
- * The request path only resolves (`src/routing/fallback-policy.ts`).
- */
+/** OCX-11 fallback state: the `ocx.fallback/1` read model and the one scoped write. */
 import type { OcxConfig } from "../types";
 import type { OcxFallbackConfig, OcxFallbackDeviceConfig, OcxFallbackSwitches } from "../types/fallback";
 import { FALLBACK_DEVICE_ID, FALLBACK_SELECTOR } from "../config/schema/fallback-policy";
 import type { LinkRecord } from "../link/store";
 import { recentFallbackEvents, type FallbackEvent } from "./fallback-policy";
 
-export const FALLBACK_STATE_SCHEMA = "ocx.fallback/1";
+const FALLBACK_STATE_SCHEMA = "ocx.fallback/1";
 
-export interface FallbackDeviceView {
+interface FallbackDeviceView {
   id: string;
   kind: "link" | "key";
   alias?: string;
@@ -97,10 +92,10 @@ export function buildFallbackState(
   };
 }
 
-export type FallbackWriteScope = "global" | "provider" | "route" | "device";
-export type FallbackWriteSetting = "model" | "provider" | "localFallback";
+type FallbackWriteScope = "global" | "provider" | "route" | "device";
+type FallbackWriteSetting = "model" | "provider" | "localFallback";
 
-export interface FallbackWrite {
+interface FallbackWrite {
   scope: FallbackWriteScope;
   key?: string;
   setting: FallbackWriteSetting;
@@ -109,7 +104,7 @@ export interface FallbackWrite {
 }
 
 /** Validate a write body; the error text is operator-facing. */
-export function parseFallbackWrite(body: unknown): { ok: true; write: FallbackWrite } | { ok: false; error: string } {
+function parseFallbackWrite(body: unknown): { ok: true; write: FallbackWrite } | { ok: false; error: string } {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: "expected a JSON object" };
   const raw = body as Record<string, unknown>;
   const scope = raw.scope;
@@ -134,7 +129,7 @@ export function parseFallbackWrite(body: unknown): { ok: true; write: FallbackWr
 }
 
 /** Up to 8 writes applied in one config mutation: `{ writes: [...] }`, or a single write. */
-export const MAX_FALLBACK_WRITES = 8;
+const MAX_FALLBACK_WRITES = 8;
 
 export function parseFallbackWrites(body: unknown): { ok: true; writes: FallbackWrite[] } | { ok: false; error: string } {
   const list = body && typeof body === "object" && !Array.isArray(body) && Object.hasOwn(body, "writes")

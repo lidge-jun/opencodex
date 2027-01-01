@@ -65,7 +65,6 @@ function answer(model: string): Rec {
     usage: { input_tokens: 9, output_tokens: 3 } };
 }
 
-/** Responses forces streaming upstream even for a non-streaming Messages caller. */
 function answerForWire(send: Sent): Response {
   if (send.body.stream !== true) return Response.json(answer(f.model));
   const frames: Rec[] = [

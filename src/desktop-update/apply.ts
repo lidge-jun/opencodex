@@ -9,7 +9,7 @@
 import type { DesktopCandidate } from "./release";
 import type { DesktopTarget } from "./targets";
 
-export type Elevation = "not-required" | "elevated" | "not-elevated" | "available" | "unavailable";
+type Elevation = "not-required" | "elevated" | "not-elevated" | "available" | "unavailable";
 
 export interface Capability {
   /** Whether this installation kind is updated by `ocx update --desktop`. */

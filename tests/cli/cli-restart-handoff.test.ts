@@ -1,10 +1,3 @@
-/**
- * A restart replacement that finds its own draining parent waits for it instead of refusing it.
- *
- * The deadline and listener-stop-fallback handoffs spawn the replacement before the old listener is
- * certainly gone. Its owner probe then found the parent, `decideStartWithLiveOwner` answered
- * "refuse" (same port, no service context), and once the parent exited there was no proxy at all.
- */
 import { describe, expect, test } from "bun:test";
 import {
   probeOwnerPastRestartParent,

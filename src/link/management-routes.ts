@@ -34,6 +34,7 @@ export const LINK_MANAGEMENT_READ_PATHS: readonly string[] = [
   "/api/v2",
   "/api/provider-quotas",
   "/api/quota-pool",
+  "/api/unified-quotas",
   "/api/fallback",
   "/api/codex-auth/active",
   "/api/codex-auth/accounts",
@@ -117,4 +118,4 @@ export function linkChildManagementRefusal(
 }
 
 /** The Home's dashboard shows the same guidance for a Windows Child (owner-action reason `windows-apply`). */
-export const WINDOWS_CHILD_LOCAL_UPDATE = "Remote updates aren't supported for this Windows device. Update OpenCodex directly on the Windows computer.";
+const WINDOWS_CHILD_LOCAL_UPDATE = "Remote updates aren't supported for this Windows device. Update OpenCodex directly on the Windows computer.";

@@ -34,7 +34,7 @@ import {
   protocolBehaviorFingerprintV1,
 } from "../subject/protocol-subject";
 
-export interface PersistConformanceOptions {
+interface PersistConformanceOptions {
   configDir?: string;
   recordedAt?: number;
   /** Optional explicit override for the runner-provided execution timestamps. */
@@ -44,7 +44,7 @@ export interface PersistConformanceOptions {
   artifactStore?: ArtifactStore;
 }
 
-export interface PersistedConformanceObservation {
+interface PersistedConformanceObservation {
   event: ObservationEvent;
   ledgerPath: string;
 }

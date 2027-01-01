@@ -24,19 +24,14 @@ function surrogateSafeCut(text: string, cut: number): number {
   return atCut >= 0xd800 && atCut <= 0xdbff ? cut - 1 : cut;
 }
 
-export interface InlineThinkTagOptions {
-  /**
-   * Keep scanning for further think blocks after the first one closes. Kiro emits a single
-   * leading block, so it leaves this off and streams the rest verbatim. MiniMax M-series
-   * interleaves several blocks with answer segments, so a reusing adapter opts in.
-   */
+interface InlineThinkTagOptions {
+  /** Keep scanning for further think blocks after the first one closes. */
   interleaved?: boolean;
 }
 
 /**
- * Recovers thinking that a gateway left inline in visible content as `<think>` blocks instead of
- * a separate `reasoning_content` / `reasoning_details` field. Shared by the Kiro adapter and by
- * the openai-chat adapter's opt-in `inlineThinkTagModels`.
+ * Recovers thinking that a gateway left inline in visible content as `<think>` blocks instead of a
+ * separate `reasoning_content` / `reasoning_details` field.
  */
 export class InlineThinkTagParser {
   private state: ParserState = "pre";
@@ -203,7 +198,7 @@ export class InlineThinkTagParser {
 }
 
 /** Visible-content splitter the openai-chat adapter holds for the life of one response. */
-export interface InlineThinkContentSplitter {
+interface InlineThinkContentSplitter {
   feed(text: string): AdapterEvent[];
   flush(): AdapterEvent[];
   dispose(): void;
@@ -215,11 +210,7 @@ const PASSTHROUGH: InlineThinkContentSplitter = {
   dispose: () => { /* nothing carried */ },
 };
 
-/**
- * Opt-in recovery for `inlineThinkTagModels`. A model that is not listed gets a passthrough that
- * never inspects or rewrites visible content, so the 66 registry providers sharing the openai-chat
- * adapter keep byte-exact behavior.
- */
+/** Opt-in recovery for `inlineThinkTagModels`. */
 export function createInlineThinkContentSplitter(
   models: string[] | undefined,
   modelId: string | undefined,

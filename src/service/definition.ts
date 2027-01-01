@@ -14,10 +14,6 @@ import { inspectDesktopPickerProfile } from "../claude/desktop-picker-profile";
 import { serviceApiTokenFilePath } from "../lib/service-secrets";
 import { PROXY_ENV_KEYS } from "../lib/proxy-env";
 
-/**
- * The service token file under one OpenCodex home, for a definition that pins that home.
- * The file name comes from {@link serviceApiTokenFilePath}, which stays its only owner.
- */
 export function serviceApiTokenFileUnder(opencodexHome: string): string {
   return join(opencodexHome, basename(serviceApiTokenFilePath()));
 }
@@ -105,22 +101,7 @@ export function parseBakedListenPort(read: () => string): number | null {
   }
 }
 
-/**
- * Outbound proxy settings the installing shell had, resolved for baking into a service
- * definition.
- *
- * A service manager does not inherit the environment of the shell that installed it, and
- * `ExecStart=/bin/sh -lc` is dash on Ubuntu/WSL — login dash reads `.profile`, not
- * `.bashrc`, which is where proxy exports usually live. So a user who needs a proxy to
- * reach the upstream got a service that dialed direct: the socket was reset, the retry
- * budget drained, and the request surfaced as `502 Provider unreachable` (#2107). The
- * same install driven through `ocx codex-shim` worked, because that path spawns with
- * `{ ...process.env }`.
- *
- * Lower-case variants are honored because curl-style tooling sets them and the runtime's
- * own `applyProxyEnv` already treats both cases as equivalent. Only the canonical
- * upper-case name is baked, so a definition never carries two spellings of one setting.
- */
+/** Outbound proxy settings the installing shell had, resolved for baking into a service definition. */
 export function resolvedProxyEnv(
   env: NodeJS.ProcessEnv = process.env,
   ownClaudeInterceptProxy?: string | null,

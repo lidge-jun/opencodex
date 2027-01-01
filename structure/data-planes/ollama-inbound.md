@@ -79,21 +79,21 @@ A native ingress that translates into Chat (the Ollama-compatible routes in
 the context in a process-local WeakSet; every request-context mark writer (entry, blocked, reason,
 shadow) and `protocolTraceForRequest` check it, and native Chat does not set `inboundProtocol`, so no
 Chat identity is persisted for that row. Envelope creation and the representability check still
-run. `tests/server/protocol-trace-suppression.test.ts` pins this.
+run. tests/server/protocol-trace-suppression.test.ts pins this.
 
 ## Coverage
 
-Coverage: `tests/server/server-ollama-inbound.test.ts` (routes, admission, CORS, buffered and NDJSON
+Coverage: tests/server/server-ollama-inbound.test.ts (routes, admission, CORS, buffered and NDJSON
 chat/generate, finish mapping, tools, images, refusals and row agreement),
-`tests/server/server-ollama-inbound-lifecycle.test.ts` (dispatcher ownership, drain, timeout override,
+tests/server/server-ollama-inbound-lifecycle.test.ts (dispatcher ownership, drain, timeout override,
 zero-send selector refusals, cancellation, failover attempts on live and persisted rows, workflow
-root token ceiling), `tests/server/server-ollama-inbound-errors.test.ts` (fixed error bodies; an
+root token ceiling), tests/server/server-ollama-inbound-errors.test.ts (fixed error bodies; an
 upstream echoing a prefixless provider key never reaches the body, headers or either log),
-`tests/responses/responses-ollama-codec.test.ts`, `tests/server/server-ollama-route-policy.test.ts`,
-`tests/server/server-native-final-log.test.ts`, `tests/server/admitted-http-turn.test.ts` and
-`tests/server/protocol-trace-suppression.test.ts`. Listener denial is pinned in
-`tests/server/loopback-listener-integration.test.ts` and `tests/clients/link-routes.test.ts`, and
-fencing in `tests/ci-workflows/package-tree-integrity.test.ts`.
+tests/responses/responses-ollama-codec.test.ts, tests/server/server-ollama-route-policy.test.ts,
+tests/server/server-native-final-log.test.ts, tests/server/admitted-http-turn.test.ts and
+tests/server/protocol-trace-suppression.test.ts. Listener denial is pinned in
+tests/server/loopback-listener-integration.test.ts and tests/clients/link-routes.test.ts, and
+fencing in tests/ci-workflows/package-tree-integrity.test.ts.
 
-`tests/server/server-agy-acp.test.ts` checks ACP policy on Ollama chat and generate using the fake
+tests/server/server-agy-acp.test.ts checks ACP policy on Ollama chat and generate using the fake
 `agy` fixture.

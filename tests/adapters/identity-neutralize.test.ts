@@ -11,7 +11,7 @@ import {
 } from "../../src/adapters/identity";
 import { createGoogleAdapter } from "../../src/adapters/google";
 import { createAnthropicAdapter } from "../../src/adapters/anthropic";
-import { createKiroAdapter } from "../../src/adapters/kiro";
+import { createKiroAdapter } from "../../src/adapters/kiro/adapter";
 import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
 import type { OcxParsedRequest, OcxProviderConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -35,9 +35,6 @@ describe("identity neutralization — central helper", () => {
     expect(neutralizeIdentity(CODEX_GPT5_IDENTITY_LINE_AGENT)).toBe(NEUTRAL_IDENTITY_LINE);
     expect(neutralizeIdentity("You are Codex, an agent based on GPT-5.4.")).toBe(NEUTRAL_IDENTITY_LINE);
     expect(neutralizeIdentity("You are Codex, an agent based on GPT-5.4.1.")).toBe(NEUTRAL_IDENTITY_LINE);
-    // GPT-6 era: gpt-6-astra ships "You are Codex, an agent based on GPT-6." (upstream #42607).
-    // A GPT-5-pinned pattern let that line through untouched, so a routed provider was told it
-    // was Codex-on-GPT-6.
     expect(neutralizeIdentity("You are Codex, an agent based on GPT-6.")).toBe(NEUTRAL_IDENTITY_LINE);
     expect(neutralizeIdentity("You are Codex, a coding agent based on GPT-6.")).toBe(NEUTRAL_IDENTITY_LINE);
     expect(neutralizeIdentity("You are Codex, an agent based on GPT-6.1.")).toBe(NEUTRAL_IDENTITY_LINE);

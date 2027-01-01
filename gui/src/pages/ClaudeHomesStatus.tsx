@@ -1,6 +1,7 @@
 import { useCallback } from "react";
+import { StatusPill } from "../components/shared/StatusPill";
 import { useDataSurface } from "../data-surface";
-import { useT, type TKey } from "../i18n/shared";
+import { useT, type TKey } from "../i18n/translation-context";
 import { loadConnections, type ConnectionObserved, type ConnectionView } from "./integrations/connections-api";
 
 const OBSERVED_KEYS: Record<ConnectionObserved, TKey> = {
@@ -12,11 +13,6 @@ const OBSERVED_KEYS: Record<ConnectionObserved, TKey> = {
   unknown: "connections.state.unknown",
 };
 
-/**
- * Per-home first-party status (catch-up 010, G-002): the default Claude home the switch acts on
- * and every home registered in `claudeCode.extraConfigDirs`, read from the shared Connections
- * projection. Renders nothing until that read succeeds; the switch does not depend on it.
- */
 export default function ClaudeHomesStatus({ apiBase }: { apiBase: string }) {
   const t = useT();
   const load = useCallback((signal: AbortSignal) => loadConnections(apiBase, signal), [apiBase]);
@@ -32,12 +28,16 @@ export default function ClaudeHomesStatus({ apiBase }: { apiBase: string }) {
           {homes.map(view => (
             <li key={view.home ?? view.configPath} data-claude-home={view.homeSource}>
               <code>{view.home}</code>{" "}
-              <span className="badge badge-muted">{view.homeSource === "extra"
+              <StatusPill surface="legacy" tone="muted">{view.homeSource === "extra"
                 ? t("connections.homeExtra", { n: String(view.homeOrdinal ?? "") })
-                : t("connections.homeDefault")}</span>{" "}
-              <span className={view.driftReasons.length > 0 ? "badge badge-amber" : "badge badge-green"} data-claude-home-observed={view.observed}>
+                : t("connections.homeDefault")}</StatusPill>{" "}
+              <StatusPill
+                surface="legacy"
+                tone={view.driftReasons.length > 0 ? "warn" : "ok"}
+                dataAttrs={{ "data-claude-home-observed": view.observed }}
+              >
                 {t(OBSERVED_KEYS[view.observed])}
-              </span>
+              </StatusPill>
             </li>
           ))}
         </ul>

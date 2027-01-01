@@ -57,7 +57,7 @@ export function parseReasoningArgs(
   return { reasoningEfforts, defaultReasoningEffort };
 }
 
-export interface CustomModelAddInput {
+interface CustomModelAddInput {
   provider: string;
   modelId: string;
   displayName?: string;

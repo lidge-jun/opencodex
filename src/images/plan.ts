@@ -6,7 +6,7 @@ import { resolveProviderApiKey } from "../providers/key-store";
 import { isProviderApiKeyPaused } from "../providers/api-key-pause-state";
 import { isKeychainReference, keychainReferenceBelongsToProvider } from "../providers/api-key-resolve";
 import { getValidAccessToken } from "../oauth/index";
-import { getProviderRegistryEntry } from "../providers/registry";
+import { assertProviderAvailable, getProviderRegistryEntry, providerCapabilityError, type ProviderCapabilityError } from "../providers/registry";
 import { providerDestinationConfigError } from "../lib/destination-policy";
 import { IMAGE_GEN_TOOL_NAME, VIDEO_GEN_TOOL_NAME, isVideoGenName } from "./synthetic-tool";
 import type { VideoProviderAuth } from "./xai-video-client";
@@ -14,6 +14,11 @@ import type { VideoProviderAuth } from "./xai-video-client";
 import { XAI_DEFAULT_IMAGE_MODEL } from "./xai-client";
 /** Absolute ceiling for `images.timeoutMs` (matches /v1/images relay budget). */
 export const MAX_IMAGE_TIMEOUT_MS = 300_000;
+
+/** Opt-in request header instructing `/v1/images` to refuse model substitution before dispatch. */
+export const STRICT_IMAGE_MODEL_HEADER = "x-opencodex-strict-image-model";
+/** Response header echoing the effective model when strict image model enforcement is active. */
+export const STRICT_IMAGE_MODEL_RESPONSE_HEADER = "x-opencodex-image-model";
 
 function clampImageTimeoutMs(value: unknown): number | undefined {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return undefined;
@@ -23,16 +28,33 @@ function clampImageTimeoutMs(value: unknown): number | undefined {
 export function findXaiProvider(config: OcxConfig): { name: string; provider: OcxProviderConfig } | undefined {
   // Primary: well-known name "xai"
   const xai = config.providers["xai"];
-  if (xai && xai.disabled !== true) return { name: "xai", provider: xai };
+  if (xai && xai.disabled !== true) {
+    assertProviderAvailable("xai", xai);
+    return { name: "xai", provider: xai };
+  }
   // Fallback: hostname match for custom-named xAI configs
   for (const [name, p] of Object.entries(config.providers)) {
     if (p.disabled) continue;
-    try {
-      const host = new URL(p.baseUrl).hostname;
-      if (host === "api.x.ai" || host === "cli-chat-proxy.grok.com") return { name, provider: p };
-    } catch { /* invalid baseUrl */ }
+    if (!XAI_HOSTS.has(hostnameOf(p.baseUrl) ?? "")) continue;
+    assertProviderAvailable("xai");
+    assertProviderAvailable(name, p);
+    return { name, provider: p };
   }
   return undefined;
+}
+
+/**
+ * Standalone `/v1/images` xAI bridge destination when `images.bridgeEnabled` is on and no explicit
+ * `images.provider` owns the route. Shared with `src/cli/media-mcp.ts` so both sides agree on
+ * when the relay would substitute `images.bridgeModel`.
+ */
+export function resolveStandaloneXaiImageBridgeTarget(
+  config: OcxConfig,
+): { provider: NonNullable<ReturnType<typeof findXaiProvider>>; model: string } | undefined {
+  if (config.images?.provider !== undefined || config.images?.bridgeEnabled !== true) return undefined;
+  const provider = findXaiProvider(config);
+  if (!provider) return undefined;
+  return { provider, model: config.images?.bridgeModel ?? XAI_DEFAULT_IMAGE_MODEL };
 }
 
 /**
@@ -148,7 +170,7 @@ function isXaiCredential(config: OcxConfig, reference: string | undefined, token
 
 export type VideoProviderSelection =
   | { ok: true; providerName: string; provider: OcxProviderConfig; auth: VideoProviderAuth }
-  | { ok: false; error: string };
+  | { ok: false; error: string; unsupported?: ProviderCapabilityError };
 
 /** The pinned xAI destination: registry host, no private-network opt-in, the row's egress route. */
 function pinnedXaiVideoAuth(provider: OcxProviderConfig, token: string): VideoProviderAuth {
@@ -186,6 +208,8 @@ export function selectVideoProvider(config: OcxConfig): VideoProviderSelection |
  * `label` prefixes every error. The resolved destination carries the row's `videoApi`.
  */
 export function resolveVideoProviderRow(config: OcxConfig, providerName: string, label: string): VideoProviderSelection {
+  const unsupported = providerCapabilityError(providerName, config.providers[providerName]);
+  if (unsupported) return { ok: false, error: unsupported.message, unsupported };
   const isXai = providerName === "xai";
   if (!isXai && getProviderRegistryEntry(providerName)) {
     return { ok: false, error: `${label} must name a custom provider or xai` };
@@ -197,6 +221,10 @@ export function resolveVideoProviderRow(config: OcxConfig, providerName: string,
   if (provider.disabled === true) return { ok: false, error: `${label} is disabled` };
   if (provider.authMode !== undefined && provider.authMode !== "key") {
     return { ok: false, error: `${label} must be an API-key provider` };
+  }
+  if (isXaiRow(providerName, provider)) {
+    const xai = providerCapabilityError("xai");
+    if (xai) return { ok: false, error: xai.message, unsupported: xai };
   }
   if (isProviderApiKeyPaused(provider)) {
     return { ok: false, error: `${label} is paused: its active API key is disabled` };
@@ -292,6 +320,7 @@ export async function planVideoBridge(
   };
   const selection = selectVideoProvider(config);
   if (selection) {
+    if (!selection.ok && selection.unsupported) throw selection.unsupported;
     return selection.ok
       ? { ...common, provider: selection.provider, auth: selection.auth }
       : { ...common, unavailable: selection.error };

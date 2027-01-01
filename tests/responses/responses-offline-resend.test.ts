@@ -282,8 +282,6 @@ for (const [label, route, env, expected] of [
   });
 }
 
-// OpenCodex installs its own transparent fetch wrappers (xAI, Mistral Chat); only an executor that
-// picks its own route leaves the probed name unknown.
 test("a built-in transparent fetch wrapper keeps the wait; a caller-supplied executor gets none", () => {
   // Pinned direct, so an ambient HTTPS_PROXY cannot turn the expected probe into the proxy's.
   const provider = { adapter: "openai-responses", baseUrl: "https://gateway.example/v1", models: ["probe"], proxy: null } as const;
@@ -364,7 +362,6 @@ test("cancelling between probes keeps the DNS error, so a pool send stays host-w
   const rejection = await failure.then(() => undefined, (error: unknown) => error);
   expect(rejection).toBe(original);
   expect(sends).toBe(1);
-  // What passthrough-dispatch charges the failure to: the host, never the account.
   expect(classifyTransportFailureKind(rejection)).toBe("connect_neutral");
   expect(classifyTransportFailureKind(new DOMException("client gone", "AbortError"))).toBe("connect_error");
 });

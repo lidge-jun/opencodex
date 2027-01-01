@@ -4,7 +4,8 @@ import * as fs from "node:fs";
 import { closeSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { armClaudeCodeBaseline, ConfigMutationLockError, deleteConfigTopLevelKey, getConfigPath, initializePersistedConfigIfMissing, loadConfig, observeInitialConfigState, readConfigGeneration, saveConfig, saveConfigPreservingClaudeCode, withConfigMutationLockSync } from "../../src/config";
+import { armClaudeCodeBaseline, ConfigMutationLockError, deleteConfigTopLevelKey, getConfigPath, initializePersistedConfigIfMissing, loadConfig, mutatePersistedConfig, observeInitialConfigState, readConfigGeneration, saveConfig, saveConfigPreservingClaudeCode, withConfigMutationLockSync } from "../../src/config";
+import { deleteConfigObjectChildKey } from "../../src/config/rebase-provenance";
 import { setCodexAccountAutoSwitchThresholdOverride } from "../../src/codex/account-auto-switch";
 import { InitialConfigPublicationError, publishInitialConfigNoReplace } from "../../src/config/initialize";
 import { nextAtomicTempSequence } from "../../src/config/atomic-write";
@@ -184,9 +185,6 @@ test("a throwing mutation releases the lock and leaves writers available", () =>
 });
 
 test("an in-flight cross-process read does not turn a won mutation into a failed commit", async () => {
-  // A first acquisition writes the generation table, so COMMIT needs EXCLUSIVE. A reader that
-  // holds SHARED at that instant (a losing writer's BEGIN IMMEDIATE probes the file the same
-  // way) used to make COMMIT fail at once with SQLITE_BUSY, after the mutation had already run.
   const databasePath = join(testRoot, "config-mutation.sqlite");
   const readyPath = join(testRoot, "reader-holds-shared");
   const readerSource = `
@@ -482,6 +480,48 @@ test("successful init adopts deletion provenance before a subsequent explicit sa
   expect(JSON.parse(readFileSync(getConfigPath(), "utf8")).hostname).toBe("127.0.0.1");
 });
 
+test("a live Claude save preserves independent disk edits and intentional clears", () => {
+  saveConfig({ ...config(), claudeCode: { tierModels: { opus: "before" }, autoContext: true, model: "old" } });
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  mutatePersistedConfig(disk => {
+    disk.claudeCode = { tierModels: { opus: "before", haiku: "other" }, compactGuidance: true, model: "disk" };
+    return { changed: true, value: undefined };
+  });
+  live.claudeCode!.tierModels!.opus = "after";
+  live.claudeCode!.model = "local";
+  saveConfigPreservingClaudeCode(live);
+  const expected = { tierModels: { opus: "after", haiku: "other" }, compactGuidance: true, model: "local" };
+  expect(loadConfig().claudeCode).toEqual(expected);
+  expect(live.claudeCode).toEqual(expected);
+
+  mutatePersistedConfig(disk => {
+    disk.claudeCode = { ...disk.claudeCode, compactGuidance: false, autoContext: true };
+    return { changed: true, value: undefined };
+  });
+  delete live.claudeCode!.compactGuidance;
+  deleteConfigObjectChildKey(live, "claudeCode", "autoContext");
+  saveConfigPreservingClaudeCode(live);
+  expect(loadConfig().claudeCode).toEqual({ tierModels: expected.tierModels, model: "local" });
+  expect(live.claudeCode).toEqual(loadConfig().claudeCode);
+
+  for (const key of ["cliModelVisibility", "desktopModelVisibility"] as const) {
+    const initial = { mode: "include" as const, routes: ["custom/a"] };
+    saveConfig({ ...config(), claudeCode: { [key]: initial } });
+    const client = loadConfig();
+    armClaudeCodeBaseline(client);
+    mutatePersistedConfig(disk => {
+      disk.claudeCode![key] = { ...initial, mode: "exclude" };
+      return { changed: true, value: undefined };
+    });
+    const selection = { ...initial, routes: ["custom/b"] };
+    client.claudeCode![key] = selection;
+    saveConfigPreservingClaudeCode(client);
+    expect(loadConfig().claudeCode?.[key]).toEqual(selection);
+    expect(client.claudeCode?.[key]).toEqual(selection);
+  }
+});
+
 test("management API maps config mutation lock contention to retryable 503", async () => {
   saveConfig(config());
   const readyPath = join(testRoot, "mgmt-holder-ready");
@@ -515,21 +555,26 @@ test("management API maps config mutation lock contention to retryable 503", asy
       throw new Error(`${(error as Error).message}\nchild stderr: ${stderr}`);
     }
     const { handleManagementAPI } = await import("../../src/server/management-api");
-    const url = new URL("http://localhost/api/codex-auth/auto-switch");
-    const response = await handleManagementAPI(
-      new ManagementRequest(url, {
-        method: "PUT",
-        headers: managementHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({ threshold: 50 }),
-      }),
-      url,
-      config(),
-    );
-    expect(response?.status).toBe(503);
-    expect(await response!.json()).toMatchObject({
-      error: "Configuration is busy; retry shortly",
-      code: "CONFIG_MUTATION_LOCK_UNAVAILABLE",
-    });
+    for (const [path, body] of [
+      ["/api/codex-auth/auto-switch", { threshold: 50 }],
+      ["/api/pool/settings", { provider: "openai", upstreamFailoverThreshold: 5 }],
+    ] as const) {
+      const url = new URL(path, "http://localhost");
+      const response = await handleManagementAPI(
+        new ManagementRequest(url, {
+          method: "PUT",
+          headers: managementHeaders({ "content-type": "application/json" }),
+          body: JSON.stringify(body),
+        }),
+        url,
+        config(),
+      );
+      expect(response?.status).toBe(503);
+      expect(await response!.json()).toMatchObject({
+        error: "Configuration is busy; retry shortly",
+        code: "CONFIG_MUTATION_LOCK_UNAVAILABLE",
+      });
+    }
   } finally {
     writeFileSync(releasePath, "release");
     // The readiness-failure path already killed the child; expecting exit 0 here

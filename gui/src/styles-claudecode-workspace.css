@@ -1,9 +1,3 @@
-/* ============================================================================
-   claudecode-workspace — Claude Code settings as one vertical page
-   Namespace: claudecode-workspace-  |  widgets: ccw-
-   Uses only design tokens from styles.css. No gradients.
-   ============================================================================ */
-
 .main-inner:has(.claudecode-workspace-shell) {
   max-width: 1200px;
 }
@@ -37,13 +31,11 @@
   font-size: 10.5px;
 }
 
-/* Available models — dense chip grid instead of one card per alias. */
 .claude-aliases {
   min-width: 0;
 }
 
 .claude-aliases-hint {
-  /* Match the other pane hint paragraphs (inline margin 0 0 8px). */
   margin: 0 0 8px;
 }
 
@@ -123,15 +115,12 @@
   max-width: 100%;
 }
 
-/* ── Single page ──────────────────────────────────────── */
-
 .claudecode-doc {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
 }
 
-/* The flex gap owns the spacing between blocks now. */
 .claudecode-doc > .claudecode-connection-card {
   margin-bottom: 0;
 }
@@ -161,16 +150,11 @@
   font-size: var(--text-label);
 }
 
-/* Immediate-commit master switch: last on the page, set apart from the Save-gated sections. */
 .claudecode-master-card {
   overflow: hidden;
   border-color: color-mix(in srgb, var(--red) 35%, var(--border));
 }
 
-/*
-  One Save bar for the whole page. Opaque so content scrolling under it never shows
-  through; it stays in flow, so the page ends with it rather than hiding the last card.
-*/
 .ccw-savebar {
   position: sticky;
   bottom: 0;
@@ -202,13 +186,10 @@
   font-weight: var(--weight-medium);
 }
 
-/* A focused control near the bottom must not end up under the sticky bar. */
 html:has(.ccw-savebar) {
   scroll-padding-bottom: 72px;
 }
 
-
-/* Sidecar copy and controls wrap independently instead of competing for a fixed width. */
 .claudecode-sidecar-row { flex-wrap: wrap; align-items: flex-start; }
 .claudecode-sidecar-row .setting-copy { flex: 1 1 16rem; }
 .claudecode-sidecar-row .setting-controls { display: flex; flex-wrap: wrap; gap: var(--space-2); flex: 0 1 auto; min-width: 0; max-width: 100%; }
