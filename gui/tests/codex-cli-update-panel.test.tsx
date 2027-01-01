@@ -107,6 +107,7 @@ test("a new Check withdraws the confirmation and the old plan", async () => {
 });
 
 test("a dashboard without a paired local session is told how to pair or use the CLI", async () => {
+  document.head.insertAdjacentHTML("beforeend", '<meta name="opencodex-runtime-role" content="standalone">');
   serve((url) => url.endsWith("/plan") ? Response.json(plan({ terminalApply: true }))
     : Response.json({ error: "local_dashboard_confirmation_required" }, { status: 403 }));
   const host = await mount();
@@ -114,7 +115,9 @@ test("a dashboard without a paired local session is told how to pair or use the 
   await click(checkbox(host));
   await click(button(host, "Update Codex CLI"));
   expect(host.textContent).toContain("Applying needs a paired browser on this computer");
-  expect(host.textContent).toContain(`ocx system codex-cli-update apply --plan-id ${PLAN_ID} --yes`);
+  expect(host.textContent).toContain("enter the one-time code here");
+  expect(host.querySelector("#connect-pairing-code")).not.toBeNull();
+  expect(host.textContent).toContain(`Install command: ocx system codex-cli-update apply --plan-id ${PLAN_ID} --yes`);
   expect(host.textContent).not.toContain("--yeslocal_dashboard_confirmation_required");
   expect(requests.filter(r => r.method === "POST")).toHaveLength(1);
 });
@@ -193,16 +196,19 @@ test("a different browser origin cannot receive a local pairing code", async () 
   role.content = "standalone";
   document.head.append(role);
   dom.window.happyDOM.setURL("http://localhost:10100/");
-  serve(url => url.endsWith("/plan") ? Response.json(plan({ terminalApply: false }))
-    : Response.json({ error: "local_dashboard_confirmation_required" }, { status: 403 }));
   const host = await mount();
   expect(button(host, "One-time pairing code")).toBeUndefined();
-  await click(button(host, "Check for update"));
-  await click(checkbox(host));
-  await click(button(host, "Update Codex CLI"));
-  expect(host.textContent).toContain("configured loopback IP");
-  expect(host.querySelector("#connect-pairing-code")).toBeNull();
-  expect(host.textContent).not.toContain("--plan-id");
+  for (const terminalApply of [false, true]) {
+    serve(url => url.endsWith("/plan") ? Response.json(plan({ terminalApply }))
+      : Response.json({ error: "local_dashboard_confirmation_required" }, { status: 403 }));
+    await click(button(host, "Check for update"));
+    await click(checkbox(host));
+    await click(button(host, "Update Codex CLI"));
+    expect(host.textContent).toContain("configured loopback IP");
+    expect(host.textContent).not.toContain("enter the one-time code here");
+    expect(host.querySelector("#connect-pairing-code")).toBeNull();
+    expect(host.textContent?.includes("--plan-id")).toBe(terminalApply);
+  }
 });
 
 test("a conflicting request is final: no resend, a new Check is needed", async () => {

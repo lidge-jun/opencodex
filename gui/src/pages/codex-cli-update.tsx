@@ -84,13 +84,13 @@ function PairingControl({ state, failure, busy, toggle }: {
   );
 }
 
-function ApplyNotice({ failure, plan, command }: {
-  failure: ApplyFailure; plan: CodexCliUpdatePlanView | null; command: string;
+function ApplyNotice({ failure, plan, command, canPairLocally }: {
+  failure: ApplyFailure; plan: CodexCliUpdatePlanView | null; command: string; canPairLocally: boolean;
 }) {
   const t = useT();
   const needsPairing = failure.code === "local_dashboard_confirmation_required";
   const showCommand = needsPairing && plan?.terminalApply && plan.planId && /^[a-f0-9]{32}$/.test(plan.planId);
-  const reason = needsPairing ? (showCommand ? "codexCliUpdate.errLocalOnly" : "codexCliUpdate.errPairHere")
+  const reason = needsPairing ? (canPairLocally ? "codexCliUpdate.errPairHere" : "codexCliUpdate.errLocalOnly")
     : failure.code === "idempotency_conflict" ? "codexCliUpdate.errIdempotencyConflict"
       : failure.code === "store_full" ? "codexCliUpdate.errStoreFull"
         : PERMANENT_STORE.has(failure.code) ? "codexCliUpdate.errStore"
@@ -98,7 +98,7 @@ function ApplyNotice({ failure, plan, command }: {
   return (
     <InlineBanner tone="err" role="alert">
       <p className="m-0">{t(reason)}</p>
-      {showCommand && <p className="m-0"><code style={{ overflowWrap: "anywhere" }}>{command}</code></p>}
+      {showCommand && <p className="m-0">{t("codexCliUpdate.fieldCommand")}: <code style={{ overflowWrap: "anywhere" }}>{command}</code></p>}
       <p className="m-0 text-[12px] text-fg-muted">{t("codexCliUpdate.reasonLabel")}: <code>{failure.code}</code></p>
     </InlineBanner>
   );
@@ -275,7 +275,7 @@ function CodexCliUpdatePanel({ apiBase }: { apiBase: string }) {
           </div>
         </fieldset>
       )}
-      {applyFailure && <ApplyNotice failure={applyFailure} plan={plan} command={applyCommand} />}
+      {applyFailure && <ApplyNotice failure={applyFailure} plan={plan} command={applyCommand} canPairLocally={canPairLocally} />}
       {canPairLocally && pairing === "open" && (
         <div className="acc-desktop__card">
           <ConnectPairingForm local focusOnMount target={pairingTarget}
