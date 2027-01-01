@@ -1,9 +1,10 @@
 import { CLAUDE_CODE_TIER_FILLS } from "../../../src/claude/tier-fills";
 import { AUTO_COMPACT_WINDOW_DEFAULT } from "./claude-code-types";
 
-type SidecarBackend = "openai" | "anthropic";
+export type SidecarBackend = "openai" | "anthropic";
 /** Vision override may carry "routed" (proxy-router describer, #2188). */
 export type VisionOverrideBackend = SidecarBackend | "routed";
+export type WebSearchBackend = SidecarBackend | "context-dev";
 export type AnthropicInstanceId = "anthropic" | "anthropic2";
 export interface AnthropicPoolOptions {
   backend?: string;
@@ -14,7 +15,12 @@ export interface AnthropicPoolOptions {
   available: AnthropicInstanceId[];
   code?: "anthropic_helper_unavailable";
 }
-export interface SidecarOverride { enabled?: boolean; backend?: VisionOverrideBackend; model?: string; anthropicInstance?: AnthropicInstanceId | null }
+export interface SidecarOverride<B extends VisionOverrideBackend | WebSearchBackend = VisionOverrideBackend | WebSearchBackend> {
+  enabled?: boolean;
+  backend?: B;
+  model?: string;
+  anthropicInstance?: AnthropicInstanceId | null;
+}
 
 export interface ClaudeManualEnvState {
   authMode: "auto" | "subscription" | "proxy";

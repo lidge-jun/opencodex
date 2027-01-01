@@ -79,6 +79,7 @@ type ResolvedAlphaSearchSidecar =
  */
 type AlphaSearchSidecarResolution =
   | { status: "ready"; sidecar: ResolvedAlphaSearchSidecar }
+  | { status: "in-turn-only" }
   | { status: "unconfigured" }
   | { status: "missing-credential"; backend: AlphaSearchSidecarBackend };
 
@@ -99,6 +100,7 @@ export function resolveAlphaSearchSidecar(config: OcxConfig): AlphaSearchSidecar
   // for alpha/search" — the one reading under which a disabled backend still spends money.
   if (sidecar?.enabled === false) return { status: "unconfigured" };
   const backend = resolveSidecarBackend(sidecar?.backend);
+  if (backend === "context-dev") return { status: "in-turn-only" };
   if (backend === "openai") return { status: "unconfigured" };
   switch (backend) {
     case "anthropic": {
@@ -348,6 +350,7 @@ export async function handleAlphaSearchSidecarFallback(
   admission?: DataPlaneAdmission,
 ): Promise<Response> {
   const resolution = resolveAlphaSearchSidecar(config);
+  if (resolution.status === "in-turn-only") return formatErrorResponse(403, "permission_error", "Context.dev search is available only during a model turn.");
   if (resolution.status === "missing-credential") {
     // Never the ChatGPT-auth sentence here: the operator already named a backend, so the honest
     // answer names what that backend is missing.

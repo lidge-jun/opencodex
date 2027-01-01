@@ -98,6 +98,8 @@ describe("declared agent and routing workflows", () => {
       { path: "/api/sidecar-settings", method: "GET", body: null },
       { path: "/api/sidecar-settings", method: "PUT", body: { webSearch: { model: "demo", backend: "anthropic" } } },
     ]);
+    expect(await handleAgentCommand(["sidecar", "web", "--backend", "context-dev", "--enabled", "on", "--json"], deps)).toBe(0);
+    expect(requests.at(-1)?.body).toEqual({ webSearch: { backend: "context-dev", enabled: true } });
     expect(leaf("agent sidecar web").routes).toEqual([{ method: "GET", path: "/api/sidecar-settings" }, { method: "PUT", path: "/api/sidecar-settings" }]);
   });
 

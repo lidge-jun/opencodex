@@ -602,6 +602,12 @@
 6	Command Code reports a stream that ends after %s without a finish event as truncated
 1	Command Code retains explicit replay vetoes on failed turns
 1	Command Code stops reading at the first terminal and releases the unread tail
+1	Context.dev interrupts a pending body read on deadline or caller cancellation
+1	Context.dev rejects malformed, empty and oversized upstream results
+1	Context.dev runs only admitted model turns with explicit selection and a service credential
+1	Context.dev sends one authenticated web query and returns bounded ranked citations
+1	Context.dev settings survive dashboard disable and re-enable and Claude saves without a model or stored secret
+1	Context.dev upstream failures return sanitized outcomes without retrying or dropping authentication
 1	Copilot Desktop applies, refreshes and restores locally without a linked Home's route intent
 1	Cursor Fast listing keeps the advertised Fast identity
 1	D12 namespace requirement fails closed only when explicitly requested
@@ -10918,6 +10924,7 @@
 1	standalone realtime query relay drops credential-shaped keys and keeps raw bytes
 1	standalone realtime upgrade keeps the auth and origin guards
 1	standalone reuses the resolved manager path for its retained PID-bound probe
+1	standalone search refuses Context.dev even with an admitted key and a configured credential
 1	standalone seed callers hold one config lease across retirement, defaults and selection
 1	standalone service entries invoke the executable without a source CLI
 1	standalone usage keeps its local management path

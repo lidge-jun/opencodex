@@ -272,7 +272,7 @@ export async function executeResponsesRunTurn(
   try {
     wsPlan = !routedCompaction
       ? planWebSearch(config, parsed, false, route.provider, route.modelId, sidecarState.openAiSidecar, {
-        admission: options.admission, codexAuthPolicy: options.codexAuthPolicy, providerName: route.providerName,
+        admission: options.admission, admissionScope: options.admissionScope, codexAuthPolicy: options.codexAuthPolicy, providerName: route.providerName,
         routedTransport: "runTurn",
       })
       : undefined;

@@ -104,7 +104,7 @@ export const INTEGRATION_CAPABILITIES: readonly Capability[] = [
   integration("claude config status", "[--json]", "Read effective Claude Code configuration.", {
     mutates: false, json: "payload", routes: [get("/api/claude-code")], details: ["show is an alias; integration claude forwards to the same handler."] }),
   integration("claude config set",
-    "[--enabled <on|off>] [--auth-mode <auto|proxy|subscription>] [--system-env <on|off>] [--fast-mode <on|off>] [--auto-context <on|off>] [--compact-window <tokens|default>] [--context-accounting <1m|200k>] [--inject-agents <on|off>] [--native-passthrough <on|off>] [--small-fast-model <id|->] [--model-map <from=to,...|->] [--classifier-model <id|->] [--classifier-fallbacks <id,id|->] [--classifier-stage1 <id|native|->] [--classifier-effort <none|minimal|low|medium|high|xhigh|max|->] [--classifier-stage1-effort <none|minimal|low|medium|high|xhigh|max|->] [--blocked-skills <name,name|->] [--web-model <id|->] [--web-backend <openai|anthropic|xai|gemini|exa|->] [--vision-model <id|->] [--vision-backend <openai|anthropic|->] [--json]; or ocx claude config set --first-party <on|off> [--json]",
+    "[--enabled <on|off>] [--auth-mode <auto|proxy|subscription>] [--system-env <on|off>] [--fast-mode <on|off>] [--auto-context <on|off>] [--compact-window <tokens|default>] [--context-accounting <1m|200k>] [--inject-agents <on|off>] [--native-passthrough <on|off>] [--small-fast-model <id|->] [--model-map <from=to,...|->] [--classifier-model <id|->] [--classifier-fallbacks <id,id|->] [--classifier-stage1 <id|native|->] [--classifier-effort <none|minimal|low|medium|high|xhigh|max|->] [--classifier-stage1-effort <none|minimal|low|medium|high|xhigh|max|->] [--blocked-skills <name,name|->] [--web-model <id|->] [--web-backend <openai|anthropic|xai|gemini|exa|context-dev|->] [--vision-model <id|->] [--vision-backend <openai|anthropic|->] [--json]; or ocx claude config set --first-party <on|off> [--json]",
     "Change Claude Code settings through the runtime owner.", {
     mutates: true, json: "payload", routes: [get("/api/claude-code"), put("/api/claude-code")],
     flags: [text("--enabled", "on or off."), text("--auth-mode", "auto, proxy or subscription."), text("--system-env", "on or off."), text("--fast-mode", "on or off."),
@@ -116,7 +116,7 @@ export const INTEGRATION_CAPABILITIES: readonly Capability[] = [
       text("--classifier-stage1", "Stage-1 fast-screen route (provider/model or native); - clears."),
       text("--classifier-effort", "Stage-2/default classifier effort (none..max); - clears."),
       text("--classifier-stage1-effort", "Stage-1 classifier effort (none..max); - clears."), text("--blocked-skills", "Comma-separated names; - clears."),
-      text("--web-model", "Model ID; - clears."), text("--web-backend", "openai, anthropic, xai, gemini, exa or -."), text("--vision-model", "Model ID; - clears."),
+      text("--web-model", "Model ID; - clears."), text("--web-backend", "openai, anthropic, xai, gemini, exa, context-dev or -."), text("--vision-model", "Model ID; - clears."),
       text("--vision-backend", "openai, anthropic or -."), text("--first-party", "on or off; must be the only setting."), jsonFlag()],
     details: ["At least one setting is required. --first-party must be set alone and writes Claude settings immediately.",
       "--native-passthrough checks support on the running proxy before sending the settings update.",

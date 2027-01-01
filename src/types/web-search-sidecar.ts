@@ -12,7 +12,7 @@ export interface OcxWebSearchSidecarConfig {
    * no backend is ever auto-selected from credential availability (that once sent incompatible models
    * to the Anthropic API — see resolveSidecarBackend).
    */
-  backend?: "openai" | "anthropic" | "xai" | "gemini" | "exa";
+  backend?: "openai" | "anthropic" | "xai" | "gemini" | "exa" | "context-dev";
   /** Sidecar model that runs the real server-side web_search (must be a native ChatGPT model). */
   model?: string;
   /**

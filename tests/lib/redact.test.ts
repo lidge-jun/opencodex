@@ -353,6 +353,7 @@ describe("redactSecretString", () => {
     for (const input of [
       '{"exaApiKey":"exa-canary-1234567890"}',
       "exaApiKey: exa-canary-1234567890",
+      "CONTEXT_DEV_API_KEY=exa-canary-1234567890",
       "exaApiKey=exa-canary-1234567890&model=x",
     ]) {
       const redacted = redactSecretString(input);

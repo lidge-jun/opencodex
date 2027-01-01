@@ -1,22 +1,22 @@
 import type { AnthropicInstanceId, SidecarOverride, VisionOverrideBackend } from "./claude-manual-env";
 
-export type SidecarSelectValue = "inherit" | "auto" | VisionOverrideBackend;
+export type SidecarSelectValue = "inherit" | "auto" | VisionOverrideBackend | "context-dev";
 
 // Draft-only provenance follows object spreads but cannot enter JSON or the PUT shape.
 const modelEditStartedDisabled = Symbol("modelEditStartedDisabled");
 type SidecarDraft = SidecarOverride & { [modelEditStartedDisabled]?: true };
 
 /** A confirmed save starts a new editing baseline; drafts without a pending marker keep their identity. */
-export function confirmSidecarOverride(override?: SidecarOverride): SidecarOverride | undefined {
+export function confirmSidecarOverride<T extends SidecarOverride>(override?: T): T | undefined {
   if (!override || !(override as SidecarDraft)[modelEditStartedDisabled]) return override;
-  const next = { ...override } as SidecarDraft;
+  const next: T & SidecarDraft = { ...override };
   delete next[modelEditStartedDisabled];
   return next;
 }
 
 type PersistedSidecarOverride = {
   enabled?: boolean;
-  backend?: VisionOverrideBackend | null;
+  backend?: SidecarOverride["backend"] | null;
   model?: string;
   anthropicInstance?: AnthropicInstanceId | null;
 };
@@ -34,6 +34,7 @@ export function applySidecarBackendChange(
 ): SidecarOverride | undefined {
   if (value === "inherit") return undefined;
   const next = { ...override, backend: value === "auto" ? undefined : value };
+  if (value === "context-dev") { delete next.model; next.enabled = true; }
   if (value !== "anthropic" && next.anthropicInstance !== undefined) next.anthropicInstance = null;
   return next;
 }

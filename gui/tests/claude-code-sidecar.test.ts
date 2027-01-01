@@ -40,6 +40,8 @@ test("disabled intent survives untouched saves and backend drafts until explicit
   expect(serializeSidecarOverride(applySidecarBackendChange(disabled, "inherit"))).toBeNull();
   expect(serializeSidecarOverride(applySidecarModelChange(disabled, "gpt-5.6-luna")))
     .toEqual({ enabled: true, backend: null, model: "gpt-5.6-luna" });
+  expect(serializeSidecarOverride(applySidecarBackendChange({ ...disabled, model: "old" }, "context-dev")))
+    .toEqual({ enabled: true, backend: "context-dev", model: "" });
   const typedThenCleared = applySidecarModelChange(applySidecarModelChange(disabled, "gpt-5.6-luna"), "  ");
   expect(serializeSidecarOverride(typedThenCleared)).toEqual({ enabled: false, backend: null, model: "" });
   expect(serializeSidecarOverride({ enabled: false, backend: "openai", model: "gpt-5.6-luna" }))

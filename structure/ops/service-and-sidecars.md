@@ -253,7 +253,7 @@ service child's own environment would otherwise answer the gate as a managed job
 
 Web search and vision sidecars run only when the main request needs that capability and a usable
 sidecar authority exists. Vision has two possible backends; web search's config union additionally
-admits `xai`, `gemini`, and `exa`. xAI is a live explicit-only backend through stored Grok OAuth;
+admits `xai`, `gemini`, `exa`, and `context-dev`. Context.dev requires an explicit selection and a proxy-process key for [in-turn search](../data-planes/search.md). xAI is a live explicit-only backend through stored Grok OAuth;
 Gemini and Exa remain inert until their executors ship. Selection differs per sidecar:
 
 | Sidecar | Backend selection | Default model | Activation |

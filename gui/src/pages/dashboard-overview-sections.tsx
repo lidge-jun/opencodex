@@ -13,7 +13,7 @@ import {
   requireJson,
   type SidecarPatch,
   shadowCallModelOptions,
-  webSearchSidecarSelectionForModel,
+  webSearchSidecarSelectionForModel, selectedSearchOption,
   updateJobLabel,
   webSearchEnabledPatch,
   sidecarCodexWritePending,
@@ -349,7 +349,7 @@ export function DashboardSidecarPanels({ d }: { d: Dash }) {
   const webSearchBackend = sidecar?.webSearch.backend ?? sidecarModels.find(option => option.value === sidecar?.webSearch.model)?.backend;
   const webSearchEnabled = sidecar?.webSearch?.enabled !== false;
   // Same shape as the Vision card: Off is a row in the picker, and choosing a model is the way back.
-  const webSearchModel = webSearchEnabled ? (sidecar?.webSearch?.model ?? "gpt-6-luna") : "";
+  const webSearchModel = selectedSearchOption(webSearchEnabled, sidecarModels, sidecar?.webSearch);
   const persistedVisionReasoning = sidecar?.vision?.reasoning ?? "low";
   const visionLadder = visionReasoningLadder(models, visionModel);
   const visionReasoning = clampVisionReasoningToLadder(visionLadder, persistedVisionReasoning);

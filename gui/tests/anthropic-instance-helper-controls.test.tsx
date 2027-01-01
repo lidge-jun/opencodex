@@ -105,8 +105,9 @@ test("Claude draft derives mixed note immediately, keeps unset omitted, and clea
 });
 
 test("Claude inherits an Anthropic backend and can set only its pool without materializing a backend", async () => {
-  const initial: ClaudeCodeState = { ...claude, webSearchSidecar: undefined, visionSidecar: undefined,
-    sidecarPools: { webSearchSidecar: { backend: "anthropic", mixed: false, available: ["anthropic2"] },
+  const initial: ClaudeCodeState = { ...claude, globalWebSearchBackend: "anthropic",
+    webSearchSidecar: { backend: "context-dev" }, visionSidecar: undefined,
+    sidecarPools: { webSearchSidecar: { backend: "context-dev", mixed: false, available: ["anthropic2"] },
       visionSidecar: { backend: "openai", mixed: false, available: ["anthropic2"] } },
   };
   let current = initial;
@@ -116,8 +117,38 @@ test("Claude inherits an Anthropic backend and can set only its pool without mat
     return <ClaudeCodeSettingsCard state={state} availableModels={[]} autoCompactOptions={[]} onStateChange={setState} />;
   }
   await mount(<Harness />);
+  const backend = host.querySelector<HTMLButtonElement>(`button[aria-label="${en["dash.sidecarBackend"]}"]`)!;
+  const model = () => host.querySelector<HTMLInputElement>('input[list="claude-sidecar-models-webSearchSidecar"]');
+  expect(model()).toBeNull();
+  await pick(backend, en["dash.backendAuto"]);
+  expect(model()?.disabled).toBe(false);
   expect(pools()).toHaveLength(1);
   await pick(pools()[0]!, en["sidecar.poolB"]);
   expect(claudeCodeSaveBody(current, []).webSearchSidecar)
     .toEqual({ backend: null, model: "", anthropicInstance: "anthropic2" });
+});
+
+test("Auto inheriting Context.dev can clear a retained model and preserve activation", async () => {
+  const initial: ClaudeCodeState = { ...claude, globalWebSearchBackend: "context-dev",
+    webSearchSidecar: { enabled: false, backend: "openai", model: "gpt-5" },
+  };
+  let current = initial;
+  function Harness() {
+    const [state, setState] = useState(initial);
+    useLayoutEffect(() => { current = state; }, [state]);
+    return <ClaudeCodeSettingsCard state={state} availableModels={[]} autoCompactOptions={[]} onStateChange={setState} />;
+  }
+  await mount(<Harness />);
+  const input = host.querySelector<HTMLInputElement>('input[list="claude-sidecar-models-webSearchSidecar"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, "gpt-5.1");
+    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }) as unknown as Event);
+  });
+  expect(claudeCodeSaveBody(current, []).webSearchSidecar?.enabled).toBe(true);
+  await pick(host.querySelector<HTMLButtonElement>(`button[aria-label="${en["dash.sidecarBackend"]}"]`)!, en["dash.backendAuto"]);
+  expect(host.querySelector('input[list="claude-sidecar-models-webSearchSidecar"]')).toBeNull();
+  const clear = () => [...host.querySelectorAll("button")].find(button => button.textContent === en["advisor.modelClear"]);
+  await act(async () => { clear()!.click(); });
+  expect(claudeCodeSaveBody(current, []).webSearchSidecar).toEqual({ backend: null, model: "", enabled: false });
+  expect(clear()).toBeUndefined();
 });

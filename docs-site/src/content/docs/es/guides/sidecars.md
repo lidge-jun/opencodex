@@ -29,6 +29,16 @@ Además de ChatGPT y Claude, hay tres backends de búsqueda adicionales. Todos r
 | `gemini` | Fundamentación mediante `google_search` en el transporte Antigravity | Almacenado Antigravity OAuth con un proyecto descubierto (`ocx login google-antigravity`) | Modelo predeterminado `gemini-3.8-flash`; el razonamiento selecciona el nivel coincidente. |
 | `exa` | Exa Search API (resumen de resultados no LLM) | `webSearchSidecar.exaApiKey` | La clave es solo escritura a través de la administración API (nunca se hizo eco, se redactó desde los registros). No se aplica ningún modelo de sidecar. |
 
+## Búsqueda web con Context.dev
+
+Configura `CONTEXT_DEV_API_KEY` en el entorno del proceso del proxy y reinícialo. Una clave restringida necesita el permiso `data:execute`. Selecciona **Context.dev** en el panel o ejecuta `ocx agent sidecar web --backend context-dev --enabled on`. Para desactivar la búsqueda tanto en Claude Code como en el proxy, selecciona **Usa la configuración principal** en los ajustes de búsqueda web de Claude Code y guarda el cambio. Después ejecuta `ocx agent sidecar web --enabled off`.
+
+Si Anthropic tiene un grupo de cuentas fijado, selecciona **Context.dev** en el panel, en la configuración global de búsqueda web o en la de Claude Code, y guarda el cambio. El panel elimina la selección del grupo en la misma actualización.
+
+Cuando el proxy valida una clave de OpenCodex, si la clave tiene una lista de proveedores permitidos, esa lista debe incluir `context-dev` y el proveedor del modelo enrutado. Si la clave tiene una lista de modelos permitidos, no puede usar Context.dev porque la búsqueda no tiene modelo.
+
+Durante un turno, el proxy envía la consulta del modelo a `https://api.context.dev/v1/search` y solicita cinco resultados del índice web. La consulta puede incluir información de la conversación. Context.dev cobra los créditos a la cuenta del operador. Estos cargos quedan fuera de la contabilidad de gastos por clave de OpenCodex. Las condiciones y la política de privacidad permiten conservar consultas y resultados y utilizarlos para mejorar modelos. Esta integración solo admite búsquedas autenticadas durante turnos HTTP y RunTurn. La ruta independiente `/v1/alpha/search` y los puentes de proveedores no envían consultas a Context.dev. [Guía y políticas del servicio](/guides/sidecars/#contextdev-web-search)
+
 <a id="web-search-sidecar"></a>
 
 ## Sidecar de búsqueda web

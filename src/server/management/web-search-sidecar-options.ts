@@ -4,6 +4,7 @@ import { ANTHROPIC_INSTANCE_IDS, isAnthropicInstanceId, type AnthropicInstanceId
 import { configuredAnthropicInstance } from "../../providers/anthropic-instance";
 import { pickerVisibleSidecarCandidates, type SidecarCandidate } from "../../sidecar/candidates";
 import { WEB_SEARCH_BACKENDS, webSearchSidecarCandidates } from "../../web-search/backends";
+import { contextDevKey } from "../../web-search/context-dev-executor";
 import type { WebSearchBackendId } from "../../web-search/index";
 
 // The full configured union. Rows only ever materialize for backends whose
@@ -99,7 +100,7 @@ export function webSearchModelOptionsFrom(
       ...(candidate.authSlot ? { authSlot: true } : {}),
     });
   }
-  const persisted = config.webSearchSidecar?.model;
+  const persisted = config.webSearchSidecar?.backend === "context-dev" ? undefined : config.webSearchSidecar?.model;
   if (persisted && !byValue.has(persisted)) {
     byValue.set(persisted, {
       value: persisted,
@@ -107,6 +108,11 @@ export function webSearchModelOptionsFrom(
       backend: config.webSearchSidecar?.backend ?? "openai",
       model: persisted,
     });
+  }
+  if (contextDevKey() || config.webSearchSidecar?.backend === "context-dev") {
+    let value = "search:context-dev";
+    while (byValue.has(value)) value += ":";
+    byValue.set(value, { value, label: "Context.dev", backend: "context-dev", model: "" });
   }
   return [...byValue.values()].sort((a, b) => a.value.localeCompare(b.value));
 }

@@ -19,7 +19,7 @@ import { MAX_SUBAGENT_MODELS } from "../config/subagent-models";
 interface WebSearchModelOption {
   value: string;
   model: string;
-  backend: "openai" | "anthropic";
+  backend: NonNullable<import("../types").OcxWebSearchSidecarConfig["backend"]>;
   authSlot?: boolean;
 }
 
@@ -34,7 +34,7 @@ const USAGE = `Usage:
   ocx agent roles [status|set <role> <model> [--effort <level>]|suggest [--model <id>] [--apply]] [--json]
   ocx agent roles history [restore <batch> [--yes [--confirm-drift]]|remove <batch> --yes] [--json]
   ocx agent sidecar <status|web|vision> [--list] [--model <id|->]
-      [--backend web:<openai|anthropic|xai|gemini|exa|-> vision:<openai|anthropic|routed|->]
+      [--backend web:<openai|anthropic|xai|gemini|exa|context-dev|-> vision:<openai|anthropic|routed|->]
       [--reasoning <level>] [--max-descriptions <n> (vision)] [--enabled <on|off>]
       [--stream-routed-output <on|off> (web)] [--timeout-ms <1-2147483647> (vision)] [--json]
   ocx agent memory-models <show|set|clear> [options] [--json]
@@ -260,7 +260,7 @@ async function sidecar(argv: string[], deps: RuntimeApiDeps): Promise<void> {
     };
     const requestedBackend = backend === "-" ? "openai" : backend;
     const option = offered.webSearchModels?.find(candidate =>
-      (candidate.value === model || candidate.model === model)
+      candidate.backend !== "context-dev" && (candidate.value === model || candidate.model === model)
       && (requestedBackend === undefined || candidate.backend === requestedBackend));
     if (option) {
       settings.model = option.model;

@@ -50,6 +50,16 @@ export async function handleInjectionDefaults(argsInput: string[], deps: Runtime
   });
 }
 
+function matchesSearchModel(row: Record<string, unknown>, model: string, backend?: string): boolean {
+  return row.backend !== "context-dev" && (row.value === model || row.model === model)
+    && (backend === undefined || row.backend === backend);
+}
+
+function validSidecarModel(section: string, setting: Record<string, unknown>): boolean {
+  return typeof setting.model === "string" && (setting.model.trim().length > 0
+    || (section === "web" && setting.backend === "context-dev"));
+}
+
 /** New sidecar fields share the existing candidate normalization and partial PUT contract. */
 export async function handleSidecarRuntimeSettings(argsInput: string[], deps: RuntimeApiDeps = {}): Promise<number> {
   return runCatalogAction(async () => {
@@ -88,11 +98,10 @@ export async function handleSidecarRuntimeSettings(argsInput: string[], deps: Ru
       if (!record(offered) || !Array.isArray(offered.webSearchModels)) invalid();
       const requestedBackend = backend === "-" ? "openai" : backend;
       const option = offered.webSearchModels.find(row => record(row)
-        && (row.value === model || row.model === model)
-        && (requestedBackend === undefined || row.backend === requestedBackend));
+        && matchesSearchModel(row, model, requestedBackend));
       if (option !== undefined) {
         if (!record(option) || typeof option.model !== "string" || typeof option.backend !== "string"
-          || !["openai", "anthropic", "xai", "gemini", "exa"].includes(option.backend)) invalid();
+          || !["openai", "anthropic", "xai", "gemini", "exa", "context-dev"].includes(option.backend)) invalid();
         settings.model = option.model;
         if (backend !== "-") settings.backend = option.backend;
       }
@@ -101,8 +110,8 @@ export async function handleSidecarRuntimeSettings(argsInput: string[], deps: Ru
       body: serializeManagementJson(section === "web" ? { webSearch: settings } : { vision: settings }) }, pinned);
     if (!record(value) || value.ok !== true) invalid();
     const raw = section === "web" ? value.webSearch : value.vision;
-    const backends = section === "web" ? ["openai", "anthropic", "xai", "gemini", "exa"] : ["openai", "anthropic", "routed"];
-    if (!record(raw) || typeof raw.enabled !== "boolean" || typeof raw.model !== "string" || !raw.model.trim()
+    const backends = section === "web" ? ["openai", "anthropic", "xai", "gemini", "exa", "context-dev"] : ["openai", "anthropic", "routed"];
+    if (!record(raw) || typeof raw.enabled !== "boolean" || !validSidecarModel(section, raw)
       || (raw.backend !== undefined && (typeof raw.backend !== "string" || !backends.includes(raw.backend)))) invalid();
     const selected: Record<string, unknown> = { enabled: raw.enabled, model: raw.model,
       ...(raw.backend !== undefined ? { backend: raw.backend } : {}) };

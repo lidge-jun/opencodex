@@ -296,6 +296,22 @@ test("a custom Devin route searches the tenant its credential names", async () =
   expect(requestBody.includes(Buffer.from("canonical-devin-token"))).toBe(false);
 });
 
+test("standalone search refuses Context.dev even with an admitted key and a configured credential", async () => {
+  const previous = process.env.CONTEXT_DEV_API_KEY;
+  process.env.CONTEXT_DEV_API_KEY = "synthetic-context-credential";
+  try {
+    const config = sidecarConfig({ allowedProviders: ["context-dev"] });
+    config.webSearchSidecar = { enabled: true, backend: "context-dev" };
+    const response = await handleSearch(sidecarRequest(searchBody()), config, logContext(), undefined, SCOPED);
+    expect(response.status).toBe(403);
+    expect(await response.text()).toContain("only during a model turn");
+    expect(upstreamCalls).toEqual([]);
+  } finally {
+    if (previous === undefined) delete process.env.CONTEXT_DEV_API_KEY;
+    else process.env.CONTEXT_DEV_API_KEY = previous;
+  }
+});
+
 test("the sidecar fallback refuses the backend it would have spent", async () => {
   const response = await handleSearch(
     sidecarRequest(searchBody(SEARCH_MODEL)),
