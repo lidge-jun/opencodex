@@ -144,7 +144,7 @@ function groupMessages(messages: readonly OcxMessage[]): InputGroup[] {
 function retainMessages(groups: InputGroup[], maxTextBytes: number, selected?: Set<OcxMessage>): Segment[][] {
   const newest = groups.length - 1;
   const lastUser = groups.findLastIndex(group => group.role === "user");
-  const anchor = lastUser < 0 || (groups[newest]!.role === "developer" && groups.slice(lastUser + 1).some(group => group.atomic)) ? newest : lastUser;
+  const anchor = lastUser < 0 ? newest : lastUser;
   const kept = new Map<number, Segment[]>();
   let remaining = maxTextBytes;
   let imageSlots = MAX_CODEX_IMAGES;
@@ -172,11 +172,16 @@ function retainMessages(groups: InputGroup[], maxTextBytes: number, selected?: S
     return false;
   };
   const latestBatch = groups.findLastIndex(group => group.atomic);
-  if (latestBatch > anchor) {
-    keep(latestBatch, true);
+  if (newest > anchor && groups[newest]!.role === "developer") {
+    if (!keep(newest, false)) {
+      throw new CodexAppServerInputError("unsupported_capability", "The developer task exceeds the Codex (App Server) prompt budget.");
+    }
+  }
+  if (latestBatch > anchor) keep(latestBatch, true);
+  if (kept.size > 0) {
     const minimum = Math.min(textBytes(groups[anchor]!.segments), 1024);
     if (remaining < MESSAGE_SEPARATOR.length + minimum) {
-      throw new CodexAppServerInputError("unsupported_capability", "The current tool batch leaves no room for the user request.");
+      throw new CodexAppServerInputError("unsupported_capability", "The current context leaves no room for the user request.");
     }
   }
   let complete = keep(anchor, true);

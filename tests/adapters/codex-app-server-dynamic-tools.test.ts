@@ -25,8 +25,7 @@ const provider = {
   authMode: "key", keyOptional: true, liveModels: false, models: ["gpt-5.4"],
 } as OcxProviderConfig;
 const png = "data:image/png;base64,iVBORw0KGgo=";
-let root: string, configDir: string, spaces: string;
-let lifetime: AbortController;
+let root: string, configDir: string, spaces: string, lifetime: AbortController;
 beforeEach(async () => {
   lifetime = new AbortController();
   root = mkdtempSync(join(tmpdir(), "ocx-cas-tools-"));
@@ -224,6 +223,7 @@ describe("codex-app-server dynamic tools", () => {
       const input = next.frames.find(frame => frame.method === "turn/start")!.params.input;
       expect(input[0].text).toContain("found");
       expect(input[0].text).toContain(task.content);
+      if (task === developer) expect(input[0].text).toContain("question");
     }
   });
   test("a consumed image result is native image history on the next user turn", async () => {
