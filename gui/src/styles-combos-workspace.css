@@ -32,8 +32,7 @@
 }
 
 .models-tab-panel > .combo-reply-labels {
-  flex: 0 1 auto;
-  min-height: 0;
+  flex: 0 0 auto;
   max-height: 50%;
   overflow-y: auto;
   display: grid;
