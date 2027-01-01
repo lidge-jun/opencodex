@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import type { OcxConfig } from "../types";
 import { isSelectableCodexPoolAccount, MAIN_CODEX_ACCOUNT_ID } from "../codex/account-id";
+import { isCodexAccountPlanExcluded } from "../codex/routing/selection";
+import { configuredCodexMainDuplicate } from "../codex/collision-identity";
 import { CODEX_EXHAUSTED_USAGE_PERCENT, isTerminalShortWindow, resetAtToMs, type StoredAccountQuota } from "../codex/quota-types";
 import type { ProviderQuota } from "../providers/quota-types";
 import type { ExternalGptQuotaSnapshot } from "./gpt-quota";
@@ -59,6 +61,8 @@ export function readCodexDiskQuotaSnapshot(
   if (!parsed || parsed.version !== 1) return out;
   const paused = new Set(config.pausedCodexAccountIds ?? []);
   const selectableIds = new Set((config.codexAccounts ?? []).filter(isSelectableCodexPoolAccount).map(a => a.id));
+  const aggregateIds = new Set([...selectableIds].filter(id =>
+    !isCodexAccountPlanExcluded(config, id) && !configuredCodexMainDuplicate(config, id)));
   const includeMainInAggregate = config.codexPool?.poolOnly !== true;
   const samples: number[] = [];
   let mainSampleIndex: number | undefined;
@@ -69,7 +73,7 @@ export function readCodexDiskQuotaSnapshot(
       if (id !== MAIN_CODEX_ACCOUNT_ID && !selectableIds.has(id)) continue;
       const pct = activeCodexQuotaPercent(quota, now);
       if (pct !== undefined) {
-        if (id !== MAIN_CODEX_ACCOUNT_ID || includeMainInAggregate) {
+        if (id === MAIN_CODEX_ACCOUNT_ID ? includeMainInAggregate : aggregateIds.has(id)) {
           samples.push(pct);
           if (id === MAIN_CODEX_ACCOUNT_ID) mainSampleIndex = samples.length - 1;
         }
@@ -102,7 +106,7 @@ export function readCodexDiskQuotaSnapshot(
   }
   if (samples.length === 0
     || (includeMainInAggregate && !paused.has(MAIN_CODEX_ACCOUNT_ID) && !out[`codexAccount:${MAIN_CODEX_ACCOUNT_ID}`])
-    || [...selectableIds].some(id => !paused.has(id) && !out[`codexAccount:${id}`])) return out;
+    || [...aggregateIds].some(id => !paused.has(id) && !out[`codexAccount:${id}`])) return out;
   const best = Math.min(...samples);
   out.openai = {
     usedPercent: best,

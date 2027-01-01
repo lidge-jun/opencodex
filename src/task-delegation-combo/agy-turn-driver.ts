@@ -173,7 +173,9 @@ export async function drivePoolTurn(params: PoolTurnParams): Promise<PoolTurnOut
       && Boolean(stdout && !stdout.destroyed && !stdout.readableEnded)
       && child.exitCode === null
       && child.signalCode === null;
-    if (canKeepLive) stdoutHandoff.detach = () => stdout?.off("data", onStdoutData); else stdout?.off("data", onStdoutData);
+    if (canKeepLive || (mode === "live_followup" && code === "agy_send_admission_refused")) {
+      stdoutHandoff.detach = () => stdout?.off("data", onStdoutData);
+    } else stdout?.off("data", onStdoutData);
     resolveTurn({
       kind,
       code,

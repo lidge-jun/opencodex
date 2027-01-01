@@ -378,6 +378,18 @@ async function assertExcludesPlanIneligibleCodexAccountsFromProxyAggregateQuota(
     expect(snapshot?.openai).toMatchObject({ exhausted: true });
     expect(snapshot?.["codexAccount:included"]).toMatchObject({ exhausted: true, source: "proxy_api" });
     expect(snapshot?.["codexAccount:excluded"]).toMatchObject({ usedPercent: 10, exhausted: false });
+    const disk = await loadExternalGptQuotaSnapshot(config, { configDir, now }, {
+      fetchProxyQuotaPool: async () => null,
+      readDiskFile: path => path.endsWith("codex-quota-cache.json") ? JSON.stringify({
+        version: 1, quotas: {
+          __main__: { updatedAt: now, weeklyPercent: 100 },
+          included: { updatedAt: now, weeklyPercent: 100 },
+          excluded: { updatedAt: now, weeklyPercent: 10 },
+        },
+      }) : null,
+    });
+    expect(disk?.openai).toMatchObject({ exhausted: true, source: "disk_cache" });
+    expect(disk?.["codexAccount:excluded"]).toMatchObject({ usedPercent: 10, exhausted: false });
   } finally {
     restoreFixture();
   }

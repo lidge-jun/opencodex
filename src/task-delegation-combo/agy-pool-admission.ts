@@ -75,7 +75,7 @@ function reserveTurn(ctx: SessionContext, idleReclaimBlocked: boolean) {
   if (existing && sessions.get(existing.delegationSessionId) !== existing) {
     return failResult(Math.max(0, now() - startedAt), "invalid_request", "session_not_found", "The requested Antigravity delegation session is no longer available.", { retryable: false, doNotRetry: true });
   }
-  if (existing?.inFlight) {
+  if (existing?.inFlight || existing?.closeRequested) {
     return failResult(Math.max(0, now() - startedAt), "busy", "session_busy", "Another turn is already running on this Antigravity delegation session.", { sessionId: existing.delegationSessionId, executionMode: effectiveMode });
   }
 

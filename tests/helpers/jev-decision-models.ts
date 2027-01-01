@@ -56,10 +56,10 @@ api(cfg, "PUT", "/api/combos", { id, combo, ...(renameFrom ? { renameFrom } : {}
 function assertDecisionComboKeepsHealthyMembersAndSkipsExhaustedOnes() {
   const first = { provider: "a", model: "m1" }, second = { provider: "b", model: "m2" };
   const cfg = config({ decider: { strategy: "failover", targets: [first, second] } });
-  let secondUsage = 20;
+  let secondUsage = 92;
   const deps = {
     isDestinationQuotaExhausted: () => false,
-    readQuotaSignal: (_config: OcxConfig, provider: string) => ({ tier: "available", usedPercent: provider === "a" ? 97 : secondUsage }),
+    readQuotaSignal: (_config: OcxConfig, provider: string) => ({ tier: "nearly_exhausted", usedPercent: provider === "a" ? 97 : secondUsage }),
   };
   expect(isDecisionModelQuotaExhausted(cfg, "combo/decider", 0, deps)).toBe(false);
   expect([first, second].filter(target => !isDecisionModelQuotaExhausted(cfg, target, 0, deps))).toEqual([second]);

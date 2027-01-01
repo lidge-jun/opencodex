@@ -107,6 +107,9 @@ export function wrapAutoCompactionGpt6LunaErrorResponse(
       if (payload?.type === "error") {
         payload.code = AUTO_COMPACTION_MANUAL_REQUIRED_CODE;
         payload.message = message;
+        if (payload.error && typeof payload.error === "object") {
+          payload.error = { ...payload.error, code: payload.code, message };
+        }
       } else if ((payload?.type === "response.failed" || payload?.type === "response.incomplete")
         && payload.response && typeof payload.response === "object") {
         payload.response.error = { ...payload.response.error, type: "service_unavailable_error", code: AUTO_COMPACTION_MANUAL_REQUIRED_CODE, message };
@@ -132,6 +135,7 @@ export function wrapAutoCompactionGpt6LunaErrorResponse(
   } catch { /* ignore */ }
   const status = response.status >= 400 && response.status < 600 ? response.status : 502;
   const errorType = status === 429 ? "rate_limit_error" : "service_unavailable_error";
+  const retryAfter = response.headers.get("retry-after");
   const message = `Automatic compaction via ${AUTO_COMPACTION_GPT6_LUNA_MODEL} failed (HTTP ${status}) and will not fall back to another model or Antigravity. Run /compact manually to compact this conversation.`;
   const wrapped = new Response(JSON.stringify({
     error: {
@@ -141,7 +145,7 @@ export function wrapAutoCompactionGpt6LunaErrorResponse(
     },
   }), {
     status,
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...(retryAfter !== null && { "retry-after": retryAfter }) },
   });
   markProxyError(wrapped);
   markResponseNonReplayable(wrapped);

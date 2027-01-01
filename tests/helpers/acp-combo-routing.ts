@@ -648,9 +648,14 @@ async function assertRefusesSameTaskFollowUpAfterTheACPBindingBecomes() {
       };
       const unavailable = await tryComboAgyActiveFollowup(request);
       expect(unavailable?.status).toBe(409);
-      expect(await unavailable?.json()).toMatchObject({ error: { code: "session_not_found" } });
-      expect(lookupComboAgyLane(lane, "mix", "owner")).toBeUndefined();
-      expect(await tryComboAgyActiveFollowup({ ...request, body: { previous_response_id: "resp_gpt_new" } })).toBeNull();
+      if (reason === "ineligible") {
+        expect(await unavailable?.json()).toMatchObject({ error: { code: "agy_followup_ineligible" } });
+        expect(lookupComboAgyLane(lane, "mix", "owner")?.delegationSessionId).toBe("old-session");
+      } else {
+        expect(await unavailable?.json()).toMatchObject({ error: { code: "session_not_found" } });
+        expect(lookupComboAgyLane(lane, "mix", "owner")).toBeUndefined();
+        expect(await tryComboAgyActiveFollowup({ ...request, body: { previous_response_id: "resp_gpt_new" } })).toBeNull();
+      }
       expect(calls).toHaveLength(0);
     } finally {
       restoreFixture();

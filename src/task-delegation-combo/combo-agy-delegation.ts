@@ -87,8 +87,9 @@ export function isDecisionModelQuotaExhausted(
       const ext = externalQuotaForDestination(deps.externalSnapshot, route.providerName, route.provider, route.codexAccountId, requestedProvider, route.modelId);
       if (ext?.exhausted || (ext?.usedPercent ?? 0) >= DECISION_QUOTA_EXHAUSTED_PERCENT) return true;
     }
-    return signal.tier === "nearly_exhausted"
-      || (typeof signal.usedPercent === "number" && signal.usedPercent >= DECISION_QUOTA_EXHAUSTED_PERCENT);
+    return typeof signal.usedPercent === "number"
+      ? signal.usedPercent >= DECISION_QUOTA_EXHAUSTED_PERCENT
+      : signal.tier === "nearly_exhausted";
   } catch {
     return false;
   }
@@ -419,7 +420,8 @@ export async function tryComboAgyActiveFollowup(params: Pick<ExecuteComboAgyDele
     return unavailableSession();
   }
   if (params.targetEligible && !params.targetEligible(member)) {
-    return unavailableSession();
+    return errorResponse(409, "invalid_request_error", "agy_followup_ineligible",
+      "The active Antigravity target cannot accept this request. Check the input and target permissions before continuing.");
   }
   const route = params.resolveTarget?.(member);
   if (params.resolveTarget && (!route || (route.staticPolicy?.model.adapter ?? route.provider.adapter) !== "agy-acp")) {

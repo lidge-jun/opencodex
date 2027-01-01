@@ -92,8 +92,13 @@ async function assertRetainsRequestPreparationContinuationRefusalsThroughAutomat
 }
 
 function assertPreservesAnUpstreamNoRetryDirectiveWhenReplacingALuna() {
-  const source = new Response(null, { status: 503, headers: { "x-should-retry": "false" } });
+  const delayed = new Response(null, { status: 503, headers: { "retry-after": "45", "content-length": "0" } });
+  const projected = wrapAutoCompactionGpt6LunaErrorResponse({ autoGptFallback: true }, delayed);
+  expect(projected.headers.get("retry-after")).toBe("45");
+  expect(projected.headers.has("content-length")).toBe(false);
+  const source = new Response(null, { status: 503, headers: { "x-should-retry": "false", "retry-after": "45" } });
   const wrapped = wrapAutoCompactionGpt6LunaErrorResponse({ autoGptFallback: true }, source);
+  expect(wrapped.headers.has("retry-after")).toBe(false);
   expect(wrapped.headers.get("x-should-retry")).toBe("false");
   expect(isAutomaticReplayBlocked(wrapped)).toBe(true);
 }
@@ -117,10 +122,12 @@ async function assertReleasesTheLunaSSERewriteBudgetOnEOFCancellationAnd() {
 }
 
 async function assertProjectsATopLevelLunaSSEErrorToManualGuidance() {
-  const raw = new Response('event: error\ndata: {"type":"error","code":"server_error","message":"failed"}\n\n',
+  const raw = new Response('event: error\ndata: {"type":"error","code":"server_error","message":"failed","error":{"code":"context_length_exceeded","message":"failed"}}\n\n',
     { headers: { "content-type": "text/event-stream" } });
   const wrapped = wrapAutoCompactionGpt6LunaErrorResponse({ autoGptFallback: true }, raw);
-  expect(await wrapped.text()).toContain(AUTO_COMPACTION_MANUAL_REQUIRED_CODE);
+  const event = JSON.parse((await wrapped.text()).split("data:")[1]!);
+  expect(event.code).toBe(AUTO_COMPACTION_MANUAL_REQUIRED_CODE);
+  expect(event.error).toMatchObject({ code: event.code, message: expect.stringContaining("/compact") });
   expect(isNonReplayableResponse(wrapped)).toBe(true);
 }
 

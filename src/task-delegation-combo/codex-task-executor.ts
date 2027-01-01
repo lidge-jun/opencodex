@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import type { OcxConfig } from "../types";
 import { getConfigDir } from "../config/paths";
 import { isRateLimitOrQuotaFailureMessage } from "../lib/errors";
+import { redactSecretString } from "../lib/redact";
 import { createSafeEventDispatcher } from "../agy-delegation/stream-events";
 import { applyRecursiveDelegationMarkerEnv } from "./agy-guards";
 import { runCodexProcess } from "./codex-process";
@@ -119,7 +120,7 @@ export const runLocalCodexGptTask = async (
     return { ...details, status: "failed", code: "local_execution_error", localError: true,
       message: "Could not confirm local Codex execution." };
   }
-  const { summary, refusal, noProgressFailure, quota } = readCodexEvents(stdout, stderr);
+  const { summary, refusal, noProgressFailure, quota, terminalError } = readCodexEvents(stdout, stderr);
   if (exitCode === 0) {
     emitEvent({ type: "phase", phase: "completed", toolCallsObserved: 0 });
     return { ...details, status: "completed", summary: summary || "GPT task completed." };
@@ -132,13 +133,14 @@ export const runLocalCodexGptTask = async (
   const preExecutionRefusal = stderr.toLowerCase().includes("not inside a trusted directory");
   return { ...details, status: "failed", code: `codex_exec_exit_${exitCode}`, localError,
     executionStarted: preExecutionRefusal ? false : localError || !noProgressFailure,
-    message: stderr.trim().slice(0, 400) || `codex exec failed with exit code ${exitCode}.` };
+    message: redactSecretString(terminalError || stderr.trim()).slice(0, 400) || `codex exec failed with exit code ${exitCode}.` };
 };
 
 // Only an initial refusal can be replayed. Item events (including tool starts),
 // malformed lines and unknown events make progress uncertain for the whole turn.
 function readCodexEvents(stdout: string, stderr: string) {
   let summary = "";
+  let terminalError = "";
   let quota = isRateLimitOrQuotaFailureMessage(stderr);
   let initial = true, thread = false, turn = false, refused = false, failed = false, pendingError = false;
   for (const line of stdout.split("\n")) {
@@ -156,6 +158,7 @@ function readCodexEvents(stdout: string, stderr: string) {
     else if (event?.type === "turn.started" && !turn) turn = true;
     else if (event?.type === "error" || event?.type === "turn.failed") {
       const message = event.error?.message ?? event.message;
+      if (event.type === "turn.failed" && typeof message === "string") terminalError = message.trim();
       if (typeof message === "string" && isRateLimitOrQuotaFailureMessage(message)) {
         quota = true;
         if (event.type === "turn.failed") refused = true;
@@ -166,5 +169,5 @@ function readCodexEvents(stdout: string, stderr: string) {
   }
   const bare = /^(429|402)$/.test(stderr.trim());
   const refusal = initial && ((!stdout.trim() && bare) || refused);
-  return { summary, refusal, noProgressFailure: initial && failed, quota: quota || refusal };
+  return { summary, terminalError, refusal, noProgressFailure: initial && failed, quota: quota || refusal };
 }

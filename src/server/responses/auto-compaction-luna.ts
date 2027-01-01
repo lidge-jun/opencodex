@@ -3,7 +3,7 @@ import { isAgyAcpProvider } from "../../config/schema/agy-acp-references";
 import { OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers-destination";
 import { NATIVE_GPT6_LUNA_MODEL } from "../../codex/catalog/native-models";
 import { comboDestinationQuotaExhausted, routeConcreteModel, type RouteResult } from "../../router";
-import { qualifyProviderModel } from "./compaction-selector";
+import { isAgyDirectRoute, qualifyProviderModel } from "./compaction-selector";
 
 export const AUTO_COMPACTION_GPT6_LUNA_MODEL = qualifyProviderModel(OPENAI_CODEX_PROVIDER_ID, NATIVE_GPT6_LUNA_MODEL);
 
@@ -40,8 +40,7 @@ export function isAutoCompactionGpt6LunaAvailable(
   // still resolves to the canonical OpenAI destination.
   try {
     const resolved = routeConcreteModel(config, AUTO_COMPACTION_GPT6_LUNA_MODEL);
-    if (!isAutoCompactionLunaRoute(resolved)
-      || resolved.provider.modelAdapters?.[NATIVE_GPT6_LUNA_MODEL] === "agy-acp") {
+    if (!isAutoCompactionLunaRoute(resolved) || isAgyDirectRoute(config, resolved)) {
       return {
         ok: false,
         reason: "unconfigured",

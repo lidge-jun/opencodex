@@ -49,6 +49,7 @@ async function runReservedTurn(ctx: ReservedTurn, owner: TurnOwnership) {
   }
 
   if (existing?.live && existing.live.child.exitCode === null && existing.live.child.signalCode === null) {
+    const retainedChild = existing.live;
     const revalidatedLive = await validateAuthorizedWorkspace(request.workspace, mergedAllowed, {
       configDir,
       platform,
@@ -63,13 +64,18 @@ async function runReservedTurn(ctx: ReservedTurn, owner: TurnOwnership) {
         { sessionId: delegationSessionId, sessionReused: reusingSession, executionMode: effectiveMode },
       );
     }
+    if (existing.live !== retainedChild || retainedChild.child.exitCode !== null || retainedChild.child.signalCode !== null) {
+      return failResult(Math.max(0, now() - startedAt), "busy", "workspace_busy",
+        "The retained Antigravity child exited during workspace validation. Retry after cleanup.",
+        { sessionId: delegationSessionId, sessionReused: true, executionMode: effectiveMode, retryable: true });
+    }
     const followupBlock = cleanupBlock();
     if (followupBlock) return followupBlock;
     if (remainingBudget() <= 0) {
       return failResult(Math.max(0, now() - startedAt), "timed_out", "agy_delegation_timeout", "The delegated task exceeded its timeout budget before prompting Antigravity.", { sessionId: delegationSessionId, sessionReused: reusingSession, executionMode: effectiveMode });
     }
     if (slot.markChildLaunched && !slot.markChildLaunched(concurrencyLimit)) return childLaunchFailure(delegationSessionId);
-    live = existing.live;
+    live = retainedChild;
     owner.activeLive = live;
     owner.retainSlot = false;
     existing.live = undefined;

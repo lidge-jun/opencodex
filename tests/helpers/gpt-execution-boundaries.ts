@@ -249,7 +249,7 @@ async function assertDoesNotRetryANonQuotaTurnFailureAfterAn() {
     expect(result).toMatchObject({
       status: "failed",
       selectedModel: "gpt-6.1-sol",
-      diagnostics: { doNotRetry: true },
+      diagnostics: { doNotRetry: true, message: "HTTP 503 Service Unavailable" },
     });
   } finally {
     restoreFixture();

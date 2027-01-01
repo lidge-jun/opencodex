@@ -96,6 +96,7 @@ async function settleSession(ctx: ReservedTurn, owner: TurnOwnership, turn: Comp
     sessions.set(delegationSessionId, entry);
     if (owner.retentionReserved) { ctx.pool.releaseReservation(); owner.retentionReserved = false; }
   } else {
+    outcome.stdoutHandoff.detach();
     if (existing) sessions.delete(delegationSessionId);
     if (!owner.spawnFailed) {
       const immediate = outcome.kind === "cancelled" || outcome.kind === "timed_out";
@@ -144,8 +145,8 @@ function classifyResult(ctx: ReservedTurn, outcome: PoolTurnOutcome, gitDiff: Gi
     retryable = false;
     doNotRetry = true;
   } else if (outcome.kind === "quota_exhausted") {
-    retryable = !permissionRefused;
-    if (permissionRefused) doNotRetry = true;
+    retryable = !permissionRefused && !hasPartialWork && !outcome.toolCallsObserved && !gitDiff.headChanged && !cleanupUnconfirmed;
+    if (!retryable) doNotRetry = true;
   } else if (permissionRefused) {
     retryable = false;
     doNotRetry = true;

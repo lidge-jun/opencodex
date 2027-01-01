@@ -331,7 +331,7 @@ async function assertCarriesAPartialStdoutFrameFromIdleDrainIntoA() {
   }
 }
 
-async function assertPermissionRefusalPlusQuotaFailureRecordsCooldownAndForbidsRetry() {
+async function assertQuotaFailureAfterToolActivityForbidsRetry(permission: boolean) {
   try {
     const root = createTestRoot("ocx-agy-permission-quota-"); const workspace = join(root, "workspace"); const configDir = join(root, "config");
     mkdirSync(workspace); mkdirSync(configDir);
@@ -344,7 +344,10 @@ async function assertPermissionRefusalPlusQuotaFailureRecordsCooldownAndForbidsR
         if (frame.method === "initialize") child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: 1, agentCapabilities: {} } });
         else if (frame.method === "session/new") child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { sessionId: "permission-quota", configOptions: [] } });
         else if (frame.method === "session/prompt") {
-          child.emitFrame({ jsonrpc: "2.0", method: "session/request_permission", id: "permission-1", params: {} });
+          if (permission) child.emitFrame({ jsonrpc: "2.0", method: "session/request_permission", id: "permission-1", params: {} });
+          else child.emitFrame({ jsonrpc: "2.0", method: "session/update", params: {
+            sessionId: "permission-quota", update: { sessionUpdate: "tool_call", toolCallId: "write", title: "Write file" },
+          } });
           child.emitFrame({ jsonrpc: "2.0", id: frame.id, error: { code: -32603, message: "Request failed", data: { status: 429 } } });
         }
       }
@@ -357,6 +360,7 @@ async function assertPermissionRefusalPlusQuotaFailureRecordsCooldownAndForbidsR
         { resolveBinary: () => process.execPath, probeVersion: async () => ({ ok: true, version: "1.6.4" }), createTempWorkspace: async () => { const dir = join(root, "turn"); mkdirSync(dir); return { dir, tmp: dir, remove: async () => { rmSync(dir, { recursive: true, force: true }); } }; }, spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn, reap: async () => child.finishExit(), runGit: async () => null },
       );
       expect(result.status).toBe("quota_exhausted");
+      expect(result.observed.toolCallsObserved).toBe(permission ? 0 : 1);
       expect(result.diagnostics).toMatchObject({ retryable: false, doNotRetry: true });
       expect(guards.checkAdmission().allowed).toBe(false);
     } finally { await pool.closeAll(); }
@@ -428,6 +432,6 @@ export async function assertAcpModelChanges() {
   await assertAcceptsTheModelACPSelectedWhenAFollowUpSupplies();
   await assertInheritsTheLatestModeAfterWorkspaceValidationAndSendsOnly();
   await assertCarriesAPartialStdoutFrameFromIdleDrainIntoA();
-  await assertPermissionRefusalPlusQuotaFailureRecordsCooldownAndForbidsRetry();
+  for (const permission of [true, false]) await assertQuotaFailureAfterToolActivityForbidsRetry(permission);
   await assertFailsClosedWhenTheConfiguredDefaultModeIsNotOffered();
 }
