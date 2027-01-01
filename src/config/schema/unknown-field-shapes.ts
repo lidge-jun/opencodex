@@ -60,6 +60,8 @@ function buildConfigFieldShape(): ObjectShape {
     codexRoleCapability: extend(objectShape(root.fields.get("codexRoleCapability")), { huggingFace: { kind: "leaf" } }),
     // A key row with a limit this build cannot read stops that key instead of lifting the limit.
     apiKeys: contained(list(shapeOfSchema(apiKeyEntrySchema))),
+    // prepareConfigLoad substitutes a blocking marker for the whole list on a strict rule failure.
+    providerSpendLimits: shapeOfSchema(configSchema.shape.providerSpendLimits.catch(undefined)),
     codexAccountPauseState: withServerState(contained(root.fields.get("codexAccountPauseState")!)),
     codexQuotaActivationHolds: withServerState(contained(record(closedShape(["fiveHour", "weekly"])))),
     dashboardTrustedProxy: contained(closedShape(DASHBOARD_TRUSTED_PROXY_KEYS)),

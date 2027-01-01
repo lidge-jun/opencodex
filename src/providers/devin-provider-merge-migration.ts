@@ -185,9 +185,9 @@ export function runDevinProviderMergeStartupMigration(
     if (hasSourceAuth) deps.backupAuth();
     deps.backupConfig();
     recordApiKeyBudgetMigrationIntent(config, projection.config);
+    carryProviderSpend(config.providerSpendLimits, projection.config.providerSpendLimits);
     deps.save(projection.config);
     carryApiKeyBudgetUsage(config, projection.config);
-    carryProviderSpend(config.providerSpendLimits, projection.config.providerSpendLimits);
     result = projection.config;
   }
 

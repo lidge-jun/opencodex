@@ -31,8 +31,8 @@ export function runAlibabaRegionStartupMigration(
   // Strictly before the save: the snapshot must describe the config as it was.
   deps.backup();
   recordApiKeyBudgetMigrationIntent(config, projection.config);
+  carryProviderSpend(config.providerSpendLimits, projection.config.providerSpendLimits);
   deps.save(projection.config);
   carryApiKeyBudgetUsage(config, projection.config);
-  carryProviderSpend(config.providerSpendLimits, projection.config.providerSpendLimits);
   return projection.config;
 }

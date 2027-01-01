@@ -17,6 +17,8 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
 import { SEARCH_RESPONSE_MAX_BYTES } from "../../src/server/search";
 import { runDevinProviderMergeStartupMigration } from "../../src/providers/devin-provider-merge-migration";
+import { runAlibabaRegionStartupMigration } from "../../src/providers/alibaba-region-startup";
+import { ApiKeyBudgetStore } from "../../src/server/api-key-budgets/store";
 import { configDiagnosticsFromRaw } from "../../src/config/diagnostics";
 import { rewriteProviderReferences } from "../../src/providers/provider-id-rewrite";
 
@@ -252,6 +254,32 @@ test("combo attempts charge the resolved route, not a lookalike provider", () =>
   expect(providerSpendExclusions(rules)?.map(rule => rule.provider)).toEqual(["openai"]);
   recordProviderSpend({ ...row("direct"), provider: "openai-work" });
   expect(providerSpendExclusions(rules)?.map(rule => rule.provider)).toEqual(["openai", "openai-work"]);
+});
+
+test.each(["devin-cli", "alibaba-token-plan"])("a failed spend carry leaves %s available for retry", provider => {
+  const devin = provider === "devin-cli";
+  const destination = devin ? "devin" : "alibaba-token-plan-intl";
+  const migrate = devin ? runDevinProviderMergeStartupMigration : runAlibabaRegionStartupMigration;
+  saveConfig({ port: 10100, defaultProvider: provider, providers: {
+    [provider]: devin ? { adapter: "devin", authMode: "oauth", baseUrl: "https://server.codeium.com" }
+      : { adapter: "openai-chat", baseUrl: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1" },
+  }, providerSpendLimits: [{ ...limits[0], provider }] });
+  const config = loadConfig();
+  resolveAdmissionModelScope(config, undefined);
+  recordProviderSpend({ ...row("unknown"), provider, model: "unknown-price" });
+  const write = spyOn(ApiKeyBudgetStore.prototype, "addAliases").mockImplementation(() => { throw new Error("alias write failed"); });
+  try {
+    expect(() => migrate(config)).toThrow("alias write failed");
+    expect(loadConfig().providerSpendLimits?.[0].provider).toBe(provider);
+  } finally {
+    write.mockRestore();
+  }
+  closeProviderSpend();
+  migrate(loadConfig());
+  closeProviderSpend();
+  const saved = loadConfig();
+  expect(saved.providerSpendLimits?.[0].provider).toBe(destination);
+  expect(destinationAllowedByScope(resolveAdmissionModelScope(saved, undefined), { providerName: destination })).toBeFalse();
 });
 
 test("shared limits follow a provider migration and preserve the invalid-policy marker", () => {

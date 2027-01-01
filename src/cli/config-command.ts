@@ -441,14 +441,13 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
         // REPLACE rather than merge: `Object.assign` alone cannot remove a key that
         // `unset` deleted, which would make unset silently succeed while changing nothing.
         for (const key of Object.keys(fresh)) {
-          if (!(key in (config as unknown as Record<string, unknown>))) {
-            delete (fresh as unknown as Record<string, unknown>)[key];
-          }
+          if (!(key in config)) delete (fresh as unknown as Record<string, unknown>)[key];
         }
         Object.assign(fresh, config);
         if (block === "engine" && action === "unset") deleteConfigTopLevelKey(fresh, "engine");
         // A malformed value reads as unset, so the reading alone does not show that it goes away.
-        return { changed: JSON.stringify(fresh) !== before || (action === "unset" && storedInFile(path)), value: undefined };
+        const changed = JSON.stringify(fresh) !== before || (action === "unset" && storedInFile(path));
+        return { changed, value: undefined, replaceProviderSpendLimits: block === "providerSpendLimits" };
       }));
       if (outcome) return;
       if (mutation.status === "unavailable") {
@@ -544,7 +543,8 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
             delete imported.agyDelegation;
           }
           requireDedicatedPlaintextTransition(inLockCurrent, imported);
-          saveConfig(imported, { replaceEngine: importedKeys.has("engine") });
+          saveConfig(imported, { replaceEngine: importedKeys.has("engine"),
+            replaceProviderSpendLimits: importedKeys.has("providerSpendLimits") });
           if (imported.engine !== undefined) restored = localEngineSelection(imported.engine);
           const kept = configBlocksWithUnknownFields(readRawConfigJson() ?? {}).filter(key => !importedKeys.has(key));
           if (kept.length > 0) {
