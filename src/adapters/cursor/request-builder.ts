@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { isQualifiedToolChoiceName, type OcxMessage, type OcxParsedRequest } from "../../types";
 import { normalizeCursorIdentityScope } from "./bounded-map";
-import { cursorGrokFastSelection, resolveCursorSelection } from "./catalog";
+import { isNewReasoningLevel } from "../../reasoning-effort";
+import type { AdapterReasoningLog } from "../base";
+import { cursorGrokFastSelection, parseCursorVariantId, resolveCursorSelection } from "./catalog";
 import {
   getCursorCheckpoint,
   getCursorCheckpointForPrefix,
@@ -39,6 +41,14 @@ export function cursorRequestEmitsFastVariant(parsed: OcxParsedRequest): boolean
   const model = normalizeCursorModelId(parsed.modelId, parsed.options.reasoning, true);
   return model.modelId.endsWith("-fast")
     || (model.requestedModelParameters ?? []).some(p => p.id === "fast" && p.value === "true");
+}
+
+export function cursorReasoningLog(request: CursorRunRequest, requested?: string): AdapterReasoningLog | undefined {
+  if (!isNewReasoningLevel(requested)) return undefined;
+  const effort = request.requestedModelParameters?.find(param => param.id === "effort")?.value;
+  if (effort) return { effectiveEffort: effort, wireField: "effort", wireValue: effort };
+  const tier = parseCursorVariantId(request.modelId).level;
+  return tier ? { effectiveEffort: tier, wireField: "model", wireValue: request.modelId } : { effectiveEffort: "default" };
 }
 
 function normalizeCursorModelId(modelId: string, reasoning?: string, fast?: boolean, liveRosterScope?: string): {

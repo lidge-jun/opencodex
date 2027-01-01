@@ -15,13 +15,13 @@ import {
   isExportClientId,
   normalizeExportModels,
   opencodeProviderBlocks,
-  ompModelsConfigPath,
   type DshGeneratedConfig,
   type ExportContext,
   type ExportModel,
   type OpencodeGeneratedConfig,
   type PiGeneratedConfig,
 } from "../../src/clients/config-export";
+import { ompModelsConfigPath } from "../../src/clients/config-export-paths";
 import { buildOpencodeProviderBlockFromCatalog, opencodeCatalogFromProxyRows, opencodeGlobalConfigPath } from "../../src/cli/opencode";
 import { exportModelsFromProxyRows } from "../../src/cli/export-command";
 import { catalogHintsFromModelsApiItem } from "../../src/codex/catalog/model-hints";
@@ -1290,7 +1290,7 @@ describe("hub-resolved Fast exports", () => {
 
 describe("EXPORT_CLIENTS registry", () => {
   test("covers exactly the twenty-four file-toggle clients", () => {
-    expect(EXPORT_CLIENT_IDS).toEqual(["qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "opencode", "pi", "omp", "hermes", "openclaw", "kimi", "gajae", "dsh", "mcode", "zcode", "commandcode", "prime", "aside", "raycast", "omo", "cline", "kilo", "droid", "gentle-shell", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"]);
+    expect(EXPORT_CLIENT_IDS).toEqual(["qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "opencode", "pi", "omp", "hermes", "openclaw", "kimi", "gajae", "dsh", "dsh-tui", "mcode", "zcode", "commandcode", "prime", "aside", "raycast", "omo", "cline", "kilo", "droid", "gentle-shell", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"]);
     for (const id of EXPORT_CLIENT_IDS) expect(isExportClientId(id)).toBe(true);
     expect(isExportClientId("claude-desktop")).toBe(false);
     expect(isExportClientId("grok")).toBe(false);

@@ -137,7 +137,51 @@ describe("gatherRoutedModels single-flight", () => {
       release.resolve();
       await Promise.all([first, second]);
     }
+
+    for (const warm of [false, true]) await checkRestoredProfile(warm);
   });
+
+  async function checkRestoredProfile(warm: boolean) {
+    const name = warm ? "warm-profile" : "cold-profile";
+    const profile = { profile: "codex-catalog" } as const;
+    const config = withStubbedProviderFetch<OcxConfig>({ providers: { [name]: {
+      adapter: "openai-chat", baseUrl: "https://gateway.example.test/v1", modelDiscovery: profile,
+      models: ["seed"], liveModels: true,
+    } } });
+    const provider = config.providers[name]!;
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let catalogs = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (!String(input).includes("client_version=")) return Response.json({ data: [{ id: "standard" }] });
+      if (++catalogs === 1) {
+        started.resolve();
+        await release.promise;
+        return Response.json({ models: [{ slug: "revoked" }] });
+      }
+      return Response.json({ models: [{ slug: "current" }] });
+    }) as typeof fetch;
+    const first = gatherRoutedModels(config);
+    try {
+      await started.promise;
+      delete provider.modelDiscovery;
+      expect((await gatherRoutedModels(config, { onlyProvider: name })).map(row => row.id)).toEqual(["standard"]);
+      provider.modelDiscovery = profile;
+      if (warm) {
+        const rows = await gatherRoutedModelsForCatalogGather(config, { authStoreBuffer: null });
+        expect(rows.map(row => row.id)).toEqual(["current"]);
+      }
+      const restored = gatherRoutedModels(config);
+      release.resolve();
+      expect((await restored).map(row => row.id)).toEqual(["current"]);
+      expect((await first).map(row => row.id)).toEqual(["seed"]);
+      expect(catalogs).toBe(2);
+      expect(getStaleCached(name)?.map(row => row.id)).toEqual(["current"]);
+    } finally {
+      release.resolve();
+      await first;
+    }
+  }
 
   test("joiners still receive comboOmissions from the shared flight", async () => {
     globalThis.fetch = (async () =>

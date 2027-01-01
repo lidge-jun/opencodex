@@ -9,9 +9,9 @@ import {
 import { parseAccountModels, readRosterBody, requestModelRoster, rosterTimeout } from "./entitlement-roster";
 import { MAIN_CODEX_ACCOUNT_ID } from "./main-account";
 import { withNativeMainCredentialAdmission } from "./native-main-admission";
+import { CODEX_ROSTER_DISCOVERY_CLIENT_VERSION } from "../providers/model-discovery-limits";
 
-/** Client version the discovery-only roster request claims. */
-export const CODEX_ROSTER_DISCOVERY_CLIENT_VERSION = "99.0.0";
+export { CODEX_ROSTER_DISCOVERY_CLIENT_VERSION };
 
 export type CodexNativeRosterDiscoveryOutcome = "recorded" | "not-modified" | "unavailable";
 

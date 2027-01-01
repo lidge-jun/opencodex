@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hermesHomeDir } from "../../src/clients/config-export";
+import { hermesHomeDir } from "../../src/clients/config-export-paths";
 import { hermesRootDir, listHermesProfiles, resolveHermesProfile } from "../../src/integrations/hermes-profiles";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 

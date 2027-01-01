@@ -19,21 +19,21 @@ description: Codex がすべてのモデルにわたってサブエージェン�
 | **v2-plaintext** | V2 | 新しいセッションで V2 を選び、グローバル強制を無効にしたまま対象タスクを平文で送信します。開始には `--acknowledge-plaintext-agent-messages` が必要です。 |
 
 :::tip[わからない？]
-新規インストールのデフォルトである **v1** から始めます。アップストリームのピンに従う場合は **ベース** を選択してください。すべてのカタログ エントリにわたって特に新しいセッション モデルが必要な場合にのみ、**v2** を強制します。
+新規インストールの既定値は **v1** です。上流の設定に従う場合は **ベース**、v2 を既定にする場合は **v2** を選びます。モデルごとの設定が優先されます。
 :::
 
 ## 仕組み
 
-選択したモードは、Codex が読み取るすべてのカタログ エントリの `multi_agent_version` フィールドを制御します。
+`multiAgentModeByModel` に個別の設定がないモデルでは、選択したモードで `multi_agent_version` が決まります。
 
-- **v1** はすべてのモデルに `multi_agent_version = "v1"` を刻印します。
+- **v1** は `multi_agent_version = "v1"` を刻印します。
 - **base** は上流のピンを復元します。固定されていないエントリは、ネイティブ `multi_agent_v2` 機能フラグに従います。
-- **v2-plaintext** はグローバル V2 強制を無効にしてすべてのモデルを V2 に固定し、対象の正規 ChatGPT 経路でタスクメッセージを平文にコンパイルします。
-- **v2** はすべてのモデルに `multi_agent_version = "v2"` のスタンプを押します。ただし **ChatGPT を v1 に保つ** を有効にした場合は例外で、ChatGPT ネイティブの行は `"v1"` のまま、ルーティング/コンボの行は `"v2"` になります。
+- **v2-plaintext** はグローバル V2 強制を無効にして V2 に固定し、対象の正規 ChatGPT 経路でタスクメッセージを平文にコンパイルします。
+- **v2** は `multi_agent_version = "v2"` のスタンプを押します。ただし **ChatGPT を v1 に保つ** を有効にした場合は例外で、ChatGPT ネイティブの行は `"v1"` のまま、ルーティング/コンボの行は `"v2"` になります。
 
 opencodex は、これを最終パスとしてライブ `/v1/models` カタログとディスクに同期されたカタログの両方に適用します。そのため、モードの変更は、新しく作成されたアプリ、CLI、および TUI セッションに一貫して影響します。
 
-v2 ロスターの場合、適格性には 3 つの状態があります。`"v2"` スタンプが付いているエントリー、明示的に `null` に設定されているエントリー、または `multi_agent_version` フィールドのないエントリーが適格です。純正の `"v1"` ピンは、モデルが他のコラボレーション サーフェスに属していると記載されているため、除外されます。
+v2 の親エージェントは、`multi_agent_version` が `"v1"` または `null` のモデルや、このフィールドがないモデルにもタスクを委任できます。こうした子エージェントはタスクを実行できますが、さらに委任できるのは `"v2"` のモデルだけです。v2 では `"disabled"` のモデルは除外されます。
 
 ## `spawn_agent` が提示するモデル
 
@@ -202,7 +202,7 @@ curl -X PUT http://localhost:10100/api/injection-model \
 
 ### 設定したモデルが v2 ロスターにないのはなぜですか?
 
-ピッカーで非表示になっているか、16 個のモデルの表示制限を超えているか、カタログから欠落しているか、v1 に固定されている可能性があります。 `"v2"`、`null`、または表面値が存在しない場合は対象となります。実際の `"v1"` ピンはそうではありません。
+モデルがカタログにあり、ピッカーに表示され、優先順位で対象モデルの上位 16 件に入っているか確認してください。v2 では `"disabled"` が除外されます。`"v1"` は再委任しない子エージェントとして利用できます。
 
 ### 指定していないモデルが `spawn_agent` に表示されるのはなぜですか?
 
@@ -220,4 +220,4 @@ Codex は最大 16 個の提示枠を、カタログから priority 順に埋め
 
 モデル コンテキストの上限は、サブエージェント モードから独立しています。 「モデル」ページで設定します。ネイティブ OpenAI モデルは、実際のコンテキスト ウィンドウを保持します。
 
-実験的な `plaintextV2AgentMessages` は新規設定では未設定です。明示的な `true` または独立した `v2-plaintext` モードのどちらでもコンパイラーが有効になり、モードを離れても独立したフラグは保持されます。呼び出し元は Responses を使い、最終送信先は `adapter: "openai-responses"`、`authMode: "forward"`、ベース URL `https://chatgpt.com/backend-api/codex` の正規 ChatGPT 経路である必要があります。既定では、他のプロバイダー、互換ゲートウェイ、非 Responses 呼び出しは対象外です。実験的なプロセスフラグ `OPENCODEX_EXPERIMENTAL_API_V2_PLAINTEXT=1` は、`https://api.openai.com/v1/responses` に送信するキー認証の `openai-responses` プロバイダーだけを追加します。既存の暗号文は復号せず履歴も書き換えず、無効化しても保持済みのコピーは削除しません。[詳細](/reference/configuration/agents/#plaintext-v2-agent-messages)を参照してください。
+実験的な `plaintextV2AgentMessages` は新規設定では未設定です。モデル別の設定は全体設定より優先されます。既存の V2 セッションを含め、そのモデルの有効なモードが `v2-plaintext` の場合、または `plaintextV2AgentMessages` が `true` の場合に、対象リクエストのタスクを平文にコンパイルします。モードを変更しても独立したフラグは保持されます。呼び出し元は Responses を使い、最終送信先は `adapter: "openai-responses"`、`authMode: "forward"`、ベース URL `https://chatgpt.com/backend-api/codex` の正規 ChatGPT 経路である必要があります。既定では、他のプロバイダー、互換ゲートウェイ、非 Responses 呼び出しは対象外です。実験的なプロセスフラグ `OPENCODEX_EXPERIMENTAL_API_V2_PLAINTEXT=1` は、`https://api.openai.com/v1/responses` に送信するキー認証の `openai-responses` プロバイダーだけを追加します。既存の暗号文は復号せず履歴も書き換えず、無効化しても保持済みのコピーは削除しません。[詳細](/reference/configuration/agents/#plaintext-v2-agent-messages)を参照してください。

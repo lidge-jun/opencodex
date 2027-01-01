@@ -85,7 +85,7 @@ Aşağıdaki karşılaştırma şifreli v2 yolu içindir; düz metin seçeneği 
 | Topoloji | v1 | v2 |
 | --- | --- | --- |
 | ChatGPT ebeveyninden yönlendirilen çocuğa | çalışır | **başarısız** |
-| Yönlendirilen ebeveynden yönlendirilen çocuğa | çalışır | çalışır |
+| Yönlendirilen ebeveynden yönlendirilen çocuğa | çalışır | alt ajan görevi okuyabiliyorsa çalışır |
 | ChatGPT ebeveyninden ChatGPT çocuğa | çalışır | çalışır — arka uç kendi ürettiği şifreli metni çözebilir |
 
 Arka uç kendi şifreli metnini her zaman okuyabilir. Yalnızca sınır geçişi bozulur.
@@ -112,9 +112,9 @@ işine işarettir.
 
 | Mod | Arayüz | Ne zaman seçilmeli? |
 | --- | --- | --- |
-| **v1** (varsayılan) | Her model klasik ad alanlı spawn araçlarını sunar. Spawn başka bir modeli doğrudan adlandırabilir. | Sağlayıcılar arasında görev devreden herkes. Sunulan varsayılan budur. |
+| **v1** (varsayılan) | Üst ajan klasik ad alanlı spawn araçlarını sunar. Spawn başka bir modeli doğrudan adlandırabilir. | Sağlayıcılar arasında görev devreden herkes. Sunulan varsayılan budur. |
 | **base** | Yukarı akış model sabitlemeleri: Sol ve Terra v2, Luna v1 kullanır; sabitlenmemiş modeller Codex'in kendi bayrağını izler. | Codex'in model başına amaçlanan arayüzünü ve yalnızca tek sağlayıcı içinde görev devrini istiyorsanız. |
-| **v2** | Her model düz eşzamanlı araçları sunar. | Yeni eşzamanlı oturum modelini istiyorsanız ve ebeveyn ile çocuk sınırın aynı tarafındaysa. |
+| **v2** | Üst ajan düz eşzamanlı araçları sunar. | Yeni eşzamanlı oturum modelini istiyorsanız ve ebeveyn ile çocuk sınırın aynı tarafındaysa. |
 | **v2-plaintext** | Genel zorlama kapalıyken yeni oturumlar için V2; uygun ChatGPT görev mesajları düz metin. | Açık onayla deneysel düz metin iletimini istiyorsanız. |
 
 base ilk değil ikinci sıradadır, çünkü sabitlemeleri insanların en sık görev
@@ -143,7 +143,7 @@ gösteriyorsa `ocx sync` çalıştırıp o Codex arayüzünü yeniden başlatın
 Çoğu kullanıcının denemesi gereken sırayla dört yol vardır:
 
 1. **ChatGPT'yi v1'de tutun.** v2 içindeki `keepNativeChatGptOnV1` anahtarı, Sol ve Terra'yı v1 arayüzünde bırakır; böylece Grok veya Claude oluşturabilirler. Yönlendirilen ebeveynler ise v2 alır. İkisini birlikte kullanmaya en yakın yol budur.
-2. **Tek sağlayıcı içinde görev devredin.** Yönlendirilen ebeveynden yönlendirilen çocuğa görev v2'de düz metindir ve normal çalışır.
+2. **Üst ajanın rotasını kontrol edin.** Üçüncü taraf bir Responses sağlayıcısı alt ajanın okuyamadığı şifreli bir görev gönderebilir. `ocx v2 model-mode <model> v1` ile üst ajan için v1 seçin.
 3. **Doğrudan anahtar kimlik doğrulamalı Responses geçidine güvenin.** `allowEncryptedV2AgentTasks: true` ile açıkça işaretlediğiniz sağlayıcı, 400 yerine opak yükü alır. Bunu yalnızca yükü tüketebildiğini bildiğiniz hedef için yapın.
 4. **`agentTaskRecovery` etkinleştirin.** Deneyseldir ve varsayılan olarak kapalıdır. ChatGPT arka ucu üzerinden okunamayan şifreli `NEW_TASK`, `MESSAGE`, `FOLLOWUP_TASK` ve `FINAL_ANSWER` öğelerini kurtarır. Bunun bedeli kota, gecikme ve belgelenmemiş davranışa bağımlılıktır; kombo kurtarma yalnızca spawn edilmiş çocuk turlarıyla sınırlı kalır ve bölünmüş belirteç parçaları hâlâ desteklenmez.
 

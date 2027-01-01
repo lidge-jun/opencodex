@@ -194,6 +194,7 @@ export const SHARED_UNTRANSLATABLE_VALUES: ReadonlySet<string> = new Set([
   "OpenClaw",
   "gjc",
   "DSH",
+  "DSH TUI",
   "DeepSeek",
   "DeepSeek Harness (DSH)",
   "ZCode",

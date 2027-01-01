@@ -14,6 +14,7 @@ function ioFor(bindProofFn: LivenessIo["bindProofFn"], hostname = "100.88.46.13"
     verifyPidFn: pid => pid,
     configFn: () => ({ port: 10100, hostname }),
     loopbackAvailabilityFn: () => "available",
+    interfaceAddressesFn: () => ["127.0.0.1", "192.0.2.10"],
     attempts: 1,
     timeoutMs: 50,
     fetchFn: (async () => { throw Object.assign(new Error("timed out"), { name: "TimeoutError" }); }) as typeof fetch,
@@ -131,6 +132,39 @@ test("a timed-out probe of a non-loopback bind is absent when the address can be
   const observation = await observeProxyLiveness(ioFor(async (host, port) => { asked = [host, port]; return true; }));
   expect(observation.kind).toBe("absent");
   expect(asked).toEqual(["100.88.46.13", 10100]);
+});
+
+// A VPN or LAN address is on the computer only while its network is up. A bind then fails too, but no
+// listener is involved, so the refusal names the address instead of a listener on the port.
+const unknownReason = async (hostname: string, extra: Partial<LivenessIo> = {}) => {
+  let reason: string | undefined;
+  const observation = await observeProxyLiveness(ioFor(async () => false, hostname, extra), value => { reason = value; });
+  return { kind: observation.kind, reason };
+};
+const recorded = (hostname: string): Partial<LivenessIo> => ({ readRuntimeFn: () => ({ port: 10101, hostname }) });
+
+test("an address that no interface has keeps the start refused and is named as the reason", async () => {
+  const missing = { kind: "unknown", reason: "address-unavailable" };
+  for (const hostname of ["192.0.2.77", "2001:db8::77", "[2001:DB8:0::77]"]) expect(await unknownReason(hostname)).toEqual(missing);
+  // After a restart the runtime record names the same missing address, or an older one.
+  for (const hostname of ["192.0.2.77", "192.0.2.78"]) expect(await unknownReason("192.0.2.77", recorded(hostname))).toEqual(missing);
+  const scoped = { interfaceAddressesFn: () => ["fe80::1", "fe80::1%en1", "fe80::1%4"] };
+  for (const host of ["[FE80:0::1%en0]", "fe80::1%3"]) expect(await unknownReason(host, scoped)).toEqual(missing);
+  for (const host of ["[FE80:0::1%en1]", "fe80::1%4", "fe80::1"]) {
+    expect(await unknownReason(host, scoped)).toEqual({ kind: "unknown", reason: "endpoint-unverified" });
+  }
+});
+
+test("an endpoint that is unknown for any other reason stays endpoint-unverified", async () => {
+  const unverified = { kind: "unknown", reason: "endpoint-unverified" };
+  for (const hostname of ["192.0.2.10", "[::ffff:192.0.2.10]", "[::ffff:192.0.2.77]", "address.fixture.invalid", "127.0.0.1", "0.0.0.0"]) {
+    expect(await unknownReason(hostname)).toEqual(unverified);
+  }
+  // One missing address does not explain a second endpoint that did not answer clearly.
+  expect(await unknownReason("192.0.2.77", recorded("127.0.0.1"))).toEqual(unverified);
+  expect(await unknownReason("127.0.0.1", recorded("192.0.2.77"))).toEqual(unverified);
+  // An interface list that cannot be read proves nothing.
+  expect(await unknownReason("192.0.2.77", { interfaceAddressesFn: () => [] })).toEqual(unverified);
 });
 
 test("a timed-out probe of a non-loopback bind stays unknown when the address cannot be bound", async () => {

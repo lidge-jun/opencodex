@@ -97,7 +97,8 @@ async function probe(firstStatus: 401 | 429 | 400) {
     parseStream: async function* () {},
   };
   type Transport = Parameters<typeof prepareAdapterExchange>[3];
-  const transport: Partial<Transport> = {
+  const commits: Array<{ beforeSend: number; recovery?: string }> = [];
+  const transport: Partial<Transport> & Pick<Transport, "commitAdapterAttemptSend"> = {
     adapter, activeAdapter: adapter, transportToken: 0, triedKeyPoolKeys: new Set(),
     invalidateSameTargetRequest: () => {
       transport.transportToken = (transport.transportToken ?? 0) + 1;
@@ -105,9 +106,9 @@ async function probe(firstStatus: 401 | 429 | 400) {
     },
     resolveSelectionAdapter: () => adapter,
     resolveCopilotSelection: async () => {},
-    noteRoutedAttemptSend: () => {},
-    // Mirror key-account transport metadata deferral; this fixture's log callback is a no-op.
-    attemptSendDeferred: () => true,
+    commitAdapterAttemptSend: (_request, _adapter, recovery) => {
+      commits.push({ beforeSend: physicalSends.length, recovery });
+    },
     deferPhysicalAttribution: false,
     // Preserve the real response-ownership fence at the executor, while avoiding HTTP
     // and endpoint admission that could conceal an observe-only accounting defect.
@@ -135,6 +136,10 @@ async function probe(firstStatus: 401 | 429 | 400) {
       notifyResponseComplete: () => {},
     }, productionOwner.owner);
     const body = await response.text();
+    expect(commits).toEqual([
+      { beforeSend: 0, recovery: undefined },
+      { beforeSend: 1, recovery: firstStatus === 429 ? "key-429" : "key-401" },
+    ]);
     const result = {
       firstStatus, physicalSends, physicalBodies, used: budget.used,
       maxSends: budget.policy.maxTotalModelSends,

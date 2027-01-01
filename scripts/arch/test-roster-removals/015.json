@@ -1,0 +1,9 @@
+{
+  "removals": [
+    {
+      "name": "DSH TUI profile patch > a missing TUI patch refuses either manifest but a Desktop patch alone permits reversible legacy writes",
+      "replacedBy": "DSH TUI profile patch > a missing TUI patch refuses either manifest or a Desktop patch and permits legacy writes without profiles",
+      "reason": "A Desktop patch now requires an explicit TUI profile. Reversible legacy writes remain covered for homes without profiles."
+    }
+  ]
+}

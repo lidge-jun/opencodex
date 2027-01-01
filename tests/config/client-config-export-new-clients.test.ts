@@ -13,7 +13,6 @@ import {
   buildClientConfigText,
   buildClientContribution,
   gajaeConfigPath,
-  hermesConfigPath,
   kimiConfigPath,
   openclawConfigPath,
   openclawHomeDir,
@@ -24,6 +23,7 @@ import {
   type KimiGeneratedConfig,
   type OpenclawGeneratedConfig,
 } from "../../src/clients/config-export";
+import { hermesConfigPath } from "../../src/clients/config-export-paths";
 import type { OcxConfig } from "../../src/types";
 
 // Assembled at runtime: privacy:scan flags token-shaped literals anywhere in
@@ -59,7 +59,7 @@ describe("no secret reaches a client config", () => {
     // credential wiring is deliberately deferred from those initial generated
     // integrations -- omo and Gentle Shell reuse Pi's builder, which emits no headers at all.
     const loopbackOnly = EXPORT_CLIENT_IDS.filter(id => EXPORT_CLIENTS[id].loopbackOnly);
-    expect(loopbackOnly).toEqual(["qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "pi", "omp", "kimi", "gajae", "dsh", "mcode", "zcode", "commandcode", "prime", "aside", "raycast", "omo", "cline", "droid", "gentle-shell", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"]);
+    expect(loopbackOnly).toEqual(["qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "pi", "omp", "kimi", "gajae", "dsh", "dsh-tui", "mcode", "zcode", "commandcode", "prime", "aside", "raycast", "omo", "cline", "droid", "gentle-shell", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"]);
   });
 
   test("every client that is not loopback-only carries the header on a remote bind", () => {
@@ -344,7 +344,7 @@ describe("gajae", () => {
 
 describe("contributions name every fragment we own", () => {
   test("single-entry clients own exactly one path", () => {
-    for (const id of ["pi", "omp", "hermes", "openclaw", "gajae", "dsh", "mcode", "zcode"] as const) {
+    for (const id of ["pi", "omp", "hermes", "openclaw", "gajae", "dsh", "dsh-tui", "mcode", "zcode"] as const) {
       expect(buildClientContribution(id, ctx()).fragments).toHaveLength(1);
     }
   });

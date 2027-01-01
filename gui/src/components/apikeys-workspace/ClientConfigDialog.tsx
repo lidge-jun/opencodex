@@ -89,7 +89,7 @@ export default function ClientConfigDialog({
               {client !== "cline" && envelope.apiKeyEnv !== "" && <span className="muted text-label">{t("api.clientConfig.envHint")}</span>}
               <CopyableExample text={envelope.exportHint} />
             </div>
-            <p className="muted small awi-clientconfig-merge">{t(client === "cline" ? "api.clientConfig.clineBundle" : "api.clientConfig.mergeWarning")}</p>
+            <p className="muted small awi-clientconfig-merge">{t(client === "dsh-tui" ? "api.clientConfig.dshTuiWarning" : client === "cline" ? "api.clientConfig.clineBundle" : "api.clientConfig.mergeWarning")}</p>
           </>
         )}
         {/* The old <details> is gone — this is the one place the answer lives now,

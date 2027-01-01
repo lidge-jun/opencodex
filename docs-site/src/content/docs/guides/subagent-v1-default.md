@@ -66,7 +66,7 @@ The following comparison describes the encrypted v2 path without plaintext compi
 | Topology | v1 | v2 |
 | --- | --- | --- |
 | ChatGPT parent to routed child | works | **fails by default**; exceptions: `keepNativeChatGptOnV1` keeps the native parent on v1, an authorized destination uses `allowEncryptedV2AgentTasks: true`, or experimental `agentTaskRecovery` recovers the task |
-| Routed parent to routed child | works | works |
+| Routed parent to routed child | works | depends on whether the child can read the task |
 | ChatGPT parent to ChatGPT child | works | works — the backend can decrypt what it minted |
 
 The backend can always read its own ciphertext. Only the boundary crossing breaks.
@@ -92,9 +92,9 @@ upstream work rather than a task waiting on a maintainer here.
 
 | Mode | Surface | When to choose it |
 | --- | --- | --- |
-| **v1** (default) | Every model advertises the classic namespaced spawn tools. A spawn can name another model directly. | Anyone who delegates across providers. This is the shipped default. |
+| **v1** (default) | The parent uses the classic namespaced spawn tools. A spawn can name another model directly. | Anyone who delegates across providers. This is the shipped default. |
 | **base** | Upstream model pins: Sol and Terra use v2, Luna uses v1, unpinned models follow Codex's own flag. | You want Codex's intended per-model surface and you only delegate within one provider. |
-| **v2** | Every model advertises the flat concurrent tools. | You want the newer concurrent session model and your parent and child are on the same side of the boundary. |
+| **v2** | The parent uses the flat concurrent tools. | You want the newer concurrent session model and your parent and child are on the same side of the boundary. |
 | **v2-plaintext** | V2 for new sessions, with the global override off and plaintext compilation for eligible requests. | You accept the retention of plaintext task messages and want the experimental path. |
 
 base is listed second rather than first because its pins put Sol and Terra — the two models most
@@ -122,8 +122,7 @@ Four routes, in the order most people should try them:
 1. **Keep ChatGPT on v1.** Inside v2, the `keepNativeChatGptOnV1` switch leaves Sol and Terra on
    the v1 surface so they can still spawn Grok or Claude, while routed parents get v2. This is the
    closest thing to having both.
-2. **Delegate within one provider.** A routed parent spawning a routed child is plaintext on v2
-   and works normally.
+2. **Check the parent route.** A third-party Responses provider can send an encrypted task that the child cannot read. Set that parent to v1 with `ocx v2 model-mode <model> v1`.
 3. **Trust a direct key-auth Responses relay.** A provider you explicitly mark with
    `allowEncryptedV2AgentTasks: true` receives the opaque payload instead of the 400. Only do this
    for a destination you know can consume it.

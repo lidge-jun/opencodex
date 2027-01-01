@@ -9,7 +9,8 @@ Agent 設定控制要廣告哪個 Codex 協作介面，以及 opencodex 如何�
 
 | 欄位 | 型別 | 預設值 | 意義 |
 | --- | --- | --- | --- |
-| `multiAgentMode?` | `"v1" \| "default" \| "v2" \| "v2-plaintext"` | `"default"` | `v1` 將每個目錄模型標記為 v1；`v2` 將每個模型標記為 v2。`default` 還原上游 pin（Sol/Terra v2、Luna v1），否則遵循原生的 `multi_agent_v2` 旗標。目錄 pin 適用於新 session。`v2-plaintext` 選擇 V2、關閉全域強制並啟用實驗性明文任務傳遞；編譯器也影響既有 V2 工作階段的後續合格請求。 |
+| `multiAgentMode?` | `"v1" \| "default" \| "v2" \| "v2-plaintext"` | `"default"` | `v1` 和 `v2` 指定未在 `multiAgentModeByModel` 中個別設定的模型的預設模式。 `default` 還原上游 pin（Sol/Terra v2、Luna v1），否則遵循原生的 `multi_agent_v2` 旗標。目錄 pin 適用於新 session。`v2-plaintext` 選擇 V2、關閉全域強制並啟用實驗性明文任務傳遞；編譯器也影響既有 V2 工作階段的後續合格請求。 |
+| `multiAgentModeByModel?` | `Record<string, "v1" \| "v2" \| "v2-plaintext">` | `{}` | 使用 `ocx v2 model-mode` 依目錄 ID 指定模式。個別設定優先於全域模式和混合設定。指定 `v1` 需要關閉全域 V2 強制。為個別模型指定 `v2-plaintext` 後，編譯器會以明文處理該模型的合格請求，包括既有 V2 工作階段的後續請求。啟用時需要 `--acknowledge-plaintext-agent-messages`。 |
 | `subagentModels?` | `string[]` | `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6-luna` | 最多 16 個原生 id、帳號限定的 `<selector>/<native-openai-model>` id 或路由 `provider/model` id，優先顯示在子代理選擇器中。新增選項只提供原生和路由 id；儲存時會保留已設定的精確帳號限定 id，包括目前目錄中無法使用的 id。如需新增精確帳號限定 id，請使用 `ocx agent subagents set` 或編輯設定。[Astra 一次性升級](/reference/configuration/agents/#astra-roster-upgrade)後，明確的空清單會被保留。 |
 | `injectionModel?` | `string` | — | 在代理撰寫的 v2 委派指引中使用的偏好原生或路由子代理模型。 |
 | `injectionEffort?` | `string` | — | 偏好 effort（`low` 到 `ultra`），僅在搭配 `injectionModel` 時有意義。 |
@@ -19,14 +20,14 @@ Agent 設定控制要廣告哪個 Codex 協作介面，以及 opencodex 如何�
 | `subagentModelFallback?` | `string[]` | `[]` | 為生成的子任務回合排序的全域 fallback 模型。 |
 | `subagentModelFallbackPollMs?` | `number` | `60000` | 可用性探測快取間隔。低於 1000 ms 的值會回退到預設值。 |
 | `effortCap?` | `string` | — | 合格 v2 主回合與標記的生成子回合的硬性上限。接受 `low` 到 `ultra`。 |
-| `plaintextV2AgentMessages?` | `boolean` | —（未設定） | 實驗性選項。明確設為 `true` 或選擇 `multiAgentMode: "v2-plaintext"` 會要求合格的原生 ChatGPT v2 父代理以明文產生 `spawn_agent`、`send_message`、`followup_task` 的訊息引數。詳見[明文 v2 代理訊息](#plaintext-v2-agent-messages)。 |
+| `plaintextV2AgentMessages?` | `boolean` | —（未設定） | 實驗性選項。明確設為 `true` 或模型的實際模式為 `v2-plaintext` 時，會要求合格的原生 ChatGPT v2 父代理以明文產生 `spawn_agent`、`send_message`、`followup_task` 的訊息引數。詳見[明文 v2 代理訊息](#plaintext-v2-agent-messages)。 |
 | `subagentEffortCap?` | `string` | — | 僅針對生成子回合的額外上限。當兩個上限都適用時，取較低者。 |
 
 使用儀表板或 `ocx v2 status|on|off|mode <v1|default|v2|v2-plaintext>|threads <n>` 管理介面。目錄 pin 變更適用於新工作階段；明文編譯器依目前設定處理合格請求，包括既有 V2 工作階段的後續請求。`maxConcurrentThreadsPerSession` 是 `PUT /api/v2` 欄位，不是 `config.json` key；`ocx v2 threads <n>` 在啟用 v2 後，將 `max_concurrent_threads_per_session` 寫入 Codex 的 `$CODEX_HOME/config.toml` 中 `[features.multi_agent_v2]` 之下。
 
 ## Plaintext v2 agent messages
 
-`plaintextV2AgentMessages` 在新設定中未設定；明確設為 `true` 或選擇 `multiAgentMode: "v2-plaintext"` 均會啟用此實驗路徑。模式不會覆寫獨立布林值，因此離開模式後仍遵循其原值。透過儀表板確認，或執行 `ocx v2 mode v2-plaintext --live --acknowledge-plaintext-agent-messages` 進入。管理 API 的 `PUT /api/v2` 首次進入時須提供 `plaintextAgentMessagesAcknowledged: true`。
+`plaintextV2AgentMessages` 在新設定中未設定；`multiAgentModeByModel` 的個別設定優先於全域模式。模型的實際模式為 `v2-plaintext` 或獨立旗標為 `true` 時，編譯器會處理該模型的合格請求，包括既有 V2 工作階段的後續請求。模式不會覆寫獨立布林值，因此離開模式後仍遵循其原值。透過儀表板確認，或執行 `ocx v2 mode v2-plaintext --live --acknowledge-plaintext-agent-messages` 進入。管理 API 的 `PUT /api/v2` 首次進入時須提供 `plaintextAgentMessagesAcknowledged: true`。
 
 呼叫方必須使用 Responses，最終目的地必須是標準 ChatGPT Codex forward 傳輸：`adapter: "openai-responses"`、`authMode: "forward"`，以及確切網址 `https://chatgpt.com/backend-api/codex`。這是預設條件。若要測試在官方 OpenAI API 上執行的子代理產生的**新** V2 訊息，還需在代理程序中設定 `OPENCODEX_EXPERIMENTAL_API_V2_PLAINTEXT=1`，並為傳送方模型啟用既有的明文設定。此開關只額外放行向 `https://api.openai.com/v1/responses` 傳送、使用金鑰驗證的 `openai-responses` 配接器。子代理的回覆因此可被接收方 provider 讀取，並可能保留在歷史中。自訂閘道、其他最終 provider 及非 Responses 呼叫仍不會被改寫；兩個開關都不會解碼較早的訊息。啟用編譯也影響既有 V2 工作階段後續的合格請求；既有密文不會被解密，已儲存歷史不會改寫，停用也不會刪除歷史、provider 請求或本機回應／除錯狀態中已保留的副本。HTTPS 與驗證仍啟用。
 
@@ -36,7 +37,7 @@ Agent 設定控制要廣告哪個 Codex 協作介面，以及 opencodex 如何�
 
 ## Roster 與指引
 
-有效的 v2 roster 是已設定、picker 可見、優先序排序的前 16 個與 v2 相容且存在於注入目錄中的模型。v2 資格將明確的 `"v2"`、`null` 或省略的上游 pin 視為合格；真正的 `"v1"` pin 則排除。被排除的項目仍保留在設定中，以便日後變為合格。
+v2 會先略過標為 `"disabled"` 的項目，依優先順序取選擇器中可見的前 16 個模型。其中已設定的模型構成有效名冊。只有 `"v2"` 能繼續委派工作。`"v1"`、`null` 或未設定欄位的模型仍可擔任不再委派的子代理。未列入的項目仍保留在設定中。
 
 介面偵測使用工具形狀。帶有 `send_input`、`resume_agent` 或 `close_agent` 的命名空間 `spawn_agent` 為 v1。帶有 `send_message`、`followup_task`、`interrupt_agent` 或 `list_agents` 的扁平 `spawn_agent` 為 v2。
 

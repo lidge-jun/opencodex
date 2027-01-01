@@ -4,9 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as configStore from "../../src/config";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
-import { gatherRoutedModels } from "../../src/codex/catalog";
+import { buildCatalogEntries, filterCatalogVisibleModels, gatherRoutedModels } from "../../src/codex/catalog";
 import { clearModelCache, getProviderDiscoveryStatus } from "../../src/codex/model-cache";
 import { extractProviderModelItems, resolveProviderModelDiscovery } from "../../src/providers/model-discovery";
+import { CODEX_ROSTER_DISCOVERY_CLIENT_VERSION } from "../../src/providers/model-discovery-limits";
+import { getProviderRegistryEntry } from "../../src/providers/registry";
 import { invalidModelDiscoveryHint } from "../../src/providers/model-discovery-diagnostic";
 import { initializeProviderModelSelection } from "../../src/providers/initial-model-selection";
 import { handleManagementAPI } from "../../src/server/management-api";
@@ -16,6 +18,7 @@ import { withStubbedProviderFetch } from "../helpers/catalog-provider-fetch";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { ManagementRequest } from "../helpers/management-auth";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { forgetLiveModelRows } from "../helpers/forget-live-model-rows";
 
 /** The issue's reduced two-row example. */
 const ISSUE_LISTING = {
@@ -44,6 +47,7 @@ function gatewayProvider(overrides: Partial<OcxProviderConfig> = {}): OcxProvide
 afterEach(() => {
   globalThis.fetch = originalFetch;
   clearModelCache();
+  forgetLiveModelRows();
 });
 
 describe("row extraction with modelDiscovery.skipInvalidRows (#7910)", () => {
@@ -140,6 +144,17 @@ describe("row extraction with modelDiscovery.skipInvalidRows (#7910)", () => {
   test("the row-count limit counts invalid rows as received", () => {
     expect(extractProviderModelItems({ data: [{ id: "" }, { id: "a" }, { id: "b" }] }, { ...resolved(true), maxModels: 2 }))
       .toEqual({ ok: false, reason: "too_many_models" });
+    const modelDiscovery = { profile: "codex-catalog", skipInvalidRows: true } as const;
+    const profile = resolveProviderModelDiscovery("gateway", gatewayProvider({ modelDiscovery }));
+    const { adapter, baseUrl } = getProviderRegistryEntry("nanogpt")!;
+    for (const name of ["nanogpt", "renamed"]) {
+      const preset = resolveProviderModelDiscovery(name, { adapter, baseUrl, modelDiscovery });
+      expect(preset.spec?.query).toEqual({ detailed: "true" });
+      expect(preset.profile).toBeUndefined();
+    }
+    const models = [{ slug: "" }, { slug: "a" }, { slug: "b" }];
+    expect(extractProviderModelItems({ models }, { ...profile, maxModels: 2 })).toEqual({ ok: false, reason: "too_many_models" });
+    expect(extractProviderModelItems([{ slug: "a" }], profile)).toEqual({ ok: false, reason: "invalid_shape" });
   });
 });
 
@@ -213,8 +228,57 @@ describe("catalog discovery with the opt-in (#7910)", () => {
       expect(message).toContain("modelDiscovery.skipInvalidRows: true");
       expect(message).toContain("liveModels: false");
       expect(message).not.toContain("private-row-value");
+
+      await checkCatalogProfileSwitch();
     } finally { warning.mockRestore(); }
   });
+
+  async function checkCatalogProfileSwitch() {
+    const urls: string[] = [];
+    const listing = { models: [
+      { id: "wrong", slug: "Team/A", context_window: 500_000, context_length: 12, base_instructions: "remote", visibility: "hide" },
+      { slug: "small", context_window: 32_768 },
+      { slug: "manual", context_window: 500_000 },
+      { slug: "missing", context_window: 1.5, max_input_tokens: 900_000 },
+      { slug: " padded" },
+    ] };
+    let response: unknown = listing;
+    globalThis.fetch = (async (url: string | URL | Request) => {
+      urls.push(String(url));
+      return Response.json(response);
+    }) as typeof fetch;
+    const provider = gatewayProvider({
+      modelDiscovery: { profile: "codex-catalog", skipInvalidRows: true },
+      modelContextWindows: { small: 64_000, manual: 64_000 },
+    });
+    const config = gatewayConfig(provider);
+    const discovered = await gatherRoutedModels(config);
+    expect(discovered.map(row => row.id).sort()).toEqual(["Team/A", "manual", "missing", "small"]);
+    const visible = filterCatalogVisibleModels(discovered, { ...config, disabledModels: ["gateway/manual"] });
+    expect(visible.map(row => row.id).sort()).toEqual(["Team/A", "missing", "small"]);
+    const entries = buildCatalogEntries(null, [], discovered);
+    const reported = entries.find(row => row.slug === "gateway/Team-A");
+    expect(reported).toMatchObject({ context_window: 500_000, auto_compact_token_limit: 450_000 });
+    expect(reported?.base_instructions).not.toBe("remote");
+    expect(entries.find(row => row.slug === "gateway/small")).toMatchObject({ context_window: 32_768, auto_compact_token_limit: 29_491 });
+    expect(entries.find(row => row.slug === "gateway/manual")?.context_window).toBe(64_000);
+    expect(entries.find(row => row.slug === "gateway/missing")?.context_window).toBe(128_000);
+    expect(discovered.find(row => row.id === "missing")?.contextWindow).toBeUndefined();
+    expect(await gatherRoutedModels(config)).toEqual(discovered);
+    delete provider.modelContextWindows;
+    expect((await gatherRoutedModels(config)).find(row => row.id === "manual")?.contextWindow).toBe(500_000);
+    provider.modelDiscovery = { skipInvalidRows: true };
+    provider.models = ["fallback-model"];
+    expect((await gatherRoutedModels(config)).map(row => row.id)).toEqual(["fallback-model"]);
+    provider.modelDiscovery = { profile: "codex-catalog" };
+    expect((await gatherRoutedModels(config)).map(row => row.id)).toEqual(["fallback-model"]);
+    delete provider.modelDiscovery;
+    response = { data: [{ id: "ordinary" }] };
+    expect((await gatherRoutedModels(config)).map(row => row.id)).toEqual(["ordinary"]);
+    const modelsUrl = BASE_URL + "/models";
+    const catalogUrl = modelsUrl + "?client_version=" + CODEX_ROSTER_DISCOVERY_CLIENT_VERSION;
+    expect(urls).toEqual([catalogUrl, modelsUrl, catalogUrl, modelsUrl]);
+  }
 
   test("with the opt-in an all-invalid listing keeps the configured fallback", async () => {
     globalThis.fetch = (async () => Response.json({ data: [{ id: "" }, { id: 9 }] })) as unknown as typeof fetch;
@@ -249,14 +313,14 @@ describe("initial model selection for a newly registered provider (#7910)", () =
     removeTreeWithRetry(home);
   });
 
-  async function listModels(provider: OcxProviderConfig): Promise<{ config: OcxConfig; rows: Array<{ provider: string; id: string }> }> {
+  async function listModels(provider: OcxProviderConfig, listing: unknown = ISSUE_LISTING): Promise<{ config: OcxConfig; rows: Array<{ provider: string; id: string }> }> {
     initializeProviderModelSelection("gateway", provider);
     expect(provider.initialModelSelection?.status).toBe("pending");
     const config = withStubbedProviderFetch<OcxConfig>({
       port: 0, defaultProvider: "gateway", providers: { gateway: provider }, clientIntegrations: { codex: false },
     });
     configStore.saveConfig(config);
-    globalThis.fetch = (async () => Response.json(ISSUE_LISTING)) as unknown as typeof fetch;
+    globalThis.fetch = (async () => Response.json(listing)) as unknown as typeof fetch;
     const url = new URL("http://localhost/api/models");
     const response = await handleManagementAPI(new ManagementRequest(url, {}), url, config, {
       createManagementConvergeCodex: catalogConvergenceFactory(),
@@ -277,6 +341,22 @@ describe("initial model selection for a newly registered provider (#7910)", () =
         version: 1, registrationId: expect.any(String), status: "ready", modelCount: 1,
       });
       expect(configStore.loadConfig().providers.gateway!.initialModelSelection?.status).toBe("ready");
+
+      const modelDiscovery = { profile: "codex-catalog", skipInvalidRows: true } as const;
+      const gateway = gatewayProvider({ adapter: "openai-responses", modelDiscovery, modelContextWindows: { manual: 40_000 } });
+      const catalog = await listModels(gateway, { models: [
+        { slug: "reported", context_window: 500_000 }, { slug: "manual" }, { slug: "unknown", context_window: "123" }, { id: "invalid" },
+      ] });
+      expect(configStore.loadConfig().providers.gateway?.modelDiscovery).toEqual(modelDiscovery);
+      for (const id of ["reported", "manual", "unknown"]) {
+        expect(catalog.rows.find(row => row.id === id)).toMatchObject({ capabilitySources: { contextWindow: id } });
+      }
+      const providers = new URL("http://localhost/api/providers");
+      const saved = await handleManagementAPI(new ManagementRequest(providers, {}), providers, catalog.config, {});
+      expect(await saved?.json()).toContainEqual(expect.objectContaining({ name: "gateway", modelDiscovery }));
+      const probe = new URL("http://localhost/api/providers/test?name=gateway");
+      const result = await handleManagementAPI(new ManagementRequest(probe, { method: "POST" }), probe, catalog.config, {});
+      expect(await result?.json()).toMatchObject({ ok: true, models: 3 });
     } finally { warning.mockRestore(); }
   });
 

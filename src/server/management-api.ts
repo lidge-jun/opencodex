@@ -1,4 +1,5 @@
 import { assertConfigWriteAllowed, withConfigRefusalBoundary } from "./management/config-refusal-boundary";
+import { captureClientRefreshAfterSave } from "../codex/catalog-auto-refresh";
 import { nativeContextLimits } from "../codex/catalog";
 import { OAuthMutationBusyError } from "../oauth/store";
 import type { OcxConfig } from "../types";
@@ -96,26 +97,24 @@ async function routeManagementRequest(
       return jsonResponse({ error: "request body too large" }, 413, req, config);
     }
   }
+  const requestClientRefreshAfterSave = captureClientRefreshAfterSave();
   async function convergeCodexCatalog(): Promise<CatalogDisposition> {
     let convergenceInvoked = false;
-    let managementConvergeCodex: ConvergeCodex | undefined;
     try {
-      if (!managementConvergeCodex) {
-        const factory = deps.createManagementConvergeCodex
-          ?? (await import("../codex/management-convergence")).createManagementConvergeCodex;
-        if (typeof factory !== "function") throw new TypeError("Catalog convergence factory is unavailable.");
-        let binding = managementConvergenceBindings.get(config);
-        if (!binding || binding.factory !== factory) {
-          const created = factory(config);
-          if (typeof created !== "function") throw new TypeError("Catalog convergence factory returned no function.");
-          binding = { factory, converge: created };
-          managementConvergenceBindings.set(config, binding);
-        }
-        managementConvergeCodex = binding.converge;
+      const factory = deps.createManagementConvergeCodex
+        ?? (await import("../codex/management-convergence")).createManagementConvergeCodex;
+      if (typeof factory !== "function") throw new TypeError("Catalog convergence factory is unavailable.");
+      let binding = managementConvergenceBindings.get(config);
+      if (!binding || binding.factory !== factory) {
+        const created = factory(config);
+        if (typeof created !== "function") throw new TypeError("Catalog convergence factory returned no function.");
+        binding = { factory, converge: created };
+        managementConvergenceBindings.set(config, binding);
       }
       const { createCatalogConvergeRequest } = await import("../codex/catalog-admission");
       convergenceInvoked = true;
-      const outcome = await managementConvergeCodex(createCatalogConvergeRequest({ deadlineMs: 1_000 }));
+      const { converge } = binding;
+      const outcome = await converge(createCatalogConvergeRequest({ deadlineMs: 1_000 }));
       const catalogRefresh = outcome?.kind === "catalog-only"
         ? normalizeCatalogDisposition(outcome.catalogRefresh)
         : null;
@@ -135,6 +134,8 @@ async function routeManagementRequest(
         partialWrite: convergenceInvoked,
         cause: { kind: invalidRequest ? "invalid-request" : "unknown" },
       };
+    } finally {
+      requestClientRefreshAfterSave();
     }
   }
 

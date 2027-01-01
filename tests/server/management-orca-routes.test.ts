@@ -8,7 +8,7 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { prepareOrcaHelper } from "../../src/clients/orca/launcher-build";
 import { desktopEnvironment, orcaLauncher } from "../../src/clients/orca/launcher";
 import { codexCapacity, projectUsage, rpcLines, usageReader } from "../../src/clients/orca/protocol";
-import { orcaClient, routeArgs, routeMode } from "../../src/clients/orca/route";
+import { nativeCodex, orcaClient, routeArgs, routeMode } from "../../src/clients/orca/route";
 import { CODEX_CAPACITY_MAX_QUOTA_AGE_MS } from "../../src/codex/quota-types";
 import type { CodexCapacityAggregation } from "../../src/providers/codex-capacity";
 import type { ManagementContext } from "../../src/server/management/context";
@@ -99,6 +99,33 @@ describe("Orca is launched explicitly from the local dashboard", () => {
     expect(args).toHaveLength(3);
   });
 
+  test("the native Codex lookup accepts the npm sibling layout and prefers the nested package", () => {
+    const home = mkdtempSync(join(tmpdir(), "ocx-orca-"));
+    try {
+      const scope = join(home, "npm", "node_modules", "@openai");
+      const bin = join("codex-win32-x64", "vendor", "x86_64-pc-windows-msvc", "bin");
+      const sibling = join(scope, bin);
+      const nested = join(scope, "codex", "node_modules", "@openai", bin);
+      mkdirSync(sibling, { recursive: true });
+      writeFileSync(join(sibling, "codex.exe"), "sibling");
+      expect(nativeCodex(home)).toBe(join(sibling, "codex.exe"));
+      mkdirSync(nested, { recursive: true });
+      writeFileSync(join(nested, "codex.exe"), "nested");
+      expect(nativeCodex(home)).toBe(join(nested, "codex.exe"));
+    } finally { removeTreeWithRetry(home); }
+  });
+
+  test("a missing or non-file Codex executable cannot select a command from PATH", () => {
+    const home = mkdtempSync(join(tmpdir(), "ocx-orca-"));
+    try {
+      writeFileSync(join(home, "codex.exe"), "unrelated");
+      expect(nativeCodex(home)).toBeUndefined();
+      mkdirSync(join(home, "npm", "node_modules", "@openai", "codex-win32-x64", "vendor",
+        "x86_64-pc-windows-msvc", "bin", "codex.exe"), { recursive: true });
+      expect(nativeCodex(home)).toBeUndefined();
+    } finally { removeTreeWithRetry(home); }
+  });
+
   test("a clean installation prepares a private helper only on launch and leaves no partial update", async () => {
     const home = mkdtempSync(join(tmpdir(), "ocx-orca-"));
     try {
@@ -180,6 +207,17 @@ describe("Orca usage projection", () => {
     pool.weekly!.usedPercent = 110;
     delete pool.fiveHour;
     expect(projectUsage(response, 2, pool)).toBe(response);
+  });
+
+  test("pooled usage matches the dashboard's 99.5% exhaustion cutoff", () => {
+    const pool = capacity();
+    pool.weekly!.usedPercent = 99.5;
+    pool.fiveHour!.usedPercent = 99.49;
+    const shown = JSON.parse(projectUsage(response, 2, pool)).result;
+    for (const window of [shown.rateLimits, shown.rateLimitsByLimitId.codex]) {
+      expect(window.primary.usedPercent).toBe(100);
+      expect(window.secondary.usedPercent).toBe(99);
+    }
   });
 
   test("streamed reads match only the requested result and preserve malformed or unrelated lines", async () => {

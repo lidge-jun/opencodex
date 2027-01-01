@@ -106,7 +106,7 @@ changing this placeholder does not enable remote Pi export.
 window. When it does not, both fields are omitted for that model and Pi applies its own defaults;
 `ocx export` prints how many rows fell into that case.
 
-Output limits use the model’s known maximum from catalog or generated metadata. Only unknown limits fall back to `32000`. The output limit is always clamped to the context window, including known limits below `32000`.
+Output limits use the model’s known maximum from catalog or generated metadata. For an unknown limit, first cap the provider’s `defaultMaxOutputTokens` at half the context window (rounded down), then take the larger of that value and `32000`. The output limit is always clamped to the context window, including known limits below `32000`.
 
 `cost` is deliberately absent. It requires all four price fields and opencodex has no
 price data for routed models — emitting zeros would assert that every model is free.
@@ -149,10 +149,13 @@ still applies its own restrictions. This does not make all providers' controls e
 
 Inline WAV/MP3 audio in a user message or tool result survives translation to OpenAI Chat as an
 `input_audio` content part; tool-result audio is promoted into a follow-up user message after
-the paired tool results because Chat tool messages are text-only. The Anthropic wire has no audio
+the paired tool results because Chat tool messages are text-only. The Google wire carries only
+the audio of user messages, except for Claude models on Antigravity; audio in a tool result is
+refused there. A Chat Completions request needs a directly selected Google model for this: a
+routing policy or a combo does not send the audio to Google. The Anthropic wire has no audio
 content, so audio in a tool result becomes a short text marker there and the conversation can
-continue; audio in a user message is still rejected. A document that carries its
-own base64 bytes in a user message is also carried: it reaches the Anthropic, OpenAI Chat and
+continue; audio in a user message is still rejected. A document that carries its own base64
+bytes in a user message is also carried: it reaches the Anthropic, OpenAI Chat and
 Google wires as a native document, file part and inline data part. Everything else still
 returns an explicit error rather than succeeding without the attachment — remote or
 unsupported audio, a file-ID or remote reference the proxy cannot dereference, an attachment

@@ -7,7 +7,8 @@ import { isCanonicalOpenAiForwardProvider } from "../providers/openai-forward-de
 import { previewRouteModel } from "../router";
 import { resolveWireProtocolOverride } from "../server/adapter-resolve";
 import { isKnownId, knownEffortRowIds } from "../server/effort-row";
-import { resolveInboundModel } from "./inbound-model-options";
+import { parseFastOnlyRowId } from "../server/fast-row";
+import { decodeClaudeFastSelector, resolveInboundModel } from "./inbound-model-options";
 import { resolveAlias } from "./alias";
 import { resolveDesktop3pAlias } from "./desktop-3p";
 
@@ -24,7 +25,7 @@ export function persistentSelectorId(baseId: string): string {
  * terminal-suffix grammars must not claim (`knownEffortRowIds`: provider model lists, routed and
  * provider- or alias-namespaced forms, model aliases, combos and routing policies).
  */
-function namesKnownModel(route: string, config: OcxConfig): boolean {
+export function namesKnownModel(route: string, config: OcxConfig): boolean {
   return UPSTREAM_NATIVE_ENTRIES.has(route) || isKnownId(knownEffortRowIds(config), route);
 }
 
@@ -52,12 +53,7 @@ function routeSupportsPersistent(route: string, config: OcxConfig): boolean {
   return destination !== undefined && destinationSupportsPersistent(destination);
 }
 
-/**
- * The base selector of a synthetic `<selector>--persistent` id, or null when `model` is not one.
- * A selector that names a real model (a model-map entry, a Desktop alias, or a model the catalog
- * or provider lists) keeps winning, and only a base whose route can run Persistent is accepted,
- * so the marker never reroutes a model.
- */
+/** Real ids take precedence. Check the destination's effort ladder but leave synthetic --fast for ingress. */
 export function decodeClaudePersistentSelector(
   model: string,
   config: OcxConfig,
@@ -70,7 +66,17 @@ export function decodeClaudePersistentSelector(
   if (namesKnownModel(resolveAlias(model) ?? model, config)) return null;
   const base = model.slice(0, -PERSISTENT_SELECTOR_SUFFIX.length);
   if (!base) return null;
-  return routeSupportsPersistent(resolveInboundModel(base, cc), config) ? base : null;
+  // Ingress resolves the Fast row's bare model once more, so a model-map entry on it decides the route.
+  const fastRow = parseFastOnlyRowId(config, () => decodeClaudeFastSelector(base, cc, id => namesKnownModel(id, config)));
+  return routeSupportsPersistent(resolveInboundModel(fastRow?.baseId ?? base, cc), config) ? base : null;
+}
+
+// A real model can own the Fast id, or modelMap can redirect its bare model.
+export function persistentRowSelectable(baseId: string, config: OcxConfig): boolean {
+  if (decodeClaudePersistentSelector(persistentSelectorId(baseId), config) !== baseId) return false;
+  if (!baseId.endsWith("--fast")) return true;
+  const fastRow = parseFastOnlyRowId(config, () => decodeClaudeFastSelector(baseId, config.claudeCode, id => namesKnownModel(id, config)));
+  return fastRow !== null && resolveInboundModel(fastRow.baseId, config.claudeCode) === fastRow.baseId;
 }
 
 /** Append the Persistent texts to an Anthropic `system` so a token count matches the real turn. */

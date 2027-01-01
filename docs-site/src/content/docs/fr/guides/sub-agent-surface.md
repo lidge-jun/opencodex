@@ -23,29 +23,28 @@ Choisissez le mode pour les **nouvelles sessions**. Les sessions existantes cons
 
 En **v2**, l'option facultative **Garder ChatGPT sur v1** (`keepNativeChatGptOnV1`) laisse Sol/Terra
 sur la surface v1 afin qu'ils puissent encore lancer Grok ou Claude. Les parents natifs ChatGPT
-chiffrent les corps `NEW_TASK` v2 ; les modèles routés ne peuvent pas les lire. Les parents routés
-restent sur v2, où les tâches enfants sont en texte clair. C'est un interrupteur *à l'intérieur*
+chiffrent les corps `NEW_TASK` v2 ; les modèles routés ne peuvent pas les lire. Les parents routés utilisent la v2 par défaut. Si un fournisseur Responses tiers génère des tâches chiffrées que le sous-agent ne peut pas lire, choisissez la v1 pour ce parent. C'est un interrupteur *à l'intérieur*
 de v2, distinct du mode `v2-plaintext`. CLI : `ocx v2 mode v2` puis `ocx v2 keep-native-v1 on`.
 
 :::tip[Pas sûr ?]
-Commencez par **v1**, le mode par défaut d’une nouvelle installation, pour une délégation prévisible entre fournisseurs. Choisissez **base** pour suivre les paramètres en amont. Forcer **v2**
-uniquement lorsque vous souhaitez spécifiquement son modèle de session le plus récent dans chaque entrée de catalogue.
+Commencez par **v1**, le mode par défaut des nouvelles installations. Choisissez **base** pour suivre
+les réglages en amont ou **v2** pour utiliser v2 par défaut. Les réglages individuels restent prioritaires.
 :::
 
 ## Comment ça marche
 
-Le mode sélectionné contrôle le champ `multi_agent_version` dans chaque entrée de catalogue Codex lit :
+Le mode choisi détermine la valeur de `multi_agent_version` pour les modèles sans réglage individuel dans `multiAgentModeByModel`.
 
-- **v1** inscrit `multi_agent_version = "v1"` sur chaque modèle.
+- **v1** inscrit `multi_agent_version = "v1"`.
 - **base** restaure les paramètres en amont. Les entrées sans valeur explicite suivent l’indicateur de fonctionnalité natif `multi_agent_v2`.
-- **v2** inscrit `multi_agent_version = "v2"` sur chaque modèle, sauf lorsque **Garder ChatGPT sur v1** est activé : les lignes natives ChatGPT restent `"v1"` et les lignes routées ou combo restent `"v2"`.
+- **v2** inscrit `multi_agent_version = "v2"`, sauf lorsque **Garder ChatGPT sur v1** est activé : les lignes natives ChatGPT restent `"v1"` et les lignes routées ou combo restent `"v2"`.
 
 opencodex applique cela comme passe finale à la fois au catalogue `/v1/models` en direct et au catalogue synchronisé
 sur le disque. C'est pourquoi un changement de mode affecte de manière cohérente les sessions App, CLI et TUI nouvellement créées.
 
-Pour une liste v2, l'éligibilité a trois états : une entrée estampillée `"v2"`, explicitement définie sur `null`, ou
-sans champ `multi_agent_version` est admissible. Une valeur explicite `"v1"` est exclue, car elle indique
-que le modèle appartient à l’autre surface de collaboration.
+Un agent v2 peut confier une tâche à un modèle dont le champ `multi_agent_version` vaut `"v1"` ou
+`null`, ou dont ce champ est absent. Ce sous-agent peut terminer la tâche. Seul un modèle marqué
+`"v2"` peut la déléguer à son tour. En v2, Codex ignore les entrées marquées `"disabled"`.
 
 ## Modèles annoncés par `spawn_agent`
 
@@ -202,13 +201,13 @@ canoniques pour les tâches chiffrées.
 
 ### GUI
 
-- **Tableau de bord** → première cellule statistique : choisissez **v1**, **base** ou **v2**.
+- **Tableau de bord** → choisissez **v1**, **base** ou **v2**. Si **v2-plaintext** est disponible, son activation exige une confirmation.
 - **Modèles** → contrôle segmenté de la rangée supérieure : choisissez le même mode global.
 - **Modèles** → **Garder ChatGPT sur v1** : activez cette option uniquement lorsque le mode global est **v2**. Elle est ignorée en **v1** et **base**.
 - **Tableau de bord** → **Délégation de sous-agent** : définissez les conseils model/effort et l'activation explicite natif par défaut.
 - **Sous-agents** : choisissez et ordonnez la liste, puis configurez la chaîne de repli globale.
 
-Le champ expérimental `plaintextV2AgentMessages` est absent d’une configuration neuve. La valeur explicite `true` ou le mode distinct `v2-plaintext` active le compilateur ; quitter ce mode conserve la préférence indépendante. Le mode fixe V2 au catalogue pour les nouvelles sessions sans priorité globale, mais le compilateur suit le réglage actuel pour les requêtes admissibles ultérieures, y compris dans les sessions V2 existantes. Il ne déchiffre pas les tâches existantes et ne réécrit pas l’historique ; sa désactivation ne supprime pas les copies conservées.
+Le champ expérimental `plaintextV2AgentMessages` est absent d’une configuration neuve. Le mode global `v2-plaintext` désactive le forçage global de V2 et inscrit en V2 les modèles sans réglage individuel pour les nouvelles sessions. Le mode du modèle prime sur le mode global. Le compilateur traite les requêtes admissibles, même dans les sessions V2 existantes, si le mode effectif est `v2-plaintext` ou si `plaintextV2AgentMessages` vaut `true`. Changer de mode ne modifie pas cet indicateur. Il ne déchiffre pas les tâches existantes et ne réécrit pas l’historique ; sa désactivation ne supprime pas les copies conservées.
 
 La requête doit utiliser Responses et la destination finale le transport ChatGPT Codex canonique : `adapter: "openai-responses"`, `authMode: "forward"` et `https://chatgpt.com/backend-api/codex`. Les fournisseurs à clé API OpenAI, passerelles compatibles personnalisées, autres destinations et clients non Responses sont exclus par défaut. L’indicateur expérimental de processus `OPENCODEX_EXPERIMENTAL_API_V2_PLAINTEXT=1` ajoute uniquement un fournisseur `openai-responses` authentifié par clé qui publie vers `https://api.openai.com/v1/responses`. Pour les appels V2 admissibles, le compilateur traite `spawn_agent`, `send_message` et `followup_task` sans requête de récupération supplémentaire. HTTPS reste chiffré, mais le texte peut être conservé dans l’historique Codex, les requêtes des fournisseurs routés et l’état local de réponse ou de débogage. Voir [messages d’agent v2 en clair](/reference/configuration/agents/#plaintext-v2-agent-messages).
 
@@ -278,8 +277,9 @@ un décompte partiel positif avant de passer un dépassement de modèle ou d'eff
 
 ### Pourquoi un modèle configuré manque-t-il dans la liste v2 ?
 
-Il peut être masqué par le sélecteur, en dehors de la limite d'affichage de 16 modèles, absent du catalogue ou épinglé
-à la v1. Une valeur de surface `"v2"`, `null` ou absente est admissible ; une valeur explicite `"v1"` ne l’est pas.
+Vérifiez que le modèle figure au catalogue, apparaît dans le sélecteur et fait partie des 16 premières
+entrées admissibles par ordre de priorité. En v2, `"disabled"` exclut le modèle. Avec `"v1"`, il reste
+disponible sans pouvoir déléguer à son tour.
 
 ### Pourquoi `spawn_agent` liste-t-il des modèles que je n'ai pas mis en avant ?
 

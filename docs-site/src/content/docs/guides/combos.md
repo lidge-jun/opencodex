@@ -699,13 +699,14 @@ Combo's `decisionProvider`:
 }
 ```
 
-- The row's `baseUrl` must be the full decision endpoint. HTTPS services may use any path,
-  such as `/v1/decisions`; plain HTTP endpoints must still end in `/systemone`.
-  Userinfo, query strings, and fragments are not accepted in decision URLs.
-  The decision model is `defaultModel`, else the first `models` entry; a row with neither is
-  treated as unusable and fails open without a request (`jev-latest` is TypeSafe's model and is
-  never sent to a self-hosted host). The row is a decision service only: it is never published as a
-  routable model and cannot be a Combo target.
+- Set `baseUrl` to the full decision endpoint. HTTPS allows any path, including `/v1/decisions`.
+  For local HTTP, the path must end in `/systemone`. Decision URLs cannot include userinfo,
+  query strings, or fragments.
+- For a custom row, OpenCodex uses `defaultModel` or, if it’s missing or blank, `models[0]`.
+  If neither names a model, the Combo falls back to the first eligible target without sending a
+  decision request. A custom row uses `jev-latest` only when explicitly configured to do so.
+  The row is a decision service only: it is never published as a routable model and cannot be a
+  Combo target.
 - A loopback or LAN endpoint needs `allowPrivateNetwork: true` set explicitly on that row. Use a
   literal loopback, RFC 1918, or IPv6 ULA address for plain `http:`; every resolved address must stay
   in the allowed set and no outbound proxy may apply (add the
