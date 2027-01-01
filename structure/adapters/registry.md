@@ -399,10 +399,10 @@ an input-kind name, never client content. For the Chat audio path it calls the s
 lossless carrier; the payload is not returned, logged, or included in an error.
 
 Inline WAV/MP3 audio is supported on the effective `openai-chat` wire, in user message content and
-tool output, and in user message content only on the `codex-app-server` wire (see
+tool output. It is also supported in user messages on the `codex-app-server` wire (see
 [native turn input](../providers/codex-app-server.md#native-turn-input-options-and-limits)) and the
-`google` wire, which sends it as `inline_data`. A Claude model on Antigravity is the exception: its
-resolved wire id decides, and its user audio is refused. `src/responses/audio.ts` accepts a data URL, or raw base64 with an
+`google` wire, which sends it as `inline_data` except on Claude models in Cloud Code Assist.
+The `agy-acp` wire forwards inline user audio only after the agent advertises audio support. `src/responses/audio.ts` accepts a data URL, or raw base64 with an
 explicit `wav`/`mp3` format, and produces an `OcxAudioContent` part. The parser in
 `src/responses/parser-content.ts` preserves that part, and
 `src/adapters/openai-chat/messages.ts` emits it as an `input_audio` content part. A tool-result
@@ -419,7 +419,7 @@ top-level `audio` spelling, developer audio, and audio in system or assistant co
 refused. Native Responses, including both Azure aliases, forwards the original body; native Chat
 keeps its existing wire; the separate Chat-to-Responses projection still rejects audio/file
 parts, as described in the inbound compatibility contract, except user audio for a union combo or
-a route that is and stays `codex-app-server` or `google` with a model that carries it.
+a settled route to `codex-app-server`, `agy-acp` or a Google model that carries it.
 
 A document that carries its own base64 bytes is the other lossless carrier, and only in user or
 developer message content: `src/responses/inline-document.ts` decodes it into the
@@ -471,7 +471,7 @@ code (tests/responses/responses-combo-video-hop.test.ts). The Gemini and Chat bu
 write a video text marker.
 
 `src/adapters/input-media-guard.ts` guards adapters created by the registry after effective
-wire selection. It enables the user-audio exemption for `openai-chat`, `codex-app-server` and
+wire selection. It enables the user-audio exemption for `openai-chat`, `codex-app-server`, `agy-acp` and
 `google` (except Claude wire models on Antigravity), and the tool-output exemption for
 `openai-chat` alone. A translated
 `buildRequest` refuses unsupported inputs through the existing 400 error path; `runTurn` emits
