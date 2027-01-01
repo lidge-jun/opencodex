@@ -11,6 +11,7 @@ import { CLI_COMMANDS } from "../../src/cli/registry";
 
 /** Listed names with no capability of their own. Exact, so a stale row fails. */
 const LISTED_WITHOUT_CAPABILITY: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  chatgpt: { launch: "declared on the bare command", restore: "declared on the bare command", status: "declared on the bare command" },
   service: { remove: "alias of uninstall", claim: "no capability declared" },
   "codex-shim": { remove: "alias of uninstall" },
   tray: { remove: "alias of uninstall" },
@@ -28,7 +29,6 @@ const LISTED_WITHOUT_CAPABILITY: Readonly<Record<string, Readonly<Record<string,
 const LISTED_BY_ROOT_ONLY: Readonly<Record<string, readonly string[]>> = {
   advisor: ["status", "activity", "consult", "mcp", "on", "off", "consent", "set"],
   "codex-provider": ["status", "allow", "revoke"],
-  chatgpt: ["launch", "restore", "status"],
   catalog: ["pull"],
   mmx: ["text"],
   zcode: ["status", "enable", "disable", "history", "restore"],
