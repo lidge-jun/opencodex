@@ -45,7 +45,7 @@ const DROPPABLE_TYPES: ReadonlySet<string> = new Set([...TOOL_OUTPUT_TYPES, ...T
 /** Item types the parser reads without starting or ending a turn, so they never split a model round. */
 const NON_TURN_TYPES: ReadonlySet<string> = new Set(["additional_tools", "configuration_update", "compaction_trigger"]);
 
-/** A trimmed output always keeps at least this many characters of its own text. */
+/** Smallest cap for one output, in UTF-16 units. Its text parts share the cap, and each may keep two units less to spare surrogate pairs. */
 export const MIN_TOOL_OUTPUT_CHARS = 2_000;
 /** Budget fraction when the provider gave no usable numbers. */
 export const DEFAULT_SHRINK_RATIO = 0.5;
