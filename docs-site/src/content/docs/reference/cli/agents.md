@@ -186,15 +186,15 @@ after a change and distinguish stored settings from new-session behavior.
 | Subcommand | Action |
 | --- | --- |
 | `status` (default) | Report the current v2 flag, multi-agent mode, and thread concurrency. |
-| `on` | Enable the global `multi_agent_v2` feature; local changes resync the catalog. Rejected while the v2 hybrid pin is active because the global override would defeat it. |
+| `on` | Enable the global `multi_agent_v2` override. Local changes resync the catalog. Rejected in hybrid v2, in `v2-plaintext` mode or with any `v1` model entry. |
 | `off` | Disable the `multi_agent_v2` feature and resync the catalog. |
 | `mode v1` | Force every model without its own `model-mode` entry to v1, disable native v2, and preserve the active thread limit. |
 | `mode default` | Respect upstream model surface pins for every model without its own `model-mode` entry. |
-| `mode v2` | Force every model without its own `model-mode` entry to v2 and preserve the active thread limit. With `keep-native-v1` off, enable global native v2; with it on, disable the global override and use catalog pins. |
+| `mode v2` | Select v2 by default and preserve the thread limit. Enable global V2 only if `keep-native-v1` is off and no `v1` model entry exists. Otherwise use catalog pins with the override off. |
 | `mode v2-plaintext` | Force every model without its own `model-mode` entry to v2 through catalog pins with the global override off and enable experimental plaintext task delivery. Requires `--acknowledge-plaintext-agent-messages`. |
-| `model-mode <model> v1\|v2\|v2-plaintext` | Give one catalog model its own surface; every other model keeps following `mode`. `v1` also turns the global V2 override off (refused under `mode default` while that override is on). `v2-plaintext` requires `--acknowledge-plaintext-agent-messages`. |
+| `model-mode <model> v1\|v2\|v2-plaintext` | Set the mode for one catalog ID. Leave other entries unchanged. `v1` also turns the global V2 override off (refused under `mode default` while that override is on). `v2-plaintext` requires `--acknowledge-plaintext-agent-messages`. |
 | `model-mode <model> default` | Remove the model's entry so it follows `mode` again. |
-| `keep-native-v1 on\|off` | Under `mode v2`, keep ChatGPT-native models on v1 and routed models on v2. Enabling it disables the global V2 override before catalog sync. |
+| `keep-native-v1 on\|off` | In v2 mode, default ChatGPT-native models to v1 and routed models to v2. Enabling this setting turns the global override off. Per-model entries still take priority. |
 | `threads <n>` | Set the active v1/v2 thread limit to an integer of at least 1. |
 | `mode-hint <text>` | Set the Proactive delegation hint (Ultra mode) for every model and effort. |
 | `mode-hint --clear` | Remove the hint so the effort-derived policy (ultra = proactive) resumes. |
@@ -221,8 +221,8 @@ pin. The hybrid `keep-native-v1` contract therefore keeps that global override o
 native row stamped `v1` would still start on V2 and produce backend-encrypted child tasks.
 A `model-mode` entry set to `v1` is the same kind of pin and follows the same rule: `on` is rejected
 while one is stored, and `status` lists every entry. Model ids are catalog ids, matched exactly or,
-for a routed id, in its raw or encoded spelling; an id that matches no catalog model is stored and
-reported, since it changes nothing until that model appears.
+for a routed id, in its raw or encoded spelling; an unmatched ID is stored and reported. Its catalog pin applies
+when that model appears. A stored `v1` entry already blocks `ocx v2 on`, even before a match.
 
 `mode-hint` writes `features.multi_agent_v2.multi_agent_mode_hint_text` in Codex's
 `$CODEX_HOME/config.toml` even when `multi_agent_v2` is currently disabled. The

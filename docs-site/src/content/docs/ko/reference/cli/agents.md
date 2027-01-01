@@ -48,20 +48,21 @@ ocx effort set --subagent -
 설정을 유지하면서 두 상한을 해제합니다. 상한이 적용되는 요청 surface는
 [Sub-agent surfaces](/ko/guides/sub-agent-surface/)를 참고하세요.
 
-### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
+### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|model-mode <model> <v1|v2|v2-plaintext|default>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
 
 Codex `multi_agent_v2` 기능 플래그와 네 상태 멀티 에이전트 surface mode를 관리합니다.
 
 | 하위 명령 | 동작 |
 | --- | --- |
 | `status` (기본값) | 현재 v2 플래그, 멀티 에이전트 모드, thread 동시성을 보고합니다. |
-| `on` | `multi_agent_v2` 기능을 켜고 catalog를 다시 동기화합니다. |
+| `on` | `multi_agent_v2`를 켜고 카탈로그를 다시 동기화합니다. 혼합 v2 모드나 `v2-plaintext` 모드이거나, `v1`로 개별 설정한 모델이 있으면 거부됩니다. |
 | `off` | `multi_agent_v2` 기능을 끄고 catalog를 다시 동기화합니다. |
-| `mode v1` | 모든 모델을 v1으로 고정하고, native v2를 끄며, 활성 thread 한도를 유지합니다. |
+| `mode v1` | 기본값을 v1으로 지정하고 전역 V2 강제를 끕니다. 스레드 한도는 유지합니다. |
 | `mode default` | 업스트림에서 지정한 model surface pin을 따릅니다. |
-| `mode v2` | 모델을 v2로 고정하고 활성 thread 한도를 유지합니다. `keep-native-v1`이 꺼져 있으면 전역 native v2를 켜고, 켜져 있으면 전역 강제를 끄고 catalog pin을 사용합니다. |
+| `mode v2` | 기본값을 v2로 설정하고 스레드 한도를 유지합니다. `keep-native-v1`이 꺼져 있고 `v1` 개별 설정이 없을 때만 전역 V2 강제를 켭니다. 그 외에는 전역 강제를 끄고 카탈로그 설정을 사용합니다. |
 | `mode v2-plaintext --acknowledge-plaintext-agent-messages` | V2를 새 세션에 선택하고 전역 강제를 끈 채 적격 작업을 평문으로 전달합니다. 진입하려면 `--acknowledge-plaintext-agent-messages`가 필요합니다. |
-| `keep-native-v1 on\|off` | `mode v2`에서 ChatGPT 네이티브 모델을 v1로, 라우팅된 모델을 v2로 유지합니다. 켜면 catalog 동기화 전에 전역 V2 강제를 끕니다. |
+| `model-mode <model> v1\|v2\|v2-plaintext\|default` | 카탈로그 ID별로 모드를 설정합니다. `default`는 해당 설정을 삭제합니다. base 모드에서 `v1`을 지정하려면 먼저 `ocx v2 off`로 전역 강제를 끄세요. `v2-plaintext`를 켜려면 `--acknowledge-plaintext-agent-messages`가 필요합니다. |
+| `keep-native-v1 on\|off` | v2 모드에서 ChatGPT 네이티브 모델은 v1, 라우팅된 모델은 v2를 기본값으로 사용합니다. 모델별 설정이 우선합니다. |
 | `threads <n>` | 활성 v1/v2 thread 한도를 1 이상의 정수로 설정합니다. |
 | `mode-hint <text>` | 모든 모델과 추론 노력에 능동 위임 힌트(Ultra 모드)를 설정합니다. |
 | `mode-hint --clear` | 힌트를 제거해 추론 노력에 따른 정책을 복원합니다. |

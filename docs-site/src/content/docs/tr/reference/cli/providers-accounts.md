@@ -145,7 +145,7 @@ current <provider>  Show the active account or key.
 use <provider> <id|alias|main|auto> Switch the active credential; 'main' selects the Codex App login, 'auto' clears the selection unless an account carries that id.
 clear <provider>  Clear the manual Codex account selection unconditionally.
 refresh <provider>  Force-refresh Codex or provider quota reports.
-auto-switch <provider> <on|off|status|threshold N>  Control the Codex pool threshold.
+auto-switch <provider> <on|off|status|threshold N>  Control the Codex or generic OAuth pool threshold.
 alias <provider> <id|alias> <display-name|->  Set or clear an account's display name; '-' clears it.
 pause <provider> <id|alias|main>  Hold an account out of automatic selection.
 resume <provider> <id|alias|main>  Return a paused account to automatic selection.
@@ -215,9 +215,8 @@ Bir sağlayıcı ile yalnızca bu kimlik bilgisi ailesini listeler. İnsan çık
 `PROVIDER TYPE ID PLAN/LABEL PRIORITY STATUS` kullanır; manuel olarak seçilen
 bir Codex satırı `selected` olarak işaretlenir. `PRIORITY`, imzalı Codex seçim
 sırasıdır (ayarlanmadığında `0`) ve OAuth hesapları ve API anahtarları gibi
-sıralamanın geçerli olmadığı satırlar için `-` gösterir. İki veya daha fazla kayıtlı Kiro hesabı
-saklandığında, varsayılan olarak 429 yanıtı otomatik olarak başka bir hesaba geçer ve bilinen kalan
-kotası en yüksek hesabı tercih eder; rotasyon hesapların varlığıyla etkinleşir ve kapatılamaz — `oauthAccountFailover.enabled: false` gönderim öncesi hesap tercihini reddeder, 429 kurtarmasını değil; `ocx account login kiro` hesapları havuza teker teker ekler. Boş bir sonuç yine de başarıdır.
+sıralamanın geçerli olmadığı satırlar için `-` gösterir. En az iki Kiro hesabı varsa 429 yanıtından sonra başka bir uygun hesapla yeniden denenebilir.
+Proaktif seçimde sağlayıcı ayarı genel `oauthAccountFailover.enabled` ayarından önceliklidir. Bu ayar 429 sonrası kurtarmayı etkilemez. `ocx account login kiro` hesapları havuza teker teker ekler. Boş bir sonuç yine de başarıdır.
 
 Kiro için hız sınırı, doğrulanmış aylık kota ve doğrulanmış askıya alma retleri çıktıdan önce uygun başka bir hesaba geçebilir. Aylık kota yalnızca o hesabı sıfırlamaya veya kanıtın süresinin dolmasına kadar dışlar; aynı hesaptaki tamamlanmış yanıt eski kararı temizler. Proaktif tercih için sağlayıcı ayarı genel ayardan önceliklidir; reaktif hesap değişimi açık kalır.
 Kiro, `pool.kernel` ve proaktif tercih açıkken `least-loaded` stratejisini seçebilir. `maxConcurrentPerAccount` (1–100), süreç başına hesap kuyruğu sınırıdır: seçili hesap doluysa en çok 250 ms bekler, ardından `Retry-After: 1` ile 503 `account_capacity` döner. Sınır, isteği başka bir hesaba taşımaz.
@@ -311,16 +310,20 @@ eşleşen null veya eski bir rapora düşer (çıkış 0).
 
 ### `ocx account auto-switch <provider> <on|off|status|threshold <0-100>> [--json]`
 
-`openai` Codex havuzunun eşiğini yönetir veya genel OAuth havuzunun eşiğini kaydeder. `on` %80, `off` %0 kaydeder; `threshold <n>` 0–100 kabul eder. Genel havuz eşiği yalnızca `pool.kernel` açıkken ve `strategy: "fill-first"` seçiliyken seçimi yönlendirir; bayrak kapalıyken kayıt işlemi eşik tabanlı geçişi etkinleştirmez. Her iki durumda da sağlayıcının etkinlik ayarını veya 429 hatasından sonraki otomatik hesap değişimini etkilemez. Genel havuz çıktısı sunucunun doğruladığı değerleri kullanır. Genel havuzlarda `poolEnabled`, kaydedilmiş sağlayıcı ayarıdır (`null` belirtilmemiş demektir); devralınmış etkin durumu göstermez. `inert: true` eşiğin kaydedildiğini ama uygulanmadığını, `inert: false` ise havuzun onu uyguladığını belirtir. `inert` yoksa yetenek bilinmiyordur ve bu durumda da `enabled: true` bildirilmez. API anahtarlı sağlayıcılar ve geçersiz değerler reddedilir.
+`openai` Codex havuzunun eşiğini ayarlar veya genel OAuth havuzunun eşiğini kaydeder. `on` %80, `off` %0 kaydeder. `threshold <n>` 0–100 arası tam sayıları kabul eder. API anahtarlı sağlayıcılar ve geçersiz değerler reddedilir.
 
-### `ocx account auto-switch anthropic … --account <id>`
+Genel OAuth havuzunda eşiği kaydetmek, proaktif hesap tercihini veya 429 sonrası kurtarmayı değiştirmez. Eşiği yalnızca `fill-first` kullanır. Bunun için `pool.kernel` (varsayılan olarak açık) ve proaktif seçim açık olmalı, havuzda duraklatılmamış ve yeniden oturum açılması gerekmeyen en az iki hesap bulunmalıdır. Sağlayıcının `oauthAccountFailover.enabled` ayarı genel ayardan önceliklidir. İkisi de belirtilmezse proaktif seçim kapalıdır. Eşik belirtilmezse %80 kullanılır. Açıkça `0` verilirse kullanıma bağlı geçiş kapanır. Kullanımın bilinmemesi tek başına geçişe yol açmaz.
 
-Anthropic OAuth için `ocx account auto-switch anthropic threshold 90 --account <id>` komutu 0–100 arasında tam sayı kaydeder. `off --account <id>` 0, `on --account <id>` 80 kaydeder; `inherit --account <id>` devralmayı geri getirir, `status --account <id>` yalnızca okur. `--json` desteklenir. Hesap kartı aynı ayarı sunar. Eksik/null değer `anthropicAccountPool.autoSwitchThreshold` varsayılanını (80) devralır; 0 yalnızca bu hesabın kullanıma dayalı geçişini kapatır. Yeniden başlatma ve girişte korunur, hesap silinince kaldırılır. Manuel seçim, affinity, bilinmeyen/tükenmiş kota yedek davranışı ve model rotaları değişmez. Havuz kapalıyken eşikler uygulanmaz; duraklatma ve 429 kurtarması sürer.
+`status` ve güncellemeler sunucunun doğruladığı değerleri döndürür. `--json` çıktısında `poolEnabled` sağlayıcı için kaydedilen ayardır (`null` genel ayarı devralır). `inert: false` çekirdeğin açık, `true` kapalı, `null` ise durumunun bilinmediği anlamına gelir. `enabled` yalnızca kaydedilen `autoSwitchThreshold` pozitifse ve `inert: false` ise doğru olur. Eşik kaydedilmemişse (`null`), `enabled: false` olsa da `fill-first` varsayılan %80 değerini kullanabilir. Bu alanlar eşiğin geçerli isteğe uygulanıp uygulanmadığını göstermez.
 
 ```text
 openai: { provider, autoSwitchThreshold: number, enabled: boolean }
 generic OAuth: { provider, autoSwitchThreshold: number | null, enabled: boolean, poolEnabled: boolean | null, inert: boolean | null }
 ```
+
+### `ocx account auto-switch anthropic … --account <id>`
+
+Anthropic OAuth için `ocx account auto-switch anthropic threshold 90 --account <id>` komutu 0–100 arasında tam sayı kaydeder. `off --account <id>` 0, `on --account <id>` 80 kaydeder; `inherit --account <id>` devralmayı geri getirir, `status --account <id>` yalnızca okur. `--json` desteklenir. Hesap kartı aynı ayarı sunar. Eksik/null değer `anthropicAccountPool.autoSwitchThreshold` varsayılanını (80) devralır; 0 yalnızca bu hesabın kullanıma dayalı geçişini kapatır. Yeniden başlatma ve girişte korunur, hesap silinince kaldırılır. Manuel seçim, affinity, bilinmeyen/tükenmiş kota yedek davranışı ve model rotaları değişmez. Havuz kapalıyken eşikler uygulanmaz; duraklatma ve 429 kurtarması sürer.
 
 ### `ocx account priority <provider> <account-id|alias|main> [<-100..100|first|earlier|normal|later|last|reset>] [--json]`
 

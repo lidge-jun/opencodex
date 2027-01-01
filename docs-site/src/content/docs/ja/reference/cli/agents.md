@@ -26,20 +26,21 @@ Codex 側の書き込み（`--json` では `codexWebSearch`、それ以外では
 `Codex config:` 行）を報告し、書き込みできなかった場合は `ocx sync` を案内します。
 このフラグは `vision` でも機能します。
 
-### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
+### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|model-mode <model> <v1|v2|v2-plaintext|default>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
 
 Codex `multi_agent_v2` 機能フラグと4 状態のマルチエージェント サーフェス モードを管理します。
 
 |サブコマンド |アクション |
 | --- | --- |
 | `status` (デフォルト) |現在の v2 フラグ、マルチエージェント モード、およびスレッドの同時実行性をレポートします。 |
-| `on` | グローバル `multi_agent_v2` を有効にし、ローカル変更ではカタログを再同期します。v2 ハイブリッドのピンが有効な間は拒否されます。 |
+| `on` | `multi_agent_v2` を有効にし、カタログを再同期します。ハイブリッド v2、`v2-plaintext` モード、または個別に `v1` を指定したモデルがある場合は拒否されます。 |
 | `off` | `multi_agent_v2` 機能を無効にし、カタログを再同期します。 |
-| `mode v1` |すべてのモデルを強制的に v1 にし、ネイティブ v2 を無効にして、アクティブなスレッド制限を保持します。 |
+| `mode v1` | 既定を v1 にしてグローバル V2 強制を無効にし、スレッド上限を維持します。 |
 | `mode default` |上流のモデル サーフェス ピンを尊重します。 |
-| `mode v2` |モデルを v2 にし、スレッド制限を維持します。`keep-native-v1` がオフならグローバル V2 を有効にし、オンならグローバル強制を無効にしてカタログのピンを使います。 |
+| `mode v2` | スレッド上限を維持し、既定を v2 にします。`keep-native-v1` がオフで、個別の `v1` 設定もない場合だけグローバル V2 強制を有効にします。それ以外は無効にしてカタログの設定を使います。 |
 | `mode v2-plaintext --acknowledge-plaintext-agent-messages` | 新しいセッションで V2 を選び、グローバル強制を無効にしたまま対象タスクを平文で送信します。開始には `--acknowledge-plaintext-agent-messages` が必要です。 |
-| `keep-native-v1 on\|off` | `mode v2` で ChatGPT ネイティブを v1、ルーティング済みモデルを v2 に保ち、グローバル V2 強制を無効にします。 |
+| `model-mode <model> v1\|v2\|v2-plaintext\|default` | カタログ ID ごとにモードを指定します。`default` はその設定を削除します。base で `v1` を指定する前に `ocx v2 off` でグローバル強制を解除します。`v2-plaintext` の有効化には `--acknowledge-plaintext-agent-messages` が必要です。 |
+| `keep-native-v1 on\|off` | v2 モードで ChatGPT ネイティブモデルの既定を v1、ルーティングされたモデルの既定を v2 にします。個別設定が優先されます。 |
 | `threads <n>` |アクティブな v1/v2 スレッド制限を少なくとも 1 の整数に設定します。 |
 | `mode-hint <text>` | すべてのモデルと effort のプロアクティブ委任ヒントを設定します。 |
 | `mode-hint --clear` | ヒントを削除し、effort に基づく方針に戻します。 |

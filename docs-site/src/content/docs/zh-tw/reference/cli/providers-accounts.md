@@ -94,7 +94,7 @@ current <provider>  顯示現用帳號或金鑰。
 use <provider> <id|alias|main|auto> 切換現用憑證；'main' 選擇 Codex App 登入，'auto' 清除選擇，除非有帳號的 id 恰為此值。
 clear <provider>  無條件清除 Codex 帳號的手動選擇。
 refresh <provider>  強制重新整理 Codex 或供應商配額報告。
-auto-switch <provider> <on|off|status|threshold N>  控制 Codex 池閾值。
+auto-switch <provider> <on|off|status|threshold N>  控制 Codex 或通用 OAuth 帳戶池的閾值。
 alias <provider> <id|alias> <display-name|->  設定或清除帳號顯示名稱；'-' 表示清除。
 priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|reset]  選擇順序；省略取值即讀取目前值。
 pause <provider> <id|alias|main>  將帳號移出自動選擇。
@@ -144,7 +144,7 @@ Codex 池選擇套用於清除既有親和性後的下一個請求；進行中�
 明確設定但無效的 `CODEX_HOME` 路徑仍會回報設定錯誤。若 `OPENCODEX_HOME` 儲存空間不安全，即使原生 Codex 主目錄不存在，也會回報錯誤。
 解析預設 Codex 主目錄路徑時，若該路徑是檔案、目標不存在的符號連結，或父目錄無法遍歷，也會回報錯誤。
 
-未指定供應商時，列出 Codex 池、OAuth 帳號與已設定的 API-key 池。除非存在 `--all`，否則空的供應商會被跳過。指定供應商時，僅列出該憑證家族。人類輸出使用 `PROVIDER TYPE ID PLAN/LABEL STATUS`；手動選擇的 Codex 列標記為 `selected`。當儲存了兩個以上符合資格的 Kiro 帳號時，預設情況下 429 會自動輪換至另一個帳號，並優先選擇已知剩餘額度最多的帳號；輪換由帳號存在與否驅動，且無法關閉；`oauthAccountFailover.enabled: false` 拒絕的是送出前的帳號優選，而非 429 復原。`ocx account login kiro` 每次將一個帳號加入池中。空結果仍為成功。`--json` 回傳：
+未指定供應商時，列出 Codex 池、OAuth 帳號與已設定的 API-key 池。除非存在 `--all`，否則空的供應商會被跳過。指定供應商時，僅列出該憑證家族。人類輸出使用 `PROVIDER TYPE ID PLAN/LABEL STATUS`；手動選擇的 Codex 列標記為 `selected`。有兩個以上的 Kiro 帳號時，收到 429 後可使用其他符合資格的帳號重試。主動選擇帳號時，供應商設定優先於全域的 `oauthAccountFailover.enabled`。此設定不影響收到 429 後的復原。`ocx account login kiro` 每次將一個帳號加入池中。空結果仍為成功。`--json` 回傳：
 
 ```text
 { accounts: AccountRow[], notes: string[] }
@@ -218,16 +218,20 @@ ocx account clear-cooldown anthropic <id-or-alias>
 
 ### `ocx account auto-switch <provider> <on|off|status|threshold <0-100>> [--json]`
 
-控制 `openai` Codex 帳戶池閾值，或儲存通用 OAuth 帳戶池閾值。`on` 儲存 80%，`off` 儲存 0%，`threshold <n>` 接受 0–100。通用池的閾值只有在 `pool.kernel` 開啟且 `strategy: "fill-first"` 時才參與選擇；旗標關閉時，儲存閾值不會啟用閾值切換。兩種情況下都不會改變供應商啟用設定或停用 429 錯誤後的輪替。通用池的查詢與修改結果使用伺服器確認值。通用池的 `poolEnabled` 是已儲存的供應商設定，`null` 表示未指定，並不代表繼承後的實際狀態。`inert: true` 表示閾值已儲存但未套用，`inert: false` 表示帳戶池正在套用它。沒有 `inert` 欄位表示能力未知，此時同樣不會回報 `enabled: true`。API 金鑰供應商與無效值會被拒絕。
+設定 `openai` Codex 帳戶池的閾值，或儲存通用 OAuth 帳戶池的閾值。`on` 儲存 80%，`off` 儲存 0%，`threshold <n>` 接受 0–100 的整數。使用 API 金鑰的供應商和無效值會被拒絕。
 
-### `ocx account auto-switch anthropic … --account <id>`
+在通用 OAuth 帳戶池中，儲存閾值不會變更主動選擇帳戶的設定，也不會影響收到 429 後的復原。只有 `fill-first` 使用此閾值，且必須同時啟用 `pool.kernel`（預設啟用）和主動選擇，並有至少兩個未暫停且無須重新驗證的帳戶。供應商的 `oauthAccountFailover.enabled` 優先於全域設定。兩者皆未設定時，主動選擇預設關閉。閾值未設定時預設為 80%。明確設為 `0` 會停用依用量切換。用量未知本身不會觸發切換。
 
-Anthropic OAuth 使用 `ocx account auto-switch anthropic threshold 90 --account <id>` 儲存帳戶專屬整數 0–100。`off --account <id>` 設為 0，`on --account <id>` 設為 80，`inherit --account <id>` 恢復繼承，`status --account <id>` 唯讀查詢；可加 `--json`。帳戶卡片提供相同控制。未設定/null 繼承 `anthropicAccountPool.autoSwitchThreshold`（預設 80）；0 只停用該帳戶依用量切換。設定在重啟和重新登入後保留，刪除帳戶時移除。手動選擇、affinity、未知或全部耗盡時的後備行為與模型路由限制不變。集區停用時不套用門檻；暫停與 429 復原仍有效。
+`status` 和修改結果均以伺服器確認的值為準。`--json` 中的 `poolEnabled` 是已儲存的供應商設定（`null` 表示繼承）。`inert: false` 僅表示核心已啟用，`true` 表示已停用，`null` 表示狀態未知。只有已儲存的 `autoSwitchThreshold` 大於零且 `inert: false` 時，`enabled` 才為真。未儲存閾值（`null`）時，即使顯示 `enabled: false`，`fill-first` 仍可使用預設值 80%。這些欄位無法說明目前的請求是否使用了閾值。
 
 ```text
 openai: { provider, autoSwitchThreshold: number, enabled: boolean }
 generic OAuth: { provider, autoSwitchThreshold: number | null, enabled: boolean, poolEnabled: boolean | null, inert: boolean | null }
 ```
+
+### `ocx account auto-switch anthropic … --account <id>`
+
+Anthropic OAuth 使用 `ocx account auto-switch anthropic threshold 90 --account <id>` 儲存帳戶專屬整數 0–100。`off --account <id>` 設為 0，`on --account <id>` 設為 80，`inherit --account <id>` 恢復繼承，`status --account <id>` 唯讀查詢；可加 `--json`。帳戶卡片提供相同控制。未設定/null 繼承 `anthropicAccountPool.autoSwitchThreshold`（預設 80）；0 只停用該帳戶依用量切換。設定在重啟和重新登入後保留，刪除帳戶時移除。手動選擇、affinity、未知或全部耗盡時的後備行為與模型路由限制不變。集區停用時不套用門檻；暫停與 429 復原仍有效。
 
 ### `ocx account login|reauth|code|cancel ...`
 
