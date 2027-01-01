@@ -37,7 +37,7 @@ import {
   summarizeFilteredLogs,
   type LogEntry,
 } from "../components/logs-page/logs-entry-model";
-import { useLogsFeed } from "../components/logs-page/use-logs-feed";
+import { useLogsFeed, type LogSnapshot } from "../components/logs-page/use-logs-feed";
 import { UsageIncompleteNotice } from "../components/usage-incomplete-notice";
 import {
   LogRowModelCell,
@@ -85,11 +85,13 @@ function recoveryKindKey(kind: AttemptRecoveryKind) {
   return RECOVERY_KIND_KEYS[kind] ?? "logs.detail.attempt.recovery.unknown";
 }
 
+const EMPTY_SNAPSHOT: LogSnapshot = { logs: EMPTY_LOGS };
+
 export default function Logs({ apiBase }: { apiBase: string }) {
   const { t, locale } = useI18n();
   const {
     filters, setFilters, resourceKey, cachedLogs, autoRefresh, setAutoRefresh,
-    activeRequests, liveDetail, setLiveDetail, filterClockNow, serverTimeZone, usageMetadata,
+    activeRequests, liveDetail, setLiveDetail, filterClockNow, serverTimeZone,
     tab, debugMounted, conversationQuery, loadLogs, resetPollAndRetry,
   } = useLogsFeed(apiBase);
   const [failureStreak, setFailureStreak] = useState<{ error: unknown; count: number }>({ error: null, count: 0 });
@@ -97,20 +99,20 @@ export default function Logs({ apiBase }: { apiBase: string }) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const localeTag = LOCALES.find(l => l.code === locale)?.htmlLang;
 
-  const logsResource = useDataSurface<LogEntry[]>(
+  const logsResource = useDataSurface<LogSnapshot>(
     resourceKey,
     [apiBase],
     loadLogs,
     {
-      isEmpty: rows => rows.length === 0,
+      isEmpty: snapshot => snapshot.logs.length === 0,
       enabled: tab === "logs",
       pollMs: autoRefresh ? LOGS_POLL_INTERVAL_MS : undefined,
       initialData: cachedLogs ?? undefined,
     },
   );
-  const logsState = logsResource.state;
-  const logs = logsState.data ?? cachedLogs ?? EMPTY_LOGS;
-  const fetchLogs = logsResource.refresh;
+  const { state: logsState, refresh: fetchLogs } = logsResource;
+  const snapshot = logsState.data ?? cachedLogs ?? EMPTY_SNAPSHOT;
+  const { logs } = snapshot;
   const retryLogs = useCallback(() => {
     resetPollAndRetry();
     fetchLogs({ forceLoading: true });
@@ -184,7 +186,7 @@ export default function Logs({ apiBase }: { apiBase: string }) {
             failedInView={failedInView}
             t={t}
           />
-          <UsageIncompleteNotice data={usageMetadata} />
+          <UsageIncompleteNotice data={snapshot} />
           <LogsFilterBar
             filters={filters}
             options={filterOptions}

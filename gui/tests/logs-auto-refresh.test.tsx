@@ -226,7 +226,9 @@ test("Logs: malformed polls preserve cursor/cache, back off, and explicit retry 
     expect(container.textContent).toContain("The usage ledger is full");
     expect(visibleRequestIds(container)).toEqual(["req-1"]);
     expect(urls.slice(1).every(url => url.includes("cursor=good"))).toBe(true);
-    expect(JSON.parse(sessionStorage.getItem("ocx.logs.list.v1:http://localhost")!)).toHaveLength(1);
+    const cached = JSON.parse(sessionStorage.getItem("ocx.logs.list.v1:http://localhost")!);
+    expect(cached.logs).toHaveLength(1);
+    expect(cached.usageLedgerFull).toBe(true);
     failing = false;
     await act(async () => { clickRetry(container); });
     await flushMicrotasks();
@@ -240,10 +242,12 @@ test("Logs: malformed polls preserve cursor/cache, back off, and explicit retry 
 
 test("Logs: A to B to A and remount start without a cached cursor", async () => {
   const urls: string[] = [];
+  let pending: Response | undefined;
   globalThis.fetch = (async input => {
     const url = String(input);
     if (!url.includes("/api/logs")) return jsonResponse({ timeZone: "UTC" });
     urls.push(url);
+    if (pending) return pending;
     if (url.startsWith("http://native/")) return jsonResponse({
       ...proxyLogEnvelope(PROXY_NOW, []), total: 2,
       usageLedgerFull: true, usageSummaryOnlyRequests: 2, usagePersistenceWarning: true,
@@ -251,7 +255,7 @@ test("Logs: A to B to A and remount start without a cached cursor", async () => 
     const name = url.startsWith("http://proxy-a/") ? "a" : "b";
     return jsonResponse({
       ...cursorLogEnvelope(PROXY_NOW, url.includes("cursor=") ? [] : [{ ...sampleLog, requestId: name }], `cursor-${name}`),
-      ...(name === "a" ? { usageSummaryOnlyRequests: 1 } : {}),
+      ...(name === "a" ? { usageSummaryOnlyRequests: 1, unrelated: "private-envelope-field" } : {}),
     });
   }) as typeof fetch;
   const first = await mountLogs("http://proxy-a");
@@ -275,13 +279,52 @@ test("Logs: A to B to A and remount start without a cached cursor", async () => 
     await act(async () => { first.root.unmount(); });
   }
   const start = urls.length;
+  clearClientResourceStoresForTests();
+  const delayed = delayedLogBody();
+  pending = delayed.response;
   const remount = await mountLogs("http://proxy-a");
   try {
     await advanceSilentRefresh();
     expect(urls[start]).toBe("http://proxy-a/api/logs?limit=2000");
     expect(visibleRequestIds(remount.container)).toEqual(["a"]);
+    expect(remount.container.textContent).toContain("Usage totals include requests whose details could not be saved to disk.");
+    const cacheKey = "ocx.logs.list.v1:http://proxy-a";
+    expect(sessionStorage.getItem(cacheKey)).not.toContain("private-envelope-field");
+    expect(sessionStorage.getItem(cacheKey)).not.toContain("cursor-a");
+    await act(async () => { delayed.resolve(proxyLogEnvelope(PROXY_NOW, [sampleLog])); });
+    await flushMicrotasks();
+    expect(visibleRequestIds(remount.container)).toEqual(["req-1"]);
+    expect(remount.container.textContent).not.toContain("Usage totals include requests whose details could not be saved to disk.");
+    expect(sessionStorage.getItem(cacheKey)).not.toContain("usageSummaryOnlyRequests");
   } finally {
     await act(async () => { remount.root.unmount(); });
+  }
+});
+
+test("Logs: a failed refresh keeps only valid warnings on the corresponding cached rows", async () => {
+  const key = "ocx.logs.list.v1:";
+  sessionStorage.setItem(key + "http://full", JSON.stringify({ logs: [], usageLedgerFull: true }));
+  sessionStorage.setItem(key + "http://invalid", JSON.stringify({
+    logs: [sampleLog], usageLedgerFull: "yes", usageSummaryOnlyRequests: -1,
+  }));
+  sessionStorage.setItem(key + "http://legacy", JSON.stringify([sampleLog]));
+  globalThis.fetch = (async input => String(input).includes("/api/logs")
+    ? new Response(null, { status: 503 }) : jsonResponse({ timeZone: "UTC" })) as typeof fetch;
+  const { root, container } = await mountLogs("http://full");
+  try {
+    await flushMicrotasks();
+    expect(container.textContent).toContain("The usage ledger is full");
+    for (const name of ["invalid", "legacy"]) {
+      await renderLogsAt(root, "http://" + name);
+      expect(visibleRequestIds(container)).toEqual(["req-1"]);
+      expect(container.textContent).not.toContain("The usage ledger is full");
+      expect(container.textContent).not.toContain("Usage totals include requests");
+    }
+    await renderLogsAt(root, "http://full");
+    expect(visibleRequestIds(container)).toEqual([]);
+    expect(container.textContent).toContain("The usage ledger is full");
+  } finally {
+    await act(async () => { root.unmount(); });
   }
 });
 
