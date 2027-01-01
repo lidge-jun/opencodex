@@ -201,7 +201,10 @@ impl TurnState<'_> {
             AcpTerminal::Aborted => Err(AcpError::Cancelled {
                 child_pid: Some(self.input.child_pid),
             }),
-            AcpTerminal::Error(code) => Err(AcpError::failure(code, None)),
+            AcpTerminal::Error(code) => {
+                self.provisional_usage = reply_usage;
+                Err(AcpError::failure(code, None))
+            }
         }
     }
 

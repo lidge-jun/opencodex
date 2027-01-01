@@ -413,6 +413,9 @@ impl AcpFallbackRouter {
 
     fn runtime_for_account(&self, account_id: &str) -> Option<Arc<AcpRuntime>> {
         let mut runtimes = self.runtimes.lock().unwrap_or_else(|e| e.into_inner());
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return None;
+        }
         if let Some(rt) = runtimes.get(account_id) {
             return Some(Arc::clone(rt));
         }
@@ -511,17 +514,8 @@ impl AcpFallbackRouter {
                 emitted |= !matches!(event, ocx_acp::TurnEvent::Heartbeat);
             };
             let turn_res = rt.block_on(async move {
-                // Allow `run_turn` its graceful cancel+reap window; if it is stuck in a
-                // non-cancellable step such as `agy --version`, drop the future so
-                // `ManagedChild::drop` kills the process group and removes the workspace.
                 let hard_abort = async move {
-                    if !*abort_rx.borrow() {
-                        while abort_rx.changed().await.is_ok() {
-                            if *abort_rx.borrow() {
-                                break;
-                            }
-                        }
-                    }
+                    let _ = abort_rx.wait_for(|cancelled| *cancelled).await;
                     tokio::time::sleep(FALLBACK_HARD_CANCEL_GRACE).await;
                 };
                 tokio::select! {
@@ -593,27 +587,31 @@ impl AcpFallbackRouter {
     /// Cancel all in-flight fallback turns, wait for their child process trees to be reaped
     /// within the daemon shutdown budget, and shut down any cached runtimes.
     pub fn shutdown(&self) {
+        let started = std::time::Instant::now();
+        let (lock, cv) = &self.active_turns;
         {
-            let (lock, _) = &self.active_turns;
             let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
             self.shutting_down.store(true, Ordering::SeqCst);
             self.shutdown_tx.send_replace(true);
         }
-        let (lock, cv) = &self.active_turns;
-        let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = cv.wait_timeout_while(guard, SHUTDOWN_DRAIN_BUDGET, |count| *count > 0);
-
-        let runtimes: Vec<Arc<AcpRuntime>> = {
+        let runtimes = {
             let mut guard = self.runtimes.lock().unwrap_or_else(|e| e.into_inner());
-            std::mem::take(&mut *guard).into_values().collect()
+            std::mem::take(&mut *guard)
         };
         if !runtimes.is_empty()
             && let Some(rt) = shared_runtime()
         {
-            for runtime in runtimes {
-                rt.block_on(runtime.shutdown());
-            }
+            rt.block_on(async move {
+                let mut retiring = tokio::task::JoinSet::new();
+                for runtime in runtimes.into_values() {
+                    retiring.spawn(async move { runtime.shutdown().await });
+                }
+                retiring.join_all().await;
+            });
         }
+        let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let remaining = SHUTDOWN_DRAIN_BUDGET.saturating_sub(started.elapsed());
+        let _ = cv.wait_timeout_while(guard, remaining, |count| *count > 0);
     }
 }
 
@@ -847,6 +845,11 @@ while IFS= read -r line; do
     *'"method":"session/new"'*) printf '{"id":%s,"result":{"sessionId":"one","configOptions":[{"id":"model","type":"select","currentValue":"gemini-4-argon","options":[{"value":"gemini-4-argon","name":"Gemini"}]}]}}\n' "$id" ;;
     *'"method":"session/prompt"'*)
       case "$0:$line" in
+        */primary:*charged*) printf '{"id":%s,"result":{"stopReason":"max_turn_requests","usage":{"inputTokens":25}}}\n' "$id" ;;
+        *:*stubborn*) trap '' TERM
+           echo '{"method":"session/update","params":{"sessionId":"one","update":{"sessionUpdate":"agent_message_chunk","content":"ready"}}}'
+           printf '{"id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+           exec /bin/sleep 60 ;;
         */primary:*partial*)
            echo '{"method":"session/update","params":{"sessionId":"one","update":{"sessionUpdate":"agent_message_chunk","content":"a partial."}}}'
            printf '{"id":%s,"error":{"code":429,"message":"quota exceeded"}}\n' "$id" ;;
@@ -941,5 +944,51 @@ done
         assert!(b.reused_live_process);
         assert_eq!(a.child_pid, b.child_pid);
         assert!(!ocx_acp::is_pid_alive(a.child_pid));
+    }
+
+    #[test]
+    fn terminal_usage_alone_prevents_a_second_charge() {
+        let (_root, router) = fallback();
+        let result = router.try_execute_http_turn(
+            &request(),
+            br#"{"model":"gemini-4-argon","input":"charged"}"#,
+        );
+        let attempts = router.runtimes.lock().unwrap().len();
+        router.shutdown();
+        assert_eq!(attempts, 1);
+        assert!(matches!(
+            result,
+            FallbackDecision::Declined(FallbackDeclineReason::TurnFailed {
+                code: "agy_acp_turn_limit",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn shutdown_reaps_retained_processes_within_one_drain_budget() {
+        let (_root, router) = fallback();
+        let mut kept = vec![];
+        for i in 0..8 {
+            let owner = SessionOwnerKey::http("caller", Some(&format!("thread-{i}")));
+            let result = router.execute_for_owner(
+                &request(),
+                br#"{"model":"gemini-4-argon","input":"stubborn"}"#,
+                owner,
+            );
+            let FallbackDecision::Executed { outcome, .. } = result else {
+                panic!("no fallback")
+            };
+            kept.push(outcome);
+        }
+        let start = std::time::Instant::now();
+        router.shutdown();
+        let elapsed = start.elapsed();
+        for turn in kept {
+            assert_eq!(turn.cleanup_status, ocx_acp::CleanupStatus::RetainedInPool);
+            assert!(!ocx_acp::is_pid_alive(turn.child_pid));
+            assert!(!turn.workspace_dir.exists());
+        }
+        assert!(elapsed < SHUTDOWN_DRAIN_BUDGET, "{elapsed:?}");
     }
 }

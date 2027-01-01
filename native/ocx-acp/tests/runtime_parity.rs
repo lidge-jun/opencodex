@@ -16,7 +16,7 @@ const configOptions = [{id:"model",name:"Model",type:"select",category:"model",c
 const update = update => send({method:"session/update",params:{sessionId:"session",update}});
 const chunk = (sessionUpdate,text) => update({sessionUpdate,content:{type:"text",text}});
 const rl = require("node:readline").createInterface({input:process.stdin});
-let promptId;
+let promptId, terminal;
 rl.on("line", line => {
   const {id,method,params} = JSON.parse(line);
   appendFileSync(process.env.AGY_FAKE_ARGS_FILE, line+"\n");
@@ -30,6 +30,11 @@ rl.on("line", line => {
   }
   if(method==="session/new"||method==="session/resume") return send({id,result:{sessionId:"session",configOptions}});
   if(method==="session/cancel") {
+    if(terminal==="split") return;
+    if(terminal) {
+      const reply = {jsonrpc:"2.0",id:promptId,result:{stopReason:terminal,usage:{outputTokens:7}}};
+      return process.stdout.write(JSON.stringify(reply),()=>process.exit(0));
+    }
     update({sessionUpdate:"tool_call",toolCallId:"second",status:"cancelled",name:"mcp_opencodex_Read",rawInput:{path:"b"}});
     send({id:promptId,result:{stopReason:"cancelled"}});
     return setTimeout(()=>update({sessionUpdate:"tool_call",toolCallId:"third",name:"call_mcp_tool",rawInput:{ServerName:"opencodex",ToolName:"Read",Arguments:{path:"c"}}}),5);
@@ -37,6 +42,28 @@ rl.on("line", line => {
   if(method!=="session/prompt") return;
   const text = params.prompt[0].text;
   promptId = id;
+  if(text.includes("partial-error")) {
+    chunk("agent_thought_chunk","step.");
+    chunk("agent_message_chunk","before sample-");
+    chunk("agent_message_chunk","mask-split after.");
+    const failure = {id,error:{code:429,message:"synthetic detail"}};
+    if(text.includes("eof")) return process.stdout.write(JSON.stringify(failure),()=>process.exit(0));
+    return send(failure);
+  }
+  if(text.includes("split-call")) {
+    terminal="split";
+    const call=(toolCallId,fields)=>update({sessionUpdate:"tool_call",toolCallId,...fields});
+    const patch=(toolCallId,fields)=>update({sessionUpdate:"tool_call_update",toolCallId,...fields});
+    call("live",{name:"mcp_opencodex_Read"});
+    call("other",{name:"mcp_other_Read"});
+    call("failed",{name:"mcp_opencodex_Read"});
+    patch("failed",{status:"failed"});
+    for(const id of ["other","failed","orphan"]) patch(id,{rawInput:{path:"reject"}});
+    patch("live",{rawInput:{path:42}});
+    patch("live",{rawInput:{path:"accept"}});
+    patch("live",{rawInput:{path:"duplicate"}});
+    return send({id,result:{stopReason:"end_turn"}});
+  }
   if(text.includes("quota-case")) return send({id,error:{code:-32603,message:"synthetic detail",data:[{nested:"RESOURCE_EXHAUSTED"}]}});
   if(text.includes("drop-case")) return send({id,error:{code:-32603,message:"synthetic detail GOAWAY"}});
   if(text.includes("overload-case")) return send({id,error:{code:-32603,message:"503 Server Overloaded synthetic detail"}});
@@ -47,6 +74,7 @@ rl.on("line", line => {
       chunk(kind,"mask-split after");
     }
   } else if(text.includes("capture-case")) {
+    terminal=["refusal","max_tokens"].find(reason=>text.includes(reason));
     update({sessionUpdate:"tool_call",toolCallId:"unknown",name:"mcp_other_Read",rawInput:{path:"a"}});
     update({sessionUpdate:"tool_call",toolCallId:"bad",name:"mcp_opencodex_Read",rawInput:{path:5}});
     update({sessionUpdate:"tool_call",toolCallId:"first",name:"mcp_opencodex_Read",rawInput:{path:"a"}});
@@ -279,18 +307,26 @@ async fn media_caps_apply_to_raw_blocks_and_combined_payload() {
     assert!(frames(&env, "session/prompt").is_empty());
 }
 
-#[tokio::test]
-async fn capture_validates_calls_and_drains_siblings_after_cancel() {
-    let env = TestEnv::new("capture");
+fn capture_request(
+    env: &TestEnv,
+    prompt: &str,
+) -> (AcpRuntime, ocx_acp::capture_mcp::RuntimeRequest) {
     let binary = env.install_custom_bun_script("agent", AGENT, &[]);
     let mut cfg = env.config_with_binary(&binary);
     cfg.capture_mcp_binary = Some(env!("CARGO_BIN_EXE_ocx-acp-capture-mcp").into());
     cfg.turn_timeout = Duration::from_secs(4);
     let runtime = AcpRuntime::new(cfg);
     let catalog = json!([{"name":"Read","description":"Read a file","inputSchema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}]);
-    let request = interactive_request("capture-case", Some("owner"))
+    let request = interactive_request(prompt, Some("owner"))
         .with_capture_tools(&catalog.to_string())
         .unwrap();
+    (runtime, request)
+}
+
+#[tokio::test]
+async fn capture_validates_calls_and_drains_siblings_after_cancel() {
+    let env = TestEnv::new("capture");
+    let (runtime, request) = capture_request(&env, "capture-case");
     let mut events = vec![];
     let outcome = runtime
         .run_turn(request, None, |ev| events.push(ev.clone()))
@@ -406,5 +442,80 @@ async fn large_replay_preserves_the_early_manual_and_atomic_batches() {
         assert!(prompt.contains(&args));
         assert!(prompt.contains("[Tool]\na-result\n\n[System]\nreminder\n\n[Tool]\nb-result"));
         assert!(prompt.ends_with("[User]\nfinish"));
+    }
+}
+
+#[tokio::test]
+async fn capture_eof_preserves_terminal_refusal_and_max_tokens() {
+    use ocx_acp::TurnStopReason;
+    for (stop, expected) in [
+        ("refusal", TurnStopReason::Refusal),
+        ("max_tokens", TurnStopReason::MaxTokens),
+    ] {
+        let env = TestEnv::new("capture-eof");
+        let (rt, req) = capture_request(&env, &format!("capture-case {stop}"));
+        let mut calls = vec![];
+        let result = rt
+            .run_turn(req, None, |event| {
+                if matches!(event, TurnEvent::ToolCall { .. }) {
+                    calls.push(event.clone());
+                }
+            })
+            .await
+            .unwrap();
+        assert_eq!(result.stop_reason, expected);
+        assert_eq!(result.usage.unwrap().output_tokens, 7);
+        assert!(calls.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn capture_split_call_requires_matching_name_id_and_valid_input() {
+    let env = TestEnv::new("capture-split");
+    let (rt, req) = capture_request(&env, "split-call");
+    let result = rt.run_turn(req, None, |_| {}).await.unwrap();
+    assert_eq!(result.stop_reason, ocx_acp::TurnStopReason::ToolUse);
+    assert_eq!(frames(&env, "session/cancel").len(), 1);
+    assert_eq!(
+        result
+            .events
+            .into_iter()
+            .filter(|ev| matches!(ev, TurnEvent::ToolCall { .. }))
+            .collect::<Vec<_>>(),
+        vec![TurnEvent::ToolCall {
+            id: "live".into(),
+            name: "Read".into(),
+            arguments: json!({"path":"accept"})
+        }]
+    );
+}
+
+#[tokio::test]
+async fn rpc_failure_flushes_only_redacted_partial_output() {
+    let _guard = goat2_secret_redaction::register_live_secret("sample-mask-split").unwrap();
+    for prompt in ["partial-error", "partial-error eof"] {
+        let env = TestEnv::new("failed-stream");
+        let mut events = Vec::new();
+        let error = fixture(&env)
+            .run_turn(interactive_request(prompt, None), None, |ev| {
+                events.push(ev.clone())
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            ocx_acp::AcpError::Failure {
+                replay_unsafe: true,
+                status: 429,
+                ..
+            }
+        ));
+        assert_eq!(
+            events,
+            vec![
+                TurnEvent::ThinkingDelta("step.".into()),
+                TurnEvent::TextDelta("before [REDACTED] after.".into())
+            ]
+        );
     }
 }

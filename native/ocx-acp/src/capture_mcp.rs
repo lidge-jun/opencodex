@@ -335,6 +335,7 @@ impl TurnRequest {
                 catalog: catalog.into(),
                 server: CaptureServer::new(tools),
                 seen: HashSet::new(),
+                names: HashMap::new(),
                 calls: Vec::new(),
                 cancelled: false,
             }),
@@ -354,6 +355,7 @@ pub(crate) struct CaptureBatch {
     catalog: String,
     server: CaptureServer,
     seen: HashSet<String>,
+    names: HashMap<String, String>,
     calls: Vec<TurnEvent>,
     pub cancelled: bool,
 }
@@ -391,6 +393,7 @@ impl CaptureBatch {
         };
         let status = call.get("status").and_then(Value::as_str);
         if status == Some("failed") || (status == Some("cancelled") && !self.cancelled) {
+            self.names.remove(id);
             self.seen.insert(id.into());
             self.calls
                 .retain(|e| !matches!(e,TurnEvent::ToolCall{id:old,..} if old==id));
@@ -399,7 +402,23 @@ impl CaptureBatch {
         if self.seen.contains(id) {
             return false;
         }
-        let Some(name) = call.get("name").and_then(Value::as_str) else {
+        if let Some(raw) = call.get("name") {
+            let Some(name) = raw.as_str() else {
+                return false;
+            };
+            let declared = name
+                .strip_prefix("mcp_opencodex_")
+                .is_some_and(|tool| self.server.index.contains_key(tool));
+            if (!declared && name != "call_mcp_tool")
+                || self.names.get(id).is_some_and(|prior| prior != name)
+            {
+                self.names.remove(id);
+                self.seen.insert(id.into());
+                return false;
+            }
+            self.names.insert(id.into(), name.into());
+        }
+        let Some(name) = self.names.get(id).map(String::as_str) else {
             return false;
         };
         let Some(input) = call
@@ -446,6 +465,7 @@ impl CaptureBatch {
             name: name.into(),
             arguments,
         });
+        self.names.remove(id);
         let first = !self.cancelled;
         self.cancelled = true;
         first

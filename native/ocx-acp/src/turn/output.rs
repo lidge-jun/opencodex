@@ -53,11 +53,12 @@ impl Channel {
         let safe = redact(raw);
         let common = common_head(raw, &safe).min(limit);
         let prefix = &raw[..raw.floor_char_boundary(common)];
-        // A delimiter in a quoted value, header or PEM block cannot establish a
-        // safe split point. Keep that portion for the final ruleset pass.
+        // Markdown punctuation alone is not an open credential. Keep potentially
+        // multiline assignments, quoted fields and PEM material until the final pass.
         let end = prefix
-            .find(['"', '\'', '=', ':', '?', '&', '-', '/', '@', '\\', '_'])
-            .unwrap_or(prefix.len());
+            .find(['"', '\'', '=', '?', '&', '@', '\\'])
+            .unwrap_or(prefix.len())
+            .min(prefix.find("-----BEGIN").unwrap_or(prefix.len()));
         let candidate = &prefix[..end];
         let cut = candidate
             .rfind(char::is_whitespace)
@@ -73,6 +74,10 @@ impl Channel {
             "token",
             "secret",
             "password",
+            "credential",
+            "passwd",
+            "passphrase",
+            "key",
         ]
         .iter()
         .filter_map(|p| lower.find(p))
@@ -174,6 +179,9 @@ impl Output {
             TurnEvent::ThinkingDelta(t) => (1, t),
             other => return vec![other],
         };
+        if text.is_empty() {
+            return Vec::new();
+        }
         self.saw_content = true;
         self.channels[channel].pending.push_str(&text);
         if let Some(last) = self.order.back_mut()
@@ -296,6 +304,25 @@ mod tests {
                 TurnEvent::TextDelta("four.".into()),
             ]
         );
+    }
+
+    #[test]
+    fn markdown_does_not_hold_back_later_output_until_the_turn_ends() {
+        let mut output = Output::default();
+        let list = "- **Overview**: this is ordinary text.\n".repeat(128);
+        let mut events = output.push(TurnEvent::TextDelta(list.clone()));
+        assert!(!events.is_empty());
+        events.extend(output.push(TurnEvent::TextDelta("Bearer ".into())));
+        events.extend(output.push(TurnEvent::TextDelta("Q".repeat(43))));
+        events.extend(output.finish());
+        let text = events
+            .into_iter()
+            .map(|event| match event {
+                TurnEvent::TextDelta(value) => value,
+                _ => panic!("unexpected channel"),
+            })
+            .collect::<String>();
+        assert_eq!(text, redact(&format!("{list}Bearer {}", "Q".repeat(43))));
     }
 
     #[test]

@@ -265,7 +265,7 @@ impl AcpRuntime {
             &mut stdin,
             &mut stdout,
             &mut stderr_rx,
-            cancel_rx,
+            cancel_rx.clone(),
             on_event,
         )
         .await;
@@ -332,6 +332,12 @@ impl AcpRuntime {
                 let mut history = request.messages.clone();
                 history.push(ChatMessage::assistant(&output.text));
                 end_turn_session_key(&requested_model, &history)
+            }
+            // Serialize cancellation with pool drain so a finishing turn cannot park
+            // a live child after its owner has already retired the pool.
+            && let Some(mut pool) = {
+                let pool = self.pool.lock().await;
+                (!is_cancelled(&cancel_rx)).then_some(pool)
             } {
             let stats_handle = child.stderr_stats_handle();
             let config_opts = output.last_config_options.unwrap_or(Value::Null);
@@ -362,7 +368,8 @@ impl AcpRuntime {
                 kept_at: Instant::now(),
                 state: SessionLiveState::Live(Box::new(live)),
             };
-            let (retired_entries, tickets) = self.pool.lock().await.keep(owner, &end_key, entry);
+            let (retired_entries, tickets) = pool.keep(owner, &end_key, entry);
+            drop(pool);
             let reap_opts = self.config.reap_options();
             #[expect(
                 clippy::disallowed_methods,

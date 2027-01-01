@@ -470,6 +470,18 @@ impl<'a> TurnState<'a> {
         Ok(())
     }
 
+    pub(crate) fn flush_failed_turn(&mut self, on_event: &mut impl FnMut(&TurnEvent)) {
+        self.flush_output(on_event);
+        if let Some(usage) = self.provisional_usage.as_ref()
+            && !self
+                .events
+                .iter()
+                .any(|ev| matches!(ev, TurnEvent::Usage(previous) if previous == usage))
+        {
+            on_event(&TurnEvent::Usage(usage.clone()));
+        }
+    }
+
     pub(crate) fn heartbeat(&mut self, on_event: &mut impl FnMut(&TurnEvent)) {
         on_event(&TurnEvent::Heartbeat);
         self.events.push(TurnEvent::Heartbeat);

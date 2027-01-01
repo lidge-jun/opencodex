@@ -132,7 +132,7 @@ fn map_writer_error(
     .then(|| state.active_session_id())
     .flatten();
     TurnRunError::Acp {
-        error: error.after_output(state.replay_unsafe()),
+        error,
         retire_session_id,
     }
 }
@@ -201,159 +201,33 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
     mut cancel_rx: Option<watch::Receiver<bool>>,
     mut on_event: F,
 ) -> Result<TurnRunOutput, TurnRunError> {
-    let turn_deadline = input.turn_deadline;
     let child_pid = input.child_pid;
-    let mut decoder =
-        NdjsonLineDecoder::with_initial_tail(input.initial_tail.clone(), input.reused_live);
     let mut state = TurnState::new(input);
+    let (tail, post_terminal_frames) = match read_turn(
+        &mut state,
+        stdin,
+        stdout,
+        stderr_rx,
+        &mut cancel_rx,
+        &mut on_event,
+    )
+    .await
     {
-        let mut writer = TurnWriter {
-            stdin,
-            cancel_rx: &mut cancel_rx,
-            stderr_rx,
-            stderr_action: None,
-            turn_deadline,
-            child_pid,
-        };
-        if let Err(error) = state.kickoff(&mut writer).await {
-            return Err(map_writer_error(error, writer.stderr_action, &state));
+        Ok(frames) => frames,
+        Err(TurnRunError::Acp {
+            error,
+            retire_session_id,
+        }) => {
+            let error = error.after_output(state.replay_unsafe());
+            if !matches!(error, AcpError::Cancelled { .. }) && !is_cancelled_now(&cancel_rx) {
+                state.flush_failed_turn(&mut on_event);
+            }
+            return Err(TurnRunError::Acp {
+                error,
+                retire_session_id,
+            });
         }
-    }
-
-    let mut read_buf = [0u8; 16384];
-    let mut post_terminal_frames = Vec::new();
-    let period = std::time::Duration::from_secs(15);
-    let mut heartbeat = Instant::now() + period;
-    while state.stop_outcome.is_none() {
-        let capture_deadline = state.capture_deadline.unwrap_or(turn_deadline);
-        let cancel_fut = wait_cancelled(&mut cancel_rx);
-
-        tokio::select! {
-            biased;
-            () = cancel_fut => {
-                return Err(run_cancel_grace(
-                    stdin,
-                    stdout,
-                    &mut decoder,
-                    &state,
-                    &mut read_buf,
-                    child_pid,
-                    &[],
-                ).await);
-            }
-            () = tokio::time::sleep_until(turn_deadline) => {
-                return Err(TurnRunError::Acp {
-                    error: AcpError::failure(AcpFailureCode::Protocol, Some("timed out")),
-                    retire_session_id: None,
-                });
-            }
-            ()=tokio::time::sleep_until(capture_deadline), if state.capture_deadline.is_some()=>{
-                state.settle_capture();
-                break;
-            }
-            Some(action) = stderr_rx.wait_failure() => {
-                let retire = if action == StderrFailureAction::FailAndRetire {
-                    state.active_session_id()
-                } else {
-                    None
-                };
-                return Err(TurnRunError::Acp {
-                    error: AcpError::failure(AcpFailureCode::HarnessFailed, None).after_output(state.replay_unsafe()),
-                    retire_session_id: retire,
-                });
-            }
-            ()=tokio::time::sleep_until(heartbeat)=>{
-                state.heartbeat(&mut on_event);
-                heartbeat=Instant::now()+period;
-            }
-            read_res = stdout.read(&mut read_buf) => {
-                let n = read_res.map_err(|_| TurnRunError::Acp {
-                    error: AcpError::failure(AcpFailureCode::Protocol, Some("stdout read error")),
-                    retire_session_id: None,
-                })?;
-                if n == 0 {
-                    let tail = decoder.finish().map_err(|e| TurnRunError::Acp {
-                        error: map_decode_error(e),
-                        retire_session_id: None,
-                    })?;
-                    if let Some(frame) = tail {
-                        let mut writer = TurnWriter {
-                            stdin,
-                            cancel_rx: &mut cancel_rx,
-                            stderr_rx,
-                            stderr_action: None,
-                            turn_deadline,
-                            child_pid,
-                        };
-                        if let Err(error) = state.handle_frame(&frame, &mut writer, &mut on_event).await {
-                            return Err(map_writer_error(error, writer.stderr_action, &state));
-                        }
-                    }
-                    if state.capture_deadline.is_some() {state.settle_capture();}
-                    if state.stop_outcome.is_none() {
-                        return Err(TurnRunError::Acp {
-                            error: AcpError::failure(
-                                AcpFailureCode::Protocol,
-                                Some("stdout ended before answering"),
-                            ),
-                            retire_session_id: None,
-                        });
-                    }
-                    break;
-                }
-                let frames = decoder.push_bytes(&read_buf[..n]).map_err(|e| TurnRunError::Acp {
-                    error: map_decode_error(e),
-                    retire_session_id: None,
-                })?;
-                let mut pending = frames.into_iter();
-                while let Some(frame) = pending.next() {
-                    if state.stop_outcome.is_some() {
-                        // Preserve complete post-terminal frames for the idle monitor.
-                        post_terminal_frames.push(frame);
-                        continue;
-                    }
-                    if is_cancelled_now(&cancel_rx) {
-                        let decoded: Vec<Value> = std::iter::once(frame).chain(pending).collect();
-                        return Err(run_cancel_grace(
-                            stdin,
-                            stdout,
-                            &mut decoder,
-                            &state,
-                            &mut read_buf,
-                            child_pid,
-                            &decoded,
-                        ).await);
-                    }
-                    if Instant::now() >= turn_deadline {
-                        return Err(TurnRunError::Acp {
-                            error: AcpError::failure(AcpFailureCode::Protocol, Some("timed out")),
-                            retire_session_id: None,
-                        });
-                    }
-                    if let Some(action) = stderr_rx.current() {
-                        let retire = (action == StderrFailureAction::FailAndRetire)
-                            .then(|| state.active_session_id())
-                            .flatten();
-                        return Err(TurnRunError::Acp {
-                            error: AcpError::failure(AcpFailureCode::HarnessFailed, None).after_output(state.replay_unsafe()),
-                            retire_session_id: retire,
-                        });
-                    }
-                    let mut writer = TurnWriter {
-                        stdin,
-                        cancel_rx: &mut cancel_rx,
-                        stderr_rx,
-                        stderr_action: None,
-                        turn_deadline,
-                        child_pid,
-                    };
-                    if let Err(error) = state.handle_frame(&frame, &mut writer, &mut on_event).await {
-                        return Err(map_writer_error(error, writer.stderr_action, &state));
-                    }
-                }
-            }
-        }
-    }
+    };
 
     state.flush_output(&mut on_event);
     if is_cancelled_now(&cancel_rx) {
@@ -376,7 +250,175 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
             retire_session_id: None,
         });
     }
-    Ok(state.into_output(decoder.into_tail(), post_terminal_frames))
+    Ok(state.into_output(tail, post_terminal_frames))
+}
+
+async fn read_turn(
+    state: &mut TurnState<'_>,
+    stdin: &mut ChildStdin,
+    stdout: &mut ChildStdout,
+    stderr_rx: &mut StderrFailureReceiver,
+    cancel_rx: &mut Option<watch::Receiver<bool>>,
+    on_event: &mut impl FnMut(&TurnEvent),
+) -> Result<(Vec<u8>, Vec<Value>), TurnRunError> {
+    let turn_deadline = state.input.turn_deadline;
+    let child_pid = state.input.child_pid;
+    let mut decoder = NdjsonLineDecoder::with_initial_tail(
+        std::mem::take(&mut state.input.initial_tail),
+        state.input.reused_live,
+    );
+    let mut post_terminal_frames = Vec::new();
+    {
+        let mut writer = TurnWriter {
+            stdin,
+            cancel_rx,
+            stderr_rx,
+            stderr_action: None,
+            turn_deadline,
+            child_pid,
+        };
+        if let Err(error) = state.kickoff(&mut writer).await {
+            return Err(map_writer_error(error, writer.stderr_action, state));
+        }
+    }
+
+    let mut read_buf = [0u8; 16384];
+    let period = std::time::Duration::from_secs(15);
+    let mut heartbeat = Instant::now() + period;
+    while state.stop_outcome.is_none() {
+        let capture_deadline = state.capture_deadline.unwrap_or(turn_deadline);
+        let cancel_fut = wait_cancelled(cancel_rx);
+
+        tokio::select! {
+            biased;
+            () = cancel_fut => {
+                return Err(run_cancel_grace(
+                    stdin,
+                    stdout,
+                    &mut decoder,
+                    state,
+                    &mut read_buf,
+                    child_pid,
+                    &[],
+                ).await);
+            }
+            () = tokio::time::sleep_until(turn_deadline) => {
+                return Err(TurnRunError::Acp {
+                    error: AcpError::failure(AcpFailureCode::Protocol, Some("timed out")),
+                    retire_session_id: None,
+                });
+            }
+            ()=tokio::time::sleep_until(capture_deadline), if state.capture_deadline.is_some()=>{
+                state.settle_capture();
+                break;
+            }
+            Some(action) = stderr_rx.wait_failure() => {
+                let retire = if action == StderrFailureAction::FailAndRetire {
+                    state.active_session_id()
+                } else {
+                    None
+                };
+                return Err(TurnRunError::Acp {
+                    error: AcpError::failure(AcpFailureCode::HarnessFailed, None),
+                    retire_session_id: retire,
+                });
+            }
+            ()=tokio::time::sleep_until(heartbeat)=>{
+                state.heartbeat(on_event);
+                heartbeat=Instant::now()+period;
+            }
+            read_res = stdout.read(&mut read_buf) => {
+                let n = read_res.map_err(|_| TurnRunError::Acp {
+                    error: AcpError::failure(AcpFailureCode::Protocol, Some("stdout read error")),
+                    retire_session_id: None,
+                })?;
+                if n == 0 {
+                    let tail = decoder.finish().map_err(|e| TurnRunError::Acp {
+                        error: map_decode_error(e),
+                        retire_session_id: None,
+                    })?;
+                    if let Some(frame) = tail {
+                        let mut writer = TurnWriter {
+                            stdin,
+                            cancel_rx,
+                            stderr_rx,
+                            stderr_action: None,
+                            turn_deadline,
+                            child_pid,
+                        };
+                        if let Err(error) = state.handle_frame(&frame, &mut writer, on_event).await {
+                            return Err(map_writer_error(error, writer.stderr_action, state));
+                        }
+                    }
+                    if state.stop_outcome.is_none() && state.capture_deadline.is_some() {
+                        state.settle_capture();
+                    }
+                    if state.stop_outcome.is_none() {
+                        return Err(TurnRunError::Acp {
+                            error: AcpError::failure(
+                                AcpFailureCode::Protocol,
+                                Some("stdout ended before answering"),
+                            ),
+                            retire_session_id: None,
+                        });
+                    }
+                    break;
+                }
+                let frames = decoder.push_bytes(&read_buf[..n]).map_err(|e| TurnRunError::Acp {
+                    error: map_decode_error(e),
+                    retire_session_id: None,
+                })?;
+                let mut pending = frames.into_iter();
+                while let Some(frame) = pending.next() {
+                    if state.stop_outcome.is_some() {
+                        // Preserve complete post-terminal frames for the idle monitor.
+                        post_terminal_frames.push(frame);
+                        continue;
+                    }
+                    if is_cancelled_now(cancel_rx) {
+                        let decoded: Vec<Value> = std::iter::once(frame).chain(pending).collect();
+                        return Err(run_cancel_grace(
+                            stdin,
+                            stdout,
+                            &mut decoder,
+                            state,
+                            &mut read_buf,
+                            child_pid,
+                            &decoded,
+                        ).await);
+                    }
+                    if Instant::now() >= turn_deadline {
+                        return Err(TurnRunError::Acp {
+                            error: AcpError::failure(AcpFailureCode::Protocol, Some("timed out")),
+                            retire_session_id: None,
+                        });
+                    }
+                    if let Some(action) = stderr_rx.current() {
+                        let retire = (action == StderrFailureAction::FailAndRetire)
+                            .then(|| state.active_session_id())
+                            .flatten();
+                        return Err(TurnRunError::Acp {
+                            error: AcpError::failure(AcpFailureCode::HarnessFailed, None),
+                            retire_session_id: retire,
+                        });
+                    }
+                    let mut writer = TurnWriter {
+                        stdin,
+                        cancel_rx,
+                        stderr_rx,
+                        stderr_action: None,
+                        turn_deadline,
+                        child_pid,
+                    };
+                    if let Err(error) = state.handle_frame(&frame, &mut writer, on_event).await {
+                        return Err(map_writer_error(error, writer.stderr_action, state));
+                    }
+                }
+            }
+        }
+    }
+
+    Ok((decoder.into_tail(), post_terminal_frames))
 }
 
 async fn write_frame_raw(stdin: &mut ChildStdin, frame: &Value) -> Result<(), AcpError> {
