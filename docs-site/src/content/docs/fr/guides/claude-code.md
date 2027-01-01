@@ -724,7 +724,7 @@ Sur l’adaptateur Anthropic prévu, les blocs signés non masqués (y compris t
 | Événement terminal | `message_delta` → `message_stop` |
 | EOF avant la borne | style 502 `api_error` |
 
-**Mappage du motif d'arrêt :** `completed` → `tool_use` (si un outil est appelé) ou `end_turn` ;
+**Mappage du motif d'arrêt :** `completed` → `tool_use` (si un bloc `tool_use` du client est présent), `refusal` (si l'amont a envoyé un texte de refus, [détails](/reference/proxy-formats/#post-v1messages-and-count_tokens)) ou `end_turn` ;
 `incomplete/max_output_tokens` → `max_tokens` ; `incomplete/content_filter` → `refusal`.
 
 **Taxonomie des erreurs :** 400 `invalid_request_error`, 401 `authentication_error`,

@@ -688,7 +688,7 @@ role, `tool_use_id` 없는 `tool_result`, id/name 없는 `tool_use`, name 없는
 | 종료 이벤트 | `message_delta` → `message_stop` |
 | 종료 전에 EOF | 502 형식 `api_error` |
 
-**중단 이유 매핑:** `completed` → `tool_use`(도구 호출이 있을 때) 또는 `end_turn`,
+**중단 이유 매핑:** `completed` → `tool_use`(클라이언트 `tool_use` 블록이 있을 때), `refusal`(업스트림이 거부 문구를 보냈을 때, [자세히](/reference/proxy-formats/#post-v1messages-and-count_tokens)) 또는 `end_turn`,
 `incomplete/max_output_tokens` → `max_tokens`, `incomplete/content_filter` → `refusal`이에요.
 
 **오류 분류:** 400 `invalid_request_error`, 401 `authentication_error`,

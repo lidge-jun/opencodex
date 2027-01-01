@@ -124,6 +124,7 @@ export class ResponsesMessageStream implements UnderlyingDefaultSource<Uint8Arra
     const overflow = failure.code === "translation_buffer_limit";
     if (this.terminated && (!overflow || this.terminalDelivered)) return;
     this.terminated = true;
+    this.blocks.releaseRefusal();
     const { payload, legacy } = this.policy.project(failure, this.opts.proxyErrorContext);
     if (overflow) {
       this.blocks.discard();
@@ -140,7 +141,10 @@ export class ResponsesMessageStream implements UnderlyingDefaultSource<Uint8Arra
   private incomplete(response: Rec) {
     const details = isRec(response.incomplete_details) ? response.incomplete_details : {};
     const outcome = anthropicIncompleteOutcome(details.reason, details.message);
-    if ("stopReason" in outcome) return this.finish(outcome.stopReason, response.usage);
+    if ("stopReason" in outcome) {
+      this.blocks.emitRefusal(response);
+      return this.finish(outcome.stopReason, response.usage);
+    }
     const local = hasProxyIncomplete(this.opts.proxyErrorContext ?? this.upstream, details.reason, details.message);
     const explicitVeto = response.retryable === false || details.retryable === false;
     const status = outcome.status ?? 529;
@@ -166,6 +170,8 @@ export class ResponsesMessageStream implements UnderlyingDefaultSource<Uint8Arra
         return this.ping();
       case "response.output_text.delta":
         return blocks.text(data.delta);
+      case "response.refusal.delta":
+        return blocks.bufferRefusal(data.delta);
       case "response.reasoning_summary_text.delta":
       case "response.reasoning_text.delta":
         return blocks.reasoning(name, data);
@@ -177,11 +183,13 @@ export class ResponsesMessageStream implements UnderlyingDefaultSource<Uint8Arra
         return blocks.toolArguments(data.arguments, true);
       case "response.output_item.done":
         return blocks.finishItem(data.item);
-      case "response.completed":
+      case "response.completed": {
         if (response.end_turn === false && !blocks.sawToolUse) {
           return this.fail({ status: 529, message: "upstream turn ended without a final answer", upstreamDerived: true, local: true });
         }
-        return this.finish(blocks.sawToolUse ? "tool_use" : "end_turn", response.usage);
+        const refused = blocks.emitRefusal(response);
+        return this.finish(blocks.sawToolUse ? "tool_use" : refused ? "refusal" : "end_turn", response.usage);
+      }
       case "response.incomplete":
         return this.incomplete(response);
       case "response.failed":
@@ -215,6 +223,7 @@ export class ResponsesMessageStream implements UnderlyingDefaultSource<Uint8Arra
         status: 502, message: "upstream stream ended before a terminal frame (truncated response)", upstreamDerived: true, local: true,
       });
     } catch (err) {
+      this.blocks.releaseRefusal();
       if (this.cancelled) return;
       if (isTranslatorBudgetExceededError(err)) {
         try { await this.reader.cancel(err); } catch { /* already closed */ }
@@ -226,6 +235,7 @@ export class ResponsesMessageStream implements UnderlyingDefaultSource<Uint8Arra
       }
     } finally {
       this.blocks.releaseThinking();
+      this.blocks.releaseRefusal();
       this.decoder.release();
       if (this.pingTimer !== undefined) clearInterval(this.pingTimer);
       this.reader.releaseLock();

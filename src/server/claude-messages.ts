@@ -101,6 +101,7 @@ import {
   responsesJsonToAnthropicMessage,
   responsesSseToAnthropicSse,
 } from "../claude/outbound";
+import type { RefusalMask } from "../claude/outbound-wire";
 import { EMPTY_REASONING_LOOP_CODE } from "../claude/empty-reasoning-guard";
 import { clearableDeadline, idleDeadline } from "../lib/abort";
 import { isLocalUpstream } from "../lib/local-upstream";
@@ -343,7 +344,7 @@ async function handleClaudeMessagesWithBudget(
   let internalBody: Rec;
   let cacheKeySource: ClaudeCacheKeySource = null;
   let nativeReasoningReplay: ReadonlyMap<string, string> | undefined;
-  const nativeReasoningMint: { owner?: NativeReasoningOwner } = {};
+  const nativeReasoningMint: { owner?: NativeReasoningOwner } = {}, refusalMask: RefusalMask = {};
   let nativeProjectionOnlyError: AnthropicRequestError | undefined;
   let effortOverride: string | null = null;
   let effortRow: ParsedEffortRowId | null = null;
@@ -1064,7 +1065,7 @@ async function handleClaudeMessagesWithBudget(
     // enforce it while partial and absent catalogs stay deferred.
     clientDeclaredEmptyToolCatalog: Array.isArray(translatedToolSource?.tools) && translatedToolSource.tools.length === 0,
     nativeReasoningReplay,
-    nativeReasoningMint,
+    nativeReasoningMint, refusalMask,
     // Out of body like the replay above: the core hands these to an Anthropic destination only.
     anthropicServerTools: declaredAnthropicServerTools(translatedToolSource),
     anthropicHostedAdvisorSelection,
@@ -1224,7 +1225,7 @@ async function handleClaudeMessagesWithBudget(
     let anthropicSse: ReadableStream<Uint8Array>;
     try {
       anthropicSse = responsesSseToAnthropicSse(response.body, clientFacingModelText(clientModelLabel), {
-      translatorBudget,
+      translatorBudget, refusalMask,
       nativeReasoningTagFor: blob => nativeReasoningTag(nativeReasoningMint.owner, blob),
       failureVerdictSink: stream ? undefined : failureVerdictSink, proxyErrorContext: logCtx,
       // Only a floor, and only for the first frame: an upstream that reports usage early wins
@@ -1331,7 +1332,7 @@ async function handleClaudeMessagesWithBudget(
     }
     let message: Rec;
     try {
-      message = responsesJsonToAnthropicMessage(json, clientFacingModelText(clientModelLabel), translatorBudget, blob => nativeReasoningTag(nativeReasoningMint.owner, blob));
+      message = responsesJsonToAnthropicMessage(json, clientFacingModelText(clientModelLabel), translatorBudget, blob => nativeReasoningTag(nativeReasoningMint.owner, blob), refusalMask);
     } catch (err) {
       if (!isTranslatorBudgetExceededError(err)) throw err;
       return anthropicErrorResponse(413, "upstream translation buffer exceeded the safe limit", "request_too_large", "translation_buffer_limit");
