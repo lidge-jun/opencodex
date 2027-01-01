@@ -1,4 +1,5 @@
 /** Closed failure codes and fixed proxy-owned error envelopes for Grok Build (ACP). */
+import { markProxyError } from "../../lib/client-error-body";
 import { debugProviderDiagnostic } from "../../lib/debug";
 import type { AdapterEvent } from "../../types";
 import { GROK_ACP_PROVIDER_ID } from "./metadata";
@@ -9,6 +10,7 @@ import {
 } from "./quota";
 
 export type GrokAcpFailureCode =
+  | "required_tool_contract_unsatisfied"
   | "grok_acp_needs_login"
   | "grok_acp_not_eligible"
   | "grok_acp_quota_exhausted"
@@ -26,6 +28,7 @@ export type GrokAcpFailureCode =
 type GrokErrorEvent = Extract<AdapterEvent, { type: "error" }>;
 
 const GROK_FALLBACK_MESSAGES: Record<string, string> = {
+  required_tool_contract_unsatisfied: "Grok Build (ACP) did not return the required client tool call.",
   grok_acp_unavailable: "Grok Build (ACP) CLI could not be started.",
   grok_acp_protocol: "Grok Build (ACP) ended the turn without a valid ACP answer.",
   grok_acp_cancelled: "Grok Build (ACP) cancelled the turn.",
@@ -36,6 +39,10 @@ const GROK_FALLBACK_MESSAGES: Record<string, string> = {
 
 export function grokErrorEvent(code: GrokAcpFailureCode, detail?: string): GrokErrorEvent {
   debugProviderDiagnostic(GROK_ACP_PROVIDER_ID, "failure", { code });
+  return markProxyError(grokFailure(code, detail), undefined, code);
+}
+
+function grokFailure(code: GrokAcpFailureCode, detail?: string): GrokErrorEvent {
   if (code === "grok_acp_needs_login") {
     return { type: "error", status: 401, errorType: "authentication_error", code, message: detail || GROK_NEEDS_LOGIN_MESSAGE };
   }

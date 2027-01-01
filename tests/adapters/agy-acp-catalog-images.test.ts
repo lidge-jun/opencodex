@@ -1,3 +1,4 @@
+import { MAX_ACP_IMAGE_ENCODED_BYTES, MAX_ACP_IMAGES, MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES } from "../../src/adapters/acp-core/prompt";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import * as fsPromises from "node:fs/promises";
@@ -9,11 +10,11 @@ import { createTurnWorkspace } from "../../src/adapters/agy-acp/process";
 import { fixedProxyErrorMessage } from "../../src/lib/client-error-body";
 import { AGY_FORCED_TOOL_CHOICE_MESSAGE, AgyToolCatalogError, stageClientTools } from "../../src/adapters/agy-acp/client-tools";
 import {
-  acpPromptBlocks, MAX_ACP_IMAGE_ENCODED_BYTES, MAX_ACP_IMAGES, MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES, UnsupportedAcpMedia,
+  acpPromptBlocks, UnsupportedAcpMedia,
 } from "../../src/adapters/agy-acp/acp";
 import {
-  ACP_IMAGE_BUDGET_NOTE, ACP_IMAGE_TOO_LARGE_NOTE, fitAcpImages,
-} from "../../src/adapters/agy-acp/images";
+  fitAcpImages,
+} from "../../src/adapters/acp-core/images";
 import { recordedEmittedPosition, TIER_SPECS } from "../../src/adapters/anthropic-image-codec";
 import { resetNormalizeStateForTests } from "../../src/adapters/anthropic-image-normalize";
 import type { OcxParsedRequest, OcxTool } from "../../src/types";
@@ -281,7 +282,7 @@ describe("inline images fitted to the ACP encoded byte caps", () => {
       validate: async () => {},
     });
     expect(imageBlocks(fitted)).toHaveLength(0);
-    expect(textOf(fitted)).toContain(ACP_IMAGE_TOO_LARGE_NOTE);
+    expect(textOf(fitted)).toContain("[image omitted: exceeds the ACP per-image encoded byte limit]");
   });
 
   test("never decodes an image whose header declares unsafe dimensions and leaves the request to the caps", async () => {
@@ -312,7 +313,7 @@ describe("inline images fitted to the ACP encoded byte caps", () => {
     });
     const blocks = imageBlocks(fitted);
     expect(blocks.reduce((sum, block) => sum + block.data.length, 0)).toBeLessThanOrEqual(MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES);
-    expect(textOf(fitted)).toContain(ACP_IMAGE_BUDGET_NOTE);
+    expect(textOf(fitted)).toContain("[image omitted: inline images exceeded the ACP total image budget; older images were dropped]");
   });
 
   test("keeps rejecting malformed and developer-role images", async () => {

@@ -47,6 +47,8 @@ export interface AcpLiveChildHandle {
   rawConfigOptions?: unknown;
   modes: unknown;
   allowsImage: boolean;
+  allowsAudio?: boolean;
+  allowsEmbeddedContext?: boolean;
   supportsResume: boolean;
   supportsLoad: boolean;
   toolsKey: string;

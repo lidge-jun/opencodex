@@ -3,13 +3,12 @@
 import { randomBytes } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import type { AdapterEvent, OcxUsage } from "../../types";
-import type { AcpPromptBlock } from "./prompt";
+import { MAX_ACP_LINE_BYTES, type AcpPromptBlock } from "./prompt";
 
 export * from "./config-options";
 export * from "./prompt";
+export { buildAcpPromptBlocks } from "./blocks";
 
-/** Hard ceiling on a single buffered stdout line (8 MiB). */
-export const MAX_ACP_LINE_BYTES = 8 * 1024 * 1024;
 /** Hard ceiling on total stdout bytes consumed for one turn (64 MiB). */
 export const MAX_ACP_TOTAL_BYTES = 64 * 1024 * 1024;
 /** ACP v1 "Authentication required" JSON-RPC error code. */
@@ -162,6 +161,8 @@ export function buildMethodNotFoundFrame(id: JsonRpcId): JsonRpcFrame {
 
 interface AcpAgentCapabilities {
   allowsImage: boolean | undefined;
+  allowsAudio?: boolean;
+  allowsEmbeddedContext?: boolean;
   supportsResume: boolean;
   supportsLoad: boolean;
 }
@@ -189,12 +190,14 @@ export function parseAcpAgentCapabilities(agentCapabilities: unknown): AcpAgentC
   }
   const caps = agentCapabilities as {
     loadSession?: unknown;
-    promptCapabilities?: { image?: unknown };
+    promptCapabilities?: { image?: unknown; audio?: unknown; embeddedContext?: unknown };
     sessionCapabilities?: { resume?: unknown };
   };
   const img = caps.promptCapabilities?.image;
   const resumeCap = caps.sessionCapabilities?.resume;
   return {
+    ...(caps.promptCapabilities?.audio === true ? { allowsAudio: true } : {}),
+    ...(caps.promptCapabilities?.embeddedContext === true ? { allowsEmbeddedContext: true } : {}),
     allowsImage: typeof img === "boolean" ? img : undefined,
     supportsResume: resumeCap === true || (Boolean(resumeCap) && typeof resumeCap === "object" && !Array.isArray(resumeCap)),
     supportsLoad: caps.loadSession === true,

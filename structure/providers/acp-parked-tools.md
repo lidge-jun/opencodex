@@ -3,7 +3,7 @@
 An ACP agent calls client tools through an MCP server that opencodex names in `session/new`. The modules described here
 keep such a call open while the client runs the tool, and continue the same prompt when the result arrives on a later
 client request. They belong to the [shared ACP core](grok-acp.md#shared-acp-core-srcadaptersacp-core). An adapter opts in
-by opening a bridge and parking its turn. No adapter does so yet, and the existing adapters keep their capture path.
+by opening a bridge and parking its turn. Antigravity selects this path for owned turns with a verifiable login, client tools and HTTP MCP support. Other turns retain the capture path.
 
 ## Endpoint
 
@@ -46,6 +46,9 @@ On delivery the new stdout consumer is attached first and the calls are answered
   thread, leaves the turn alone.
 - Model, system prompt, tools, profile, executable and the hash of the messages before the calls must match. The assistant
   message is matched by its call ids, because clients may split it or rename namespaced tools.
+- A complete batch may include text-only developer reminders. The final call receives them once as a labelled context
+  note. New user input still requires a new prompt. The store reserves the batch before awaiting any image fitting.
+  It checks negotiated media capabilities and accounts for inline payloads across the batch before answering any call.
 - A request with only some of the results releases the child, and the full history is replayed.
 - A claimed turn cannot be claimed again. The pool owns the child until the next request has taken it over. Owner abort, abort
   of that request, `clear` and proxy shutdown all release it before then.

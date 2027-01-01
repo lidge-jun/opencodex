@@ -275,13 +275,20 @@
 1	ACL-only release failure deletes only its owned lock and permits a later lease acquisition
 1	ACP continuation authority requires a verified principal and the same thread-bound socket
 1	ACP login prints host sign-in guidance without opening a browser or reading a key
+1	AGY abort interrupts transient startup backoff without retrying
 1	AGY closes bound handles even when the original group reap fails
+1	AGY forwards audio only for an advertised prompt capability
+1	AGY handles startup EOF once but never replays a dispatched prompt on child exit
+1	AGY keeps stdio capture when HTTP is disabled and carries developer notes past a cancelled sibling
 1	AGY never binds below an exited or reused leader
 1	AGY observes a late detached fork during grace and releases the handle after adoption
 1	AGY parallel tool claims require the complete original batch and identical duplicates
+1	AGY parks parallel HTTP calls, scopes permissions and continues the original prompt through a developer reminder
 1	AGY rechecks refused descendants after group teardown and accepts only a proven exit
 1	AGY refuses unproven detached descendants without signalling a replacement
+1	AGY releases parked children on harness loss, owner abort, denied sends and unsupported results
 1	AGY retries a pre-output transient through the send budget and stops on output
+1	AGY retries a transient handshake once before spending the first send
 1	AGY tool wait uses the 150 second park bound without changing end-turn retention
 1	AM-2 record refusal names the record, repair and exact bypass for every issue
 1	AM-8 an executable with a missing interpreter exits 127 without Bun fallback
@@ -9411,6 +9418,7 @@
 1	persistence failure restores both Claude and roster state
 1	persistence failure retains intent and old row after verified observation
 1	persistent 401 is terminal and safe error headers retain numeric Retry-After
+1	persistent AGY handshake drops have fixed 503 retry advice without a send
 1	persistent local off overrides fetched Home intent, inherit removes it
 1	persistent read denial falls back before staging any quota bytes
 1	persistent refusal preserves the published root trusted by an applied profile

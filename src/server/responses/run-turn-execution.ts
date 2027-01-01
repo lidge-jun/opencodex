@@ -353,10 +353,10 @@ export async function executeResponsesRunTurn(
             abortSignal: producerAbort.signal,
             onToolResponse: delivery?.register,
             comboAttempt: options.comboAttempt === true,
+            policyRoute: route.routeKind === "policy" || options.policyFallbackCandidate !== undefined,
             ...(requestState.subagentFallbackSelected ? { subagentFallback: true } : {}),
             ...(options.internalDecisionCall ? { internalDecisionCall: true } : {}),
-            translatorBudget,
-            providerFetch: runTurnProviderFetch,
+            translatorBudget, providerFetch: runTurnProviderFetch,
             pacingSlot,
             onGuardedDispatch: publishReplacement,
             // The only way the request budget reaches a transport the adapter owns. Without it

@@ -1,7 +1,7 @@
 import type { OcxParsedRequest } from "../../types";
 import { acpMaxParkMs } from "../acp-core/parked-turn";
 
-/** AGY cancels the prompt before handoff. Bound the retained child, not the resumable session. */
+/** Bound the time a child waits for results, including capture-only continuations. */
 export function agyLiveTimeout(toolWait: boolean, raw = process.env.OPENCODEX_AGY_TOOL_WAIT_MS): number {
   if (!toolWait) return 15 * 60 * 1000;
   const limit = acpMaxParkMs();

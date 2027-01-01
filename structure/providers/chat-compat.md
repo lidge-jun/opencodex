@@ -575,8 +575,8 @@ passthrough; native Responses and native Chat retain their existing wire behavio
 formats, the top-level `audio` spelling, developer audio, and system or assistant audio are refused. The final
 adapter checks the original input under the [untranslated-media contract](../adapters/registry.md#untranslated-input-media);
 translated adapters refuse unsupported inputs while native Responses retains the original body. The opposite
-Chat-to-Responses projection still rejects audio/file parts, except user-content inline documents and, for a union combo, a [Codex (App Server) route](codex-app-server.md#native-turn-input-options-and-limits) or a Google route that carries it, user-content audio. No audio
-transport or URL fetch is added, and no client filename, payload, URL or metadata enters errors. Admission
+Chat-to-Responses projection accepts inline user documents and the user audio routes listed in the [registry](../adapters/registry.md#untranslated-input-media).
+The proxy never fetches an audio URL or includes client filenames, payloads, URLs or metadata in errors. Admission
 charges supported audio by decoded size at the conservative 256-bytes-per-token proxy, not an upstream token formula.
 
 The shared coding-agent projection in `src/adapters/coding-agent/` carries supported tool-result images as real image blocks in conversation order, history before current. Current tool-result prose retains `[image attached below]` and `[image omitted: unsupported reference]`. Qoder alone opts into omission markers for single-user input and historical user/tool-result prose through `src/adapters/qoder/image-input.ts`; CodeBuddy retains its previous bytes (historical `[image]` and single-user unsupported-reference omission), and Claude keeps its stable replay builder. Vendor tool execution stays disabled.

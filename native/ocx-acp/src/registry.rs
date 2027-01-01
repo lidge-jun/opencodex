@@ -6,6 +6,7 @@
 
 use std::collections::{HashSet, VecDeque};
 
+use crate::prompt_blocks::AcpPromptBlock;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -67,13 +68,28 @@ impl SessionOwnerKey {
 pub struct ChatMessage {
     pub role: String,
     pub text: String,
+    pub parts: Vec<AcpPromptBlock>,
 }
 
 impl ChatMessage {
+    pub fn with_part(mut self, part: AcpPromptBlock) -> Self {
+        self.parts.push(part);
+        self
+    }
+
+    pub fn tool(text: impl Into<String>) -> Self {
+        Self {
+            role: "tool".into(),
+            text: text.into(),
+            parts: Vec::new(),
+        }
+    }
+
     pub fn user(text: impl Into<String>) -> Self {
         Self {
             role: "user".to_string(),
             text: text.into(),
+            parts: Vec::new(),
         }
     }
 
@@ -81,6 +97,7 @@ impl ChatMessage {
         Self {
             role: "assistant".to_string(),
             text: text.into(),
+            parts: Vec::new(),
         }
     }
 
@@ -88,6 +105,7 @@ impl ChatMessage {
         Self {
             role: "system".to_string(),
             text: text.into(),
+            parts: Vec::new(),
         }
     }
 }
@@ -112,9 +130,15 @@ pub fn end_turn_session_key(model: &str, history: &[ChatMessage]) -> Option<Stri
     if last.role != "assistant" || last.text.trim().is_empty() {
         return None;
     }
-    let pairs: Vec<[&str; 2]> = history
+    let pairs: Vec<Value> = history
         .iter()
-        .map(|m| [m.role.as_str(), m.text.trim()])
+        .map(|m| {
+            if m.parts.is_empty() {
+                json!([m.role, m.text.trim()])
+            } else {
+                json!([m.role, m.text.trim(), m.parts])
+            }
+        })
         .collect();
     let payload = serde_json::to_string(&json!([model, pairs])).ok()?;
     Some(format!("end_turn:{}", sha256_hex(&payload)))

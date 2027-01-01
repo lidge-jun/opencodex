@@ -23,6 +23,10 @@ use crate::turn::TurnState;
 use crate::types::{AcpError, TurnRequest, TurnStopReason};
 
 pub(crate) struct TurnRunInput<'a> {
+    pub prompt_capabilities: crate::PromptCapabilities,
+    pub budget: usize,
+    pub capture: Option<crate::capture_mcp::CaptureBatch>,
+    pub capture_binary: Option<&'a Path>,
     pub request: &'a TurnRequest,
     pub requested_model: &'a str,
     pub thought_wanted: Option<&'static [&'static str]>,
@@ -41,6 +45,7 @@ pub(crate) struct TurnRunInput<'a> {
 }
 
 pub(crate) struct TurnRunOutput {
+    pub prompt_capabilities: crate::PromptCapabilities,
     pub session_id: String,
     pub stop_reason: TurnStopReason,
     pub text: String,
@@ -78,18 +83,31 @@ pub(crate) struct TurnWriter<'a> {
 
 impl<'a> TurnWriter<'a> {
     pub(crate) async fn write_frame(&mut self, frame: &Value) -> Result<(), AcpError> {
+        self.write(frame, false).await
+    }
+
+    pub(crate) async fn cancel_capture(&mut self, sid: &str) -> Result<(), AcpError> {
+        // A child may close stdin before its final tool updates reach stdout.
+        self.write(&session_cancel_frame(sid), true).await
+    }
+
+    async fn write(&mut self, frame: &Value, allow_closed_pipe: bool) -> Result<(), AcpError> {
         let mut line = serde_json::to_string(frame)
             .map_err(|_| AcpError::failure(AcpFailureCode::Protocol, Some("encode failed")))?;
         line.push('\n');
+        if line.len() > crate::protocol::MAX_ACP_LINE_BYTES {
+            return Err(crate::prompt_blocks::invalid_size());
+        }
         let bytes = line.as_bytes();
         let write_fut = async {
-            self.stdin.write_all(bytes).await.map_err(|_| {
-                AcpError::failure(AcpFailureCode::Protocol, Some("stdin write failed"))
-            })?;
-            self.stdin.flush().await.map_err(|_| {
-                AcpError::failure(AcpFailureCode::Protocol, Some("stdin flush failed"))
-            })?;
-            Ok(())
+            self.stdin
+                .write_all(bytes)
+                .await
+                .map_err(|err| (err, "stdin write failed"))?;
+            self.stdin
+                .flush()
+                .await
+                .map_err(|err| (err, "stdin flush failed"))
         };
         tokio::select! {
             biased;
@@ -103,7 +121,11 @@ impl<'a> TurnWriter<'a> {
                 self.stderr_action = Some(action);
                 Err(AcpError::failure(AcpFailureCode::HarnessFailed, None))
             }
-            res = write_fut => res,
+            res = write_fut => match res {
+                Ok(()) => Ok(()),
+                Err((err, _)) if allow_closed_pipe && err.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+                Err((_, detail)) => Err(AcpError::failure(AcpFailureCode::Protocol, Some(detail))),
+            },
         }
     }
 }
@@ -113,9 +135,16 @@ fn map_writer_error(
     stderr_action: Option<StderrFailureAction>,
     state: &TurnState<'_>,
 ) -> TurnRunError {
-    let retire_session_id = (stderr_action == Some(StderrFailureAction::FailAndRetire))
-        .then(|| state.active_session_id())
-        .flatten();
+    let retire_session_id = (stderr_action == Some(StderrFailureAction::FailAndRetire)
+        || matches!(
+            error,
+            AcpError::Failure {
+                code: AcpFailureCode::CorruptedThinkingSignature,
+                ..
+            }
+        ))
+    .then(|| state.active_session_id())
+    .flatten();
     TurnRunError::Acp {
         error,
         retire_session_id,
@@ -186,29 +215,93 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
     mut cancel_rx: Option<watch::Receiver<bool>>,
     mut on_event: F,
 ) -> Result<TurnRunOutput, TurnRunError> {
-    let turn_deadline = input.turn_deadline;
     let child_pid = input.child_pid;
-    let mut decoder =
-        NdjsonLineDecoder::with_initial_tail(input.initial_tail.clone(), input.reused_live);
     let mut state = TurnState::new(input);
+    let (tail, post_terminal_frames) = match read_turn(
+        &mut state,
+        stdin,
+        stdout,
+        stderr_rx,
+        &mut cancel_rx,
+        &mut on_event,
+    )
+    .await
+    {
+        Ok(frames) => frames,
+        Err(TurnRunError::Acp {
+            error,
+            retire_session_id,
+        }) => {
+            let error = error.after_output(state.replay_unsafe());
+            if !matches!(error, AcpError::Cancelled { .. }) && !is_cancelled_now(&cancel_rx) {
+                state.flush_failed_turn(&mut on_event);
+            }
+            return Err(TurnRunError::Acp {
+                error,
+                retire_session_id,
+            });
+        }
+    };
+
+    state.flush_output(&mut on_event);
+    if is_cancelled_now(&cancel_rx) {
+        return Err(map_writer_error(
+            AcpError::Cancelled {
+                child_pid: Some(child_pid),
+            },
+            None,
+            &state,
+        ));
+    }
+    state.finish_capture(&mut on_event).map_err(|error| {
+        map_writer_error(error.after_output(state.replay_unsafe()), None, &state)
+    })?;
+    if is_cancelled_now(&cancel_rx) {
+        return Err(TurnRunError::Acp {
+            error: AcpError::Cancelled {
+                child_pid: Some(child_pid),
+            },
+            retire_session_id: None,
+        });
+    }
+    Ok(state.into_output(tail, post_terminal_frames))
+}
+
+async fn read_turn(
+    state: &mut TurnState<'_>,
+    stdin: &mut ChildStdin,
+    stdout: &mut ChildStdout,
+    stderr_rx: &mut StderrFailureReceiver,
+    cancel_rx: &mut Option<watch::Receiver<bool>>,
+    on_event: &mut impl FnMut(&TurnEvent),
+) -> Result<(Vec<u8>, Vec<Value>), TurnRunError> {
+    let turn_deadline = state.input.turn_deadline;
+    let child_pid = state.input.child_pid;
+    let mut decoder = NdjsonLineDecoder::with_initial_tail(
+        std::mem::take(&mut state.input.initial_tail),
+        state.input.reused_live,
+    );
+    let mut post_terminal_frames = Vec::new();
     {
         let mut writer = TurnWriter {
             stdin,
-            cancel_rx: &mut cancel_rx,
+            cancel_rx,
             stderr_rx,
             stderr_action: None,
             turn_deadline,
             child_pid,
         };
         if let Err(error) = state.kickoff(&mut writer).await {
-            return Err(map_writer_error(error, writer.stderr_action, &state));
+            return Err(map_writer_error(error, writer.stderr_action, state));
         }
     }
 
     let mut read_buf = [0u8; 16384];
-    let mut post_terminal_frames = Vec::new();
+    let period = std::time::Duration::from_secs(15);
+    let mut heartbeat = Instant::now() + period;
     while state.stop_outcome.is_none() {
-        let cancel_fut = wait_cancelled(&mut cancel_rx);
+        let capture_deadline = state.capture_deadline.unwrap_or(turn_deadline);
+        let cancel_fut = wait_cancelled(cancel_rx);
 
         tokio::select! {
             biased;
@@ -217,7 +310,7 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
                     stdin,
                     stdout,
                     &mut decoder,
-                    &state,
+                    state,
                     &mut read_buf,
                     child_pid,
                     &[],
@@ -229,6 +322,10 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
                     retire_session_id: None,
                 });
             }
+            ()=tokio::time::sleep_until(capture_deadline), if state.capture_deadline.is_some()=>{
+                state.settle_capture();
+                break;
+            }
             Some(action) = stderr_rx.wait_failure() => {
                 let retire = if action == StderrFailureAction::FailAndRetire {
                     state.active_session_id()
@@ -239,6 +336,10 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
                     error: AcpError::failure(AcpFailureCode::HarnessFailed, None),
                     retire_session_id: retire,
                 });
+            }
+            ()=tokio::time::sleep_until(heartbeat)=>{
+                state.heartbeat(on_event);
+                heartbeat=Instant::now()+period;
             }
             read_res = stdout.read(&mut read_buf) => {
                 let n = read_res.map_err(|_| TurnRunError::Acp {
@@ -253,15 +354,18 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
                     if let Some(frame) = tail {
                         let mut writer = TurnWriter {
                             stdin,
-                            cancel_rx: &mut cancel_rx,
+                            cancel_rx,
                             stderr_rx,
                             stderr_action: None,
                             turn_deadline,
                             child_pid,
                         };
-                        if let Err(error) = state.handle_frame(&frame, &mut writer, &mut on_event).await {
-                            return Err(map_writer_error(error, writer.stderr_action, &state));
+                        if let Err(error) = state.handle_frame(&frame, &mut writer, on_event).await {
+                            return Err(map_writer_error(error, writer.stderr_action, state));
                         }
+                    }
+                    if state.stop_outcome.is_none() && state.capture_deadline.is_some() {
+                        state.settle_capture();
                     }
                     if state.stop_outcome.is_none() {
                         return Err(TurnRunError::Acp {
@@ -285,13 +389,13 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
                         post_terminal_frames.push(frame);
                         continue;
                     }
-                    if is_cancelled_now(&cancel_rx) {
+                    if is_cancelled_now(cancel_rx) {
                         let decoded: Vec<Value> = std::iter::once(frame).chain(pending).collect();
                         return Err(run_cancel_grace(
                             stdin,
                             stdout,
                             &mut decoder,
-                            &state,
+                            state,
                             &mut read_buf,
                             child_pid,
                             &decoded,
@@ -314,21 +418,21 @@ pub(crate) async fn drive_rpc_turn<F: FnMut(&TurnEvent)>(
                     }
                     let mut writer = TurnWriter {
                         stdin,
-                        cancel_rx: &mut cancel_rx,
+                        cancel_rx,
                         stderr_rx,
                         stderr_action: None,
                         turn_deadline,
                         child_pid,
                     };
-                    if let Err(error) = state.handle_frame(&frame, &mut writer, &mut on_event).await {
-                        return Err(map_writer_error(error, writer.stderr_action, &state));
+                    if let Err(error) = state.handle_frame(&frame, &mut writer, on_event).await {
+                        return Err(map_writer_error(error, writer.stderr_action, state));
                     }
                 }
             }
         }
     }
 
-    Ok(state.into_output(decoder.into_tail(), post_terminal_frames))
+    Ok((decoder.into_tail(), post_terminal_frames))
 }
 
 async fn write_frame_raw(stdin: &mut ChildStdin, frame: &Value) -> Result<(), AcpError> {
@@ -344,58 +448,6 @@ async fn write_frame_raw(stdin: &mut ChildStdin, frame: &Value) -> Result<(), Ac
         .await
         .map_err(|_| AcpError::failure(AcpFailureCode::Protocol, Some("stdin flush failed")))?;
     Ok(())
-}
-
-pub(crate) fn format_prompt(
-    messages: &[ChatMessage],
-    system_prompt: Option<&str>,
-    include_system: bool,
-    prefix: Option<&str>,
-) -> String {
-    let mut parts = Vec::new();
-    if let Some(p) = prefix.filter(|s| !s.is_empty()) {
-        parts.push(p.to_string());
-    }
-    if include_system
-        && let Some(sys) = system_prompt.map(str::trim)
-        && !sys.is_empty()
-    {
-        parts.push(format!("[System]\n{}", fence_body(sys)));
-    }
-    for msg in messages {
-        if msg.text.trim().is_empty() {
-            continue;
-        }
-        let label = match msg.role.as_str() {
-            "assistant" => "Assistant",
-            "system" | "developer" => "System",
-            _ => "User",
-        };
-        parts.push(format!("[{label}]\n{}", fence_body(&msg.text)));
-    }
-    if parts.is_empty() {
-        "(empty)".to_string()
-    } else {
-        parts.join("\n\n")
-    }
-}
-
-fn fence_body(body: &str) -> String {
-    let mut out = String::with_capacity(body.len());
-    for (idx, line) in body.split('\n').enumerate() {
-        if idx > 0 {
-            out.push('\n');
-        }
-        if line.starts_with("[System]")
-            || line.starts_with("[User]")
-            || line.starts_with("[Assistant]")
-            || line.starts_with("[Tool]")
-        {
-            out.push(' ');
-        }
-        out.push_str(line);
-    }
-    out
 }
 
 pub(crate) fn map_model_proof_error(err: ModelProofError) -> AcpError {
@@ -414,7 +466,7 @@ pub(crate) fn map_model_proof_error(err: ModelProofError) -> AcpError {
     }
 }
 
-async fn wait_cancelled(cancel_rx: &mut Option<watch::Receiver<bool>>) {
+pub(crate) async fn wait_cancelled(cancel_rx: &mut Option<watch::Receiver<bool>>) {
     if let Some(rx) = cancel_rx {
         if *rx.borrow() {
             return;

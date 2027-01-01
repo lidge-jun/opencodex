@@ -191,3 +191,86 @@ pub fn classify_agy_stderr_line(line: &str) -> Option<StderrFailureAction> {
     }
     None
 }
+
+use crate::protocol::{ACP_AUTH_REQUIRED, AcpFailureCode};
+use serde_json::Value;
+
+pub fn classify_agy_prompt_error(
+    code: Option<i64>,
+    message: &str,
+    data: Option<&Value>,
+) -> Option<AcpFailureCode> {
+    let mut lower = bounded_lower(message);
+    if code == Some(ACP_AUTH_REQUIRED)
+        || (code == Some(-32603) && message.starts_with("No browser is available here"))
+        || [
+            "authentication required",
+            "sign in required",
+            "not signed in",
+            "login required",
+        ]
+        .iter()
+        .any(|s| lower.contains(s))
+    {
+        return Some(AcpFailureCode::LoginRequired);
+    }
+    let message_len = lower.len();
+    if let Some(value) = data {
+        collect_details(value, 0, &mut 64, &mut lower, message_len + 16 * 1024);
+    }
+    let signature = [
+        "thought_signature",
+        "thought signature",
+        "thoughtsignature",
+        "thinking_signature",
+        "thinking signature",
+        "thinkingsignature",
+    ];
+    if is_corrupted_thinking_signature(&lower)
+        || (signature.iter().any(|s| lower.contains(s))
+            && ["failed", "error", "verification"]
+                .iter()
+                .any(|s| lower.contains(s)))
+    {
+        return Some(AcpFailureCode::CorruptedThinkingSignature);
+    }
+    if code == Some(429) || is_quota_exhausted(&lower) {
+        return Some(AcpFailureCode::QuotaExhausted);
+    }
+    static OVERLOAD: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?-u:\b503 (?:service unavailable|server overloaded)\b)").unwrap()
+    });
+    if OVERLOAD.is_match(&lower[..message_len]) {
+        return Some(AcpFailureCode::Overloaded);
+    }
+    if lower.contains("goaway") || TRANSPORT_DROP_MARKERS.iter().any(|s| lower.contains(s)) {
+        return Some(AcpFailureCode::TransientTransportDrop);
+    }
+    None
+}
+
+fn collect_details(value: &Value, depth: usize, nodes: &mut usize, out: &mut String, limit: usize) {
+    if depth > 8 || *nodes == 0 || out.len() >= limit {
+        return;
+    }
+    *nodes -= 1;
+    if let Some(s) = value.as_str() {
+        out.push(' ');
+        let n = s.floor_char_boundary((limit - out.len()).min(1024));
+        out.push_str(&s[..n].to_ascii_lowercase());
+    } else if depth < 8 {
+        let mut visit = |v: &Value| {
+            collect_details(v, depth + 1, nodes, out, limit);
+            *nodes == 0 || out.len() >= limit
+        };
+        match value {
+            Value::Array(values) => {
+                values.iter().any(&mut visit);
+            }
+            Value::Object(values) => {
+                values.values().any(&mut visit);
+            }
+            _ => {}
+        }
+    }
+}

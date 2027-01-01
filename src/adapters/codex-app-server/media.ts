@@ -1,3 +1,5 @@
+import { fitAcpImages } from "../acp-core/images";
+import type { OcxParsedRequest } from "../../types";
 import { audioContentFromRaw } from "../../responses/audio";
 import type { CodexUserInput } from "./protocol";
 import { CODEX_INPUT_REFUSALS } from "./raw-media";
@@ -29,7 +31,7 @@ export const refuseInput = (message: string): never => {
 };
 
 type MediaInput = Extract<CodexUserInput, { type: "image" | "audio" }>;
-export interface NativeMedia {
+interface NativeMedia {
   readonly input: MediaInput;
   readonly bytes: number;
 }
@@ -37,7 +39,7 @@ export interface NativeMedia {
 /** Largest base64 length that can decode to `maxBytes`. */
 const maxBase64Length = (maxBytes: number): number => Math.ceil(maxBytes / 3) * 4;
 
-function decodedLength(base64: string): number {
+export function decodedLength(base64: string): number {
   const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
   return (base64.length / 4) * 3 - padding;
 }
@@ -56,19 +58,18 @@ function sniffRasterType(head: Buffer): string | undefined {
 // out and the image is sent at the default detail.
 const IMAGE_DETAILS: ReadonlySet<string> = new Set(["auto", "high", "original"]);
 
-export function nativeImage(imageUrl: unknown, detail: unknown): NativeMedia {
+function nativeImage(imageUrl: unknown, detail: unknown, allowFit = false): NativeMedia {
   if (typeof imageUrl !== "string" || !/^data:/i.test(imageUrl)) return refuseInput(CODEX_INPUT_REFUSALS.imageReference);
   const comma = imageUrl.indexOf(",");
   const header = comma < 0 ? null : /^data:([^;,]+)((?:;[^;,]*)*);base64$/i.exec(imageUrl.slice(0, comma));
   if (!header) return refuseInput(CODEX_INPUT_REFUSALS.imageReference);
   const declared = header[1]!.trim().toLowerCase();
   const data = imageUrl.slice(comma + 1).replace(/\s+/g, "");
-  if (data.length > maxBase64Length(MAX_CODEX_IMAGE_BYTES)) return refuseInput(CODEX_INPUT_REFUSALS.imageSize);
   if (data.length === 0 || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
     return refuseInput(CODEX_INPUT_REFUSALS.imageFormat);
   }
   const bytes = decodedLength(data);
-  if (bytes > MAX_CODEX_IMAGE_BYTES) return refuseInput(CODEX_INPUT_REFUSALS.imageSize);
+  if (!allowFit && bytes > MAX_CODEX_IMAGE_BYTES) return refuseInput(CODEX_INPUT_REFUSALS.imageSize);
   const mime = sniffRasterType(Buffer.from(data.slice(0, 16), "base64"));
   if (!mime || mime !== (declared === "image/jpg" ? "image/jpeg" : declared)) {
     return refuseInput(CODEX_INPUT_REFUSALS.imageFormat);
@@ -83,7 +84,7 @@ export function nativeImage(imageUrl: unknown, detail: unknown): NativeMedia {
   };
 }
 
-export function nativeAudio(data: unknown, format: unknown): NativeMedia {
+function nativeAudio(data: unknown, format: unknown): NativeMedia {
   if (typeof data !== "string" || data.startsWith("data:")) return refuseInput(CODEX_INPUT_REFUSALS.audioFormat);
   if (data.length > maxBase64Length(MAX_CODEX_AUDIO_BYTES)) return refuseInput(CODEX_INPUT_REFUSALS.audioSize);
   const audio = audioContentFromRaw(data, format);
@@ -94,4 +95,59 @@ export function nativeAudio(data: unknown, format: unknown): NativeMedia {
     bytes,
     input: { type: "audio", url: `data:audio/${audio.format === "mp3" ? "mpeg" : "wav"};base64,${audio.data}` },
   };
+}
+
+export class CodexMediaBudget {
+  private readonly slots: { imageUrl: string; replace: (url: string) => void }[] = [];
+  private imageBytes = 0;
+  private audioBytes = 0;
+  private oversized = false;
+
+  get needsFit(): boolean {
+    return this.oversized || this.imageBytes + this.audioBytes > MAX_CODEX_TOTAL_MEDIA_BYTES;
+  }
+
+  image(url: unknown, detail: unknown, replace?: (url: string) => void): NativeMedia {
+    if (this.slots.length >= MAX_CODEX_IMAGES) return refuseInput(CODEX_INPUT_REFUSALS.imageCount);
+    const image = nativeImage(url, detail, true);
+    this.imageBytes += image.bytes;
+    this.oversized ||= image.bytes > MAX_CODEX_IMAGE_BYTES;
+    replace?.(image.input.url);
+    this.slots.push({ imageUrl: image.input.url, replace: replace ?? (value => { image.input.url = value; }) });
+    return image;
+  }
+
+  audio(data: unknown, format: unknown): NativeMedia {
+    const audio = nativeAudio(data, format);
+    this.audioBytes += audio.bytes;
+    if (this.audioBytes > MAX_CODEX_TOTAL_MEDIA_BYTES) return refuseInput(CODEX_INPUT_REFUSALS.totalSize);
+    return audio;
+  }
+
+  enforce(): void {
+    if (this.oversized) refuseInput(CODEX_INPUT_REFUSALS.imageSize);
+    if (this.needsFit) refuseInput(CODEX_INPUT_REFUSALS.totalSize);
+  }
+
+  async fit(signal?: AbortSignal): Promise<void> {
+    const content = this.slots.map(({ imageUrl }) => ({ type: "image" as const, imageUrl }));
+    const request: OcxParsedRequest = {
+      modelId: "", stream: false, options: {}, context: { messages: [{ role: "user", content, timestamp: 0 }] },
+    };
+    const available = MAX_CODEX_TOTAL_MEDIA_BYTES - this.audioBytes;
+    const fitted = await fitAcpImages(request, signal, {
+      maxImageBytes: maxBase64Length(MAX_CODEX_IMAGE_BYTES),
+      maxTotalBytes: Math.floor(available / 3) * 4,
+    });
+    const parts = fitted.context.messages[0]?.content;
+    if (!Array.isArray(parts) || parts.length !== this.slots.length) return refuseInput(CODEX_INPUT_REFUSALS.totalSize);
+    let total = this.audioBytes;
+    for (const [index, part] of parts.entries()) {
+      if (part.type !== "image") return refuseInput(CODEX_INPUT_REFUSALS.totalSize);
+      const image = nativeImage(part.imageUrl, undefined);
+      total += image.bytes;
+      if (total > MAX_CODEX_TOTAL_MEDIA_BYTES) return refuseInput(CODEX_INPUT_REFUSALS.totalSize);
+      this.slots[index]!.replace(image.input.url);
+    }
+  }
 }

@@ -7,10 +7,14 @@
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { getConfigDir } from "../../config/paths";
+import { markProxyError } from "../../lib/client-error-body";
 import { debugProviderDiagnostic } from "../../lib/debug";
 import { requiresToolCall, type AdapterEvent, type OcxParsedRequest, type OcxProviderConfig } from "../../types";
 import type { AttemptRecoveryKind } from "../../usage/telemetry-contract";
 import type { IncomingMeta, ProviderAdapter } from "../base";
+import { featureDisabled } from "../../features/kill-switches";
+import { createAcpAccountSwitchGuard } from "../acp-core/account-switch";
+import { clearParkedAgyTools, pendingAgyTools, resumeAgyTools } from "./parked-tools";
 import { wireModelId } from "../acp-core/framing";
 import { UnsupportedAcpMedia } from "./acp";
 import {
@@ -36,7 +40,7 @@ import {
   emitAgyVersionFailure,
 } from "./errors";
 import { retryAgyPrompt, runAcrossAccounts } from "./failover";
-import { createAcpImageWorkBudget, fitAcpImages } from "./images";
+import { createAcpImageWorkBudget, fitAcpImages } from "../acp-core/images";
 import { effortLabels } from "./options";
 import { agyAcpPolicyRefusal } from "./policy";
 import {
@@ -63,7 +67,7 @@ import {
 import { selectionRevision } from "./profiles";
 import {
   agyDescendants,
-  clearKeptSessionsForTests,
+  clearKeptSessionsForTests as clearIdleSessions,
   conversationAccount,
   keepSessionForTests,
   takeKeptSession,
@@ -75,11 +79,15 @@ import {
 import { trackAgyChild } from "./shutdown";
 import { toolContinuation } from "./tool-wait";
 import { clientTranscriptTokens, floorTranscriptUsage } from "./transcript-usage";
-import { driveAgyTurn } from "./turn-driver";
+import { continueAgyChild, driveAgyTurn } from "./turn-driver";
+
+export function clearKeptSessionsForTests(): void {
+  clearParkedAgyTools();
+  clearIdleSessions();
+}
 
 export {
   AGY_ACP_ARGS,
-  clearKeptSessionsForTests,
   keepSessionForTests,
   takeKeptSession,
 };
@@ -199,6 +207,21 @@ function reportRefreshFailure(incoming: IncomingMeta, refreshed: AgyVersionProbe
   else emit(agyFailure("agy_acp_unavailable", "the Antigravity CLI changed during startup"));
 }
 
+async function claimAgySession(parsed: OcxParsedRequest, requested: string, toolsKey: string, executableIdentity: string) {
+  const kept = takeKeptSession(parsed, requested);
+  if (!kept) return;
+  try {
+    await kept.reaping;
+    if (kept.live && (kept.live.toolsKey !== toolsKey || kept.live.executableIdentity !== executableIdentity
+      || (kept.live.toolBridge && featureDisabled("parked-mcp")))) {
+      await kept.live.release();
+      kept.live = undefined;
+      kept.liveTail = undefined;
+    }
+    return kept;
+  } catch { return undefined; }
+}
+
 /** One attempt at the turn on one account. */
 async function runAgyOnAccount(
   rt: AgyRuntime,
@@ -217,17 +240,23 @@ async function runAgyOnAccount(
 ): Promise<void> {
   const { account, recovery, sent, binary, initial, parsed, incoming, requested, thoughtWanted, emit } = turn;
   let { version } = turn;
-  let kept = takeKeptSession(parsed, requested);
-  if (kept?.reaping) {
-    try { await kept.reaping; } catch { kept = undefined; }
-  }
   const toolsKey = toolsKeyOf(parsed);
-  if (kept?.live && (kept.live.toolsKey !== toolsKey || kept.live.executableIdentity !== initial.identity)) {
-    const reaping = kept.live.release();
-    kept.live = undefined;
-    kept.liveTail = undefined;
-    try { await reaping; } catch { kept = undefined; }
+  const guard = createAcpAccountSwitchGuard({ emit });
+  const publish = guard.begin(account);
+  const imageWorkBudget = createAcpImageWorkBudget();
+  const attempt = {
+    ...turnRuntimeOptions(rt), account, toolOwner: turn.toolOwner, sameLogin: turn.sameLogin, recovery, sent,
+    parsed, incoming, requested, thoughtWanted, toolsKey, guard, imageWorkBudget, emit: publish,
+  };
+  try {
+    const pending = pendingAgyTools(parsed);
+    if (pending && await resumeAgyTools({ ...attempt, version, binary, executableIdentity: initial.identity }, pending, continueAgyChild)) return;
+  } catch (error) {
+    if (!(error instanceof AgyAcpCleanupError)) throw error;
+    return emit({ type: "error", status: 502, errorType: "upstream_error", code: "agy_acp_protocol", message: error.message });
   }
+  if (incoming.abortSignal?.aborted) return;
+  const kept = await claimAgySession(parsed, requested, toolsKey, initial.identity);
   let workspace: TurnWorkspace;
   try { workspace = kept?.workspace ?? await rt.makeWorkspace(); } catch {
     emit(agyFailure("agy_acp_unavailable", "no private workspace could be created outside the OpenCodex home"));
@@ -245,7 +274,6 @@ async function runAgyOnAccount(
       emit(agyInvalidRequest("agy_acp_tool_catalog", error instanceof AgyToolCatalogError ? error.message : "The client tool catalog could not be prepared."));
       return;
     }
-    const imageWorkBudget = createAcpImageWorkBudget();
     let prompt: OcxParsedRequest | undefined;
     let promptDelta: OcxParsedRequest | undefined;
     try {
@@ -283,10 +311,7 @@ async function runAgyOnAccount(
     }
     const resumeFrom = kept && promptDelta ? { ...kept, delta: promptDelta } : kept;
     await driveAgyTurn({
-      ...turnRuntimeOptions(rt),
-      account, toolOwner: turn.toolOwner, sameLogin: turn.sameLogin, recovery, sent, version,
-      binary: executable.path, executableIdentity: executable.identity, tools, workspace, parsed, prompt,
-      imageWorkBudget, incoming, emit, requested, thoughtWanted, resumeFrom, toolsKey,
+      ...attempt, version, binary: executable.path, executableIdentity: executable.identity, tools, workspace, prompt, resumeFrom,
     });
   } catch (error) {
     if (!(error instanceof AgyAcpCleanupError)) throw error;
@@ -346,7 +371,10 @@ async function runAgyTurn(
   incoming: IncomingMeta,
   emitToClient: (event: AdapterEvent) => void,
 ): Promise<void> {
-  const emit = floorTranscriptUsage(emitToClient, () => clientTranscriptTokens(rawParsed, rt.provider));
+  const emit = floorTranscriptUsage(event => {
+    if (event.type === "error") markProxyError(event, undefined, event.code);
+    emitToClient(event);
+  }, () => clientTranscriptTokens(rawParsed, rt.provider));
   const validated = validateAgyTurnRequest(rt.provider, rawParsed, incoming, emit);
   if (!validated) return;
   const { parsed, requested, thoughtWanted, held } = validated;
@@ -369,7 +397,7 @@ async function runAgyTurn(
         ? { account: held.account, login: held.toolWait.login, selection: held.toolWait.selection } : undefined;
       const selection = selectionRevision(pool.configDir);
       const choice = chooseAgyAccount(pool, {
-        model: requested, tried, held: waiting, conversation: () => conversationAccount(parsed, requested, pool, selection),
+        model: requested, tried, held: waiting ?? pendingAgyTools(parsed), conversation: () => conversationAccount(parsed, requested, pool, selection),
       });
       if (choice.ok) {
         const authority = agyPoolAuthority(pool, choice.id);
@@ -387,6 +415,7 @@ async function runAgyTurn(
     if (owner) apply(owner.authority);
   };
   const sent = { count: 0 };
+  let startupRetried = false;
   await runAcrossAccounts({
     emit, signal: incoming.abortSignal, choose,
     attempt: async (account, recovery, emitAttempt) => {
@@ -398,7 +427,15 @@ async function runAgyTurn(
         account, toolOwner, sameLogin: current, recovery: retry ?? recovery, sent, binary, initial,
         version: version.version, parsed, incoming, requested, thoughtWanted, emit: publish,
       }), emitAttempt, {
+        signal: incoming.abortSignal,
+        startup: () => {
+          if (startupRetried || sent.count || !toolOwner.login || !current() || incoming.abortSignal?.aborted
+            || incoming.sendBudget?.remainingBaseSends(1) === 0) return false;
+          startupRetried = true;
+          return true;
+        },
         allowed: () => Boolean(incoming.sendBudget) && !incoming.abortSignal?.aborted,
+        canStart: () => incoming.sendBudget?.remainingBaseSends(1) !== 0,
         loginRefusal: () => (toolOwner.login && current() ? undefined : agyChangedLogin()),
       });
     },
@@ -443,7 +480,7 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
     reportsPhysicalSends: true,
     buildRequest: () => ({ url: provider.baseUrl || AGY_ACP_IDENTITY_URL, method: "POST", headers: {}, body: "" }),
     async *parseStream(): AsyncGenerator<AdapterEvent> {
-      yield agyFailure("agy_acp_protocol", "runTurn only");
+      yield markProxyError(agyFailure("agy_acp_protocol", "runTurn only"), undefined, "agy_acp_protocol");
     },
     runTurn: (parsed, incoming, emit) => runAgyTurn(rt, parsed, incoming, emit),
   };

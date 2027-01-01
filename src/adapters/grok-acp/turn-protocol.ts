@@ -10,6 +10,9 @@ import type {
   OcxParsedRequest,
   OcxUsage,
 } from "../../types";
+import { fitAcpImages } from "../acp-core/images";
+import type { AcpToolBatcher } from "../acp-core/capture-turn";
+import type { StagedCursorTools } from "../cursor-acp/client-tools";
 import type { IncomingMeta } from "../base";
 import { patchAcpConfigOptionValue } from "../acp-core/config-options";
 import {
@@ -60,6 +63,8 @@ export interface GrokTurnParams {
   incoming: IncomingMeta;
   emit: (event: AdapterEvent) => void;
   requestedModel: string;
+  budgetBytes: number;
+  tools: StagedCursorTools;
   systemKey: string;
   toolsKey: string;
   sessionProfileKey: string;
@@ -79,6 +84,7 @@ type GrokStage =
   | { name: "initialize"; id: JsonRpcId }
   | { name: "session_start"; id: JsonRpcId; via: "new" | "resume" | "load" }
   | { name: "set_model"; id: JsonRpcId; selectorId: string; targetValue: string }
+  | { name: "preparing" | "draining" }
   | { name: "prompt"; id: JsonRpcId }
   | { name: "done" };
 
@@ -88,6 +94,8 @@ export interface GrokTurnCtx {
   nextId: number;
   sessionId?: string;
   allowsImage: boolean;
+  allowsAudio: boolean;
+  allowsEmbeddedContext: boolean;
   supportsResume: boolean;
   supportsLoad: boolean;
   supportsSystemPrompt: boolean;
@@ -95,8 +103,7 @@ export interface GrokTurnCtx {
   provenModelValue?: string;
   parkedLiveHandle?: AcpLiveChildHandle;
   latestUsage?: OcxUsage;
-  seenToolCalls: Set<string>;
-  emittedToolCallIds: string[];
+  batcher: AcpToolBatcher<NonNullable<ReturnType<StagedCursorTools["capture"]>>>;
   assistantParts: OcxAssistantContentPart[];
   textBuffer: string;
   stderrTail: string;
@@ -122,7 +129,9 @@ export function failGrok(ctx: GrokTurnCtx, code: GrokAcpFailureCode, detail?: st
   if (ctx.settled) return;
   ctx.settled = true;
   ctx.detachListeners();
-  ctx.params.emit(grokErrorEvent(code, detail));
+  const event = grokErrorEvent(code, detail);
+  if (ctx.latestUsage) event.usage = ctx.latestUsage;
+  ctx.params.emit(event);
   ctx.resolveTurn();
 }
 
@@ -145,27 +154,36 @@ export function failFromClassifiedError(
   failGrok(ctx, "grok_acp_protocol");
 }
 
-function recordCapturedTool(ctx: GrokTurnCtx, raw: unknown): void {
-  const captured = ctx.params.captureHooks?.captureToolCall?.(raw, false);
-  if (!captured || ctx.seenToolCalls.has(captured.id)) return;
-  ctx.seenToolCalls.add(captured.id);
-  ctx.emittedToolCallIds.push(captured.callId);
-  if (ctx.textBuffer.length > 0) {
-    ctx.assistantParts.push({ type: "text", text: ctx.textBuffer });
-    ctx.textBuffer = "";
+function recordCapturedTool(ctx: GrokTurnCtx, raw: unknown, permission = false): void {
+  if ((ctx.stage.name !== "prompt" && ctx.stage.name !== "draining") || ctx.aborted) return;
+  const call = raw && typeof raw === "object" ? raw as Record<string, unknown> : undefined;
+  try {
+    const postCancel = ctx.cancelled && call?.status === "cancelled";
+    ctx.batcher.captureCall(postCancel ? { ...call, status: "pending" } : raw, permission);
+  } catch {
+    failGrok(ctx, "grok_acp_protocol");
   }
-  ctx.assistantParts.push({ type: "toolCall", id: captured.callId, name: captured.wireName, arguments: captured.args });
-  for (const ev of captured.events) ctx.params.emit(ev);
 }
 
 function sendGrokPrompt(ctx: GrokTurnCtx): void {
+  ctx.stage = { name: "preparing" };
+  void prepareGrokPrompt(ctx).catch(error => refuseGrok(ctx, error));
+}
+
+async function prepareGrokPrompt(ctx: GrokTurnCtx): Promise<void> {
   if (ctx.settled || !ctx.sessionId) return failGrok(ctx, "grok_acp_protocol");
   const { params } = ctx;
   let blocks;
   try {
-    blocks = buildAcpPromptBlocks(ctx.activeResumed ? ctx.activeResumed.delta : params.parsed, {
-      includeSystem: !ctx.activeResumed && !ctx.supportsSystemPrompt,
-      allowImages: ctx.allowsImage,
+    const source = ctx.activeResumed?.delta ?? params.parsed;
+    const fitted = ctx.allowsImage ? await fitAcpImages(source, params.incoming.abortSignal) : source;
+    if (ctx.settled) return;
+    if (params.incoming.abortSignal?.aborted) return ctx.onAbort();
+    const includeSystem = !ctx.activeResumed && !ctx.supportsSystemPrompt;
+    blocks = buildAcpPromptBlocks(fitted, {
+      includeSystem, prefix: includeSystem ? params.tools.instruction : undefined,
+      budgetBytes: params.budgetBytes,
+      allowImages: ctx.allowsImage, allowAudio: ctx.allowsAudio, allowEmbeddedContext: ctx.allowsEmbeddedContext,
     });
   } catch (error) {
     if (error instanceof UnsupportedAcpMediaError) return failGrok(ctx, "unsupported_input_modality", error.message);
@@ -213,8 +231,10 @@ function startFreshGrokSession(ctx: GrokTurnCtx): void {
   ctx.sessionId = undefined;
   const id = ctx.nextId++;
   ctx.stage = { name: "session_start", id, via: "new" };
-  const sysPrompt = ctx.supportsSystemPrompt ? acpSystemPromptText(ctx.params.parsed) : undefined;
-  if (!writeJsonRpcFrame(ctx.params.child, buildSessionNewFrame(id, ctx.params.workspace.dir, { systemPrompt: sysPrompt }))) {
+  const sysPrompt = ctx.supportsSystemPrompt
+    ? [acpSystemPromptText(ctx.params.parsed), ctx.params.tools.instruction].filter(Boolean).join("\n\n")
+    : undefined;
+  if (!writeJsonRpcFrame(ctx.params.child, buildSessionNewFrame(id, ctx.params.workspace.dir, { systemPrompt: sysPrompt, mcpServers: ctx.params.tools.servers }))) {
     failGrok(ctx, "grok_acp_protocol");
   }
 }
@@ -249,6 +269,12 @@ export function applyGrokModelOrPrompt(ctx: GrokTurnCtx, fallbackToFreshOnMissin
   }
 }
 
+function updateGrokUsage(ctx: GrokTurnCtx, usage: OcxUsage): void {
+  const checkpoint = ctx.latestUsage?.contextTotalTokens;
+  ctx.latestUsage = checkpoint !== undefined && usage.contextTotalTokens === undefined
+    ? { ...usage, contextTotalTokens: checkpoint } : usage;
+}
+
 function handleGrokNotification(ctx: GrokTurnCtx, method: string, params: unknown): void {
   if (method !== "session/update") {
     ctx.params.captureHooks?.onExtNotification?.(method, params);
@@ -263,23 +289,26 @@ function handleGrokNotification(ctx: GrokTurnCtx, method: string, params: unknow
     const parsedOpts = parseAcpConfigOptions(update.configOptions);
     if (!parsedOpts) return;
     ctx.configOptions = parsedOpts;
-    if (ctx.stage.name === "prompt" && ctx.provenModelValue !== undefined) {
+    if ((ctx.stage.name === "prompt" || ctx.stage.name === "draining") && ctx.provenModelValue !== undefined) {
       const sel = findAcpConfigSelector(parsedOpts, "model");
       const activeVal = sel.ok ? currentAcpSelection(sel.selector)?.value : undefined;
-      if (activeVal !== ctx.provenModelValue) failGrok(ctx, "grok_acp_model_switched");
+      if (activeVal !== ctx.provenModelValue) return failGrok(ctx, "grok_acp_model_switched");
     }
+    if (ctx.stage.name === "prompt") ctx.params.emit({ type: "heartbeat" });
     return;
   }
-  if (ctx.stage.name !== "prompt") return;
+  if (ctx.stage.name !== "prompt" && ctx.stage.name !== "draining") return;
   if (update.sessionUpdate === "usage_update") {
     const mapped = mapAcpUsageUpdate(update, ctx.latestUsage);
-    if (mapped) ctx.latestUsage = mapped;
+    if (mapped) updateGrokUsage(ctx, mapped);
+    ctx.params.emit({ type: "heartbeat" });
     return;
   }
   if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
     recordCapturedTool(ctx, update);
     return;
   }
+  if (ctx.cancelled || ctx.batcher.getPending()) return;
   for (const ev of acpSessionUpdateToEvents(update)) {
     if (ev.type === "text_delta") ctx.textBuffer += ev.text;
     ctx.params.emit(ev);
@@ -291,20 +320,23 @@ function onGrokInitializeResult(ctx: GrokTurnCtx, result: Record<string, unknown
   if (refusal) return failGrok(ctx, "grok_acp_unavailable", refusal);
   const caps = parseAcpAgentCapabilities(result.agentCapabilities);
   ctx.supportsSystemPrompt = detectAcpSystemPromptSupport(result.agentCapabilities);
-  if (caps.allowsImage === false) ctx.allowsImage = false;
+  ctx.allowsImage = caps.allowsImage === true;
+  ctx.allowsAudio = caps.allowsAudio === true;
+  ctx.allowsEmbeddedContext = caps.allowsEmbeddedContext === true;
   ctx.supportsResume = caps.supportsResume;
   ctx.supportsLoad = caps.supportsLoad;
 
   if (ctx.activeResumed && ctx.activeResumed.supportsResume && ctx.supportsResume) {
     const id = ctx.nextId++;
     ctx.stage = { name: "session_start", id, via: "resume" };
-    if (!writeJsonRpcFrame(ctx.params.child, buildSessionResumeFrame(id, ctx.activeResumed.sessionId, ctx.params.workspace.dir))) {
+    const resume = buildSessionResumeFrame(id, ctx.activeResumed.sessionId, ctx.params.workspace.dir, { mcpServers: ctx.params.tools.servers });
+    if (!writeJsonRpcFrame(ctx.params.child, resume)) {
       failGrok(ctx, "grok_acp_protocol");
     }
   } else if (ctx.activeResumed && ctx.activeResumed.supportsLoad && ctx.supportsLoad) {
     const id = ctx.nextId++;
     ctx.stage = { name: "session_start", id, via: "load" };
-    if (!writeJsonRpcFrame(ctx.params.child, buildSessionLoadFrame(id, ctx.activeResumed.sessionId, ctx.params.workspace.dir))) {
+    if (!writeJsonRpcFrame(ctx.params.child, buildSessionLoadFrame(id, ctx.activeResumed.sessionId, ctx.params.workspace.dir, ctx.params.tools.servers))) {
       failGrok(ctx, "grok_acp_protocol");
     }
   } else {
@@ -316,7 +348,7 @@ function handleGrokResponse(
   ctx: GrokTurnCtx,
   frame: Extract<ClassifiedAcpFrame, { kind: "response" }>,
 ): void {
-  if (ctx.stage.name === "done" || frame.id !== ctx.stage.id) return;
+  if (!("id" in ctx.stage) || frame.id !== ctx.stage.id) return;
   if (frame.error) {
     if (ctx.stage.name === "session_start" && ctx.stage.via !== "new") return startFreshGrokSession(ctx);
     return failFromClassifiedError(ctx, { ...frame.error, stderr: ctx.stderrTail });
@@ -351,9 +383,16 @@ function handleGrokResponse(
   }
 
   const usage = mapAcpUsage(result.usage);
-  if (usage) ctx.latestUsage = usage;
+  if (usage) updateGrokUsage(ctx, usage);
   const terminal = classifyAcpStopReason(result.stopReason, ctx.aborted);
-  if (terminal.kind === "aborted") { ctx.settled = true; ctx.detachListeners(); ctx.resolveTurn(); return; }
+  if (ctx.aborted || terminal.kind === "aborted") { ctx.settled = true; ctx.detachListeners(); ctx.resolveTurn(); return; }
+  if ((terminal.kind === "cancelled" || terminal.kind === "done") && ctx.batcher.getPending()) {
+    if (!ctx.cancelled) return ctx.finishDone("tool_use");
+    ctx.stage = { name: "draining" };
+    clearTimeout(ctx.cancelTimer);
+    ctx.cancelTimer = setTimeout(() => ctx.finishDone("tool_use"), 25);
+    return;
+  }
   if (terminal.kind === "done") return ctx.finishDone(terminal.stopReason);
   if (terminal.kind === "refusal") {
     if (ctx.settled) return;
@@ -363,7 +402,6 @@ function handleGrokResponse(
     ctx.resolveTurn();
     return;
   }
-  if (terminal.kind === "cancelled" && ctx.emittedToolCallIds.length > 0) return ctx.finishDone("tool_use");
   if (terminal.kind === "turn_limit") return failGrok(ctx, "grok_acp_turn_limit");
   if (terminal.kind === "cancelled") return failGrok(ctx, "grok_acp_cancelled");
   failGrok(ctx, "grok_acp_protocol");
@@ -374,7 +412,8 @@ export function handleGrokFrame(ctx: GrokTurnCtx, frame: ClassifiedAcpFrame): vo
   if (frame.kind === "notification") return handleGrokNotification(ctx, frame.method, frame.params);
   if (frame.kind === "request") {
     if (frame.method === "session/request_permission") {
-      if (ctx.stage.name === "prompt") recordCapturedTool(ctx, frame.params);
+      const p = frame.params as { sessionId?: unknown; toolCall?: unknown } | undefined;
+      if (p?.sessionId === undefined || p.sessionId === ctx.sessionId) recordCapturedTool(ctx, p?.toolCall ?? frame.params, true);
       writeJsonRpcFrame(ctx.params.child, buildPermissionCancelledFrame(frame.id));
       return;
     }

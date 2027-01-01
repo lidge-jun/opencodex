@@ -2,7 +2,8 @@
 import { didRunOptionalShutdownHooks } from "../../lib/optional-shutdown-hooks";
 import type { OcxMessage, OcxParsedRequest, OcxToolResultMessage } from "../../types";
 import type { AcpAccountSwitchGuard } from "./account-switch";
-import { UnsupportedAcpMediaError } from "./framing";
+import { createAcpMediaCollector, MAX_ACP_LINE_BYTES, UnsupportedAcpMediaError } from "./framing";
+import { fitAcpImages } from "./images";
 import { acpMcpToolResult, type AcpMcpToolResult } from "./parked-mcp";
 import { releaseAcpLiveChild, type AcpAttachStdout, type AcpParkedTurn } from "./parked-turn";
 import type { AcpTurnWorkspace } from "./process";
@@ -88,14 +89,20 @@ interface ParkedStoreState {
 }
 
 /** Results for exactly the parked calls, or why the open prompt cannot take them. */
-function readResults(messages: readonly OcxMessage[], callIds: readonly string[]):
-  { kind: "exact"; results: Map<string, AcpMcpToolResult> } | { kind: "mixed" } | { kind: "partial" } {
+async function readResults(
+  messages: readonly OcxMessage[], { turn: { callIds }, live }: ParkedEntry, { parsed, signal }: AcpResumeParkedParams,
+): Promise<{ kind: "exact"; results: Map<string, AcpMcpToolResult> } | { kind: "mixed" } | { kind: "partial" }> {
+  const notes: string[] = [];
   const expected = new Set(callIds);
   const found = new Map<string, OcxToolResultMessage>();
   let mixed = false;
   for (const message of messages) {
     if (message.role === "toolResult") {
       if (expected.has(message.toolCallId) && !found.has(message.toolCallId)) found.set(message.toolCallId, message);
+      else mixed = true;
+    } else if (message.role === "developer") {
+      if (typeof message.content === "string") notes.push(message.content);
+      else if (message.content.every(part => part.type === "text")) notes.push(message.content.map(part => part.text).join("\n"));
       else mixed = true;
     } else if (message.role === "assistant") {
       const calls = Array.isArray(message.content) ? message.content.filter(part => part.type === "toolCall") : [];
@@ -106,13 +113,25 @@ function readResults(messages: readonly OcxMessage[], callIds: readonly string[]
   }
   if (found.size < expected.size) return { kind: "partial" };
   if (mixed) return { kind: "mixed" };
-  try {
-    return { kind: "exact", results: new Map(Array.from(found, ([id, message]) => [id, acpMcpToolResult(message)])) };
-  } catch (error) {
-    // The prompt path reports unsupported media to the client.
-    if (error instanceof UnsupportedAcpMediaError) return { kind: "mixed" };
-    throw error;
+  const batch = [...found.values()];
+  if (!live.allowsImage && batch.some(item => Array.isArray(item.content) && item.content.some(part => part.type === "image"))) {
+    throw new UnsupportedAcpMediaError("This ACP session does not accept inline image attachments.");
   }
+  const fitted = await fitAcpImages({ ...parsed, context: { ...parsed.context, messages: batch } }, signal);
+  const collector = createAcpMediaCollector({
+    allowImages: live.allowsImage, allowAudio: live.allowsAudio, allowEmbeddedContext: live.allowsEmbeddedContext,
+  });
+  const results = new Map<string, AcpMcpToolResult>();
+  for (const item of fitted.context.messages) {
+    if (item.role !== "toolResult") continue;
+    const result = acpMcpToolResult(item, live, collector);
+    if (notes.length && item.toolCallId === callIds.at(-1)) result.content.push({ type: "text", text: "\n[context note]\n" + notes.join("\n") });
+    if (Buffer.byteLength(JSON.stringify(result)) > MAX_ACP_LINE_BYTES - 4096) {
+      throw new UnsupportedAcpMediaError("The ACP tool result exceeds the maximum frame size.");
+    }
+    results.set(item.toolCallId, result);
+  }
+  return { kind: "exact", results };
 }
 
 function unindexEntry(st: ParkedStoreState, entry: ParkedEntry): void {
@@ -230,11 +249,12 @@ async function resumeParkedTurn(st: ParkedStoreState, params: AcpResumeParkedPar
     return undefined;
   };
   let messages: OcxMessage[];
-  let read: ReturnType<typeof readResults>;
+  let read: Awaited<ReturnType<typeof readResults>>;
   try {
     if (!matchesParkedRequest(entry, params)) return giveUp("request_drift");
     messages = parsed.context.messages.slice(entry.historyMessages.length);
-    read = readResults(messages, turn.callIds);
+    read = await readResults(messages, entry, params);
+    if (!st.entries.has(entry)) return giveUp("lost");
   } catch (error) {
     giveUp("unreadable_request");
     throw error;

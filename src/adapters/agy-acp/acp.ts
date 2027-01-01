@@ -2,16 +2,12 @@
  * Agent Client Protocol (v1) framing for the official Antigravity CLI (`agy acp`). Delegates
  * generic JSON-RPC builders, usage mapping, and event conversion to `acp-core/framing.ts`, while
  * keeping Antigravity-specific built-in tool disabling, redacting frame classification, and
- * priority-weighted prompt budgeting (`./prompt-budget.ts`).
+ * priority-weighted prompt budgeting (`../acp-core/replay.ts`).
  */
 import {
   ACP_AUTH_REQUIRED,
-  MAX_ACP_IMAGE_ENCODED_BYTES,
-  MAX_ACP_IMAGES,
   MAX_ACP_LINE_BYTES,
-  MAX_ACP_PROMPT_BYTES,
   MAX_ACP_TOTAL_BYTES,
-  MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES,
   acpSessionUpdateToEvents,
   acpSystemPromptText,
   buildInitializeFrame,
@@ -31,12 +27,8 @@ import { classifyAgyPromptError, type AgyRecoveryPlan } from "./recovery";
 
 export {
   ACP_AUTH_REQUIRED,
-  MAX_ACP_IMAGE_ENCODED_BYTES,
-  MAX_ACP_IMAGES,
   MAX_ACP_LINE_BYTES,
-  MAX_ACP_PROMPT_BYTES,
   MAX_ACP_TOTAL_BYTES,
-  MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES,
   acpSessionUpdateToEvents as acpUpdateToEvents,
   acpSystemPromptText as acpSystemText,
   buildMethodNotFoundFrame as methodNotFoundFrame,
@@ -49,20 +41,19 @@ export {
 };
 export type { JsonRpcId };
 
-/** Character-unit alias matching {@link MAX_ACP_PROMPT_BYTES} for single-byte ASCII callers. */
-export const MAX_ACP_PROMPT_CHARS = MAX_ACP_PROMPT_BYTES;
+// Explicit task delegation has its own input limit, independent of routed history.
+export const MAX_ACP_PROMPT_BYTES = 180_000;
+export { MAX_ACP_PROMPT_BYTES as MAX_ACP_PROMPT_CHARS } from "../acp-core/prompt";
 
 /** Startup override of the saved restriction, shared with `./policy`. It never changes the built-ins below. */
 export { AGY_ACP_DELEGATION } from "./delegation";
 export {
   ACP_TRUNCATION_NOTICE,
-  UnsupportedAcpMedia,
-  acpPromptBlocks,
-  buildAcpPrompt,
+  UnsupportedAcpMediaError as UnsupportedAcpMedia,
   isCodexMetadataUserText,
-  parseAcpInlineImage,
-  type AcpPromptStats,
-} from "./prompt-budget";
+} from "../acp-core/prompt";
+export { buildAcpPrompt, type AcpPromptStats } from "../acp-core/replay";
+export { acpPromptBlocks } from "../acp-core/blocks";
 
 export function initializeFrame(id: JsonRpcId, clientVersion: string): JsonRpcFrame {
   // No client capabilities: the CLI must not delegate file system or terminal work to this proxy.

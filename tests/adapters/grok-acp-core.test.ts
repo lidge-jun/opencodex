@@ -791,8 +791,10 @@ describe("acp-core turn-io, live-child, and capture-turn", () => {
     const stdout = new PassThrough();
     const cancelChild = Object.assign(new EventEmitter(), { pid: 9997, exitCode: null, signalCode: null, stdin: new PassThrough(), stdout, stderr: new PassThrough(), kill: () => true }) as unknown as AcpChildProcess;
     expect((await waitForCancelSettlement({ child: cancelChild, sessionId: "s1", promptId: 5, promptReplied: false, initialTail: "", settleMs: 50, abortSignal: ac.signal, onFrame: () => {} })).replied).toBe(false);
-    const waiting = waitForCancelSettlement({ child: cancelChild, sessionId: "s1", promptId: 5, promptReplied: false, initialTail: "", settleMs: 200, onFrame: frame => { if (frame.throwMe) throw new RangeError("oversized"); } });
+    const received: unknown[] = [];
+    const waiting = waitForCancelSettlement({ child: cancelChild, sessionId: "s1", promptId: 5, promptReplied: false, initialTail: "", settleMs: 200, onFrame: frame => { if (frame.throwMe) throw new RangeError("oversized"); if (frame.sibling) received.push(frame.sibling); } });
     stdout.write('{"throwMe":true}\n{"jsonrpc":"2.0","id":5,"result":{"stopReason":"cancelled"}}\n');
-    expect((await waiting).replied).toBe(true);
+    stdout.write('{"sibling":"late"}\n');
+    expect((await waiting).replied).toBe(true); expect(received).toEqual(["late"]);
   });
 });

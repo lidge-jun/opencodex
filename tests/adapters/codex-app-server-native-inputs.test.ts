@@ -5,21 +5,13 @@ import { join } from "node:path";
 import type { IncomingMeta } from "../../src/adapters/base";
 import { MAX_HELD_OUTPUT_CODE_UNITS, MAX_HELD_OUTPUT_EVENTS, createCodexAppServerAdapter } from "../../src/adapters/codex-app-server/adapter";
 import {
-  CODEX_THREAD_ID_PLACEHOLDER_BYTES,
-  MAX_CODEX_AUDIO_BYTES,
-  MAX_CODEX_IMAGE_BYTES,
-  MAX_CODEX_PRE_SPAWN_FRAME_BYTES,
-  buildCodexTurnPlan,
-  buildCodexUserInput,
-  codexTurnFrameBytes,
+  CODEX_THREAD_ID_PLACEHOLDER_BYTES, MAX_CODEX_AUDIO_BYTES, MAX_CODEX_IMAGE_BYTES, MAX_CODEX_PRE_SPAWN_FRAME_BYTES,
+  buildCodexTurnPlan, buildCodexUserInput, codexTurnFrameBytes,
 } from "../../src/adapters/codex-app-server/input";
 import { CODEX_APP_SERVER_SIWC_ROTATION_BLOCKED } from "../../src/adapters/codex-app-server/policy";
 import { ensureCodexAppServerProfile, selectCodexAppServerProfile } from "../../src/adapters/codex-app-server/profiles";
 import {
-  MAX_APP_SERVER_FRAME_BYTES,
-  buildServerRequestDeclineFrame,
-  parseModelListPage,
-  type CodexUserInput,
+  MAX_APP_SERVER_FRAME_BYTES, buildServerRequestDeclineFrame, parseModelListPage, type CodexUserInput,
 } from "../../src/adapters/codex-app-server/protocol";
 import { codexTurnDeclaresTools, codexTurnRawMediaRefusal } from "../../src/adapters/codex-app-server/raw-media";
 import { createRegisteredAdapter } from "../../src/adapters/registry";
@@ -38,16 +30,11 @@ import type { AdapterEvent, OcxConfig, OcxMessage, OcxParsedRequest, OcxProvider
 import { requiresVisionPreprocessing } from "../../src/vision";
 import { writeFakeCli } from "../helpers/fake-cli";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
-
 const provider: OcxProviderConfig = {
   adapter: "codex-app-server",
   baseUrl: "https://developers.openai.com/codex/app-server",
-  authMode: "key",
-  keyOptional: true,
-  liveModels: false,
-  models: ["gpt-5.4"],
+  authMode: "key", keyOptional: true, liveModels: false, models: ["gpt-5.4"],
 } as OcxProviderConfig;
-
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const bytesOf = (magic: number[], size: number): Buffer => Buffer.concat([Buffer.from(magic)], size);
 const dataUrl = (mime: string, bytes: Buffer): string => `data:${mime};base64,${bytes.toString("base64")}`;
@@ -57,32 +44,23 @@ const WAV_BYTES = Buffer.from("RIFF0000WAVEfmt spoken question");
 const PNG = dataUrl("image/png", PNG_BYTES);
 const JPEG = dataUrl("image/jpeg", JPEG_BYTES);
 const WAV_BASE64 = WAV_BYTES.toString("base64");
-
 function request(content: unknown, overrides: Partial<OcxParsedRequest> = {}): OcxParsedRequest {
   return {
-    modelId: "gpt-5.4",
-    context: { messages: [{ role: "user", content, timestamp: 0 } as OcxMessage] },
-    options: {},
-    stream: true,
-    ...overrides,
+    modelId: "gpt-5.4", context: { messages: [{ role: "user", content, timestamp: 0 } as OcxMessage] },
+    options: {}, stream: true, ...overrides,
   } as OcxParsedRequest;
 }
-
 const incoming = (overrides: Partial<IncomingMeta> = {}): IncomingMeta =>
   ({ headers: new Headers(), translatorBudget: createTranslatorBudget(), ...overrides });
-
 const mediaBytes = (item: { url?: string }): Buffer => Buffer.from(item.url!.slice(item.url!.indexOf(",") + 1), "base64");
-
 let root = "";
 let configDir = "";
 let codexHome: IsolatedCodexHome | undefined;
 const savedEnv: Record<string, string | undefined> = {};
-
 function setEnv(name: string, value: string): void {
   if (!(name in savedEnv)) savedEnv[name] = process.env[name];
   process.env[name] = value;
 }
-
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "ocx-cas-native-"));
   configDir = join(root, "config");
@@ -92,7 +70,6 @@ beforeEach(async () => {
   await ensureCodexAppServerProfile("native", { configDir, defaultCodexHome: codexHome.path });
   selectCodexAppServerProfile("native", { configDir, defaultCodexHome: codexHome.path });
 });
-
 afterEach(() => {
   for (const [name, value] of Object.entries(savedEnv)) {
     if (value === undefined) delete process.env[name];
@@ -103,7 +80,6 @@ afterEach(() => {
   codexHome = undefined;
   rmSync(root, { recursive: true, force: true });
 });
-
 interface FakeServer {
   bin: string;
   /** The source that `bin` runs. On Windows `bin` is a `.cmd` shim beside it. */
@@ -113,7 +89,6 @@ interface FakeServer {
   turnLines(): string[];
   turn(): { threadId: string; input: CodexUserInput[]; [key: string]: unknown };
 }
-
 /** `onTurn` is script source that runs with `msg` (the turn request) and `send` in scope. */
 function fakeServer(
   onTurn?: string,
@@ -171,7 +146,6 @@ createInterface({ input: process.stdin }).on("line", line => {
     },
   };
 }
-
 async function runAdapter(
   server: FakeServer,
   parsed: OcxParsedRequest,
@@ -189,19 +163,16 @@ async function runAdapter(
     },
   });
   await adapter.runTurn!(parsed, incoming(meta), event => {
-    // A heartbeat only says the turn was accepted.
     if (event.type !== "heartbeat") events.push(event);
     onEvent(event);
   });
   return events;
 }
-
 function expectRefused(events: AdapterEvent[], code = "unsupported_input_modality"): Extract<AdapterEvent, { type: "error" }> {
   expect(events).toHaveLength(1);
   expect(events[0]).toMatchObject({ type: "error", status: 400, errorType: "invalid_request_error", code, retryable: false });
   return events[0] as Extract<AdapterEvent, { type: "error" }>;
 }
-
 async function withProxy<T>(server: FakeServer, run: (post: (path: string, body: unknown) => Promise<Response>) => Promise<T>): Promise<T> {
   setEnv("OPENCODEX_HOME", configDir);
   setEnv("OPENCODEX_CODEX_APP_SERVER_BIN", server.bin);
@@ -222,7 +193,6 @@ async function withProxy<T>(server: FakeServer, run: (post: (path: string, body:
     await proxy.stop(true);
   }
 }
-
 /** The chronological input both HTTP surfaces must produce for the same conversation. */
 function expectChronologicalMedia(input: CodexUserInput[]): void {
   expect(input.map(item => item.type)).toEqual(["text", "image", "text", "image", "text", "audio", "text"]);
@@ -241,17 +211,14 @@ function expectChronologicalMedia(input: CodexUserInput[]): void {
   expect(mediaBytes(clip).equals(WAV_BYTES)).toBe(true);
   expect(after.text).toBe("then answer");
 }
-
 const chatImage = (url: string, detail?: string) => ({ type: "image_url", image_url: { url, ...(detail ? { detail } : {}) } });
 const chatAudio = (data = WAV_BASE64, format = "wav") => ({ type: "input_audio", input_audio: { data, format } });
 const chatText = (text: string) => ({ type: "text", text });
-
 const CHAT_CONVERSATION = [
   { role: "user", content: [chatText("look at this"), chatImage(PNG, "high")] },
   { role: "assistant", content: "a chart" },
   { role: "user", content: [chatText("now this"), chatImage(JPEG), chatText("and listen"), chatAudio(), chatText("then answer")] },
 ];
-
 describe("codex-app-server native media over HTTP", () => {
   test("direct Chat sends decoded images and user audio to turn/start in order", async () => {
     const server = fakeServer();
@@ -262,8 +229,18 @@ describe("codex-app-server native media over HTTP", () => {
     });
     expect(body.choices[0]!.message.content).toBe("ok");
     expectChronologicalMedia(server.turn().input);
+    rmSync(join(root, "turns.jsonl"));
+    await withProxy(server, async post => {
+      const response = await post("/v1/chat/completions", { model: "codex-app-server/gpt-5.4", messages: [
+        { role: "assistant", tool_calls: [{ id: "prior", type: "function", function: { name: "read", arguments: "{}" } }] },
+        { role: "tool", tool_call_id: "prior", content: [chatText("photo"), chatImage(PNG)] },
+        { role: "user", content: "what is shown?" },
+      ] });
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain("ok");
+    });
+    expect(server.turn().input).toContainEqual({ type: "image", url: PNG });
   }, 25_000);
-
   test("Responses sends decoded images, user audio and turn options to turn/start in order", async () => {
     const server = fakeServer();
     const schema = { type: "object", properties: { answer: { type: "string" } }, required: ["answer"], additionalProperties: false };
@@ -295,7 +272,6 @@ describe("codex-app-server native media over HTTP", () => {
     expect(turn).not.toHaveProperty("serviceTier");
     expect(turn).not.toHaveProperty("disableImplicitProjectTrust");
   }, 25_000);
-
   test("HTTP requests a turn cannot hold answer 400 without starting a child", async () => {
     const server = fakeServer();
     const user = (part: unknown) => [{ role: "user", content: [chatText("look"), part] }];
@@ -317,10 +293,10 @@ describe("codex-app-server native media over HTTP", () => {
         { type: "function_call", call_id: "c1", name: "play", arguments: "{}" },
         { type: "function_call_output", call_id: "c1", output: [{ type: "input_audio", audio_url: `data:audio/wav;base64,${WAV_BASE64}` }] },
       ]],
-      ["tool-output image", [
+      ["file-backed tool-output image", [
         { type: "message", role: "user", content: [{ type: "input_text", text: "view" }] },
         { type: "function_call", call_id: "c1", name: "view", arguments: "{}" },
-        { type: "function_call_output", call_id: "c1", output: [{ type: "input_image", image_url: PNG }] },
+        { type: "function_call_output", call_id: "c1", output: [{ type: "input_image", file_id: "file-secret" }] },
       ]],
       ["file in an agent message", [{ type: "agent_message", content: [{ type: "input_file", file_id: "file-secret" }] }]],
       ["remote audio in an agent message", [{ type: "agent_message", content: [{ type: "input_audio", audio_url: "https://example.invalid/secret.wav" }] }]],
@@ -360,7 +336,6 @@ describe("codex-app-server native media over HTTP", () => {
     });
     expect(server.spawned()).toBe(false);
   }, 30_000);
-
   test("a rejection after the child starts keeps its status, code and message", async () => {
     const image = { type: "message", role: "user", content: [{ type: "input_image", image_url: PNG }] };
     const surfaces: Array<[string, unknown]> = [
@@ -371,6 +346,8 @@ describe("codex-app-server native media over HTTP", () => {
     ];
     const cases: Array<[string, number, string, string]> = [
       ["send({ id: msg.id, error: { code: -32602, message: 'secret' } });", 400, "unsupported_input_modality", "Update the Codex CLI"],
+      ["send({ id: msg.id, error: { code: 401, message: 'secret' } });", 401, "codex_app_server_auth_required", "not signed in"],
+      ["send({ id: msg.id, error: { code: 429, message: 'secret' } });", 429, "codex_app_server_rate_limited", "rate limit"],
       ["process.exit(3);", 502, "codex_app_server_protocol", "exited (code=3"],
     ];
     for (const [onTurn, status, code, message] of cases) {
@@ -391,7 +368,6 @@ describe("codex-app-server native media over HTTP", () => {
     }
   }, 40_000);
 });
-
 describe("codex-app-server client disconnects while the response is held", () => {
   const gone = (pid: number): boolean => {
     try { process.kill(pid, 0); return false; } catch { return true; }
@@ -409,7 +385,6 @@ describe("codex-app-server client disconnects while the response is held", () =>
     const deadline = Date.now() + 12_000;
     while (!ready() && Date.now() < deadline) await Bun.sleep(25);
   };
-
   for (const method of ["initialize", "model/list", "thread/start", "turn/start"]) {
     test(`an abort during ${method} leaves no child and no workspace`, async () => {
       const server = hanging(method);
@@ -441,10 +416,8 @@ describe("codex-app-server client disconnects while the response is held", () =>
     }, 30_000);
   }
 });
-
 describe("Chat projection keeps inline media for a union combo", () => {
   const body = { model: "gpt-5.4", messages: CHAT_CONVERSATION };
-
   test("the Responses projection carries every part in order when inline audio is allowed", () => {
     const projected = chatCompletionsToResponsesBody(body, { allowInlineAudio: true });
     expect((projected.input as Array<{ content: unknown }>).at(-1)!.content).toEqual([
@@ -456,7 +429,6 @@ describe("Chat projection keeps inline media for a union combo", () => {
     ]);
     expectChronologicalMedia(buildCodexUserInput(parseRequest(projected).context.messages));
   });
-
   test("the direct IR decoder builds the same conversation as the projection", () => {
     const bridge = parseRequest(chatCompletionsToResponsesBody(body, { allowInlineAudio: true })).context.messages;
     const direct = chatConversationToIr(body, "gpt-5.4", { allowUserAudio: true }).context.messages;
@@ -465,7 +437,6 @@ describe("Chat projection keeps inline media for a union combo", () => {
     const parts = direct.at(-1)!.content as unknown[];
     expect(parts[3]).toEqual({ type: "audio", data: WAV_BASE64, format: "wav", text: "[audio: wav]" });
   });
-
   test("the IR decoder admits only valid user audio, and only when the route allows it", () => {
     const decode = (role: string, part: unknown, allowUserAudio?: boolean) => () =>
       chatConversationToIr({ messages: [{ role: "user", content: "a" }, { role, tool_call_id: "c", content: [part] }] }, "m", { allowUserAudio });
@@ -478,9 +449,8 @@ describe("Chat projection keeps inline media for a union combo", () => {
       expect(decode(role, chatAudio(), true)).toThrow("cannot translate audio");
     }
   });
-
   test("Chat audio stays refused on routes without a native audio input", async () => {
-    for (const adapter of ["anthropic", "agy-acp", "grok-acp"]) {
+    for (const adapter of ["anthropic", "cursor-acp", "grok-acp", "vibe-acp"]) {
       const config = {
         port: 0,
         defaultProvider: "target",
@@ -496,7 +466,6 @@ describe("Chat projection keeps inline media for a union combo", () => {
     }
   });
 });
-
 describe("combo policy for codex-app-server", () => {
   test("a union combo that selects codex-app-server answers 403 and starts no child", async () => {
     const server = fakeServer();
@@ -534,11 +503,9 @@ describe("combo policy for codex-app-server", () => {
     expect(server.spawned()).toBe(false);
   });
 });
-
 describe("codex-app-server model input support", () => {
   const image = { type: "image", imageUrl: PNG };
   const audio = { type: "audio", data: WAV_BASE64, format: "wav", text: "[audio: wav]" };
-
   test("media the selected model cannot read is refused before the turn is sent", async () => {
     // The CLI would accept these turns and replace the attachment with a text note.
     const refused: Array<[Record<string, string[] | null> | "missing", unknown, string]> = [
@@ -560,7 +527,6 @@ describe("codex-app-server model input support", () => {
       expect(events.at(-1)).toMatchObject({ type: "done" });
     }
   }, 25_000);
-
   test("a model list that cannot be read whole ends the turn before it is sent", async () => {
     for (const catalog of ["malformed", "bad-cursor", "bad-row", "endless"] as const) {
       const server = fakeServer(undefined, undefined, catalog);
@@ -570,7 +536,6 @@ describe("codex-app-server model input support", () => {
       expect(server.turnLines()).toHaveLength(0);
     }
   });
-
   test("a model list page counts only when every row and the cursor are usable", () => {
     const row = { id: "gpt-5.4", model: "gpt-5.4" };
     expect(parseModelListPage({ data: [], nextCursor: null })).toEqual({});
@@ -581,7 +546,6 @@ describe("codex-app-server model input support", () => {
       { data: [], nextCursor: 42 }, { data: [], nextCursor: "" }, { data: [], nextCursor: {} },
     ]) expect(parseModelListPage(page)).toBeUndefined();
   });
-
   test("a detail the CLI cannot honor is left out so the image is still delivered", () => {
     const detail = (value: string) => (buildCodexUserInput([
       { role: "user", content: [{ ...image, detail: value }], timestamp: 0 } as unknown as OcxMessage,
@@ -589,12 +553,10 @@ describe("codex-app-server model input support", () => {
     expect(["auto", "high", "original", "low"].map(detail)).toEqual(["auto", "high", "original", undefined] as string[]);
   });
 });
-
 describe("codex-app-server input limits", () => {
   const user = (content: unknown): OcxMessage => ({ role: "user", content, timestamp: 0 }) as OcxMessage;
   const image = (imageUrl: string) => ({ type: "image", imageUrl });
   const audio = (data: string, format = "wav") => ({ type: "audio", data, format, text: "[audio]" });
-
   test("accepts each raster type by its magic bytes and normalizes the declared type", () => {
     const webp = Buffer.from("RIFF0000WEBPVP8 ");
     const gif = Buffer.from("GIF89a pixels");
@@ -609,7 +571,6 @@ describe("codex-app-server input limits", () => {
       { type: "audio", url: "data:audio/mpeg;base64,//uQAA==" },
     ]);
   });
-
   test("refuses every other part before a child starts, with no payload in the message", async () => {
     const server = fakeServer();
     const svg = Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>");
@@ -647,21 +608,19 @@ describe("codex-app-server input limits", () => {
     }
     expect(server.spawned()).toBe(false);
   });
-
   test("reads blocks the parser drops from the original body", () => {
     const responses = (item: unknown) => codexTurnRawMediaRefusal({ input: [item] });
     for (const type of ["localImage", "localAudio", "skill", "mention"]) {
       expect(responses({ role: "user", content: [{ type, path: "/private/secret" }] })).toContain("cannot reference local files");
       expect(responses({ type, path: "/private/secret" })).toContain("cannot reference local files");
     }
-    expect(responses({ role: "system", content: [{ type: "input_image", image_url: PNG }] })).toContain("user messages only");
+    expect(responses({ role: "system", content: [{ type: "input_image", image_url: PNG }] })).toContain("user messages or paired tool results only");
     expect(responses({ role: "user", content: [{ type: "input_image" }] })).toContain("inline base64");
     expect(responses({ type: "agent_message", content: [{ type: "input_image", image_url: PNG }] })).toBeUndefined();
     expect(responses({ role: "user", content: [{ type: "input_text", text: JSON.stringify({ type: "localImage" }) }] })).toBeUndefined();
     expect(codexTurnRawMediaRefusal(undefined)).toBeUndefined();
   });
-
-  test("holds each decoded cap at its exact byte", () => {
+  test("holds each decoded cap at its exact byte", async () => {
     const png = (size: number) => image(dataUrl("image/png", bytesOf(PNG_MAGIC, size)));
     const wav = (size: number) => audio(bytesOf([...WAV_BYTES], size).toString("base64"));
     const build = (parts: unknown[]) => () => buildCodexUserInput([user(parts)]);
@@ -674,19 +633,78 @@ describe("codex-app-server input limits", () => {
     expect(build([png(MAX_CODEX_IMAGE_BYTES), wav(twoMiB + 1)])).toThrow("5 MiB in one turn");
     expect(build(Array.from({ length: 16 }, () => image(PNG)))).not.toThrow();
     expect(build(Array.from({ length: 17 }, () => image(PNG)))).toThrow("at most 16 images");
+    const replay = (old: unknown[], latest: unknown) => buildCodexUserInput([user(old), user("x".repeat(200)), user([latest])], 80);
+    const label = { type: "text", text: "User:\n", text_elements: [] }, current = wav(3 * 1024 * 1024);
+    expect(replay(Array(16).fill(image(PNG)), image(JPEG))).toEqual([label, { type: "image", url: JPEG }]);
+    for (const old of [wav(twoMiB + 1), current]) expect(replay([old], current)).toEqual([label, { type: "audio", url: "data:audio/wav;base64," + current.data }]);
+    expect(replay([wav(twoMiB)], current).map(item => item.type)).toEqual(["text", "audio", "text", "audio"]);
+    const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=", "base64");
+    const note = Buffer.alloc(MAX_CODEX_IMAGE_BYTES, 32);
+    note.write("tEXtNote\0", 4);
+    note.writeUInt32BE(note.length - 12);
+    note.writeUInt32BE(Bun.hash.crc32(note.subarray(4, -4)) >>> 0, note.length - 4);
+    const large = dataUrl("image/png", Buffer.concat([pixel.subarray(0, -12), note, pixel.subarray(-12)]));
+    const server = fakeServer();
+    await withProxy(server, async post => {
+      const response = await post("/v1/responses", { model: "codex-app-server/gpt-5.4", stream: false,
+        input: [{ role: "user", content: [{ type: "input_image", image_url: large }] }] });
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain("ok");
+    });
+    const fitted = server.turn().input[0]!;
+    expect(fitted.type).toBe("image");
+    if (fitted.type === "image") expect(mediaBytes(fitted).length).toBeLessThanOrEqual(MAX_CODEX_IMAGE_BYTES);
   });
-
   test("keeps the current user turn ahead of history when the text budget runs out", () => {
     const old = { role: "user", content: [{ type: "text", text: "old ".repeat(50) }, image(PNG)], timestamp: 0 } as unknown as OcxMessage;
     const current = user([{ type: "text", text: "current question" }, image(JPEG)]);
     const trailing = { role: "toolResult", toolCallId: "c", toolName: "t", content: "result ".repeat(100), isError: false, timestamp: 0 } as unknown as OcxMessage;
-
+    const dropped = user([{ type: "text", text: "x".repeat(100) }, image("file:///invalid")]);
     const withoutTrailing = buildCodexUserInput([old, current], 80);
+    expect(buildCodexUserInput([dropped, current], 80)).toEqual(withoutTrailing);
+    const raw = parseRequest({ model: "gpt-5.4", input: [
+      { type: "message", role: "user", content: [{ type: "input_text", text: "x".repeat(3_000_000) }, { type: "localImage", path: "/private/old" }] },
+      { role: "user", content: "current question" },
+    ] });
+    expect(buildCodexTurnPlan(raw).params.input).toEqual([{ type: "text", text: "User:\ncurrent question", text_elements: [] }]);
+    const long = request("now");
+    long.context.messages.unshift(user([{ type: "text", text: "skill" + "x".repeat(400_000) }]));
+    const plan = buildCodexTurnPlan(long, { ...provider, modelContextWindows: { "gpt-5.4": 1_000_000 } });
+    expect(plan.params.input[0]).toMatchObject({ text: expect.stringContaining("skill") });
+    const pair = parseRequest({ model: "gpt-5.4", input: [
+      { type: "function_call", name: "read", call_id: "old", arguments: JSON.stringify({ file: "x".repeat(500) }) },
+      { type: "function_call_output", call_id: "old", output: "orphan" }, { role: "user", content: "now" },
+    ] });
+    expect(JSON.stringify(buildCodexUserInput(pair.context.messages, 80))).not.toContain("orphan");
+    const calls = ["a", "b"].map(call_id => ({ type: "function_call", call_id, name: call_id, arguments: "{}" }));
+    const results = calls.map(({ call_id }) => ({ type: "function_call_output", call_id, output: [{ type: "input_image", image_url: PNG }] }));
+    const split = parseRequest({ model: "gpt-5.4", input: [
+      calls[0], { role: "assistant", content: "commentary" }, calls[1], ...results, { role: "user", content: "now" },
+    ] });
+    expect(buildCodexTurnPlan(split).params.input.filter(item => item.type === "image")).toEqual(Array(2).fill({ type: "image", url: PNG }));
+    expect(buildCodexUserInput(split.context.messages, 80)).toEqual([{ type: "text", text: "User:\nnow", text_elements: [] }]);
+    const priority = parseRequest({ model: "gpt-5.4", input: [
+      { type: "function_call", name: "read", call_id: "guide", arguments: '{"file":"SKILL.md"}' },
+      { type: "function_call_output", call_id: "guide", output: "early playbook" },
+      { role: "assistant", content: "middle".repeat(36) }, { role: "user", content: "latest question" },
+      { type: "function_call", name: "recent", call_id: "last", arguments: "{}" },
+      { type: "function_call_output", call_id: "last", output: "latest result" },
+    ] });
+    const clipped = JSON.stringify(buildCodexUserInput(priority.context.messages, 340));
+    for (const text of ["SKILL.md", "early playbook", "latest question", "recent", "latest result"]) expect(clipped).toContain(text);
+    expect(clipped).not.toContain("middle");
+    const large = user([{ type: "text", text: "request".repeat(50_000) }]);
+    const last = { ...trailing, toolCallId: "last", content: [{ type: "text", text: "last value" }, image(JPEG)] } as OcxMessage;
+    const retained = buildCodexUserInput([large, priority.context.messages.at(-2)!, last]);
+    expect(retained.at(-1)).toEqual({ type: "image", url: JPEG });
+    expect(JSON.stringify(retained)).toContain("last value");
+    const batch = [priority.context.messages.at(-2)!, last];
+    const tight = Buffer.byteLength(buildCodexUserInput(batch).flatMap(item => item.type === "text" ? [item.text] : []).join("")) + 8;
+    expect(() => buildCodexUserInput([current, ...batch], tight)).toThrow("user request");
     expect(withoutTrailing).toEqual([
       { type: "text", text: "User:\ncurrent question", text_elements: [] },
       { type: "image", url: JPEG },
     ]);
-
     // A long later message is cut to what is left. It does not push out the user's turn.
     const withTrailing = buildCodexUserInput([old, current, trailing], 80);
     expect(withTrailing.slice(0, 2)).toEqual(withoutTrailing);
@@ -694,7 +712,6 @@ describe("codex-app-server input limits", () => {
     expect(texts[1]).toStartWith("\n\nTool:\n[tool result t]\nresult");
     expect(Buffer.byteLength(texts.join(""), "utf8")).toBeLessThanOrEqual(80);
   });
-
   test("cuts an oversized current message on a character boundary and keeps its media", () => {
     const input = buildCodexUserInput([user([{ type: "text", text: "가".repeat(40) }, image(PNG), { type: "text", text: "tail" }])], 50);
     expect(input).toEqual([
@@ -703,7 +720,6 @@ describe("codex-app-server input limits", () => {
     ]);
   });
 });
-
 describe("codex-app-server 8 MiB frame guard", () => {
   /** A request whose measured frame with `threadId` is exactly `target` bytes, padded through the output schema. */
   function requestWithFrame(threadId: string, target: number): OcxParsedRequest {
@@ -716,19 +732,16 @@ describe("codex-app-server 8 MiB frame guard", () => {
     return build(target - base);
   }
   const placeholder = "0".repeat(CODEX_THREAD_ID_PLACEHOLDER_BYTES);
-
   test("pre-spawn: the largest admitted envelope runs and one byte more starts no child", async () => {
     const server = fakeServer();
     expect(MAX_CODEX_PRE_SPAWN_FRAME_BYTES).toBe(8 * 1024 * 1024 - 65_536);
     const refusal = expectRefused(await runAdapter(server, requestWithFrame(placeholder, MAX_CODEX_PRE_SPAWN_FRAME_BYTES + 1)));
     expect(refusal.message).toContain("too large");
     expect(server.spawned()).toBe(false);
-
     const events = await runAdapter(server, requestWithFrame(placeholder, MAX_CODEX_PRE_SPAWN_FRAME_BYTES));
     expect(events.at(-1)).toMatchObject({ type: "done" });
     expect(server.turnLines()).toHaveLength(1);
   }, 25_000);
-
   for (const [name, longId] of [
     ["a long thread id", "t".repeat(70_000)],
     ["a thread id that grows when escaped", "\u0001".repeat(12_000)],
@@ -746,7 +759,6 @@ describe("codex-app-server 8 MiB frame guard", () => {
       expect(readdirSync(join(root, "workspaces"))).toEqual([]);
       const pid = Number(readFileSync(join(root, "spawned"), "utf8"));
       expect(() => process.kill(pid, 0)).toThrow();
-
       const exact = await runAdapter(server, requestWithFrame(longId, MAX_APP_SERVER_FRAME_BYTES));
       expect(exact.at(-1)).toMatchObject({ type: "done" });
       const [line] = server.turnLines();
@@ -754,7 +766,6 @@ describe("codex-app-server 8 MiB frame guard", () => {
     }, 25_000);
   }
 });
-
 describe("codex-app-server turn options and tools", () => {
   test("forwards only options the protocol names", () => {
     const options = (value: OcxParsedRequest["options"]) => {
@@ -771,7 +782,6 @@ describe("codex-app-server turn options and tools", () => {
     expect(options({ hideThinkingSummary: false })).toEqual({});
     expect(options({ textFormat: { type: "json_object" } })).toEqual({});
   });
-
   test("the shared tier policy forwards a caller tier without advertising a Fast lane", () => {
     const policy = fastPolicyForModel(provider, "gpt-5.4", "codex-app-server");
     for (const tier of ["fast", "flex", "default", "priority"]) {
@@ -780,12 +790,10 @@ describe("codex-app-server turn options and tools", () => {
     expect(tierValueAfterDecision(decideTier(policy, true, undefined), undefined)).toBeUndefined();
     expect(serviceTierSupportForModel(provider, "gpt-5.4", "codex-app-server")).toBe(false);
   });
-
   test("images reach the adapter without the vision description step", () => {
     const config = { providers: { "codex-app-server": provider } } as unknown as OcxConfig;
     expect(requiresVisionPreprocessing(config, provider, "gpt-5.4", "codex-app-server")).toBe(false);
   });
-
   test("refuses client tools before a child starts unless tool_choice is none", async () => {
     const server = fakeServer();
     const tool = { name: "lookup", description: "", parameters: { type: "object" } };
@@ -810,13 +818,11 @@ describe("codex-app-server turn options and tools", () => {
     await createRegisteredAdapter(provider).runTurn!(restricted, incoming(), event => { events.push(event); });
     expect(expectRefused(events).message).toContain("allowed_callers");
     expect(server.spawned()).toBe(false);
-
     const allowed = await runAdapter(server, request("hi", { context, options: { toolChoice: "none" } } as Partial<OcxParsedRequest>));
     expect(allowed.at(-1)).toMatchObject({ type: "done" });
     expect(JSON.stringify(server.turn())).not.toContain("lookup");
   });
 });
-
 describe("codex-app-server notifications and server requests", () => {
   test("cancels an MCP elicitation and still declines every approval", () => {
     expect(buildServerRequestDeclineFrame(1, "mcpServer/elicitation/request")).toEqual({ id: 1, result: { action: "cancel" } });
@@ -832,7 +838,6 @@ describe("codex-app-server notifications and server requests", () => {
     const delta = (itemId, text) => send({ method: "item/agentMessage/delta", params: { threadId, turnId: "trn_1", itemId, delta: text } });
     ${notifications}
     send({ method: "turn/completed", params: { threadId, turn: { id: "trn_1", status: "completed", error: null, items: [] } } });`;
-
   test("uses a completed message only when its text never streamed", async () => {
     const silent = await runAdapter(fakeServer(turnWith(`
       completed({ type: "userMessage", id: "u1", content: [] });
@@ -853,7 +858,6 @@ describe("codex-app-server notifications and server requests", () => {
 describe("codex-app-server rejects native input it does not know", () => {
   const withImage = () => request([{ type: "text", text: "look" }, { type: "image", imageUrl: PNG }]);
   const withOptions = () => request("hi", { options: { hideThinkingSummary: true } });
-
   test("an invalid-request rejection is a 400 and the turn is never resent", async () => {
     for (const code of [-32602, -32600]) {
       const server = fakeServer(`send({ id: msg.id, error: { code: ${code}, message: "unknown variant secret-detail" } });`);
@@ -874,12 +878,10 @@ describe("codex-app-server rejects native input it does not know", () => {
       rmSync(join(root, "turns.jsonl"));
     }
   }, 25_000);
-
   test("a rejected effort is a 400 like any other option", async () => {
     const server = fakeServer('send({ id: msg.id, error: { code: -32602, message: "x" } });');
     expectRefused(await runAdapter(server, request("hi", { options: { reasoning: "high" } })), "unsupported_capability");
   });
-
   test("output that arrives before the turn/start result waits for it", async () => {
     const early = 'send({ method: "item/agentMessage/delta", params: { threadId, turnId: "trn_1", itemId: "i1", delta: "early" } });';
     // Rejected: the early text belongs to no accepted turn, so only the refusal is reported.
@@ -900,7 +902,6 @@ describe("codex-app-server rejects native input it does not know", () => {
       expect(events[0]).toEqual({ type: "text_delta", text: "early" });
     }
   });
-
   test("an abort while held output is released stops the rest", async () => {
     // Held output is released by the turn/start result, or by a turn that ends before it.
     for (const release of [
@@ -920,7 +921,6 @@ describe("codex-app-server rejects native input it does not know", () => {
       expect(() => process.kill(Number(readFileSync(join(root, "spawned"), "utf8")), 0)).toThrow();
     }
   });
-
   test("held output is bounded by count and by size", async () => {
     const accept = 'send({ id: msg.id, result: { turn: { id: "trn_1", status: "inProgress", error: null, items: [] } } });'
       + 'send({ method: "turn/completed", params: { threadId, turn: { id: "trn_1", status: "completed", error: null, items: [] } } });';
@@ -938,7 +938,6 @@ describe("codex-app-server rejects native input it does not know", () => {
       expect(events[0]).toMatchObject({ type: "error", status: 502, code: "codex_app_server_protocol", retryable: false });
     }
   });
-
   test("a child that exits before the turn is sent also names the exit", async () => {
     const server = fakeServer();
     writeFileSync(server.script, readFileSync(server.script, "utf8").replace("const msg = JSON.parse(line);", "process.exit(4);"), { mode: 0o755 });
@@ -947,7 +946,6 @@ describe("codex-app-server rejects native input it does not know", () => {
     expect(events[0]).toMatchObject({ type: "error", status: 502, code: "codex_app_server_protocol", retryable: false });
     expect((events[0] as { message: string }).message).toContain("exited (code=4");
   });
-
   test("a child that exits before any output is a non-retryable 502 naming the exit", async () => {
     const server = fakeServer("process.stderr.write('secret stderr'); process.exit(3);");
     for (const parsed of [withImage(), withOptions(), request("hi")]) {

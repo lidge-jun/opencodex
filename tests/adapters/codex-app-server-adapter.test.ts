@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../src/types";
 import type { IncomingMeta } from "../../src/adapters/base";
+import { isProxyError } from "../../src/lib/client-error-body";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import { createRequestExecutionBudget } from "../../src/lib/request-execution-budget";
 import { SendBudgetExhaustedError } from "../../src/lib/upstream-retry";
@@ -25,7 +26,6 @@ import {
   threadStartRequest,
 } from "../../src/adapters/codex-app-server/protocol";
 import { writeFakeCli } from "../helpers/fake-cli";
-
 function makeRequest(text = "Hello from test"): OcxParsedRequest {
   return {
     modelId: "gpt-5.4",
@@ -37,7 +37,6 @@ function makeRequest(text = "Hello from test"): OcxParsedRequest {
     stream: true,
   };
 }
-
 function makeIncoming(overrides: Partial<IncomingMeta> = {}): IncomingMeta {
   return {
     headers: new Headers(),
@@ -45,23 +44,18 @@ function makeIncoming(overrides: Partial<IncomingMeta> = {}): IncomingMeta {
     ...overrides,
   };
 }
-
 const provider: OcxProviderConfig = {
   baseUrl: "https://developers.openai.com/codex/app-server",
   adapter: "codex-app-server",
   models: ["gpt-5.4"],
 };
-
 describe("codex-app-server adapter & process lifecycle", () => {
   let rootTmp: string;
   let configDir: string;
   let fakeDefaultCodexHome: string;
-
-  /** Heartbeats only signal that the turn was accepted; these tests assert the content events. */
   function collect(events: AdapterEvent[], event: AdapterEvent): void {
     if (event.type !== "heartbeat") events.push(event);
   }
-
   beforeEach(() => {
     rootTmp = mkdtempSync(join(tmpdir(), "ocx-cas-adapter-"));
     configDir = join(rootTmp, "ocx-config");
@@ -69,12 +63,10 @@ describe("codex-app-server adapter & process lifecycle", () => {
     mkdirSync(configDir, { recursive: true, mode: 0o700 });
     mkdirSync(fakeDefaultCodexHome, { recursive: true, mode: 0o700 });
   });
-
   afterEach(() => {
     resetOptionalShutdownHooksForTests();
     rmSync(rootTmp, { recursive: true, force: true });
   });
-
   function writeFakeAppServer(name: string, scriptBody: string): string {
     return writeFakeCli(join(rootTmp, name), scriptBody + "\n");
   }
@@ -435,6 +427,7 @@ describe("codex-app-server adapter & process lifecycle", () => {
       resolveBinary: () => rateLimitBin,
     });
     await rlAdapter.runTurn!(makeRequest("hi"), makeIncoming(), ev => collect(rlEvents, ev));
+    expect(isProxyError(rlEvents[0]!)).toBe(true);
     expect(rlEvents[0]).toMatchObject({
       type: "error",
       status: 429,
@@ -458,6 +451,11 @@ describe("codex-app-server adapter & process lifecycle", () => {
       retryable: false,
     });
 
+    writeFileSync(join(configDir, "codex-app-server-selected-profile"), "invalid/secret");
+    const invalid: AdapterEvent[] = [];
+    await noProfileAdapter.runTurn!(makeRequest(), makeIncoming(), ev => collect(invalid, ev));
+    expect(invalid).toMatchObject([{ code: "codex_app_server_profile_unavailable", status: 400, retryable: false }]);
+    expect(JSON.stringify(invalid)).not.toContain("secret");
     await ensureCodexAppServerProfile("proxy-test", {
       configDir,
       defaultCodexHome: fakeDefaultCodexHome,
@@ -510,6 +508,7 @@ describe("codex-app-server adapter & process lifecycle", () => {
   test("locks down local tools/skills, bypasses OpenCodex shims, and preserves symlinked multi-call launcher argv[0]", async () => {
     // Verify launch args and thread/start lockdown config disable shell/exec/image/agent/web (and never pass mcp_servers={})
     expect(CODEX_APP_SERVER_ARGS).toContain("features.shell_tool=false");
+    expect(CODEX_APP_SERVER_ARGS).toContain("features.apply_patch_freeform=false");
     expect(CODEX_APP_SERVER_ARGS).toContain("features.unified_exec=false");
     expect(CODEX_APP_SERVER_ARGS).toContain("features.view_image=false");
     expect(CODEX_APP_SERVER_ARGS).toContain("features.multi_agent=false");
@@ -522,6 +521,7 @@ describe("codex-app-server adapter & process lifecycle", () => {
       disabledSkillPaths: ["/home/user/.agents/skills/hostskill/SKILL.md"],
     });
     expect((tsReq.params as Record<string, unknown>).approvalPolicy).toBe("untrusted");
+    expect(tsReq.params).toMatchObject({ baseInstructions: "", config: { "features.apply_patch_freeform": false } });
     expect((tsReq.params as Record<string, unknown>).sandbox).toBe("read-only");
     expect((tsReq.params as Record<string, unknown>).config).toEqual({
       ...CODEX_APP_SERVER_LOCKDOWN_CONFIG,

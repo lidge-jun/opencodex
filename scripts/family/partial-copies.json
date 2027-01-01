@@ -66,6 +66,10 @@
     {
       "path": "native/ocx-acp/src/port_seams.rs",
       "reason": "Supplies the names that the copied modules import."
+    },
+    {
+      "path": "native/ocx-acp/src/turn/output.rs",
+      "reason": "Recognizes the GOAT credential prefix while streaming output through the shared redaction crate."
     }
   ]
 }
