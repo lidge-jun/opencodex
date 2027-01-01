@@ -1,5 +1,6 @@
 import { isPassiveRead } from "../../lib/passive-read";
 import { projectUsageApps } from "../../usage/app-breakdown";
+import { HAS_UNPRICED_ATTEMPT } from "../../usage/summary-contract";
 import type { ParsedUsageSource } from "../../usage/source-filter";
 import type { CachedUsageSummary } from "./usage-summary-cache";
 
@@ -8,7 +9,7 @@ function costEstimateComplete(report: CachedUsageSummary, invalidRows: boolean |
   return invalidRows === false && !report.usageIncomplete && !report.historyTruncated
     && !report.entriesTruncated && report.entriesDropped === 0
     && Number.isFinite(s.estimatedCostUsd) && s.estimatedCostUsd >= 0
-    && s.pricedRequests === s.requests && s.unpricedRequests === 0
+    && !s[HAS_UNPRICED_ATTEMPT] && s.pricedRequests === s.requests && s.unpricedRequests === 0
     && s.unmeteredRequests === 0 && s.unreportedRequests === 0
     && s.unresolvedSends === 0 && s.sends === s.settledSends;
 }

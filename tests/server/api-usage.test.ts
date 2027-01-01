@@ -131,12 +131,12 @@ describe("GET /api/usage", () => {
         else expect(report.filter).toBeUndefined();
       }
       const cached = getUsageSummaryCacheEntry("7d:all")!;
-      expect(cached.shapeVersion).toBe(3);
-      setUsageSummaryCacheEntry("7d:all", { ...cached, shapeVersion: 2,
+      expect(cached.shapeVersion).toBe(4);
+      setUsageSummaryCacheEntry("7d:all", { ...cached, shapeVersion: 3,
         summary: { ...cached.summary, summary: { ...cached.summary.summary, requests: 999 } } });
       const refreshed = await fetch(new URL("/api/usage?range=7d", server.url));
       expect((await refreshed.json()).summary).toMatchObject({ requests: 3, breakdownRequests: 3 });
-      expect(getUsageSummaryCacheEntry("7d:all")?.shapeVersion).toBe(3);
+      expect(getUsageSummaryCacheEntry("7d:all")?.shapeVersion).toBe(4);
       for (const query of ["classifierStage=bad", "classifierStage=", "classifierStage=all&classifierStage=all",
         "classifierStage=stage1&jev=1", "classifierStage=all&failures=1"]) {
         expect((await fetch(new URL(`/api/usage?${query}`, server.url))).status).toBe(400);

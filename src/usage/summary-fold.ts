@@ -307,6 +307,7 @@ export function foldEntryAttributions(
     const facts = (attempt ? attemptStatusFact(attempt) : requestStatusFact(attribution.usageStatus))
       | (measured ? REQUEST_MEASURED : 0)
       | (estimate ? REQUEST_PRICED : spentNothing(attempt) ? 0 : REQUEST_UNPRICED);
+    if (facts & REQUEST_UNPRICED) partition.hasUnpricedAttempt = true;
     const provider = baseProviderLabel(attribution.provider);
     const modelKey = usageModelKey(provider, attribution.model);
     bytes += upsertBreakdownAttribution(

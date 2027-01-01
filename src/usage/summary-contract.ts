@@ -14,7 +14,9 @@ export const MAX_USAGE_DAY_BUCKETS = 366;
 export const DAY_MS = 86_400_000;
 export const MAX_USAGE_MODEL_BREAKDOWN_ROWS = 256;
 /** Bumped when cached aggregates cannot reconstruct accumulator output (`saved-totals.ts`). */
-export const USAGE_SUMMARY_SHAPE_VERSION = 3;
+export const USAGE_SUMMARY_SHAPE_VERSION = 4;
+/** Internal coverage evidence on merged totals. Keep it out of JSON and passive Link responses. */
+export const HAS_UNPRICED_ATTEMPT = Symbol("hasUnpricedAttempt");
 export const LEGACY_AMBIGUOUS_ACCOUNT_LABEL = "legacy-ambiguous";
 
 export const REQUEST_REPORTED = 1 << 0;
@@ -37,6 +39,7 @@ export const ESTIMATED_OVERLAP_BYTES = 128;
 export const ESTIMATED_OVERLAP_MODEL_BYTES = 256;
 
 export interface UsageSummaryTotals {
+  [HAS_UNPRICED_ATTEMPT]?: true;
   requests: number;
   attemptCount: number;
   measuredRequests: number;
@@ -277,6 +280,7 @@ export interface UsageAccountAccumulator {
 }
 
 export interface UsagePartition {
+  hasUnpricedAttempt?: true;
   date: string;
   dayStart: number;
   surface: UsagePartitionSurface;
