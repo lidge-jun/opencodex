@@ -100,12 +100,14 @@ function registerKeptSidecars(configDir: string, path: string): void {
   }
 }
 
+type BudgetStoreId = "api-key-budgets" | "provider-spend";
+
 /** Throws when a newer build wrote the store. A database without a recorded version passes. */
-function assertSchemaSupported(db: Database): void {
+function assertSchemaSupported(db: Database, storeId: BudgetStoreId): void {
   const columns = db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('meta')").all().map(column => column.name);
   if (!columns.includes("key") || !columns.includes("value")) return;
   const recorded = db.query<{ value: unknown }, []>("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value;
-  if (recorded !== undefined && recorded !== null) assertStoreFormatSupported("api-key-budgets", Number(recorded));
+  if (recorded !== undefined && recorded !== null) assertStoreFormatSupported(storeId, Number(recorded));
 }
 
 /**
@@ -116,25 +118,26 @@ const openStores = new Set<ApiKeyBudgetStore>();
 let closesAtExit = false;
 
 export class ApiKeyBudgetStore {
-  private constructor(private readonly db: Database, readonly path: string) {
+  private constructor(private readonly db: Database, readonly path: string, private readonly storeId: BudgetStoreId) {
     openStores.add(this);
     if (closesAtExit) return;
     closesAtExit = true;
     process.once("exit", () => { for (const store of openStores) store.close(); });
   }
 
-  static open(configDir: string, path: string, options: { create: boolean }): ApiKeyBudgetStore | null {
+  static open(configDir: string, path: string, options: { create: boolean; storeId?: BudgetStoreId }): ApiKeyBudgetStore | null {
+    const storeId = options.storeId ?? "api-key-budgets";
     const existed = existsSync(path);
     if (!existed && !options.create) return null;
     assertNotRealHomeUnderTest(configDir);
     preparePrivateSqliteDatabase(path);
     reserveReaderDescriptors();
-    if (existed) readSqliteWithoutWriting(path, assertSchemaSupported);
+    if (existed) readSqliteWithoutWriting(path, db => assertSchemaSupported(db, storeId));
     const db = new Database(path, { create: true });
     try {
       db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
       // Again on this connection: a newer build may have written the store since the read above.
-      assertSchemaSupported(db);
+      assertSchemaSupported(db, storeId);
       const tables = db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'").all()
         .map(row => row.name);
       if (tables.length > 0 && !tables.includes("usage_days")) throw new ApiKeyBudgetStoreForeignError();
@@ -158,7 +161,7 @@ export class ApiKeyBudgetStore {
       // The version is checked once more in the transaction that prepares the tables: a newer build
       // may have upgraded them since, and the rebuilds below drop tables without a known column.
       db.transaction(() => {
-        assertSchemaSupported(db);
+        assertSchemaSupported(db, storeId);
         // Aliases recorded before they named their budget (never released) cannot say which budget
         // they carry, so their table is recreated.
         const aliasColumns = db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('usage_aliases')").all();
@@ -178,7 +181,7 @@ export class ApiKeyBudgetStore {
       }).immediate();
       // A store created here registered its names above; only a file a crash left needs this.
       if (existed) registerKeptSidecars(configDir, path);
-      return new ApiKeyBudgetStore(db, path);
+      return new ApiKeyBudgetStore(db, path, storeId);
     } catch (error) {
       if (error instanceof StateStoreForwardFormatError) closeWithoutCheckpoint(db, path);
       else try { db.close(); } catch { /* already closed */ }
@@ -187,11 +190,11 @@ export class ApiKeyBudgetStore {
   }
 
   private read<T>(run: () => T): T {
-    return this.db.transaction(() => { assertSchemaSupported(this.db); return run(); })();
+    return this.db.transaction(() => { assertSchemaSupported(this.db, this.storeId); return run(); })();
   }
 
   private write<T>(run: () => T): T {
-    return this.db.transaction(() => { assertSchemaSupported(this.db); return run(); }).immediate();
+    return this.db.transaction(() => { assertSchemaSupported(this.db, this.storeId); return run(); }).immediate();
   }
 
   getMeta(key: string): string | undefined {
@@ -315,7 +318,7 @@ export class ApiKeyBudgetStore {
 
   close(): void {
     if (!openStores.delete(this)) return;
-    try { assertSchemaSupported(this.db); }
+    try { assertSchemaSupported(this.db, this.storeId); }
     // A version that cannot be read may be a newer one as well.
     catch { return closeWithoutCheckpoint(this.db, this.path); }
     try { this.db.close(); } catch { /* already closed */ }

@@ -12,6 +12,7 @@ import { getConfigPath } from "./paths";
 import { assertWriterEpoch } from "../runtime/home-lease";
 import { configRebaseDeletionKeys, pendingConfigDeletionKeys, projectConfigRebaseProvenance } from "./rebase-provenance";
 import { clientConnectionSchema } from "./schema/leaf-validators";
+import { spendFields } from "./schema/spend";
 import { projectRemovedOpenCodeFreeSnapshot } from "./removed-opencode-free-backup";
 import { configDiagnosticsFromRaw } from "./diagnostics";
 import { assertConfigNotNewer } from "./newer-version";
@@ -116,8 +117,13 @@ function failClosedClientPersistenceError(
  * build does not know.
  */
 export function persistConfigUnlocked(
-  config: OcxConfig, { deleted = pendingConfigDeletionKeys(config), held, removed, editsChecked, replaceEngine, onPublished }: ConfigWriterIntent & {
+  config: OcxConfig, {
+    deleted = pendingConfigDeletionKeys(config), held, removed, writerBaseline, editsChecked = writerBaseline !== undefined,
+    replaceEngine, replaceProviderSpendLimits, onPublished,
+  }: ConfigWriterIntent & {
+    writerBaseline?: Pick<OcxConfig, "providerSpendLimits">;
     replaceEngine?: boolean;
+    replaceProviderSpendLimits?: boolean;
     /** Called with the bytes of the file once they are in place, before any step that can still fail. */
     onPublished?: (bytes: string) => void;
   } = {},
@@ -147,7 +153,15 @@ export function persistConfigUnlocked(
   }), rawBeforeWrite);
   // Whole snapshots can predate an engine set or reset. Only a scoped change or an
   // explicit, admitted import owns this slot. Leave the live projection untouched.
-  const output = { ...document };
+  const output: Record<string, unknown> = { ...document };
+  // An unrelated save must preserve invalid edits, including edits made after startup.
+  // Without a readable snapshot retain the blocking marker rather than disabling limits.
+  const edited = replaceProviderSpendLimits || (writerBaseline && !Bun.deepEquals(writerBaseline.providerSpendLimits, config.providerSpendLimits));
+  if (deleted.has("providerSpendLimits")) delete output.providerSpendLimits;
+  else if (config.providerSpendLimits === null ||
+    (!edited && !spendFields.providerSpendLimits.safeParse(rawBeforeWrite?.providerSpendLimits).success)) {
+    output.providerSpendLimits = rawBeforeWrite ? rawBeforeWrite.providerSpendLimits : null;
+  }
   let opaqueEngine: string | undefined;
   if (snapshot && !replaceEngine && !deleted.has("engine")) {
     const { value, raw } = snapshot;

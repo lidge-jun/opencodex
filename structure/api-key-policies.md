@@ -75,8 +75,12 @@ older logs. Removing all rules pauses collection and preserves recorded totals.
 
 This is a soft threshold on local cost estimates. A request can cross it, and requests
 already in flight may finish. There is no billing API lookup or reservation of future cost.
-Each attempt counts toward its own provider. Unpriced reported usage or an unmeasured
-successful attempt blocks that provider for the period. A storage failure blocks configured
+Each attempt counts toward its routed provider, including a namespaced account in a combo.
+Unpriced usage or an unresolved search send blocks that provider for the period.
+Malformed rules on disk preserve the listener and credentials but block budget-controlled
+destinations on reload until corrected. Unrelated saves preserve malformed rules even if
+edited after startup. If the file disappears or becomes unreadable while the policy is
+blocked, saving retains a blocking marker. A storage failure blocks configured
 routes. An incomplete write marker persists across restarts and requires reconciliation.
 The existing admission scope returns HTTP 403 with `key_budget_exceeded` or
 `key_budget_usage_unavailable`. Traffic outside the proxy is invisible to these limits.

@@ -1433,6 +1433,30 @@ Remote `https:` images and failed or empty descriptions are not cached.
 Anthropic OAuth sidecars reuse opencodex's existing Claude Code OAuth fingerprint. Soak-test the
 intended account and workload.
 
+## Shared provider spend limits
+
+Set `providerSpendLimits` in `config.json` to share a USD threshold across local clients and configured keys.
+Use the routed provider ID. Each key's own restrictions still apply.
+
+```json
+{
+  "providerSpendLimits": [
+    { "provider": "openai", "period": "month", "limitUsd": 50 },
+    { "provider": "anthropic", "period": "week", "limitUsd": 10 }
+  ]
+}
+```
+
+Choose `day`, `week` (Monday start), `month` or `total` (no reset). Periods use UTC.
+Collection starts on the first admission with a rule enabled. Earlier logs are not imported.
+Omitting the setting or using an empty list pauses collection and keeps the recorded totals.
+
+These are soft limits based on local price estimates. Concurrent requests can overshoot because
+the proxy records finalized usage without reserving funds. An exhausted limit returns HTTP 403
+with `key_budget_exceeded`. Missing prices or unknown spend can block that provider for the period
+with `key_budget_usage_unavailable`. If a hand edit makes the policy invalid, the proxy keeps the
+rest of the configuration and blocks budget-controlled destinations until you correct the rules.
+
 ## Remote Hub keys and defaults
 
 `runtimeRole` defaults to `standalone`. A hub uses `hub.managementPublicOrigin`, loopback-only `hub.managementIngress` (`enabled:false` when absent), and exact `remoteGui.allowedTailscaleUsers` (empty when absent). A client data key lives in `service-api-token`, never `config.json`; rotation may temporarily create `service-api-token.prev`. Usage stores are not mirrored.
