@@ -193,6 +193,9 @@ export const KEY_BUDGET_EXCEEDED = "key_budget_exceeded";
  * import is running, or budget storage cannot be read). Temporary: the client waits and retries.
  */
 export const KEY_BUDGET_USAGE_UNAVAILABLE = "key_budget_usage_unavailable";
+export function isBudgetRefusalCode(code: unknown): code is typeof KEY_BUDGET_EXCEEDED | typeof KEY_BUDGET_USAGE_UNAVAILABLE {
+  return code === KEY_BUDGET_EXCEEDED || code === KEY_BUDGET_USAGE_UNAVAILABLE;
+}
 
 /** A request that asked for a destination its key may not reach. */
 export class AdmissionModelDeniedError extends Error {

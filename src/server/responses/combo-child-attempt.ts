@@ -13,7 +13,7 @@ import { ComboCodexAccountBindingUnavailableError, type RouteResult } from "../.
 import { fallbackTriggerForStatus, guardFallbackHop } from "../../routing/fallback-policy";
 import type { OcxProviderConfig, OcxUsage } from "../../types";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
-import { AdmissionModelDeniedError, admissionModelDeniedResponse, earliestReopeningRefusal, projectAdmissionModelDeniedLog, routeAllowedByScope } from "../admission-model-scope";
+import { AdmissionModelDeniedError, admissionModelDeniedResponse, earliestReopeningRefusal, projectAdmissionModelDeniedLog, providerReservationScope, routeAllowedByScope } from "../admission-model-scope";
 import { applyDroidResponsesReasoningDefault } from "../droid-reasoning-default";
 import { supportedLadderFor } from "../effort-policy";
 import { bindLinkTurnChild } from "../link-turn";
@@ -388,7 +388,10 @@ export function prepareComboChildAttempt(args: {
       if (jevSendRefusal) return jevSendRefusal;
       if (pinnedSend && pinnedRouteChanged()) return toolLoopTargetUnavailableResponse();
       if (preservedModel !== undefined && childRoute.route !== undefined && childRoute.route.modelId !== preservedModel) return comboModelChangeRefused();
-      return jevFallback.sendConsentRefusal(pick.target, targetRoute, childRoute.route);
+      const consent = jevFallback.sendConsentRefusal(pick.target, targetRoute, childRoute.route);
+      if (consent || !nativeChild) return consent;
+      const hold = providerReservationScope(liveConfig, nativeChild.route.providerName, options.turnAdmissionLease);
+      if (hold) return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(clientModelLabel, nativeChild.route, hold), logCtx));
     };
     return { deferCodexResetDerivedCooldown, comboSpeedTiers, nativeChild, sendRefusal };
   };

@@ -1441,7 +1441,7 @@ Use the routed provider ID. Each key's own restrictions still apply.
 ```json
 {
   "providerSpendLimits": [
-    { "provider": "openai", "period": "month", "limitUsd": 50 },
+    { "provider": "openai", "period": "month", "limitUsd": 50, "reserveUsd": 0.6 },
     { "provider": "anthropic", "period": "week", "limitUsd": 10 }
   ]
 }
@@ -1451,8 +1451,11 @@ Choose `day`, `week` (Monday start), `month` or `total` (no reset). Periods use 
 Collection starts on the first admission with a rule enabled. Earlier logs are not imported.
 Omitting the setting or using an empty list pauses collection and keeps the recorded totals.
 
-These are soft limits based on local price estimates. Concurrent requests can overshoot because
-the proxy records finalized usage without reserving funds. An exhausted limit returns HTTP 403
+Optional `reserveUsd` holds headroom for each active turn on Chat, Responses and standalone Images.
+The largest hold for a provider counts once against all its windows until the turn finishes or
+is cancelled. Holds are local to one proxy process. Omit the field to count only finalized usage.
+These are soft limits based on local estimates. Actual costs can exceed the hold, and concurrent
+requests can overshoot the limit. An exhausted limit returns HTTP 403
 with `key_budget_exceeded`. Missing prices or unknown spend can block that provider for the period
 with `key_budget_usage_unavailable`. If a hand edit makes the policy invalid, the proxy keeps the
 rest of the configuration and blocks budget-controlled destinations until you correct the rules.

@@ -100,7 +100,7 @@ import type { AdmissionLease } from "../lib/admission";
 import {
   admissionModelDeniedResponse, projectAdmissionModelDeniedLog,
   AdmissionModelDeniedError,
-  MODEL_NOT_ALLOWED_FOR_KEY,
+  MODEL_NOT_ALLOWED_FOR_KEY, isBudgetRefusalCode,
   assertRouteAllowedByScope,
   providerReservationScope, resolveAdmissionModelScope,
 } from "./admission-model-scope";
@@ -262,7 +262,7 @@ async function handleChatCompletionsWithBudget(
   const hostPolicy = selfFetchPolicy ? selfFetchHostPolicy(listenerPolicy, selfFetchPolicy, logIds?.admission) : listenerPolicy;
   const advisorAdmissionPolicy = callerPolicy ? intersectAdmissionPolicies(hostPolicy, callerPolicy) : hostPolicy;
   const admission = callerPolicy ? inheritAdmissionPolicy(logIds?.admission, advisorAdmissionPolicy) : logIds?.admission;
-  const inheritedAdmissionScope = callerPolicy ? advisorAdmissionPolicy.modelScope : undefined;
+  const inheritedAdmissionScope = callerPolicy ? resolveAdmissionModelScope(config, admission) : undefined;
   // An internal hop spends on behalf of the request that caused it, so its usage rows, and the
   // budgets of that request's key, name the originating admission instead of this listener's.
   const origin = callerPolicy?.usageAttribution;
@@ -331,7 +331,7 @@ async function handleChatCompletionsWithBudget(
     );
     // Native Chat must check its own destination; translated xAI OAuth turns
     // preview the billed Fast lane before their final Responses scope check.
-    assertRouteAllowedByScope(inheritedAdmissionScope ?? resolveAdmissionModelScope(config, logIds?.admission), clientFacingModelLabel(requestedModel), {
+    assertRouteAllowedByScope(inheritedAdmissionScope ?? resolveAdmissionModelScope(config, admission), clientFacingModelLabel(requestedModel), {
       providerName: route.providerName,
       modelId: previewXaiOauthWireModel({ options: {
         serviceTier: typeof chatBody.service_tier === "string" ? chatBody.service_tier : undefined,
@@ -813,8 +813,8 @@ async function handleChatCompletionsWithBudget(
       upstream.status === 403
       && isProxyError(upstream)
       && (
-        upstreamCode === AGY_ACP_INTERACTIVE_ONLY
-        || upstreamCode === AGY_ACP_LOCAL_ONLY
+        isBudgetRefusalCode(upstreamCode)
+        || upstreamCode === AGY_ACP_INTERACTIVE_ONLY || upstreamCode === AGY_ACP_LOCAL_ONLY
         || upstreamCode === CLAUDE_CLI_INTERACTIVE_ONLY
         || upstreamCode === CLAUDE_CLI_LOCAL_ONLY
       )

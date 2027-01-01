@@ -17,6 +17,7 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
 import { SEARCH_RESPONSE_MAX_BYTES } from "../../src/server/search";
 import { runDevinProviderMergeStartupMigration } from "../../src/providers/devin-provider-merge-migration";
+import { configDiagnosticsFromRaw } from "../../src/config/diagnostics";
 import { rewriteProviderReferences } from "../../src/providers/provider-id-rewrite";
 
 const previous = process.env.OPENCODEX_HOME;
@@ -50,6 +51,15 @@ function turn() {
     release() { for (const lease of releases) lease.release(); },
   };
 }
+
+test("exact micros fit while fractional micros round up", () => {
+  for (const reserveUsd of [0.0079, 0.0079001]) {
+    const lease = turn();
+    const result = reserveProviderTurn([{ ...limits[0], reserveUsd, limitUsd: reserveUsd }], "openai", lease);
+    expect(!!result).toBe(reserveUsd > 0.0079);
+    lease.release();
+  }
+});
 
 test("holds share all windows, allow exact fits and release only once", () => {
   const rules = [{ ...limits[0], reserveUsd: 1 }, { ...limits[0], period: "day" as const, limitUsd: 2 }];
@@ -90,14 +100,24 @@ test("a transferred stream holds its slot until cancellation and cannot reclaim 
   }
 });
 
-test("a pending Chat request blocks concurrent Chat and Responses before dispatch", async () => {
+test.each([true, false])("pending Chat blocks concurrent requests with native combos %s", async nativeChatCombos => {
   const started = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
   let sends = 0;
-  const upstream = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch() {
+  const upstream = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
     sends++;
     started.resolve();
     if (sends === 1) await finish.promise;
+    if ((await request.json() as { stream?: boolean }).stream) {
+      const chunk = { id: "chatcmpl-test", object: "chat.completion.chunk", created: 1, model: "gpt-5.5" };
+      const frames = [
+        { ...chunk, choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: null }] },
+        { ...chunk, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+        { ...chunk, choices: [], usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } },
+      ];
+      return new Response(frames.map(frame => "data: " + JSON.stringify(frame) + "\n\n").join("") + "data: [DONE]\n\n",
+        { headers: { "content-type": "text/event-stream" } });
+    }
     return Response.json({ id: "chatcmpl-test", object: "chat.completion", created: 1, model: "gpt-5.5",
       choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
       usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } });
@@ -105,17 +125,19 @@ test("a pending Chat request blocks concurrent Chat and Responses before dispatc
   saveConfig({ port: 0, hostname: "127.0.0.1", defaultProvider: "test", providers: {
     test: { adapter: "openai-chat", authMode: "key", apiKey: "synthetic", baseUrl: upstream.url + "v1",
       allowPrivateNetwork: true, models: ["gpt-5.5"] },
-  }, providerSpendLimits: [{ provider: "test", period: "day", limitUsd: 1, reserveUsd: 0.6 }] });
+  }, combos: { daily: { strategy: "failover", targets: [{ provider: "test", model: "gpt-5.5" }] } },
+    protocols: { rollout: { nativeChatCombos } },
+    providerSpendLimits: [{ provider: "test", period: "day", limitUsd: 1, reserveUsd: 0.6 }] });
   const server = startServer(0);
-  const send = (chat: boolean) => fetch(new URL(chat ? "/v1/chat/completions" : "/v1/responses", server.url), {
+  const send = (chat: boolean, model = "test/gpt-5.5") => fetch(new URL(chat ? "/v1/chat/completions" : "/v1/responses", server.url), {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ model: "test/gpt-5.5", ...(chat ? { messages: [{ role: "user", content: "hi" }] } : { input: "hi" }) }),
+    body: JSON.stringify({ model, ...(chat ? { messages: [{ role: "user", content: "hi" }] } : { input: "hi" }) }),
   });
   try {
-    const first = send(true);
+    const first = send(true, "combo/daily");
     await Promise.race([started.promise, first.then(async res => { throw new Error(await res.text()); })]);
-    for (const chat of [true, false]) {
-      const blocked = await send(chat);
+    for (const [chat, model] of [[true, "combo/daily"], [true, "test/gpt-5.5"], [false, "test/gpt-5.5"]] as const) {
+      const blocked = await send(chat, model);
       expect(await blocked.json()).toMatchObject({ error: { code: "key_budget_exceeded" } });
       expect(blocked.status).toBe(403);
     }
@@ -129,14 +151,29 @@ test("a pending Chat request blocks concurrent Chat and Responses before dispatc
   }
 });
 
+test("a live save adopts limits added on disk without provenance", () => {
+  const raw = { port: 12789, defaultProvider: "openai", providers: {} };
+  writeFileSync(getConfigPath(), JSON.stringify(raw));
+  const config = loadConfig();
+  armClaudeCodeBaseline(config);
+  writeFileSync(getConfigPath(), JSON.stringify({ ...raw, providerSpendLimits: limits }));
+  config.port++;
+  saveConfigPreservingClaudeCode(config);
+  expect(config.providerSpendLimits).toEqual(limits);
+  expect(loadConfig().providerSpendLimits).toEqual(limits);
+});
+
 test("malformed limits preserve the listener and credentials but close admission", () => {
   saveConfig({ port: 12789, defaultProvider: "custom", providers: {
     custom: { adapter: "openai-chat", baseUrl: "https://example.test/v1", disabled: true, models: ["gpt-test"] },
   }, apiKeys: [{ id: "local-key", name: "test", key: "ocx_" + "a".repeat(48), createdAt: new Date().toISOString() }] });
   const file = getConfigPath();
   const raw = JSON.parse(readFileSync(file, "utf8"));
-  for (const invalid of [[...limits, { ...limits[0], provider: "custom", limitUsd: 0 }], null, "bad"]) {
+  for (const invalid of [[{ ...limits[0], reserveUSd: 1 }], [...limits, { ...limits[0], provider: "custom", limitUsd: 0 }], null, "bad"]) {
     const text = JSON.stringify({ ...raw, providerSpendLimits: invalid });
+    const diagnostics = configDiagnosticsFromRaw(text);
+    expect(diagnostics.config).toMatchObject({ port: 12789, providerSpendLimits: null });
+    expect(diagnostics.config.providers.custom).toBeDefined();
     writeFileSync(file, text);
     const loaded = loadConfig();
     expect(loaded.port).toBe(12789);
@@ -222,10 +259,11 @@ test("shared limits follow a provider migration and preserve the invalid-policy 
     "devin-cli": { adapter: "devin" as const, baseUrl: "https://server.codeium.com", authMode: "oauth" as const },
   }, providerSpendLimits: [{ ...limits[0], provider: "devin-cli" }, ...limits] };
   saveConfig(config);
+  resolveAdmissionModelScope(config, undefined);
+  recordProviderSpend({ ...row("unknown"), provider: "devin-cli", model: "unknown-price" });
   const migrated = runDevinProviderMergeStartupMigration(config);
   expect(loadConfig().providerSpendLimits?.map(rule => rule.provider)).toEqual(["devin", "openai"]);
-  resolveAdmissionModelScope(migrated, undefined);
-  recordProviderSpend({ ...row("unknown"), provider: "devin", model: "unknown-price" });
+  closeProviderSpend();
   expect(destinationAllowedByScope(resolveAdmissionModelScope(migrated, undefined), { providerName: "devin" })).toBeFalse();
   migrated.providerSpendLimits = null;
   rewriteProviderReferences(migrated, "devin", "another");

@@ -30,6 +30,26 @@ function ledger() {
   return active;
 }
 
+// Startup migrations persist aliases before saving config. A retry or failed save leaves
+// the original buckets readable and never copies a charge twice.
+export function carryProviderSpend(before: Limits, after: Limits): void {
+  before?.forEach((rule, index) => {
+    const next = after?.[index];
+    if (!next || next.provider === rule.provider) return;
+    const from = budgetProviderKey(rule.provider).toLowerCase();
+    const to = budgetProviderKey(next.provider).toLowerCase();
+    ledger().store.addAliases([{ keyId: to, budgetId: "provider", from: { provider: from }, to: { provider: to } }]);
+  });
+}
+
+function providerBuckets(store: ApiKeyBudgetStore, key: string, since: string | null) {
+  const keys = new Set([key]);
+  for (const id of keys) {
+    for (const alias of store.aliases(id)) if (alias.from.provider) keys.add(alias.from.provider);
+  }
+  return [...keys].flatMap(id => store.buckets(id, since));
+}
+
 export function providerSpendExclusions(limits: Limits, now = Date.now(), additionalMicros = 0): BudgetExclusion[] | undefined {
   if (limits === null) return [{ budgetId: "provider-invalid", resetsAt: null, unavailable: true }];
   if (!limits?.length) {
@@ -47,7 +67,7 @@ export function providerSpendExclusions(limits: Limits, now = Date.now(), additi
         excluded.push({ ...rule, unavailable: true });
         continue;
       }
-      const rows = store.buckets(key.toLowerCase(), start === null ? null : utcDayKey(start));
+      const rows = providerBuckets(store, key.toLowerCase(), start === null ? null : utcDayKey(start));
       if (rows.some(row => row.unpricedRequests > 0)) excluded.push({ ...rule, unavailable: true });
       else {
         const used = rows.reduce((sum, row) => sum + row.costMicroUsd, 0);
@@ -69,7 +89,9 @@ export function reserveProviderTurn(limits: Limits, provider: string, turn: Admi
   if (!limits?.some(rule => rule.reserveUsd !== undefined)) return;
   const key = budgetProviderKey(provider).toLowerCase();
   const matching = limits.filter(rule => budgetProviderKey(rule.provider).toLowerCase() === key);
-  const amount = Math.ceil(Math.max(0, ...matching.map(rule => rule.reserveUsd ?? 0)) * 1e6);
+  const reserve = Math.max(0, ...matching.map(rule => rule.reserveUsd ?? 0));
+  const rounded = Math.round(reserve * 1e6);
+  const amount = rounded / 1e6 < reserve ? rounded + 1 : rounded;
   if (!amount) return;
   const slot = JSON.stringify([getConfigDir(), key]);
   if (turn && owners.get(turn)?.has(slot)) return;

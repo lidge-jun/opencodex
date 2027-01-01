@@ -885,7 +885,7 @@ export function saveConfigPreservingClaudeCode(
             // An absent Reserve value reads as off, so a disk-only value is never left behind.
             ...RESERVE_CAPABILITY_KEYS,
             // The CLI can enable recovery while the server still has no recovery section.
-            "compactionRecovery",
+            "compactionRecovery", "providerSpendLimits",
             // A later build may have added an engine preference since startup.
             "engine",
             // A cooperating worker can reserve the first idle window after server startup.

@@ -447,15 +447,15 @@ async function tryCcaImageGeneration(
   let upstream: Response;
   try {
     try {
+      const body = JSON.stringify(envelope);
+      logCtx.standaloneSent = true;
       upstream = await fetch(`${baseUrl}/v1internal:generateContent`, {
-        method: "POST",
-        redirect: "manual",
+        method: "POST", redirect: "manual", body,
         headers: {
           "Content-Type": "application/json",
           "Authorization": `Bearer ${token}`,
           "User-Agent": ANTIGRAVITY_REQUEST_UA,
         },
-        body: JSON.stringify(envelope),
         signal: linkedSignal.signal,
       });
     } catch (err) {
@@ -669,7 +669,7 @@ async function handleXaiImageRelay(
       return xaiImageAuthMissing();
     }
     if (!token) return xaiImageAuthMissing();
-    logCtx.provider = "xai";
+    logCtx.provider = found.name;
     logCtx.model = bridgeModel;
     const result = await callXaiImages(
       {
@@ -683,8 +683,8 @@ async function handleXaiImageRelay(
         imageUrls,
       },
       { baseUrl: "https://api.x.ai/v1", token },
-      linkedSignal.signal,
-      timeoutMs,
+      linkedSignal.signal, timeoutMs,
+      () => { logCtx.standaloneSent = true; },
     );
     const data: Array<{ b64_json: string }> = [];
     let spentDecoded = 0;
@@ -1036,12 +1036,12 @@ export async function handleImages(
   try {
     // Images POSTs create paid, non-idempotent work. One fetch only: no reset retry without a
     // source-proven idempotency contract.
+    const requestBody = JSON.stringify(isolateCodexPoolClientMetadata(
+      body, forward?.authContext.kind === "pool" ? forward.authContext.chatgptAccountId : undefined,
+    ));
+    logCtx.standaloneSent = true;
     upstreamResponse = await fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(isolateCodexPoolClientMetadata(
-        body, forward?.authContext.kind === "pool" ? forward.authContext.chatgptAccountId : undefined,
-      )),
+      method: "POST", headers, body: requestBody,
       signal: linkedSignal.signal,
       // Do not follow a cross-origin 3xx while carrying Codex credentials. Bun strips
       // `Authorization` across origins but forwards nonstandard headers, so

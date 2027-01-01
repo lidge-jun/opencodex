@@ -169,6 +169,18 @@ test("naming the refusal marker in a scope grants nothing", async () => {
   expect(upstreamCalls).toEqual([]);
 });
 
+test("failed xAI sends retain the custom provider and dispatch marker", async () => {
+  globalThis.fetch = (async () => Response.json({ error: "upstream failure" }, { status: 502 })) as unknown as typeof fetch;
+  const ctx = logContext();
+  const response = await handleImages(imagesRequest({ model: "gpt-image-1", prompt: "cat" }),
+    config({}, { images: { bridgeEnabled: true }, providers: {
+      custom: { adapter: "openai-chat", baseUrl: "https://api.x.ai/v1", apiKey: "fixture-xai-key", authMode: "key" },
+    } } as Partial<OcxConfig>), "generations", ctx, undefined, UNSCOPED);
+  expect(response.status).toBeGreaterThanOrEqual(400);
+  expect(ctx.provider).toBe("custom");
+  expect(ctx.standaloneSent).toBeTrue();
+});
+
 test("the xAI image bridge is a destination the scope covers", async () => {
   const response = await handleImages(
     imagesRequest({ model: "gpt-image-1", prompt: "a cat" }),

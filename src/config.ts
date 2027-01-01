@@ -165,8 +165,8 @@ import { persistConfigUnlocked, readRawConfigJson } from "./config/persist-unloc
 import { withConfigMutationLockSync, bumpGenerationForCooperatingConfigWrite } from "./config/mutation-lock";
 import { getDefaultConfig } from "./config/proxy-env";
 import { assertConfigSavable, ConfigNewerVersionError, newerConfigVersion } from "./config/newer-version";
+import { prepareConfigLoad } from "./config/unknown-config-fields";
 import { newerConfigView } from "./config/newer-config-view";
-import { ignoreUnknownConfigFields } from "./config/unknown-config-fields";
 import { configSchema } from "./config/schema/config-schema";
 import { adoptPersistedTelemetry } from "./config/live-reconcile";
 import { carryPersistedTelemetry } from "./config/telemetry-carry";
@@ -174,7 +174,6 @@ import { sanitizeOpenCodeOverridesForLoad } from "./config/opencode-wire-upgrade
 import { projectRemovedOpenCodeFreeSnapshot } from "./config/removed-opencode-free-backup";
 import {
   hardenExistingSecret,
-  normalizeApiKeyIds,
   normalizeClaudeSubagentEffort,
   normalizeNativeSubagentSync,
   sanitizeAliasesForLoad,
@@ -239,7 +238,7 @@ function loadConfigUnobserved(): OcxConfig {
     const parsed = JSON.parse(bytes.toString("utf-8").replace(/^\uFEFF/, ""));
     const newer = newerConfigVersion(parsed);
     if (newer) return newerConfigView(parsed, newer, configPath);
-    ignoreUnknownConfigFields(parsed);
+    const loadedConfig = prepareConfigLoad(parsed);
     projectRemovedOpenCodeFreeSnapshot(parsed, { path: configPath, bytes });
     sanitizeOpenCodeOverridesForLoad(parsed);
     sanitizeAliasesForLoad(parsed);
@@ -253,16 +252,6 @@ function loadConfigUnobserved(): OcxConfig {
     sanitizeCreditPriceForLoad(parsed);
     sanitizeBatchAccessForLoad(parsed);
     sanitizeCapabilityDeclarationsForLoad(parsed);
-    // Keep listener and credential settings intact even when a hand-edited policy is invalid.
-    const invalidLimits = !configSchema.shape.providerSpendLimits.safeParse(parsed?.providerSpendLimits).success;
-    if (invalidLimits) {
-      console.warn("[config] Invalid providerSpendLimits. Budgeted routes are blocked until the policy is corrected.");
-      delete parsed.providerSpendLimits;
-    }
-    const loadedConfig = (candidate: OcxConfig) => {
-      if (invalidLimits) candidate.providerSpendLimits = null;
-      return normalizeApiKeyIds(candidate);
-    };
     const result = configSchema.safeParse(parsed);
     if (result.success) {
       const config = loadedConfig(result.data as OcxConfig);
