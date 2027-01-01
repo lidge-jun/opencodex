@@ -41,6 +41,7 @@ export interface DynamicTools {
   conversationHash?: string;
   results: Map<string, DynamicToolCallResult>;
   resultMedia?: CodexMediaBudget;
+  currentNotes: ReadonlySet<OcxMessage>;
 }
 
 function unsupported(): never {
@@ -89,7 +90,7 @@ function followsCodexCall(messages: OcxMessage[], index: number): boolean {
 }
 
 /** A result-only continuation may include history and the calls the client is answering. */
-function currentResults(parsed: OcxParsedRequest, notes: string[]): OcxToolResultMessage[] {
+function currentResults(parsed: OcxParsedRequest, notes: Map<OcxMessage, string>): OcxToolResultMessage[] {
   const { messages } = parsed.context;
   const start = parsed._currentInputMessageStart ?? 0;
   let first = messages.length;
@@ -102,7 +103,7 @@ function currentResults(parsed: OcxParsedRequest, notes: string[]): OcxToolResul
   const tail: OcxToolResultMessage[] = [];
   for (const message of messages.slice(first)) {
     if (message.role === "toolResult") tail.push(message);
-    else notes.push(contextNote(message)!);
+    else notes.set(message, contextNote(message)!);
   }
   const ids = new Set(tail.map(result => result.toolCallId));
   // The store distinguishes consumed history from live calls, even without an assistant reply.
@@ -153,7 +154,7 @@ function checkRawCatalog(body: unknown, names: ReadonlySet<string>): void {
 export function dynamicToolsFor(parsed: OcxParsedRequest, media = new CodexMediaBudget()): DynamicTools | undefined {
   if (parsed._compactionRequest) return;
   const { messages, tools = [] } = parsed.context;
-  const notes: string[] = [];
+  const notes = new Map<OcxMessage, string>();
   const tail = currentResults(parsed, notes);
   const hasIssuedId = tail.some(message => typeof message.toolCallId === "string" && message.toolCallId.startsWith("ocx_cas_"));
   const body = parsed._rawBody;
@@ -170,7 +171,7 @@ export function dynamicToolsFor(parsed: OcxParsedRequest, media = new CodexMedia
     return { type: "function", name: tool.name, description: tool.description ?? "", inputSchema: tool.parameters };
   });
   checkRawCatalog(body, names);
-  const results = resultsFor(hasIssuedId ? tail : [], media, notes);
+  const results = resultsFor(hasIssuedId ? tail : [], media, [...notes.values()]);
   if (!hasIssuedId && tail.length) {
     const historical = new Set(messages.flatMap(message => message.role === "assistant"
       ? message.content.flatMap(part => part.type === "toolCall" ? [part.id] : []) : []));
@@ -186,6 +187,7 @@ export function dynamicToolsFor(parsed: OcxParsedRequest, media = new CodexMedia
   try {
     return {
       owner, model: parsed.modelId, specs, results,
+      currentNotes: new Set(notes.keys()),
       resultMedia: results.size && media.needsFit ? media : undefined,
       conversationHash: conversation.length ? canonicalHistoryPrefixHash(conversation) : undefined,
       systemHash: createHash("sha256").update(JSON.stringify(parsed.context.systemPrompt ?? [])).digest("hex"),

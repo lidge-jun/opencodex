@@ -99,6 +99,7 @@ interface RetainedInput {
   messages: readonly OcxMessage[];
   selected: ReadonlySet<OcxMessage>;
   active?: ReadonlyMap<string, unknown>;
+  currentNotes?: ReadonlySet<OcxMessage>;
 }
 
 function omittedItems(input: unknown[], retained: RetainedInput, resultIds?: ReadonlySet<string>): Set<unknown> {
@@ -108,7 +109,7 @@ function omittedItems(input: unknown[], retained: RetainedInput, resultIds?: Rea
     const raw = input.filter(item => isRec(item) && (item.type === "message" || !item.type) && item.role === role);
     const parsed = messages.filter(message => message.role === role);
     if (raw.length !== parsed.length) continue;
-    parsed.forEach((message, index) => { if (!selected.has(message)) omitted.add(raw[index]); });
+    parsed.forEach((message, index) => { if (!selected.has(message) && !retained.currentNotes?.has(message)) omitted.add(raw[index]); });
   }
   const ids = new Set<string>();
   for (const message of messages) {
@@ -136,6 +137,11 @@ export function codexTurnRawMediaRefusal(
       if (!isRec(item) || omitted?.has(item)) continue;
       // An `agent_message` reaches the model as a user turn. A bare block has no role to carry it.
       const user = item.role === "user" || item.type === "agent_message";
+      if (retained?.currentNotes?.size && item.role === "developer" && typeof item.content !== "string"
+        && (!Array.isArray(item.content) || item.content.some(part => !isRec(part)
+          || (part.type !== "input_text" && part.type !== "text") || typeof part.text !== "string"))) {
+        return CODEX_INPUT_REFUSALS.otherPart;
+      }
       const result = item.type === "function_call_output" && typeof item.call_id === "string" && resultIds?.has(item.call_id);
       if (result && typeof item.output !== "string" && !Array.isArray(item.output)) return CODEX_INPUT_REFUSALS.otherPart;
       if (result && Array.isArray(item.output)) {

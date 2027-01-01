@@ -1,4 +1,5 @@
 /** D8 policy guard for the separate `codex-app-server` provider adapter. */
+import type { IncomingMeta } from "../base";
 import { validCodexAppServerProfileName, type CodexAppServerProfileAuthKind } from "./profiles";
 
 export const CODEX_APP_SERVER_SIWC_ROTATION_BLOCKED = "codex_app_server_siwc_rotation_blocked";
@@ -18,6 +19,10 @@ export type CodexAppServerSelectionTrigger =
   | "quota_exhausted"
   | "rate_limit"
   | "error_failover";
+
+export function automatedCodexTurn(input: Pick<IncomingMeta, "comboAttempt" | "subagentFallback" | "policyRoute" | "internalDecisionCall">): boolean {
+  return input.comboAttempt === true || input.subagentFallback === true || input.policyRoute === true || input.internalDecisionCall === true;
+}
 
 interface SiwcRotationPolicyInput {
   readonly authKind: CodexAppServerAuthKind;

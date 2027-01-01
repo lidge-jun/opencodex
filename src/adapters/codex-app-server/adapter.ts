@@ -25,7 +25,7 @@ import {
   type CodexTurnWorkspace,
 } from "./client";
 import {
-  codexAppServerTurnPolicyRefusal,
+  automatedCodexTurn, codexAppServerTurnPolicyRefusal,
   type CodexAppServerSelectionMode,
   type CodexAppServerSelectionTrigger,
 } from "./policy";
@@ -100,12 +100,13 @@ interface CodexAppServerAdapterDeps {
   turnTimeoutMs?: number;
 }
 
-function selectTurnProfile(deps: CodexAppServerAdapterDeps): CodexAppServerProfile | ErrorEvent {
+function selectTurnProfile(deps: CodexAppServerAdapterDeps, incoming: IncomingMeta): CodexAppServerProfile | ErrorEvent {
+  const automated = automatedCodexTurn(incoming);
   let selectedProfileName: string | undefined;
   try {
     selectedProfileName = deps.profileName ?? getSelectedCodexAppServerProfile({ configDir: deps.configDir });
   } catch {
-    return codexAppServerFailure("codex_app_server_profile_unavailable");
+    if (!automated) return codexAppServerFailure("codex_app_server_profile_unavailable");
   }
   let profile: CodexAppServerProfile | undefined;
   if (selectedProfileName) {
@@ -122,11 +123,11 @@ function selectTurnProfile(deps: CodexAppServerAdapterDeps): CodexAppServerProfi
 
   const policyRefusal = codexAppServerTurnPolicyRefusal({
     authKind: profile?.authKind ?? "unknown",
-    selectionMode: deps.selectionMode ?? "manual",
+    selectionMode: automated ? "pool_failover" : deps.selectionMode ?? "manual",
     profileName: selectedProfileName,
     candidateProfiles: deps.candidateProfiles,
-    triggeredBy: deps.triggeredBy,
-    allowOpenAiCodexPoolFallback: deps.allowOpenAiCodexPoolFallback,
+    triggeredBy: automated ? "error_failover" : deps.triggeredBy,
+    allowOpenAiCodexPoolFallback: incoming.comboAttempt || deps.allowOpenAiCodexPoolFallback,
   });
   if (policyRefusal) {
     return markProxyError<ErrorEvent>({
@@ -163,7 +164,7 @@ export function createCodexAppServerAdapter(
     async runTurn(parsed: OcxParsedRequest, incoming: IncomingMeta, emit: (event: AdapterEvent) => void) {
       if (incoming.abortSignal?.aborted) return;
 
-      const profile = selectTurnProfile(deps);
+      const profile = selectTurnProfile(deps, incoming);
       if ("type" in profile) {
         emit(profile);
         return;

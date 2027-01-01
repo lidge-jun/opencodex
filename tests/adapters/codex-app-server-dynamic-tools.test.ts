@@ -25,9 +25,7 @@ const provider = {
   authMode: "key", keyOptional: true, liveModels: false, models: ["gpt-5.4"],
 } as OcxProviderConfig;
 const png = "data:image/png;base64,iVBORw0KGgo=";
-let root: string;
-let configDir: string;
-let spaces: string;
+let root: string, configDir: string, spaces: string;
 let lifetime: AbortController;
 beforeEach(async () => {
   lifetime = new AbortController();
@@ -115,15 +113,12 @@ function request(lifetime: AbortController, ids: string[] = []): OcxParsedReques
   return {
     _acpResumeOwner: { key: "thread-a", signal: lifetime.signal },
     modelId: "gpt-5.4", stream: true, options: {},
-    context: {
-      tools: [tool],
-      messages: [
+    context: { tools: [tool], messages: [
         { role: "user", content: "look up", timestamp: 0 },
         ...ids.map(toolCallId => ({
           role: "toolResult" as const, toolCallId, toolName: tool.name, isError: false, content: "found", timestamp: 1,
         })),
-      ],
-    },
+    ] },
   };
 }
 function imageReply(ids: string[], imageUrl = png): OcxParsedRequest {
@@ -366,6 +361,7 @@ describe("codex-app-server dynamic tools", () => {
     selectCodexAppServerProfile("second", { configDir });
     refused(await child.run(parsed));
     selectCodexAppServerProfile("first", { configDir });
+    expect(await child.run(parsed, { policyRoute: true })).toMatchObject([{ type: "error", status: 403, retryable: false }]);
     expect(child.results()).toHaveLength(0);
     const note = "<recalled_memories>use the record</recalled_memories>";
     parsed.context.messages.splice(2, 0, ...[note, "next"].map(content => ({ role: "developer" as const, content, timestamp: 1 })));
@@ -862,6 +858,10 @@ createInterface({ input: process.stdin }).on("line", line => {
           { type: "function_call", name: "lookup", call_id: callId, arguments: '{"id":101}' },
           { type: "function_call_output", call_id: callId, output: [{ type: "input_image", image_url: png }] },
         ];
+        const note = { type: "message", role: "developer", content: "plain reminder" };
+        const invalid = await post([...input, { ...note, content: [{ type: "localImage" }] }], streaming);
+        expect(await invalid.text()).toContain("unsupported_input_modality");
+        expect(invalid.status).toBe(400);
         const wrong = await post(input, streaming, "different");
         expect(await wrong.text()).toContain("unsupported_capability");
         expect(wrong.status).toBe(400);
@@ -872,7 +872,7 @@ createInterface({ input: process.stdin }).on("line", line => {
           expect(rejected.status).toBe(400);
           expect(JSON.parse(readFileSync(marker, "utf8")).pid).toBe(pid);
         }
-        const resumed = stream !== "chat" ? await post(input, streaming) : await fetch(new URL("/v1/chat/completions", server.url), {
+        const resumed = stream !== "chat" ? await post([...input, note], streaming) : await fetch(new URL("/v1/chat/completions", server.url), {
           method: "POST", headers: { "content-type": "application/json", "x-opencodex-api-key": apiKey, "thread-id": "thread-a" },
           body: JSON.stringify({ model: "codex-app-server/gpt-5.4", tools: [{ type: "function", function: tool }], messages: [
             { role: "assistant", tool_calls: [{ id: callId, type: "function", function: { name: tool.name, arguments: '{"id":101}' } }] },

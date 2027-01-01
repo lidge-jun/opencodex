@@ -5,21 +5,13 @@ import { join } from "node:path";
 import type { IncomingMeta } from "../../src/adapters/base";
 import { MAX_HELD_OUTPUT_CODE_UNITS, MAX_HELD_OUTPUT_EVENTS, createCodexAppServerAdapter } from "../../src/adapters/codex-app-server/adapter";
 import {
-  CODEX_THREAD_ID_PLACEHOLDER_BYTES,
-  MAX_CODEX_AUDIO_BYTES,
-  MAX_CODEX_IMAGE_BYTES,
-  MAX_CODEX_PRE_SPAWN_FRAME_BYTES,
-  buildCodexTurnPlan,
-  buildCodexUserInput,
-  codexTurnFrameBytes,
+  CODEX_THREAD_ID_PLACEHOLDER_BYTES, MAX_CODEX_AUDIO_BYTES, MAX_CODEX_IMAGE_BYTES, MAX_CODEX_PRE_SPAWN_FRAME_BYTES,
+  buildCodexTurnPlan, buildCodexUserInput, codexTurnFrameBytes,
 } from "../../src/adapters/codex-app-server/input";
 import { CODEX_APP_SERVER_SIWC_ROTATION_BLOCKED } from "../../src/adapters/codex-app-server/policy";
 import { ensureCodexAppServerProfile, selectCodexAppServerProfile } from "../../src/adapters/codex-app-server/profiles";
 import {
-  MAX_APP_SERVER_FRAME_BYTES,
-  buildServerRequestDeclineFrame,
-  parseModelListPage,
-  type CodexUserInput,
+  MAX_APP_SERVER_FRAME_BYTES, buildServerRequestDeclineFrame, parseModelListPage, type CodexUserInput,
 } from "../../src/adapters/codex-app-server/protocol";
 import { codexTurnDeclaresTools, codexTurnRawMediaRefusal } from "../../src/adapters/codex-app-server/raw-media";
 import { createRegisteredAdapter } from "../../src/adapters/registry";
@@ -41,10 +33,7 @@ import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/iso
 const provider: OcxProviderConfig = {
   adapter: "codex-app-server",
   baseUrl: "https://developers.openai.com/codex/app-server",
-  authMode: "key",
-  keyOptional: true,
-  liveModels: false,
-  models: ["gpt-5.4"],
+  authMode: "key", keyOptional: true, liveModels: false, models: ["gpt-5.4"],
 } as OcxProviderConfig;
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const bytesOf = (magic: number[], size: number): Buffer => Buffer.concat([Buffer.from(magic)], size);
@@ -57,11 +46,8 @@ const JPEG = dataUrl("image/jpeg", JPEG_BYTES);
 const WAV_BASE64 = WAV_BYTES.toString("base64");
 function request(content: unknown, overrides: Partial<OcxParsedRequest> = {}): OcxParsedRequest {
   return {
-    modelId: "gpt-5.4",
-    context: { messages: [{ role: "user", content, timestamp: 0 } as OcxMessage] },
-    options: {},
-    stream: true,
-    ...overrides,
+    modelId: "gpt-5.4", context: { messages: [{ role: "user", content, timestamp: 0 } as OcxMessage] },
+    options: {}, stream: true, ...overrides,
   } as OcxParsedRequest;
 }
 const incoming = (overrides: Partial<IncomingMeta> = {}): IncomingMeta =>
@@ -647,6 +633,11 @@ describe("codex-app-server input limits", () => {
     expect(build([png(MAX_CODEX_IMAGE_BYTES), wav(twoMiB + 1)])).toThrow("5 MiB in one turn");
     expect(build(Array.from({ length: 16 }, () => image(PNG)))).not.toThrow();
     expect(build(Array.from({ length: 17 }, () => image(PNG)))).toThrow("at most 16 images");
+    const full = user(Array.from({ length: 16 }, () => image(PNG)));
+    const latest = user([image(JPEG)]);
+    expect(buildCodexUserInput([full, user("x".repeat(200)), latest], 80)).toEqual([
+      { type: "text", text: "User:\n", text_elements: [] }, { type: "image", url: JPEG },
+    ]);
     const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=", "base64");
     const note = Buffer.alloc(MAX_CODEX_IMAGE_BYTES, 32);
     note.write("tEXtNote\0", 4);
@@ -685,6 +676,13 @@ describe("codex-app-server input limits", () => {
       { type: "function_call_output", call_id: "old", output: "orphan" }, { role: "user", content: "now" },
     ] });
     expect(JSON.stringify(buildCodexUserInput(pair.context.messages, 80))).not.toContain("orphan");
+    const calls = ["a", "b"].map(call_id => ({ type: "function_call", call_id, name: call_id, arguments: "{}" }));
+    const results = calls.map(({ call_id }) => ({ type: "function_call_output", call_id, output: [{ type: "input_image", image_url: PNG }] }));
+    const split = parseRequest({ model: "gpt-5.4", input: [
+      calls[0], { role: "assistant", content: "commentary" }, calls[1], ...results, { role: "user", content: "now" },
+    ] });
+    expect(buildCodexTurnPlan(split).params.input.filter(item => item.type === "image")).toEqual(Array(2).fill({ type: "image", url: PNG }));
+    expect(buildCodexUserInput(split.context.messages, 80)).toEqual([{ type: "text", text: "User:\nnow", text_elements: [] }]);
     const priority = parseRequest({ model: "gpt-5.4", input: [
       { type: "function_call", name: "read", call_id: "guide", arguments: '{"file":"SKILL.md"}' },
       { type: "function_call_output", call_id: "guide", output: "early playbook" },

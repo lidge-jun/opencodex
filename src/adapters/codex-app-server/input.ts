@@ -12,7 +12,7 @@ import { CODEX_INPUT_REFUSALS, codexTurnRawMediaRefusal } from "./raw-media";
 import { parkedTurns } from "./parked-turn";
 import { dynamicToolsFor, isCodexCallId, MIXED_INPUT_REFUSAL, type DynamicTools } from "./dynamic-tools";
 import {
-  CodexAppServerInputError, modelModalityRefusal, CodexMediaBudget, refuseInput,
+  CodexAppServerInputError, modelModalityRefusal, CodexMediaBudget, MAX_CODEX_IMAGES, refuseInput,
 } from "./media";
 export {
   CodexAppServerInputError, MAX_CODEX_AUDIO_BYTES, MAX_CODEX_IMAGE_BYTES,
@@ -109,6 +109,7 @@ interface InputGroup {
   role: OcxMessage["role"];
   segments: Segment[];
   atomic: boolean;
+  images: number;
   members: OcxMessage[];
 }
 
@@ -119,13 +120,17 @@ function groupMessages(messages: readonly OcxMessage[]): InputGroup[] {
     const paired = message.role === "toolResult" && !!batch?.ids.delete(message.toolCallId);
     const segments = messageSegments(message, paired);
     if (messages.length > 1 || message.role !== "user") segments.unshift(`${ROLE_LABEL[message.role]}:\n`);
-    if (batch && (paired || message.role === "developer" && batch.ids.size)) {
+    const ids = message.role === "assistant" ? message.content.flatMap(part => part.type === "toolCall" ? [part.id] : []) : [];
+    const images = message.role !== "assistant" && typeof message.content !== "string"
+      ? message.content.filter(part => part.type === "image").length : 0;
+    if (batch && (paired || batch.ids.size && (message.role === "developer" || message.role === "assistant"))) {
+      for (const id of ids) batch.ids.add(id);
+      batch.group.images += images;
       batch.group.members.push(message);
       for (const segment of [MESSAGE_SEPARATOR, ...segments]) batch.group.segments.push(segment);
       continue;
     }
-    const ids = message.role === "assistant" ? message.content.flatMap(part => part.type === "toolCall" ? [part.id] : []) : [];
-    const group = { role: message.role, segments, atomic: ids.length > 0, members: [message] };
+    const group = { role: message.role, segments, images, atomic: ids.length > 0, members: [message] };
     groups.push(group);
     batch = ids.length ? { group, ids: new Set(ids) } : undefined;
   }
@@ -138,12 +143,18 @@ function retainMessages(groups: InputGroup[], maxTextBytes: number, selected?: S
   const anchor = lastUser < 0 ? newest : lastUser;
   const kept = new Map<number, Segment[]>();
   let remaining = maxTextBytes;
+  let imageSlots = MAX_CODEX_IMAGES;
   const keep = (index: number, truncate: boolean): boolean => {
-    const { segments, atomic } = groups[index]!;
+    const { segments, atomic, images } = groups[index]!;
+    if (images > imageSlots) {
+      if (truncate) refuseInput(CODEX_INPUT_REFUSALS.imageCount);
+      return false;
+    }
     const separator = kept.size > 0 ? MESSAGE_SEPARATOR.length : 0;
     const cost = textBytes(segments) + separator;
     if (cost <= remaining) {
       kept.set(index, segments);
+      imageSlots -= images;
       remaining -= cost;
       return true;
     }
@@ -260,7 +271,7 @@ export function prepareCodexTurn(parsed: OcxParsedRequest, provider: OcxProvider
   const selected = new Set<OcxMessage>();
   const input = tools?.results.size ? [] : buildCodexUserInput(parsed.context.messages, limit, media, selected);
   const raw = codexTurnRawMediaRefusal(parsed._rawBody, resultIds, {
-    messages: parsed.context.messages, selected, active: tools?.results,
+    messages: parsed.context.messages, selected, active: tools?.results, currentNotes: tools?.results.size ? tools.currentNotes : undefined,
   });
   if (raw) refuseInput(raw);
   const options = turnOptions(parsed.options);

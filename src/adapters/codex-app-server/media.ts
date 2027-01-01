@@ -8,7 +8,7 @@ import { CODEX_INPUT_REFUSALS } from "./raw-media";
 export const MAX_CODEX_IMAGE_BYTES = 3 * 1024 * 1024;
 export const MAX_CODEX_AUDIO_BYTES = 4 * 1024 * 1024;
 const MAX_CODEX_TOTAL_MEDIA_BYTES = 5 * 1024 * 1024;
-const MAX_CODEX_IMAGES = 16;
+export const MAX_CODEX_IMAGES = 16;
 
 /** An unlisted model follows the CLI default. A listed model must declare the modality. */
 export function modelModalityRefusal(kind: "image" | "audio", modalities: readonly string[] | undefined): string | undefined {

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   CODEX_APP_SERVER_SIWC_ROTATION_BLOCKED,
   CODEX_APP_SERVER_IDENTITY_URL,
+  createCodexAppServerAdapter,
   removeCodexAppServerProfile,
 } from "../../src/adapters/codex-app-server/index";
 import { ensureCodexAppServerProfile, selectCodexAppServerProfile } from "../../src/adapters/codex-app-server/profiles";
@@ -20,7 +21,10 @@ import { handleCodexAppServerRoutes } from "../../src/server/management/codex-ap
 import type { ManagementContext } from "../../src/server/management/context";
 import { handleProviderKeyRoutes } from "../../src/server/management/provider-key-routes";
 import { codexAppServerPreflightResponse } from "../../src/server/responses/vibe-acp-preflight";
-import type { OcxConfig } from "../../src/types";
+import type { IncomingMeta } from "../../src/adapters/base";
+import { createTranslatorBudget } from "../../src/lib/translator-budget";
+import { parseRequest } from "../../src/responses/parser";
+import type { AdapterEvent, OcxConfig } from "../../src/types";
 import { repoPath, repoRoot } from "../helpers/repo-root";
 
 function makeConfig(maskEmails = true): OcxConfig {
@@ -350,8 +354,34 @@ describe("codex-app-server live wiring", () => {
       expect(check()?.status).toBe(403);
       writeFileSync(join(profile.codexHome, "auth.json"), JSON.stringify({ auth_mode: "apikey" }));
       expect(check()).toBeUndefined();
+      const other = await ensureCodexAppServerProfile("protected");
+      writeFileSync(join(other.codexHome, "auth.json"), JSON.stringify({ auth_mode: "chatgpt" }));
+      let launches = 0;
+      const adapter = createCodexAppServerAdapter(makeConfig().providers["codex-app-server"]!, {
+        resolveBinary: () => { launches++; return undefined; },
+      });
+      const dispatch = async (flags: Partial<IncomingMeta>) => {
+        const events: AdapterEvent[] = [];
+        await adapter.runTurn!(parseRequest({ model: "gpt-5.4", input: "hello" }), {
+          headers: new Headers(), translatorBudget: createTranslatorBudget(), ...flags,
+        }, event => events.push(event));
+        return events;
+      };
+      const blocked = [{ type: "error", status: 403, code: CODEX_APP_SERVER_SIWC_ROTATION_BLOCKED, retryable: false }];
+      selectCodexAppServerProfile("protected");
+      for (const flags of [{ internalDecisionCall: true }, { subagentFallback: true }, { policyRoute: true }]) {
+        expect(await dispatch(flags)).toMatchObject(blocked);
+      }
+      expect(check()?.status).toBe(403);
+      expect(launches).toBe(0);
+      selectCodexAppServerProfile("local");
+      expect(await dispatch({ comboAttempt: true })).toMatchObject(blocked);
+      expect(await dispatch({ internalDecisionCall: true })).toMatchObject([{ code: "codex_app_server_unavailable" }]);
+      expect(launches).toBe(1);
       writeFileSync(join(profile.codexHome, "auth.json"), JSON.stringify({ auth_mode: "chatgpt" }));
       expect(check()?.status).toBe(403);
+      expect(await dispatch({ internalDecisionCall: true })).toMatchObject(blocked);
+      expect(launches).toBe(1);
     } finally {
       if (previous === undefined) delete process.env.OPENCODEX_HOME;
       else process.env.OPENCODEX_HOME = previous;

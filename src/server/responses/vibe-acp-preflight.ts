@@ -1,4 +1,4 @@
-import { codexAppServerTurnPolicyRefusal } from "../../adapters/codex-app-server/policy";
+import { automatedCodexTurn, codexAppServerTurnPolicyRefusal } from "../../adapters/codex-app-server/policy";
 import { getCodexAppServerProfile, getSelectedCodexAppServerProfile, type CodexAppServerProfile } from "../../adapters/codex-app-server/profiles";
 import { vibeAcpPolicyRefusal } from "../../adapters/vibe-acp/policy";
 import { disabledProviderRefusal, FEATURE_DISABLED_CODE, type DisabledProviderRefusal } from "../../features/provider-kill-switch";
@@ -35,11 +35,7 @@ export function vibeAcpPreflightResponse(input: PreflightInput): Response | unde
 
 export function codexAppServerPreflightResponse(input: PreflightInput): Response | undefined {
   if (input.adapterName !== "codex-app-server") return undefined;
-  const automated = input.comboAttempt === true
-    || input.subagentFallback === true
-    || input.policyRoute === true
-    || input.internalDecisionCall === true;
-  if (!automated) return undefined;
+  if (!automatedCodexTurn(input)) return undefined;
   let profile: CodexAppServerProfile | undefined;
   if (!input.comboAttempt) {
     try {
