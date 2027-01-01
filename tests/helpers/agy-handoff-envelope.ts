@@ -66,6 +66,15 @@ function assertKeepsBothUserInstructionsAcrossAnInProgressAssistantMessage() {
   ] };
   expect(classifyAgyLaneContinuation(restarted, new Headers(), activeSession)).toBe("new_task");
   expect(buildStructuredAgyHandoffPrompt(restarted, "new_task_entry").task).toBe("/new Update the docs");
+  const afterImage = { input: [
+    { role: "user", content: [{ type: "input_image", image_url: "https://example.test/example.png" }] },
+    { role: "user", content: "new task: Update the docs" },
+  ] };
+  expect(evaluateComboAgySwitchBoundary({ body: afterImage, headers: new Headers() }))
+    .toEqual({ allowed: true, kind: "new_task_entry" });
+  expect(evaluateComboAgySwitchBoundary({
+    body: { input: [...afterImage.input, afterImage.input[0]] }, headers: new Headers(),
+  })).toMatchObject({ allowed: false, reason: "unsupported_input_image" });
   const handoff = buildStructuredAgyHandoffPrompt({ input: [
     { role: "user", content: "Fix the parser bug" },
     { role: "assistant", status: "in_progress", content: "I have started inspecting the parser." },

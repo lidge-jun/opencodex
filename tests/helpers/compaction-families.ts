@@ -92,6 +92,18 @@ function assertValidatesBareComboTargetsByTheNativeModelResolvedFrom() {
   expect(routeComboTargetModel(config, { provider: "openai", model: "summary" }).modelId).toBe("gpt-4.1");
   expect(gptCompactionRoutingConfigError(config)).toBeNull();
 
+  const accountTarget = { provider: "myagy", model: "gpt-6-luna" };
+  const accountConfig = baseConfig({
+    codexAccountNamespaces: { myagy: "@main" },
+    compactionRouting: { model: "account-compact", triggers: ["auto"] },
+    combos: { "account-compact": { targets: [accountTarget] } },
+  });
+  expect(routeComboTargetModel(accountConfig, accountTarget)).toMatchObject({
+    providerName: "openai", modelId: "gpt-6-luna", codexAccountNamespace: "myagy",
+  });
+  expect(gptCompactionRoutingConfigError(accountConfig)).toBeNull();
+  expect(gptCompactionRoutingConfigError({ ...accountConfig, codexAccountNamespaces: {} })).toContain("cannot include Antigravity");
+
   const registryAlias = { provider: "agy", model: "summary" };
   config.providers["google-antigravity"] = { ...config.providers.openai! };
   config.combos!["alias-compact"]!.targets = [registryAlias];

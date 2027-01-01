@@ -107,7 +107,7 @@ async function assertAppliesASeparateStdoutConfigUpdateEmittedImmediatelyAfterTh
     const options = { config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [workspace] }), configDir };
     const deps = {
       resolveBinary: () => process.execPath,
-      probeVersion: async () => ({ ok: true, version: "1.6.4" }),
+      probeVersion: async () => ({ ok: true as const, version: "1.6.4" }),
       createTempWorkspace: async (): Promise<TurnWorkspace> => {
         const dir = join(root, `turn-${promptCount}`); mkdirSync(dir);
         return { dir, tmp: dir, remove: async () => { rmSync(dir, { recursive: true, force: true }); } };

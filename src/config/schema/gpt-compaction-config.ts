@@ -4,6 +4,7 @@ import { effectiveModelAliases, effectiveProviderAlias } from "../../providers/d
 import { resolveProviderSelectorName } from "../../providers/provider-selector";
 import type { OcxProviderConfig } from "../../types";
 import { resolveComboId } from "../../combos/identifiers";
+import { codexAccountNamespaceAccountId } from "../../codex/account-namespace-match";
 
 const GPT_FAMILY_PATTERN = /^(?:gpt-|o1(?:$|[-.])|o3(?:$|[-.])|o4(?:$|[-.])|chatgpt-)/i;
 const SYNTHETIC_ROW_SUFFIX = /--(?:fast|minimal|low|medium|high|xhigh|max|none)$/i;
@@ -68,6 +69,7 @@ function resolvedComboTargetModel(rawConfig: Record<string, unknown>, providers:
 
 function isAgyComboTarget(rawConfig: Record<string, unknown>, providers: Record<string, unknown>, target: Record<string, unknown>): boolean {
   if (typeof target.provider !== "string") return false;
+  if (codexAccountNamespaceAccountId(rawConfig.codexAccountNamespaces, target.provider) !== undefined) return false;
   if (isAgyProvider(providers, target.provider)) return true;
   if (typeof target.model !== "string") return false;
   let providerName: string | undefined;

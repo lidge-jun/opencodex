@@ -324,9 +324,11 @@ async function assertDoesNotPromptWhenAnEffortUpdateDropsTheRequested() {
         } else if (msg.method === "session/new") {
           child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "acp-model-drop", configOptions: currentOptions } });
         } else if (msg.method === "session/set_config_option") {
+          const value = msg.params?.value;
+          if (typeof value !== "string") throw new TypeError("Expected a string config option");
           currentOptions = currentOptions
             .filter(option => msg.params?.configId !== "thought_level" || option.id !== "model")
-            .map(option => option.id === msg.params?.configId ? { ...option, currentValue: msg.params?.value } : option);
+            .map(option => option.id === msg.params?.configId ? { ...option, currentValue: value } : option);
           child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { configOptions: currentOptions } });
         } else if (msg.method === "session/prompt") {
           promptCount++;

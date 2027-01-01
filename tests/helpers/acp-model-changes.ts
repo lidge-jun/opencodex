@@ -65,7 +65,7 @@ async function assertARetainedSessionWaitsUntilAnotherWorkspaceReleasesTheOnly()
         return { dir, tmp: dir, remove: async () => { rmSync(dir, { recursive: true, force: true }); } };
       },
       spawn: (() => { const child = depsSpawnCount++ === 0 ? childA : childB; return child as unknown as AgyAcpChild; }) as AgyAcpSpawn,
-      reap: async child => (child as unknown as FakeAgyChild).finishExit(),
+      reap: async (child: AgyAcpChild) => (child as unknown as FakeAgyChild).finishExit(),
       runGit: async () => null,
     };
     const options = { config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [workspaceA, workspaceB], maxConcurrentTasks: 1 }), configDir };
@@ -113,7 +113,7 @@ async function assertUsesTheUpdatedModelWhenSwitchingTo() {
       const methods: string[] = [];
       const configuredValues: Array<{ configId: string; value: string }> = [];
       const promptModels: string[] = [];
-      let activeModel = initialModel;
+      let activeModel: string = initialModel;
       let activeEffort = "low";
       let buffer = "";
       const optionsFor = (model: string, effort = "low") => [
@@ -190,7 +190,7 @@ async function assertUsesTheUpdatedModelWhenSwitchingTo() {
           expect(repeated.status).toBe("completed");
         }
         expect(methods.filter(method => method === "session/set_config_option" || method === "session/prompt")).toEqual(
-          requestedModel === "gemini-pro-orchestrator" ? [...expectedMethods, "session/prompt"] : expectedMethods,
+          [...expectedMethods, ...(requestedModel === "gemini-pro-orchestrator" ? ["session/prompt"] : [])],
         );
         expect(promptModels.length).toBe(requestedModel === "gemini-pro-orchestrator" ? 2 : 1);
         expect(promptModels.every(model => model === requestedModel)).toBe(true);
@@ -272,7 +272,7 @@ async function assertInheritsTheLatestModeAfterWorkspaceValidationAndSendsOnly()
     });
     const pool = createAgyDelegationSessionPool();
     const options = { config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [workspace] }), configDir };
-    const deps = { resolveBinary: () => process.execPath, probeVersion: async () => ({ ok: true, version: "1.6.4" }), createTempWorkspace: async () => { const dir = join(root, `turn-${modeChanges.length}`); mkdirSync(dir); return { dir, tmp: dir, remove: async () => { rmSync(dir, { recursive: true, force: true }); } }; }, spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn, reap: async () => child.finishExit(), runGit: async () => null, limiter: createAgyDelegationLimiter() };
+    const deps = { resolveBinary: () => process.execPath, probeVersion: async () => ({ ok: true as const, version: "1.6.4" }), createTempWorkspace: async () => { const dir = join(root, `turn-${modeChanges.length}`); mkdirSync(dir); return { dir, tmp: dir, remove: async () => { rmSync(dir, { recursive: true, force: true }); } }; }, spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn, reap: async () => child.finishExit(), runGit: async () => null, limiter: createAgyDelegationLimiter() };
     try {
       const first = await pool.runTurn({ task: "Start", workspace }, options, deps);
       const gate = Promise.withResolvers<void>();
@@ -319,7 +319,7 @@ async function assertCarriesAPartialStdoutFrameFromIdleDrainIntoA() {
     const pool = createAgyDelegationSessionPool();
     try {
       const options = { config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [workspace] }), configDir };
-      const deps = { resolveBinary: () => process.execPath, probeVersion: async () => ({ ok: true, version: "1.6.4" }), createTempWorkspace: async () => { const dir = join(root, `turn-${promptCount}`); mkdirSync(dir); return { dir, tmp: dir, remove: async () => { rmSync(dir, { recursive: true, force: true }); } }; }, spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn, reap: async () => child.finishExit(), runGit: async () => null, limiter: createAgyDelegationLimiter() };
+      const deps = { resolveBinary: () => process.execPath, probeVersion: async () => ({ ok: true as const, version: "1.6.4" }), createTempWorkspace: async () => { const dir = join(root, `turn-${promptCount}`); mkdirSync(dir); return { dir, tmp: dir, remove: async () => { rmSync(dir, { recursive: true, force: true }); } }; }, spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn, reap: async () => child.finishExit(), runGit: async () => null, limiter: createAgyDelegationLimiter() };
       const first = await pool.runTurn({ task: "First", workspace }, options, deps);
       child.stdout.write(`{"jsonrpc":"2.0","id":`);
       const second = await pool.runTurn({ task: "Second", workspace, sessionId: first.sessionId }, options, deps);

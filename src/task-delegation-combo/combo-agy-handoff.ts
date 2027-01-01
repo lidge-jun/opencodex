@@ -252,7 +252,9 @@ function currentTaskStart(input: unknown[], afterTools: boolean): number {
       && !item.function_call && !(Array.isArray(item.tool_calls) && item.tool_calls.length)
       && !(beforeCall && item.phase == null)) return i + 1;
     beforeCall = isToolCallItem(item);
-    if (userInstruction(item)) lookingForTask = false;
+    const instruction = userInstruction(item);
+    if (NEW_TASK_PREFIX_RE.test(instruction)) return i;
+    if (instruction) lookingForTask = false;
   }
   return 0;
 }
@@ -262,10 +264,8 @@ function getCurrentUserText(body: unknown, afterTools = false): string {
   if (!raw) return "";
   if (typeof raw.input === "string") return userInstruction({ role: "user", content: raw.input });
   if (!Array.isArray(raw.input)) return "";
-  const instructions = raw.input.slice(currentTaskStart(raw.input, afterTools))
-    .map(item => userInstruction(asRecord(item))).filter(Boolean);
-  const boundary = instructions.findLastIndex(text => NEW_TASK_PREFIX_RE.test(text));
-  return instructions.slice(Math.max(0, boundary)).join("\n");
+  return raw.input.slice(currentTaskStart(raw.input, afterTools))
+    .map(item => userInstruction(asRecord(item))).filter(Boolean).join("\n");
 }
 
 function getLastCompletedAssistantText(body: unknown): string {

@@ -187,10 +187,10 @@ async function assertFallsBackAfterAnInitialNonQuotaTurnFailureWith() {
         console.log(JSON.stringify({ type: "turn.failed", error: { message: "HTTP 503 Service Unavailable" } }));
         process.exit(1);
       }
-      console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "done" } }));
+      console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "done (Bearer syntheticvalue123)" } }));
     `);
     const result = await run();
-    expect(result).toMatchObject({ status: "completed", selectedModel: "gpt-6-luna", summary: "done" });
+    expect(result).toMatchObject({ status: "completed", selectedModel: "gpt-6-luna", summary: "done (Bearer [REDACTED])" });
   } finally {
     restoreFixture();
   }

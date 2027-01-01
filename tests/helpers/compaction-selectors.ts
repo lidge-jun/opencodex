@@ -6,6 +6,7 @@ import { NATIVE_GPT6_LUNA_MODEL } from "../../src/codex/catalog/native-models";
 import { resolveCompactionComboId } from "../../src/server/responses/compaction-selector";
 import { AUTO_COMPACTION_GPT6_LUNA_MODEL, AUTO_COMPACTION_MANUAL_REQUIRED_CODE, resolveCompactionRoutingPlan } from "../../src/server/responses/gpt-compaction-routing";
 import { applyCompactionRoutingOverride } from "../../src/server/responses/compaction-routing";
+import { parseAndRouteCompactRequest } from "../../src/server/responses/compact-ingress";
 import { isEagerRelaySseResponse, isNativePassthroughSseResponse, markEagerRelaySseResponse, markNativePassthroughSseResponse } from "../../src/server/relay";
 import { prepareResponsesRequest } from "../../src/server/responses/request-prepare";
 import { finalizeAccountLease, finalizeOwnedTranslatorBudget } from "../../src/server/responses/core-lifetime";
@@ -299,7 +300,7 @@ function assertGivesAPublicComboAliasPrecedenceOverAnExactConcrete() {
   expect(body.model).toBe("combo/agy-combo");
 }
 
-async function assertDedicatedLunaFallbackBypassesACollidingComboAlias(inboundWire: "responses" | "chat") {
+async function assertDedicatedLunaFallbackBypassesACollidingComboAlias(inboundWire: "responses" | "chat" | "compact") {
   const config = baseConfig({
     combos: {
       collision: {
@@ -308,6 +309,16 @@ async function assertDedicatedLunaFallbackBypassesACollidingComboAlias(inboundWi
       },
     },
   });
+  if (inboundWire === "compact") {
+    const ingress = await parseAndRouteCompactRequest(new Request("http://localhost/v1/responses/compact", {
+      method: "POST",
+      headers: autoHeaders("auto"),
+      body: JSON.stringify({ model: "antigravity-acp/gemini-3.8-flash", input: [] }),
+    }), config, { model: "", provider: "" }, undefined, {});
+    if (ingress instanceof Response) throw new Error(await ingress.text());
+    expect(ingress.route).toMatchObject({ providerName: "openai", modelId: NATIVE_GPT6_LUNA_MODEL });
+    return;
+  }
   let comboDispatched = false;
   const authorization = `Bearer ${fakeChatGptJwt({ chatgpt_account_id: "fixture-account" })}`;
   const release = acquireOwnedSpendHome();
@@ -379,5 +390,6 @@ export async function assertCompactionSelectors() {
   assertGivesAPublicComboAliasPrecedenceOverAnExactConcrete();
   await assertDedicatedLunaFallbackBypassesACollidingComboAlias("responses");
   await assertDedicatedLunaFallbackBypassesACollidingComboAlias("chat");
+  await assertDedicatedLunaFallbackBypassesACollidingComboAlias("compact");
   assertClassifiesASourceThroughItsPublicComboAliasBeforeIts();
 }

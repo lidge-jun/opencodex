@@ -19,7 +19,7 @@ import { ProviderCapabilityError } from "../../providers/registry";
 import { repairLegacyDottedToolCallNames } from "../../responses/legacy-dotted-tool-name-repair";
 import { parseRequest } from "../../responses/parser";
 import { findInvalidRetainedCompactionEnvelope } from "../../responses/retained-compaction";
-import { NoEligiblePolicyCandidateError, routeCompactionModel, type RouteResult } from "../../router";
+import { NoEligiblePolicyCandidateError, routeCompactionModel, routeConcreteModel, type RouteResult } from "../../router";
 import { evidenceFromBody } from "../../routing/request-evidence";
 import type { OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../../types";
 import type { CapturedAdmissionPolicy } from "../../types/admission-policy";
@@ -196,7 +196,9 @@ export async function parseAndRouteCompactRequest(
   if (raw.model !== compactModel) raw.model = compactModel;
   let route: RouteResult;
   try {
-    route = routeCompactionModel(config, compactModel, evidenceFromBody(raw));
+    route = options.compactionRoutingOverride?.autoGptFallback
+      ? routeConcreteModel(config, compactModel)
+      : routeCompactionModel(config, compactModel, evidenceFromBody(raw));
     if (options.compactionRoutingOverride?.autoGptFallback && !isAutoCompactionLunaRoute(route)) {
       return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride,
         formatErrorResponse(503, "service_unavailable_error", "Luna compaction destination changed."));

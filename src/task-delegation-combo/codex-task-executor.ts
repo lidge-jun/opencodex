@@ -138,7 +138,7 @@ export const runLocalCodexGptTask = async (
   const { summary, refusal, noProgressFailure, quota, terminalError } = readCodexEvents(stdout, stderr);
   if (exitCode === 0) {
     emitEvent({ type: "phase", phase: "completed", toolCallsObserved: 0 });
-    return { ...details, status: "completed", summary: summary || "GPT task completed." };
+    return { ...details, status: "completed", summary: redactSecretString(summary) || "GPT task completed." };
   }
   if (quota) {
     return { ...details, status: "quota_exhausted", code: "gpt_quota_exhausted",
