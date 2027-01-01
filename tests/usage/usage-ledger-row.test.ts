@@ -328,6 +328,9 @@ test("all-range history has one bucket per local calendar day, including dayligh
   const previousTimeZone = process.env.TZ;
   process.env.TZ = "America/New_York";
   try {
+    // The zone must be in effect, or the two checks below would not cross a clock change.
+    expect(new Date(2026, 2, 7).getTimezoneOffset() - new Date(2026, 2, 9).getTimezoneOffset()).toBe(60);
+    expect(new Date(2026, 9, 31).getTimezoneOffset() - new Date(2026, 10, 2).getTimezoneOffset()).toBe(-60);
     expect(dates(new Date(2026, 2, 7, 23, 59), new Date(2026, 2, 9, 0, 1))).toEqual(["2026-03-07", "2026-03-08", "2026-03-09"]);
     expect(dates(new Date(2026, 9, 31, 23, 59), new Date(2026, 10, 2, 0, 1))).toEqual(["2026-10-31", "2026-11-01", "2026-11-02"]);
   } finally {
