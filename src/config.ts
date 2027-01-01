@@ -121,7 +121,6 @@ export {
   modelPreferHostedToolsConfigError,
 } from "./config/schema/leaf-validators";
 export { hardenExistingSecret, retryOn429PolicyConfigError, retryOnResetPolicyConfigError } from "./config/load-degrade";
-export { backupInvalidConfig } from "./config/salvage";
 export { ConfigNewerVersionError } from "./config/newer-version";
 export { oneTimeConfigMigrationsAllowed } from "./config/migration-gate";
 export type { ConfigDiagnostics, ConfigAdmissionSnapshot } from "./config/diagnostics";

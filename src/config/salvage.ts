@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as z from "zod/v4";
 import { CODEX_ACCOUNT_NAMESPACE_COMBO_ALIAS_COLLISION_ERROR } from "../codex/account-namespace-match";
 import { redactSecretString } from "../lib/redact";
 import { isPassiveRead } from "../lib/passive-read";
+import { atomicWriteFileNoFollow } from "./atomic-write";
 import {
   hasWarnedConfigFallback,
   isLastInvalidConfigBackup,
@@ -187,9 +187,7 @@ export function warnDroppedConfigSections(configPath: string, dropped: string[],
 export function warnAndBackupInvalidConfig(configPath: string, error: unknown, bytes?: Uint8Array): void {
   recordConfigLoadFallback(configPath);
   // The next save can overwrite any rejected document, so this runs even after the one-time warning.
-  const backupPath = bytes && !isLastInvalidConfigBackup(configPath, sha256(bytes))
-    ? writeInvalidConfigBackup(configPath, bytes)
-    : null;
+  const backupPath = bytes ? backupInvalidConfig(configPath, bytes) : null;
   if (hasWarnedConfigFallback(configPath)) return;
   markWarnedConfigFallback(configPath);
 
@@ -200,31 +198,24 @@ export function warnAndBackupInvalidConfig(configPath: string, error: unknown, b
   console.error(`Could not load opencodex config at ${configPath}: ${reason}. Using default config.${backupNote}`);
 }
 
-export function backupInvalidConfig(configPath: string): string | null {
-  try {
-    return writeInvalidConfigBackup(configPath, readFileSync(configPath));
-  } catch {
-    return null;
-  }
-}
-
-function sha256(bytes: Uint8Array): string {
-  return createHash("sha256").update(bytes).digest("hex");
-}
-
-function writeInvalidConfigBackup(configPath: string, bytes: Uint8Array): string | null {
+function backupInvalidConfig(configPath: string, bytes: Uint8Array): string | null {
   // A passive read leaves a malformed file for the Home's own load to back up (#6959).
   if (isPassiveRead()) return null;
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  if (isLastInvalidConfigBackup(configPath, digest)) return null;
   const stem = `${configPath}.invalid-${new Date().toISOString().replace(/[:.]/g, "-")}`;
-  for (let attempt = 0; attempt < 10; attempt++) {
-    const backupPath = attempt === 0 ? stem : `${stem}-${attempt}`;
+  for (let n = 0; n < 10; n++) {
+    const backupPath = n === 0 ? stem : `${stem}-${n}`;
+    let published = false;
     try {
-      writeFileSync(backupPath, bytes, { flag: "wx", mode: 0o600 });
-      rememberInvalidConfigBackup(configPath, sha256(bytes));
-      return backupPath;
+      atomicWriteFileNoFollow(backupPath, bytes, undefined, { afterRename: () => { published = true; } }, { exclusive: true });
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") return null;
+      if (!published && (error as NodeJS.ErrnoException).code === "EEXIST") continue;
+      if (!published) return null;
+      console.warn("Could not remove a temporary file of the config backup.");
     }
+    rememberInvalidConfigBackup(configPath, digest);
+    return backupPath;
   }
   return null;
 }
