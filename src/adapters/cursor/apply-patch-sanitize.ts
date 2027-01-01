@@ -344,7 +344,7 @@ function decodeQuotedNames(header: string): string {
   return header.replace(/(?<=^(?:---|\+\+\+|rename from|rename to|diff --git.*)) "[^"]*"/g, quoted => {
     const name = quoted.replace(/(?:\\[23][0-7]{2})+/g, bytes =>
       Buffer.from(bytes.slice(1).split("\\").map(byte => parseInt(byte, 8))).toString("utf8"));
-    // U+FFFD stands for bytes that are not UTF-8. A name that really contains it is refused too.
+    // U+FFFD stands for bytes that are not UTF-8. Octal bytes for a real U+FFFD are refused too.
     return name.includes("\ufffd") ? quoted : name;
   });
 }
