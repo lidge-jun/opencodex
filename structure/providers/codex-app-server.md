@@ -28,7 +28,8 @@ never reads, mutates, or falls back into `~/.codex` or OpenCodex's `openai-codex
 
 - `src/adapters/codex-app-server/policy.ts` enforces the D8 no-account-rotation rule on SIWC
   accounts (and fails closed on `"unknown"` or `"none"` auth kinds): only `selectionMode: "manual"`
-  with a single explicit named profile is permitted. Automated preflight reads the selected profile's auth kind.
+  with a single explicit named profile is permitted. Automated preflight checks the selected profile's auth kind.
+  Dispatch repeats the policy check against the pinned home immediately before spawn.
   An unreadable selection stays protected. A combo cannot fall back to the OAuth pool even with API-key auth.
 - Automatic cycling (`auto_rotate`, `pool_failover`, `round_robin`, `least_used`), multi-candidate
   profile lists, quota/rate-limit/error failover triggers, and fallback into the separate
@@ -111,7 +112,7 @@ refusal uses fixed wording that names no path, URL or payload.
 
 `src/adapters/codex-app-server/dynamic-tools.ts` admits plain client functions with automatic choice
 and a live `_acpResumeOwner` from `src/server/responses/replay-owner.ts`. The binding includes its key,
-the manually selected profile (D8), model, system prompt digest and tool catalog digest. The owner
+the selected profile and its launch auth kind (D8), model, system prompt digest and tool catalog digest. The owner
 signal cancels the turn on revocation or connection close. Missing ownership, unsupported declarations
 and absent or false isolation confirmation produce 400 `unsupported_capability`. The experimental
 `thread/start` carries `dynamicTools`, `isolatedDynamicTools: true`, both instruction fields and

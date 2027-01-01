@@ -5,6 +5,7 @@ import { retainedEventCodeUnits } from "../run-turn-queue";
 import type { CodexAppServerClient } from "./client";
 import { admitToolCall, externalCallId, type DynamicTools, type PendingRpcCall } from "./dynamic-tools";
 import { CodexAppServerInputError, modelModalityRefusal } from "./media";
+import type { CodexAppServerProfile } from "./profiles";
 import { buildServerRequestDeclineFrame, MAX_APP_SERVER_FRAME_BYTES, type RpcId } from "./protocol";
 import {
   codexAppServerFailure, invalidRequest, MAX_HELD_OUTPUT_CODE_UNITS, MAX_HELD_OUTPUT_EVENTS, type createTurnOutput,
@@ -47,8 +48,8 @@ type TurnEvent =
   | { type: "TransportFailed" | "WriteFailed" | "WritesComplete" | "OwnerAborted" | "ServerShutdown" }
   | { type: "ParkTimeout"; generation: number };
 
-function binding(tools: DynamicTools, profileName: string): string {
-  return JSON.stringify([tools.owner.key, profileName, tools.model, tools.systemHash, tools.toolsHash]);
+function binding(tools: DynamicTools, profile: CodexAppServerProfile): string {
+  return JSON.stringify([tools.owner.key, profile.name, profile.authKind, tools.model, tools.systemHash, tools.toolsHash]);
 }
 
 function responseSink(incoming: IncomingMeta, emit: Emit) {
@@ -77,8 +78,8 @@ class CodexParkedTurnStore {
     return false;
   }
 
-  async resume(tools: DynamicTools, profileName: string, incoming: IncomingMeta, emit: Emit): Promise<void> {
-    const key = binding(tools, profileName);
+  async resume(tools: DynamicTools, profile: CodexAppServerProfile, incoming: IncomingMeta, emit: Emit): Promise<void> {
+    const key = binding(tools, profile);
     const first = tools.results.keys().next().value;
     for (const turn of this.turns) {
       if (first && turn.hasCall(first, key)) {
@@ -119,11 +120,11 @@ export class CodexTurn {
     private readonly threadId: string,
     private readonly turnId: string,
     tools: DynamicTools,
-    profileName: string,
+    profile: CodexAppServerProfile,
     private readonly timeoutMs: number,
     private readonly readOutput: ReturnType<typeof createTurnOutput>,
   ) {
-    this.key = binding(tools, profileName);
+    this.key = binding(tools, profile);
     this.ownerSignal = tools.owner.signal;
     this.conversationHash = tools.conversationHash;
     this.declaredToolNames = new Set(tools.specs.map(tool => tool.name));

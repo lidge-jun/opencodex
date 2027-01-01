@@ -9,6 +9,7 @@ import {
   removeCodexAppServerProfile,
 } from "../../src/adapters/codex-app-server/index";
 import { ensureCodexAppServerProfile, selectCodexAppServerProfile } from "../../src/adapters/codex-app-server/profiles";
+import { createCodexAppServerWorkspace } from "../../src/adapters/codex-app-server/workspace";
 import { createRegisteredAdapter, getAdapterDefinition } from "../../src/adapters/registry";
 import { buildInitProviders } from "../../src/cli/init";
 import { sanitizeAgyAcpForLoad } from "../../src/config/load-degrade";
@@ -360,9 +361,9 @@ describe("codex-app-server live wiring", () => {
       const adapter = createCodexAppServerAdapter(makeConfig().providers["codex-app-server"]!, {
         resolveBinary: () => { launches++; return undefined; },
       });
-      const dispatch = async (flags: Partial<IncomingMeta>) => {
+      const dispatch = async (flags: Partial<IncomingMeta>, target = adapter) => {
         const events: AdapterEvent[] = [];
-        await adapter.runTurn!(parseRequest({ model: "gpt-5.4", input: "hello" }), {
+        await target.runTurn!(parseRequest({ model: "gpt-5.4", input: "hello" }), {
           headers: new Headers(), translatorBudget: createTranslatorBudget(), ...flags,
         }, event => events.push(event));
         return events;
@@ -378,7 +379,26 @@ describe("codex-app-server live wiring", () => {
       expect(await dispatch({ comboAttempt: true })).toMatchObject(blocked);
       expect(await dispatch({ internalDecisionCall: true })).toMatchObject([{ code: "codex_app_server_unavailable" }]);
       expect(launches).toBe(1);
-      writeFileSync(join(profile.codexHome, "auth.json"), JSON.stringify({ auth_mode: "chatgpt" }));
+      const alternate = await ensureCodexAppServerProfile("alternate");
+      writeFileSync(join(alternate.codexHome, "auth.json"), JSON.stringify({ auth_mode: "apikey" }));
+      let workspacePath: string | undefined;
+      let spawns = 0;
+      const racing = createCodexAppServerAdapter(makeConfig().providers["codex-app-server"]!, {
+        resolveBinary: () => process.execPath,
+        createWorkspace: async () => {
+          const workspace = await createCodexAppServerWorkspace(configDir, rootDir);
+          workspacePath = workspace.dir;
+          writeFileSync(join(profile.codexHome, "auth.json"), JSON.stringify({ auth_mode: "chatgpt" }));
+          selectCodexAppServerProfile("alternate");
+          return workspace;
+        },
+        spawn: () => { spawns++; throw new Error("unexpected spawn"); },
+      });
+      expect(await dispatch({ internalDecisionCall: true }, racing)).toMatchObject(blocked);
+      expect(spawns).toBe(0);
+      expect(workspacePath).toBeDefined();
+      expect(existsSync(workspacePath!)).toBe(false);
+      selectCodexAppServerProfile("local");
       expect(check()?.status).toBe(403);
       expect(await dispatch({ internalDecisionCall: true })).toMatchObject(blocked);
       expect(launches).toBe(1);

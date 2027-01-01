@@ -1,5 +1,6 @@
 // Separate `Codex (App Server)` (`codex-app-server`) ProviderAdapter speaking official `codex app-server`
 // JSON-RPC over stdio.
+import { dirname } from "node:path";
 import {
   classifyTurnError, codexAppServerFailure, createTurnOutput, invalidRequest, isRecord, MAX_HELD_OUTPUT_EVENTS, MAX_HELD_OUTPUT_CODE_UNITS,
   type CodexAppServerFailureCode, type ErrorEvent,
@@ -111,11 +112,7 @@ function selectTurnProfile(deps: CodexAppServerAdapterDeps, incoming: IncomingMe
   let profile: CodexAppServerProfile | undefined;
   if (selectedProfileName) {
     try {
-      profile = getCodexAppServerProfile(selectedProfileName, {
-        configDir: deps.configDir,
-        profilesRoot: deps.profilesRoot,
-        defaultCodexHome: deps.defaultCodexHome,
-      });
+      profile = getCodexAppServerProfile(selectedProfileName, deps);
     } catch {
       profile = undefined;
     }
@@ -140,6 +137,17 @@ function selectTurnProfile(deps: CodexAppServerAdapterDeps, incoming: IncomingMe
     }, undefined, policyRefusal.code);
   }
   return profile ?? codexAppServerFailure("codex_app_server_profile_unavailable");
+}
+
+class TurnProfileRefusal extends Error {
+  constructor(readonly event: ErrorEvent) {
+    super(event.message);
+  }
+}
+
+function spawnFailure(error: unknown): ErrorEvent {
+  if (error instanceof InvalidProviderEgressError) return codexAppServerFailure("codex_app_server_invalid_proxy");
+  return codexAppServerFailure("codex_app_server_unavailable", CODEX_APP_SERVER_INSTALL_HINT);
 }
 
 export function createCodexAppServerAdapter(
@@ -189,7 +197,7 @@ export function createCodexAppServerAdapter(
       }, 15_000);
       try {
         if (plan.tools?.results.size) {
-          await parkedTurns.resume(plan.tools, profile.name, incoming, emit);
+          await parkedTurns.resume(plan.tools, profile, incoming, emit);
           return;
         }
         const binary = resolveBinary();
@@ -217,21 +225,21 @@ export function createCodexAppServerAdapter(
     let client: CodexAppServerClient;
     try {
       client = await CodexAppServerClient.spawn({
-        binary,
-        profile,
-        provider,
+        binary, profile, provider,
         configDir: deps.configDir,
         hostEnv: deps.hostEnv,
         clientVersion: deps.clientVersion,
         spawn: deps.spawn,
         createWorkspace: deps.createWorkspace,
+        beforeSpawn: () => {
+          const pinned = { ...deps, profileName: profile.name, profilesRoot: dirname(profile.codexHome) };
+          const current = selectTurnProfile(pinned, incoming);
+          if ("type" in current) throw new TurnProfileRefusal(current);
+          profile = current;
+        },
       });
     } catch (error) {
-      if (error instanceof InvalidProviderEgressError) {
-        emit(codexAppServerFailure("codex_app_server_invalid_proxy"));
-        return;
-      }
-      emit(codexAppServerFailure("codex_app_server_unavailable", CODEX_APP_SERVER_INSTALL_HINT));
+      emit(error instanceof TurnProfileRefusal ? error.event : spawnFailure(error));
       return;
     }
 
@@ -476,7 +484,7 @@ export function createCodexAppServerAdapter(
               // Transfer the listeners synchronously, before the next line in this stdout chunk.
               unsubscribeNotify();
               unsubscribeDisconnect();
-              const custody = new CodexTurn(client, threadId, turnId, tools, profile.name, turnTimeoutMs, readOutput);
+              const custody = new CodexTurn(client, threadId, turnId, tools, profile, turnTimeoutMs, readOutput);
               toolResponse = custody.start(incoming, emit, earlyFrames);
               finish({});
             },

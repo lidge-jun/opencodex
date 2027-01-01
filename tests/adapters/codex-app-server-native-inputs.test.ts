@@ -450,7 +450,7 @@ describe("Chat projection keeps inline media for a union combo", () => {
     }
   });
   test("Chat audio stays refused on routes without a native audio input", async () => {
-    for (const adapter of ["anthropic", "agy-acp", "grok-acp"]) {
+    for (const adapter of ["anthropic", "cursor-acp", "grok-acp", "vibe-acp"]) {
       const config = {
         port: 0,
         defaultProvider: "target",

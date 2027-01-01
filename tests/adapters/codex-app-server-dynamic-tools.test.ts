@@ -57,13 +57,11 @@ const terminal = (status = "completed") => ({
 });
 const idsOf = (events: AdapterEvent[]) => events.flatMap(event => event.type === "tool_call_start" ? [event.id] : []);
 const refused = (events: AdapterEvent[]) => expect(events).toMatchObject([
-  { type: "error", status: 400, code: "unsupported_capability", retryable: false },
-]);
+  { type: "error", status: 400, code: "unsupported_capability", retryable: false }]);
 /** Real stdio framing, with a controllable peer so one stdout chunk and a late chunk never race. */
 function peer(initial: unknown[] = [call(1)], isolation: unknown = true, beforeStart: unknown[] = [], turnTimeoutMs = 2_000) {
   const removed = Promise.withResolvers<void>();
-  const stdin = new PassThrough();
-  const stdout = new PassThrough();
+  const stdin = new PassThrough(), stdout = new PassThrough();
   const child = Object.assign(new EventEmitter(), { stdin, stdout, stderr: new PassThrough() });
   const frames: Array<{ id: number; method?: string; params?: any; result?: any }> = [];
   const send = (...values: unknown[]) => stdout.write(values.map(value => JSON.stringify(value) + "\n").join(""));
@@ -345,13 +343,14 @@ describe("codex-app-server dynamic tools", () => {
     expect(child.interrupts()).toHaveLength(1);
   });
   test("exact batch and D8 binding survive mismatches and allow just one racing claim", async () => {
+    const auth = join(selectCodexAppServerProfile("first", { configDir }).codexHome, "auth.json");
+    writeFileSync(auth, JSON.stringify({ auth_mode: "chatgpt" }));
     const child = peer([call(1), call(2)]);
     const ids = idsOf(await child.run());
     expect(new Set(ids).size).toBe(2);
     const bad = "ocx_cas_" + "0".repeat(32);
-    for (const wrong of [[ids[0]!], [ids[0]!, ids[0]!], [ids[0]!, bad], [...ids, bad], ["foreign"]]) {
-      refused(await child.run(request(lifetime, wrong)));
-    }
+    const mismatches = [[ids[0]!], [ids[0]!, ids[0]!], [ids[0]!, bad], [...ids, bad], ["foreign"]];
+    for (const wrong of mismatches) refused(await child.run(request(lifetime, wrong)));
     const parsed = request(lifetime, ids);
     refused(await child.run({ ...parsed, _acpResumeOwner: { key: "other", signal: lifetime.signal } }));
     refused(await child.run({ ...parsed, _acpResumeOwner: undefined }));
@@ -362,6 +361,9 @@ describe("codex-app-server dynamic tools", () => {
     refused(await child.run(parsed));
     selectCodexAppServerProfile("first", { configDir });
     expect(await child.run(parsed, { policyRoute: true })).toMatchObject([{ type: "error", status: 403, retryable: false }]);
+    writeFileSync(auth, JSON.stringify({ auth_mode: "apikey" }));
+    refused(await child.run(parsed, { policyRoute: true }));
+    writeFileSync(auth, JSON.stringify({ auth_mode: "chatgpt" }));
     expect(child.results()).toHaveLength(0);
     const note = "<recalled_memories>use the record</recalled_memories>";
     parsed.context.messages.splice(2, 0, ...[note, "next"].map(content => ({ role: "developer" as const, content, timestamp: 1 })));
@@ -787,7 +789,6 @@ describe("codex-app-server dynamic tools", () => {
       terminal());
     expect(await child.run(request(lifetime, idsOf(next)))).toEqual([{ type: "text_delta", text: "final" }, { type: "done" }]);
   });
-
   test("global cap refuses a seventeenth park without eviction and shutdown awaits all reaps", async () => {
     const children = Array.from({ length: 16 }, () => peer());
     for (const child of children) expect(idsOf(await child.run())).toHaveLength(1);
@@ -800,7 +801,6 @@ describe("codex-app-server dynamic tools", () => {
     expect(readdirSync(spaces)).toEqual([]);
   });
 });
-
 test("keyed HTTP Responses deliver buffered and streamed calls and reap each real child after resume", async () => {
   const previous = [process.env.OPENCODEX_HOME, process.env.OPENCODEX_CODEX_APP_SERVER_BIN];
   const marker = join(root, "child.json");
