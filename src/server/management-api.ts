@@ -17,6 +17,7 @@ import { CatalogGatherBusyError } from "../codex/catalog/routed-gather";
 import type { CatalogDisposition, ConvergeCodex } from "../codex/convergence-types";
 import { normalizeCatalogDisposition } from "../codex/catalog-refresh-status";
 import { managementBodyTooLargeResponse } from "./management/body";
+import { applyRouteDeprecationHeaders } from "./management/route-deprecation";
 import { SESSION_REMEMBER_PATH } from "./management/session-routes";
 import { siblingRefusesManagementRequest } from "./management/sibling-guard";
 import { siblingOfLivePort, siblingSkipMessage } from "../codex/sibling-start";
@@ -51,10 +52,11 @@ const managementConvergenceBindings = new WeakMap<object, Readonly<{
 }>>();
 
 export function handleManagementAPI(...args: Parameters<typeof routeManagementRequest>): Promise<Response | null> {
-  const [req, , config, , principal] = args;
+  const [req, url, config, , principal] = args;
   return withConfigRefusalBoundary(req, config, principal, async () => {
     try {
-      return await routeManagementRequest(...args);
+      const response = await routeManagementRequest(...args);
+      return response ? applyRouteDeprecationHeaders(req.method, url.pathname, response) : null;
     } catch (error) {
       if (error instanceof ConfigWritePublishedError) return publishedConfigWriteResponse(req, config, error);
       throw error;

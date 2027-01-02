@@ -1,3 +1,5 @@
+import type { ManagementErrorEnvelope } from "../../src/generated/contracts";
+
 /**
  * Helpers that check Response status before consuming the body.
  * Satisfies react-doctor `no-fetch-response-used-without-status-check`
@@ -17,7 +19,9 @@ async function readJsonBody<T>(res: Response): Promise<T | undefined> {
   return await res.json() as T;
 }
 
-function errorMessageFromBody(errBody: { error?: unknown; message?: unknown }, fallback: string): string {
+type ErrorBodyCandidate = Partial<Record<keyof ManagementErrorEnvelope, unknown>> & { message?: unknown };
+
+function errorMessageFromBody(errBody: ErrorBodyCandidate, fallback: string): string {
   if (typeof errBody.error === "string" && errBody.error) return errBody.error;
   // Some management routes (e.g. Grok apply orphan repair) put the actionable
   // copy in `message` rather than `error`.
@@ -32,7 +36,7 @@ export async function readJsonOrThrow<T>(
   if (!res.ok) {
     let message = fallbackMessage;
     try {
-      const errBody = await res.json() as { error?: unknown; message?: unknown };
+      const errBody = await res.json() as ErrorBodyCandidate;
       message = errorMessageFromBody(errBody, fallbackMessage);
     } catch {
       // non-JSON error bodies keep the fallback message

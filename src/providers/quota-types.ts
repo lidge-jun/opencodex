@@ -1,3 +1,8 @@
+import type {
+  AccountQuotaMode,
+  ClaudeExtraUsageStatus,
+  UnifiedQuotaCreditsUsd,
+} from "../generated/contracts";
 // Provider quota shapes, split out of `quota.ts` so a provider-specific quota module can describe its
 // result without importing the aggregator that will consume it.
 
@@ -65,14 +70,7 @@ export interface ProviderQuotaWindow {
   rejected?: true;
 }
 
-export interface ProviderQuotaCreditsUsd {
-  used: number;
-  limit: number;
-  remaining: number;
-  percent: number;
-  expiresAt?: number;
-  unlimited?: boolean;
-}
+export type ProviderQuotaCreditsUsd = UnifiedQuotaCreditsUsd;
 
 export interface CursorPlanMetadata {
   planName?: string;
@@ -90,7 +88,7 @@ export interface ProviderQuota {
   /** Display-only budget windows for which the upstream did not provide a usable entitlement. */
   unknownBudgetWindows?: { label: string; resetAt?: number }[];
   /** Claude CLI extra-usage entitlement/cap only; enabled does not prove wallet funds. */
-  claudeExtraUsage?: "enabled" | "disabled" | "exhausted";
+  claudeExtraUsage?: ClaudeExtraUsageStatus;
   /** Display-only subscription credits; not a routing or exhaustion window. */
   workbuddyCredits?: import("./workbuddy-credit-balance").WorkBuddyCreditBalance;
   fiveHourPercent?: number;
@@ -118,7 +116,7 @@ export interface ProviderQuota {
   updatedAt: number;
 }
 
-export type AccountQuotaMode = "probe" | "passive" | "unsupported";
+export type { AccountQuotaMode };
 
 /** Additive management-row fields; cheap lists emit only quotaMode. */
 export interface AccountQuotaFields {

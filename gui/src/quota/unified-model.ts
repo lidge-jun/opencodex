@@ -1,3 +1,14 @@
+import {
+  UNIFIED_QUOTA_SCHEMA,
+  type ClaudeExtraUsageStatus,
+  type UnifiedAntigravityGroup,
+  type UnifiedPassiveKeyLimit,
+  type UnifiedProjectionAccountQuota,
+  type UnifiedProviderQuota,
+  type UnifiedQuotaCreditsUsd,
+  type UnifiedQuotaSnapshot,
+  type UnifiedQuotaWindow,
+} from "../../../src/generated/contracts";
 import type { QuotaWindowReading } from "../codex-quota-scoring";
 import type { Locale } from "../i18n/translation-context";
 import { OPENAI_PREPAID_PROVIDER_ID, parseOpenAiPrepaidBalance, type OpenAiPrepaidBalance } from "../../../src/providers/quota-unified/openai-prepaid-balance";
@@ -6,58 +17,21 @@ import { accountQuotaFromReport, capacityAggregationFromReport, type ProviderQuo
 
 type UnifiedCapacityAggregationView = NonNullable<ReturnType<typeof capacityAggregationFromReport>>;
 
-export const UNIFIED_QUOTA_SCHEMA = "ocx.unified-quotas/1" as const;
+export { UNIFIED_QUOTA_SCHEMA };
 
 const UNIFIED_QUOTA_WARN_PERCENT = 70;
 const UNIFIED_QUOTA_CRITICAL_PERCENT = 90;
 export const UNIFIED_QUOTA_EXHAUSTED_PERCENT = 99.5;
 
 export type UnifiedQuotaTier = "normal" | "warn" | "critical" | "exhausted" | "unknown";
-type UnifiedQuotaWindowKind =
-  | "five_hour"
-  | "weekly"
-  | "monthly"
-  | "credits"
-  | "model_family"
-  | "custom";
-type AntigravityModelFamilyId = "gemini" | "claude_gpt" | "other";
-
-interface UnifiedQuotaCreditsUsd {
-  used: number;
-  limit: number;
-  remaining: number;
-  percent: number;
-  expiresAt?: number;
-  unlimited?: boolean;
-}
-
-export interface UnifiedQuotaWindowView {
-  id: string;
-  kind: UnifiedQuotaWindowKind;
-  label: string;
-  displayLabel?: string;
-  usedPercent?: number;
-  remainingPercent?: number;
-  resetAt?: number;
-  scope?: "model";
-  modelId?: string;
-  weeklyAllowancePercent?: number;
-  notInEffect?: boolean;
-  unknownBudget?: boolean;
-  rejected?: boolean;
-  group?: AntigravityModelFamilyId;
-  creditPair?: { used: number; limit: number };
-}
-
-interface UnifiedAntigravityGroupView {
-  id: AntigravityModelFamilyId;
-  label: string;
-  windows: UnifiedQuotaWindowView[];
-}
+export type UnifiedQuotaWindowView = UnifiedQuotaWindow;
+type UnifiedAntigravityGroupView = UnifiedAntigravityGroup;
+type UnifiedAccountQuotaView = UnifiedProjectionAccountQuota;
+type UnifiedPassiveKeyLimitView = UnifiedPassiveKeyLimit;
 
 interface UnifiedProviderExtensionsView {
   antigravityGroups?: UnifiedAntigravityGroupView[];
-  claudeExtraUsage?: "enabled" | "disabled" | "exhausted";
+  claudeExtraUsage?: ClaudeExtraUsageStatus;
   codexWindows?: {
     fiveHour?: UnifiedQuotaWindowView;
     weekly?: UnifiedQuotaWindowView;
@@ -71,60 +45,15 @@ interface UnifiedProviderExtensionsView {
   };
 }
 
-interface UnifiedAccountQuotaView {
-  accountId: string;
-  label: string;
-  plan?: string;
-  active: boolean;
-  paused: boolean;
-  needsReauth: boolean;
-  quotaMode: "probe" | "passive" | "unsupported";
-  quotaUnavailable?: boolean;
-  quotaFailure?: string;
-  quotaReadAt?: number;
-  updatedAt?: number;
-  windows: UnifiedQuotaWindowView[];
-}
-
-interface UnifiedPassiveKeyWindowView {
-  dimension: "requests" | "tokens" | "input-tokens" | "output-tokens";
-  window?: "minute" | "day" | "month";
-  observedAt: number;
-  limit?: number;
-  remaining?: number;
-  resetAt?: number;
-  stale: boolean;
-}
-
-interface UnifiedPassiveKeyLimitView {
-  provider: string;
-  keyId: string;
-  model: string;
-  windows: UnifiedPassiveKeyWindowView[];
-}
-
-export interface UnifiedProviderQuotaView {
-  provider: string;
-  label: string;
-  adapter: string;
+export interface UnifiedProviderQuotaView extends Omit<UnifiedProviderQuota, "authMode"> {
   authMode?: "key" | "oauth";
-  source?: string;
-  observed: boolean;
-  updatedAt?: number;
-  windows: UnifiedQuotaWindowView[];
-  accounts: UnifiedAccountQuotaView[];
-  passiveKeyLimits: UnifiedPassiveKeyLimitView[];
   aggregation?: UnifiedCapacityAggregationView;
-  creditsUsd?: UnifiedQuotaCreditsUsd;
-  claudeExtraUsage?: "enabled" | "disabled" | "exhausted";
   extensions?: UnifiedProviderExtensionsView;
 }
 
-export interface UnifiedQuotaSnapshotView {
+export interface UnifiedQuotaSnapshotView extends Omit<UnifiedQuotaSnapshot, "schema" | "providers"> {
   schema: typeof UNIFIED_QUOTA_SCHEMA;
-  generatedAt: number;
   providers: UnifiedProviderQuotaView[];
-  passiveKeyLimits: UnifiedPassiveKeyLimitView[];
 }
 
 const isFiniteNumber = (value: unknown): value is number =>

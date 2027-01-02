@@ -1,15 +1,9 @@
+import type { UnifiedPassiveKeyWindow } from "../../generated/contracts";
 import { anthropicRateLimitHeaders } from "../../server/anthropic-rate-limit-headers";
 
 export type PassiveKeyProvider = "openai" | "xai" | "groq" | "anthropic" | "mistral";
-type PassiveKeyLimit = {
-  dimension: "requests" | "tokens" | "input-tokens" | "output-tokens";
-  window?: "minute" | "day" | "month";
-  observedAt: number;
-  limit?: number;
-  remaining?: number;
-  resetAt?: number;
-};
-export type PassiveKeyLimitReading = PassiveKeyLimit & { stale: boolean };
+type PassiveKeyLimit = Omit<UnifiedPassiveKeyWindow, "stale">;
+type PassiveKeyLimitReading = UnifiedPassiveKeyWindow;
 /**
  * `home` is the config home that observed the send. Two installations can hold the same
  * provider and API key, so the credential alone does not identify a counter: without this

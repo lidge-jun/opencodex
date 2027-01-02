@@ -1,4 +1,6 @@
 use crate::error::{ENGINE_ROUTE_UNPORTED_CODE, ENGINE_ROUTE_UNPORTED_STATUS};
+use crate::spec_management::MANAGEMENT_MODULE;
+use crate::spec_quota::QUOTA_MODULE;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TypeRef {
@@ -8,6 +10,8 @@ pub enum TypeRef {
     U16,
     U32,
     NullableString,
+    NullableNumber,
+    NumberPair,
     Array(&'static TypeRef),
     Named(&'static str),
 }
@@ -507,4 +511,10 @@ pub const ERROR_MODULE: ModuleSpec = ModuleSpec {
     ],
 };
 
-pub const ALL_MODULES: &[ModuleSpec] = &[ENGINE_MODULE, ERROR_MODULE, HEALTH_MODULE];
+pub const ALL_MODULES: &[ModuleSpec] = &[
+    ENGINE_MODULE,
+    ERROR_MODULE,
+    HEALTH_MODULE,
+    MANAGEMENT_MODULE,
+    QUOTA_MODULE,
+];

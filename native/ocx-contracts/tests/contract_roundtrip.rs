@@ -6,11 +6,18 @@ use std::path::Path;
 
 use ocx_contracts::spec::{ALL_MODULES, EnumSpec, ObjectSpec};
 use ocx_contracts::{
-    ApiErrorDetail, ApiErrorEnvelope, ENGINE_ROUTE_UNPORTED_CODE, ENGINE_ROUTE_UNPORTED_STATUS,
-    EngineBlocker, EngineBlockerKind, EngineIdentity, EngineKind, EngineRouteUnportedDetail,
-    EngineRouteUnportedEnvelope, EngineSelection, EngineSelectionResponse, HealthStatus,
-    HealthzResponse, ManagementErrorEnvelope, ReadyzResponse, ReadyzStatus, SystemHealthResponse,
-    assert_no_bigint, emit_bundle,
+    AccountQuotaMode, AntigravityModelFamilyId, ApiErrorDetail, ApiErrorEnvelope,
+    ClaudeExtraUsageStatus, CodexCredits, ComboEffort, ComboStrategy, ENGINE_ROUTE_UNPORTED_CODE,
+    ENGINE_ROUTE_UNPORTED_STATUS, EngineBlocker, EngineBlockerKind, EngineIdentity, EngineKind,
+    EngineRouteUnportedDetail, EngineRouteUnportedEnvelope, EngineSelection,
+    EngineSelectionResponse, HealthStatus, HealthzResponse, ManagementErrorEnvelope,
+    PassiveKeyLimitDimension, PassiveKeyLimitWindow, QuotaBucket, QuotaCreditPair, QuotaDetail,
+    QuotaGroup, QuotaSource, QuotaStatus, QuotaWindowKind, QuotaWindowScope, ReadyzResponse,
+    ReadyzStatus, SystemHealthResponse, UNIFIED_QUOTA_SCHEMA, UnifiedAccountQuota,
+    UnifiedAntigravityGroup, UnifiedPassiveKeyLimit, UnifiedPassiveKeyWindow,
+    UnifiedProjectionAccountQuota, UnifiedProviderQuota, UnifiedQuotaCreditsUsd,
+    UnifiedQuotaSnapshot, UnifiedQuotaWindow, UnifiedQuotaWindowKind, assert_no_bigint,
+    emit_bundle,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -117,6 +124,459 @@ fn enum_variants_match_spec() {
             EngineBlockerKind::Provider,
         ],
     );
+    assert_enum_matches_spec(
+        "QuotaSource",
+        &[
+            QuotaSource::AgyCli,
+            QuotaSource::ClaudeAgentSdk,
+            QuotaSource::CodexAppServer,
+            QuotaSource::GrokAcp,
+            QuotaSource::Muse,
+            QuotaSource::Oauth,
+        ],
+    );
+    assert_enum_matches_spec(
+        "QuotaStatus",
+        &[
+            QuotaStatus::Ok,
+            QuotaStatus::NeedsLogin,
+            QuotaStatus::NotEligible,
+            QuotaStatus::Unavailable,
+            QuotaStatus::Error,
+        ],
+    );
+    assert_enum_matches_spec(
+        "QuotaDetail",
+        &[
+            QuotaDetail::CliMissing,
+            QuotaDetail::CliOutdated,
+            QuotaDetail::PollingOff,
+            QuotaDetail::Checking,
+            QuotaDetail::ProbeFailed,
+            QuotaDetail::InvalidOutput,
+        ],
+    );
+    assert_enum_matches_spec(
+        "QuotaWindowKind",
+        &[
+            QuotaWindowKind::FiveHour,
+            QuotaWindowKind::Daily,
+            QuotaWindowKind::Weekly,
+            QuotaWindowKind::Monthly,
+        ],
+    );
+    assert_enum_matches_spec(
+        "UnifiedQuotaWindowKind",
+        &[
+            UnifiedQuotaWindowKind::FiveHour,
+            UnifiedQuotaWindowKind::Weekly,
+            UnifiedQuotaWindowKind::Monthly,
+            UnifiedQuotaWindowKind::Credits,
+            UnifiedQuotaWindowKind::ModelFamily,
+            UnifiedQuotaWindowKind::Custom,
+        ],
+    );
+    assert_enum_matches_spec(
+        "AntigravityModelFamilyId",
+        &[
+            AntigravityModelFamilyId::Gemini,
+            AntigravityModelFamilyId::ClaudeGpt,
+            AntigravityModelFamilyId::Other,
+        ],
+    );
+    assert_enum_matches_spec(
+        "AccountQuotaMode",
+        &[
+            AccountQuotaMode::Probe,
+            AccountQuotaMode::Passive,
+            AccountQuotaMode::Unsupported,
+        ],
+    );
+    assert_enum_matches_spec(
+        "ClaudeExtraUsageStatus",
+        &[
+            ClaudeExtraUsageStatus::Enabled,
+            ClaudeExtraUsageStatus::Disabled,
+            ClaudeExtraUsageStatus::Exhausted,
+        ],
+    );
+    assert_enum_matches_spec("QuotaWindowScope", &[QuotaWindowScope::Model]);
+    assert_enum_matches_spec(
+        "PassiveKeyLimitDimension",
+        &[
+            PassiveKeyLimitDimension::Requests,
+            PassiveKeyLimitDimension::Tokens,
+            PassiveKeyLimitDimension::InputTokens,
+            PassiveKeyLimitDimension::OutputTokens,
+        ],
+    );
+    assert_enum_matches_spec(
+        "PassiveKeyLimitWindow",
+        &[
+            PassiveKeyLimitWindow::Minute,
+            PassiveKeyLimitWindow::Day,
+            PassiveKeyLimitWindow::Month,
+        ],
+    );
+    assert_enum_matches_spec(
+        "ComboStrategy",
+        &[
+            ComboStrategy::Failover,
+            ComboStrategy::RoundRobin,
+            ComboStrategy::Random,
+            ComboStrategy::LeastUsed,
+            ComboStrategy::ResetWindow,
+            ComboStrategy::Jev,
+        ],
+    );
+    assert_enum_matches_spec(
+        "ComboEffort",
+        &[
+            ComboEffort::Low,
+            ComboEffort::Medium,
+            ComboEffort::High,
+            ComboEffort::Xhigh,
+            ComboEffort::Max,
+            ComboEffort::Ultra,
+        ],
+    );
+}
+
+#[test]
+fn roundtrips_quota_contracts() {
+    let full_bucket = QuotaBucket {
+        id: "gemini-5h".to_owned(),
+        window: QuotaWindowKind::FiveHour,
+        remaining_fraction: 0.75,
+        reset_at: Some(1_700_000_000_000.0),
+    };
+    let min_bucket = QuotaBucket {
+        id: "gemini-weekly".to_owned(),
+        window: QuotaWindowKind::Weekly,
+        remaining_fraction: 1.0,
+        reset_at: None,
+    };
+    assert_roundtrip(
+        &full_bucket,
+        &json!({
+            "id": "gemini-5h",
+            "window": "5h",
+            "remainingFraction": 0.75,
+            "resetAt": 1_700_000_000_000.0,
+        }),
+    );
+    assert_fields_match_spec(
+        "QuotaBucket",
+        &serde_json::to_value(&full_bucket).expect("full"),
+        &serde_json::to_value(&min_bucket).expect("min"),
+    );
+
+    let group = QuotaGroup {
+        id: "gemini".to_owned(),
+        name: "Gemini".to_owned(),
+        buckets: vec![full_bucket],
+    };
+    assert_fields_match_spec(
+        "QuotaGroup",
+        &serde_json::to_value(&group).expect("full"),
+        &serde_json::to_value(&group).expect("min"),
+    );
+
+    let full_account = UnifiedAccountQuota {
+        provider: "antigravity-acp".to_owned(),
+        account_id: "acct-1".to_owned(),
+        account_label: Some("user@example.com".to_owned()),
+        plan_label: Some("Google AI Pro".to_owned()),
+        source: QuotaSource::AgyCli,
+        status: QuotaStatus::Ok,
+        detail: Some(QuotaDetail::Checking),
+        groups: vec![group],
+        updated_at: Some(1_700_000_000_000.0),
+        checked_at: Some(1_700_000_001_000.0),
+        stale: false,
+    };
+    let min_account = UnifiedAccountQuota {
+        provider: "antigravity-acp".to_owned(),
+        account_id: "acct-2".to_owned(),
+        account_label: None,
+        plan_label: None,
+        source: QuotaSource::Oauth,
+        status: QuotaStatus::Unavailable,
+        detail: None,
+        groups: vec![],
+        updated_at: None,
+        checked_at: None,
+        stale: true,
+    };
+    assert_roundtrip(
+        &min_account,
+        &json!({
+            "provider": "antigravity-acp",
+            "accountId": "acct-2",
+            "source": "oauth",
+            "status": "unavailable",
+            "groups": [],
+            "updatedAt": null,
+            "checkedAt": null,
+            "stale": true,
+        }),
+    );
+    assert_fields_match_spec(
+        "UnifiedAccountQuota",
+        &serde_json::to_value(&full_account).expect("full"),
+        &serde_json::to_value(&min_account).expect("min"),
+    );
+
+    let full_codex_credits = CodexCredits {
+        has_credits: Some(true),
+        unlimited: Some(false),
+        overage_limit_reached: Some(false),
+        balance: Some("12.50".to_owned()),
+        approx_local_messages: Some([10.0, 20.0]),
+        approx_cloud_messages: Some([5.0, 10.0]),
+    };
+    let min_codex_credits = CodexCredits {
+        has_credits: None,
+        unlimited: None,
+        overage_limit_reached: None,
+        balance: None,
+        approx_local_messages: None,
+        approx_cloud_messages: None,
+    };
+    assert_fields_match_spec(
+        "CodexCredits",
+        &serde_json::to_value(&full_codex_credits).expect("full"),
+        &serde_json::to_value(&min_codex_credits).expect("min"),
+    );
+
+    let credit_pair = QuotaCreditPair {
+        used: 12.5,
+        limit: 100.0,
+    };
+    assert_fields_match_spec(
+        "QuotaCreditPair",
+        &serde_json::to_value(&credit_pair).expect("full"),
+        &serde_json::to_value(&credit_pair).expect("min"),
+    );
+
+    let full_credits = UnifiedQuotaCreditsUsd {
+        used: 10.0,
+        limit: 50.0,
+        remaining: 40.0,
+        percent: 20.0,
+        expires_at: Some(1_700_000_000_000.0),
+        unlimited: Some(false),
+    };
+    let min_credits = UnifiedQuotaCreditsUsd {
+        used: 0.0,
+        limit: 10.0,
+        remaining: 10.0,
+        percent: 0.0,
+        expires_at: None,
+        unlimited: None,
+    };
+    assert_fields_match_spec(
+        "UnifiedQuotaCreditsUsd",
+        &serde_json::to_value(&full_credits).expect("full"),
+        &serde_json::to_value(&min_credits).expect("min"),
+    );
+
+    let full_window = UnifiedQuotaWindow {
+        id: "five_hour".to_owned(),
+        kind: UnifiedQuotaWindowKind::FiveHour,
+        label: "5h".to_owned(),
+        display_label: Some("5-hour window".to_owned()),
+        used_percent: Some(25.0),
+        remaining_percent: Some(75.0),
+        reset_at: Some(1_700_000_000_000.0),
+        scope: Some(QuotaWindowScope::Model),
+        model_id: Some("gpt-5".to_owned()),
+        weekly_allowance_percent: Some(50.0),
+        not_in_effect: Some(false),
+        unknown_budget: Some(false),
+        rejected: Some(false),
+        group: Some(AntigravityModelFamilyId::Gemini),
+        credit_pair: Some(credit_pair),
+    };
+    let min_window = UnifiedQuotaWindow {
+        id: "weekly".to_owned(),
+        kind: UnifiedQuotaWindowKind::Weekly,
+        label: "Weekly".to_owned(),
+        display_label: None,
+        used_percent: None,
+        remaining_percent: None,
+        reset_at: None,
+        scope: None,
+        model_id: None,
+        weekly_allowance_percent: None,
+        not_in_effect: None,
+        unknown_budget: None,
+        rejected: None,
+        group: None,
+        credit_pair: None,
+    };
+    assert_fields_match_spec(
+        "UnifiedQuotaWindow",
+        &serde_json::to_value(&full_window).expect("full"),
+        &serde_json::to_value(&min_window).expect("min"),
+    );
+
+    let agy_group = UnifiedAntigravityGroup {
+        id: AntigravityModelFamilyId::Gemini,
+        label: "Gemini".to_owned(),
+        windows: vec![full_window.clone()],
+    };
+    assert_fields_match_spec(
+        "UnifiedAntigravityGroup",
+        &serde_json::to_value(&agy_group).expect("full"),
+        &serde_json::to_value(&agy_group).expect("min"),
+    );
+
+    let full_passive_window = UnifiedPassiveKeyWindow {
+        dimension: PassiveKeyLimitDimension::InputTokens,
+        window: Some(PassiveKeyLimitWindow::Minute),
+        observed_at: 1_700_000_000_000.0,
+        limit: Some(100_000.0),
+        remaining: Some(80_000.0),
+        reset_at: Some(1_700_000_060_000.0),
+        stale: false,
+    };
+    let min_passive_window = UnifiedPassiveKeyWindow {
+        dimension: PassiveKeyLimitDimension::Requests,
+        window: None,
+        observed_at: 1_700_000_000_000.0,
+        limit: None,
+        remaining: None,
+        reset_at: None,
+        stale: true,
+    };
+    assert_fields_match_spec(
+        "UnifiedPassiveKeyWindow",
+        &serde_json::to_value(&full_passive_window).expect("full"),
+        &serde_json::to_value(&min_passive_window).expect("min"),
+    );
+
+    let passive_limit = UnifiedPassiveKeyLimit {
+        provider: "openai".to_owned(),
+        key_id: "key-1".to_owned(),
+        model: "gpt-5".to_owned(),
+        windows: vec![full_passive_window],
+    };
+    assert_fields_match_spec(
+        "UnifiedPassiveKeyLimit",
+        &serde_json::to_value(&passive_limit).expect("full"),
+        &serde_json::to_value(&passive_limit).expect("min"),
+    );
+
+    let full_proj_acct = UnifiedProjectionAccountQuota {
+        account_id: "acct-1".to_owned(),
+        label: "main".to_owned(),
+        plan: Some("plus".to_owned()),
+        active: true,
+        paused: false,
+        needs_reauth: false,
+        quota_mode: AccountQuotaMode::Probe,
+        quota_unavailable: Some(false),
+        quota_failure: Some("rate_limited".to_owned()),
+        quota_unknown_reason: Some("probe_pending".to_owned()),
+        quota_read_at: Some(1_700_000_000_000.0),
+        updated_at: Some(1_700_000_000_000.0),
+        windows: vec![full_window.clone()],
+    };
+    let min_proj_acct = UnifiedProjectionAccountQuota {
+        account_id: "acct-2".to_owned(),
+        label: "alt".to_owned(),
+        plan: None,
+        active: false,
+        paused: true,
+        needs_reauth: true,
+        quota_mode: AccountQuotaMode::Unsupported,
+        quota_unavailable: None,
+        quota_failure: None,
+        quota_unknown_reason: None,
+        quota_read_at: None,
+        updated_at: None,
+        windows: vec![],
+    };
+    assert_fields_match_spec(
+        "UnifiedProjectionAccountQuota",
+        &serde_json::to_value(&full_proj_acct).expect("full"),
+        &serde_json::to_value(&min_proj_acct).expect("min"),
+    );
+
+    let full_provider = UnifiedProviderQuota {
+        provider: "anthropic".to_owned(),
+        label: "Anthropic".to_owned(),
+        adapter: "anthropic".to_owned(),
+        auth_mode: Some("oauth".to_owned()),
+        source: Some("oauth".to_owned()),
+        observed: true,
+        updated_at: Some(1_700_000_000_000.0),
+        windows: vec![full_window],
+        accounts: vec![full_proj_acct],
+        passive_key_limits: vec![passive_limit.clone()],
+        credits_usd: Some(full_credits),
+        claude_extra_usage: Some(ClaudeExtraUsageStatus::Enabled),
+    };
+    let min_provider = UnifiedProviderQuota {
+        provider: "openai".to_owned(),
+        label: "OpenAI".to_owned(),
+        adapter: "openai".to_owned(),
+        auth_mode: None,
+        source: None,
+        observed: false,
+        updated_at: None,
+        windows: vec![],
+        accounts: vec![],
+        passive_key_limits: vec![],
+        credits_usd: None,
+        claude_extra_usage: None,
+    };
+    assert_fields_match_spec(
+        "UnifiedProviderQuota",
+        &serde_json::to_value(&full_provider).expect("full"),
+        &serde_json::to_value(&min_provider).expect("min"),
+    );
+
+    let snapshot = UnifiedQuotaSnapshot {
+        schema: UNIFIED_QUOTA_SCHEMA.to_owned(),
+        generated_at: 1_700_000_000_000.0,
+        providers: vec![full_provider],
+        passive_key_limits: vec![passive_limit],
+    };
+    assert_fields_match_spec(
+        "UnifiedQuotaSnapshot",
+        &serde_json::to_value(&snapshot).expect("full"),
+        &serde_json::to_value(&snapshot).expect("min"),
+    );
+    let live_snapshot = json!({
+        "schema": UNIFIED_QUOTA_SCHEMA,
+        "generatedAt": 1_700_000_000_000.0,
+        "providers": [{
+            "provider": "openai",
+            "label": "OpenAI",
+            "adapter": "openai",
+            "observed": true,
+            "windows": [],
+            "accounts": [{
+                "accountId": "main",
+                "label": "main",
+                "active": true,
+                "paused": false,
+                "needsReauth": false,
+                "quotaMode": "probe",
+                "circuitState": { "status": "closed" },
+                "windows": [],
+            }],
+            "passiveKeyLimits": [],
+            "routingQuota": { "state": "available", "updatedAt": 1000, "validUntil": 2000 },
+            "extensions": { "codexWindows": {} },
+        }],
+        "passiveKeyLimits": [],
+    });
+    let parsed_snapshot: UnifiedQuotaSnapshot =
+        serde_json::from_value(live_snapshot).expect("live unified quota snapshot must parse");
+    assert_eq!(parsed_snapshot.schema, UNIFIED_QUOTA_SCHEMA);
 }
 
 #[test]

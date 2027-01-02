@@ -48,6 +48,8 @@ fn render_ts_type(ty: TypeRef) -> String {
         TypeRef::Bool => "boolean".to_owned(),
         TypeRef::Number | TypeRef::U16 | TypeRef::U32 => "number".to_owned(),
         TypeRef::NullableString => "string | null".to_owned(),
+        TypeRef::NullableNumber => "number | null".to_owned(),
+        TypeRef::NumberPair => "[number, number]".to_owned(),
         TypeRef::Array(inner) => format!("{}[]", render_ts_type(*inner)),
         TypeRef::Named(name) => name.to_owned(),
     }
@@ -164,6 +166,14 @@ fn schema_for_type(ty: TypeRef) -> Value {
             "maximum": u32::MAX,
         }),
         TypeRef::NullableString => json!({ "type": ["string", "null"] }),
+        TypeRef::NullableNumber => json!({ "type": ["number", "null"] }),
+        TypeRef::NumberPair => json!({
+            "type": "array",
+            "prefixItems": [{ "type": "number" }, { "type": "number" }],
+            "items": false,
+            "minItems": 2,
+            "maxItems": 2,
+        }),
         TypeRef::Array(inner) => json!({
             "type": "array",
             "items": schema_for_type(*inner),
@@ -212,7 +222,9 @@ fn collect_refs(ty: TypeRef, out: &mut BTreeSet<&'static str>) {
         | TypeRef::Number
         | TypeRef::U16
         | TypeRef::U32
-        | TypeRef::NullableString => {}
+        | TypeRef::NullableString
+        | TypeRef::NullableNumber
+        | TypeRef::NumberPair => {}
     }
 }
 

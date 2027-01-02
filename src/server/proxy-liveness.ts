@@ -1,4 +1,5 @@
 import { isBuildSha, type RuntimeIdentity } from "../protocols/runtime-capabilities";
+import type { ReadyzStatus } from "../generated/contracts";
 import { loadConfig } from "../config";
 import { isLoopbackHostname, isWildcardHostname } from "../codex/loopback-target";
 import { normalizeBindHostname } from "./bind-host";
@@ -974,7 +975,7 @@ export interface ReadinessProbeResult {
   /** True ONLY for a valid 200 + status="ready" body with a matching pid. */
   ready: boolean;
   /** Fixed sanitized status. A foreign/unreadable body yields a `null` RESULT, never a `null` status. */
-  status: "ready" | "pending" | "failed";
+  status: ReadyzStatus;
   /** Positive integer pid from a valid body. */
   pid: number;
   /** Integer port from a valid body. */
@@ -986,7 +987,7 @@ export interface ReadinessProbeIo {
   timeoutMs?: number;
 }
 
-const READYZ_STATUS_VALUES = new Set<"ready" | "pending" | "failed">(["ready", "pending", "failed"]);
+const READYZ_STATUS_VALUES = new Set<ReadyzStatus>(["ready", "pending", "failed"]);
 
 /**
  * Validate a parsed /readyz body against the strict contract. Returns the
@@ -1012,8 +1013,8 @@ export function validateReadyzBody(
     || b.port > 65535
     || b.port !== port
   ) return null;
-  if (typeof b.status !== "string" || !READYZ_STATUS_VALUES.has(b.status as "ready" | "pending" | "failed")) return null;
-  const status = b.status as "ready" | "pending" | "failed";
+  if (typeof b.status !== "string" || !READYZ_STATUS_VALUES.has(b.status as ReadyzStatus)) return null;
+  const status = b.status as ReadyzStatus;
   if (opts.expectedPid !== undefined && b.pid !== opts.expectedPid) return null;
   return { ready: status === "ready", status, pid: b.pid, port: b.port };
 }

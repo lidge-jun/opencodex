@@ -1,4 +1,5 @@
 import { engineDiagnostics } from "./engine-settings";
+import type { SystemHealthResponse } from "../../generated/contracts";
 import { runtimeCapabilities } from "../runtime-capabilities";
 import { requestContainerBudget } from "../request-container-budget";
 import { currentUpstreamHistorySlim } from "../responses/history-slim";
@@ -83,7 +84,7 @@ export async function handleSystemRoutes(ctx: ManagementContext): Promise<Respon
     // unauthenticated liveness route off its management ingress, while the connected dashboard
     // still needs bounded process identity and PID replacement evidence (#3158).
     const homeLease = homeLeaseSnapshot();
-    return jsonResponse({
+    const payload = {
       status: "ok",
       service: "opencodex",
       version,
@@ -93,7 +94,8 @@ export async function handleSystemRoutes(ctx: ManagementContext): Promise<Respon
       homeLease,
       ...engineDiagnostics(homeLease),
       coreBrain: getOcxCoreBrainDiagnostics(),
-    });
+    } satisfies SystemHealthResponse & Record<string, unknown>;
+    return jsonResponse(payload);
   }
   if (url.pathname === "/api/system/memory" && req.method === "GET") {
     const usage = process.memoryUsage();

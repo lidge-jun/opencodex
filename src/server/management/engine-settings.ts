@@ -4,10 +4,18 @@ import { rebaseAdoptedKeys } from "../../config/live-reconcile";
 import { getConfigPath } from "../../config/paths";
 import { mutatePersistedConfig, throwNewerVersionRefusal } from "../../config/persisted-mutation";
 import { clearConfigTopLevelDeletionIntent } from "../../config/rebase-provenance";
+import type {
+  EngineSelection,
+  EngineSelectionResponse,
+  ManagementErrorEnvelope,
+  SystemHealthResponse,
+} from "../../generated/contracts";
 import { engineRefusal, resolveEngineSelection } from "../../runtime/engine-selection";
 import { homeLeaseSnapshot } from "../../runtime/home-lease";
 import type { OcxConfig } from "../../types";
 import { jsonResponse } from "../auth-cors";
+
+type EngineDiagnosticsFields = Pick<SystemHealthResponse, "engineSelection" | "engineSelectionUnavailable">;
 
 let lastRead: { key: string; requested?: string } | undefined;
 
@@ -29,7 +37,7 @@ function persistedRequest(): string | undefined | null {
   }
 }
 
-export function engineDiagnostics(lease: ReturnType<typeof homeLeaseSnapshot>) {
+export function engineDiagnostics(lease: ReturnType<typeof homeLeaseSnapshot>): EngineDiagnosticsFields {
   const requested = persistedRequest();
   if (requested === null) return { engineSelectionUnavailable: true };
   const selection = resolveEngineSelection(requested, !!lease.engineSwitchBlocked);
@@ -40,12 +48,16 @@ export function engineDiagnostics(lease: ReturnType<typeof homeLeaseSnapshot>) {
   return { engineSelection: selection };
 }
 
-export function checkEngineSetting(body: Record<string, unknown>) {
-  if (typeof body.engine !== "string") return jsonResponse({ error: "engine must be a string" }, 400);
+export function checkEngineSetting(body: Record<string, unknown>): EngineSelection | Response {
+  if (typeof body.engine !== "string") {
+    return jsonResponse({ error: "engine must be a string" } satisfies ManagementErrorEnvelope, 400);
+  }
   const selection = resolveEngineSelection(body.engine, !!homeLeaseSnapshot().engineSwitchBlocked);
   const refusal = engineRefusal(selection);
   if (refusal) return jsonResponse(refusal, 409);
-  if (Object.keys(body).length !== 1) return jsonResponse({ error: "Set engine separately from other settings." }, 400);
+  if (Object.keys(body).length !== 1) {
+    return jsonResponse({ error: "Set engine separately from other settings." } satisfies ManagementErrorEnvelope, 400);
+  }
 
   return selection;
 }
@@ -62,10 +74,13 @@ export function putEngineSetting(config: OcxConfig, body: Record<string, unknown
   });
   throwNewerVersionRefusal(outcome);
   if (outcome.status === "unavailable") {
-    return jsonResponse({ error: "Could not update engine in config.json", code: "config_unavailable" }, 409);
+    return jsonResponse(
+      { error: "Could not update engine in config.json", code: "config_unavailable" } satisfies ManagementErrorEnvelope,
+      409,
+    );
   }
   config.engine = outcome.value;
   clearConfigTopLevelDeletionIntent(config, ["engine"]);
   rebaseAdoptedKeys(config, ["engine"]);
-  return jsonResponse({ ok: true, engineSelection: selection });
+  return jsonResponse({ ok: true, engineSelection: selection } satisfies EngineSelectionResponse);
 }

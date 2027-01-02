@@ -44,7 +44,7 @@ function observedManagementOrigin(req: Request): string | null {
   }
 }
 
-export function readyProtocolMetadata(config: OcxConfig, req: Request): RemoteReadyMetadata {
+export function readyProtocolMetadata(config: OcxConfig, req: Request): RemoteReadyMetadata & { features: string[] } {
   const configured = config.runtimeRole === "hub"
     ? managementOrigin(config.hub?.managementPublicOrigin)
     : null;

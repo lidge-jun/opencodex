@@ -1,0 +1,587 @@
+{
+  "$defs": {
+    "AccountQuotaMode": {
+      "enum": [
+        "probe",
+        "passive",
+        "unsupported"
+      ],
+      "type": "string"
+    },
+    "AntigravityModelFamilyId": {
+      "enum": [
+        "gemini",
+        "claude_gpt",
+        "other"
+      ],
+      "type": "string"
+    },
+    "ClaudeExtraUsageStatus": {
+      "enum": [
+        "enabled",
+        "disabled",
+        "exhausted"
+      ],
+      "type": "string"
+    },
+    "CodexCredits": {
+      "additionalProperties": false,
+      "properties": {
+        "approxCloudMessages": {
+          "items": false,
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "type": "array"
+        },
+        "approxLocalMessages": {
+          "items": false,
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "type": "array"
+        },
+        "balance": {
+          "type": "string"
+        },
+        "hasCredits": {
+          "type": "boolean"
+        },
+        "overageLimitReached": {
+          "type": "boolean"
+        },
+        "unlimited": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "PassiveKeyLimitDimension": {
+      "enum": [
+        "requests",
+        "tokens",
+        "input-tokens",
+        "output-tokens"
+      ],
+      "type": "string"
+    },
+    "PassiveKeyLimitWindow": {
+      "enum": [
+        "minute",
+        "day",
+        "month"
+      ],
+      "type": "string"
+    },
+    "QuotaBucket": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "remainingFraction": {
+          "type": "number"
+        },
+        "resetAt": {
+          "type": "number"
+        },
+        "window": {
+          "$ref": "#/$defs/QuotaWindowKind"
+        }
+      },
+      "required": [
+        "id",
+        "window",
+        "remainingFraction"
+      ],
+      "type": "object"
+    },
+    "QuotaCreditPair": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "type": "number"
+        },
+        "used": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "used",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "QuotaDetail": {
+      "enum": [
+        "cli_missing",
+        "cli_outdated",
+        "polling_off",
+        "checking",
+        "probe_failed",
+        "invalid_output"
+      ],
+      "type": "string"
+    },
+    "QuotaGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "buckets": {
+          "items": {
+            "$ref": "#/$defs/QuotaBucket"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "buckets"
+      ],
+      "type": "object"
+    },
+    "QuotaSource": {
+      "enum": [
+        "agy-cli",
+        "claude-agent-sdk",
+        "codex-app-server",
+        "grok-acp",
+        "muse",
+        "oauth"
+      ],
+      "type": "string"
+    },
+    "QuotaStatus": {
+      "enum": [
+        "ok",
+        "needs_login",
+        "not_eligible",
+        "unavailable",
+        "error"
+      ],
+      "type": "string"
+    },
+    "QuotaWindowKind": {
+      "enum": [
+        "5h",
+        "daily",
+        "weekly",
+        "monthly"
+      ],
+      "type": "string"
+    },
+    "QuotaWindowScope": {
+      "enum": [
+        "model"
+      ],
+      "type": "string"
+    },
+    "UnifiedAccountQuota": {
+      "additionalProperties": false,
+      "properties": {
+        "accountId": {
+          "type": "string"
+        },
+        "accountLabel": {
+          "type": "string"
+        },
+        "checkedAt": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "detail": {
+          "$ref": "#/$defs/QuotaDetail"
+        },
+        "groups": {
+          "items": {
+            "$ref": "#/$defs/QuotaGroup"
+          },
+          "type": "array"
+        },
+        "planLabel": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/QuotaSource"
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "status": {
+          "$ref": "#/$defs/QuotaStatus"
+        },
+        "updatedAt": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "provider",
+        "accountId",
+        "source",
+        "status",
+        "groups",
+        "updatedAt",
+        "checkedAt",
+        "stale"
+      ],
+      "type": "object"
+    },
+    "UnifiedAntigravityGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/AntigravityModelFamilyId"
+        },
+        "label": {
+          "type": "string"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/UnifiedQuotaWindow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "windows"
+      ],
+      "type": "object"
+    },
+    "UnifiedPassiveKeyLimit": {
+      "additionalProperties": false,
+      "properties": {
+        "keyId": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/UnifiedPassiveKeyWindow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "provider",
+        "keyId",
+        "model",
+        "windows"
+      ],
+      "type": "object"
+    },
+    "UnifiedPassiveKeyWindow": {
+      "additionalProperties": false,
+      "properties": {
+        "dimension": {
+          "$ref": "#/$defs/PassiveKeyLimitDimension"
+        },
+        "limit": {
+          "type": "number"
+        },
+        "observedAt": {
+          "type": "number"
+        },
+        "remaining": {
+          "type": "number"
+        },
+        "resetAt": {
+          "type": "number"
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "window": {
+          "$ref": "#/$defs/PassiveKeyLimitWindow"
+        }
+      },
+      "required": [
+        "dimension",
+        "observedAt",
+        "stale"
+      ],
+      "type": "object"
+    },
+    "UnifiedProjectionAccountQuota": {
+      "additionalProperties": true,
+      "properties": {
+        "accountId": {
+          "type": "string"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "label": {
+          "type": "string"
+        },
+        "needsReauth": {
+          "type": "boolean"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "quotaFailure": {
+          "type": "string"
+        },
+        "quotaMode": {
+          "$ref": "#/$defs/AccountQuotaMode"
+        },
+        "quotaReadAt": {
+          "type": "number"
+        },
+        "quotaUnavailable": {
+          "type": "boolean"
+        },
+        "quotaUnknownReason": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "number"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/UnifiedQuotaWindow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "accountId",
+        "label",
+        "active",
+        "paused",
+        "needsReauth",
+        "quotaMode",
+        "windows"
+      ],
+      "type": "object"
+    },
+    "UnifiedProviderQuota": {
+      "additionalProperties": true,
+      "properties": {
+        "accounts": {
+          "items": {
+            "$ref": "#/$defs/UnifiedProjectionAccountQuota"
+          },
+          "type": "array"
+        },
+        "adapter": {
+          "type": "string"
+        },
+        "authMode": {
+          "type": "string"
+        },
+        "claudeExtraUsage": {
+          "$ref": "#/$defs/ClaudeExtraUsageStatus"
+        },
+        "creditsUsd": {
+          "$ref": "#/$defs/UnifiedQuotaCreditsUsd"
+        },
+        "label": {
+          "type": "string"
+        },
+        "observed": {
+          "type": "boolean"
+        },
+        "passiveKeyLimits": {
+          "items": {
+            "$ref": "#/$defs/UnifiedPassiveKeyLimit"
+          },
+          "type": "array"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "number"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/UnifiedQuotaWindow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "provider",
+        "label",
+        "adapter",
+        "observed",
+        "windows",
+        "accounts",
+        "passiveKeyLimits"
+      ],
+      "type": "object"
+    },
+    "UnifiedQuotaCreditsUsd": {
+      "additionalProperties": false,
+      "properties": {
+        "expiresAt": {
+          "type": "number"
+        },
+        "limit": {
+          "type": "number"
+        },
+        "percent": {
+          "type": "number"
+        },
+        "remaining": {
+          "type": "number"
+        },
+        "unlimited": {
+          "type": "boolean"
+        },
+        "used": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "used",
+        "limit",
+        "remaining",
+        "percent"
+      ],
+      "type": "object"
+    },
+    "UnifiedQuotaSnapshot": {
+      "additionalProperties": true,
+      "properties": {
+        "generatedAt": {
+          "type": "number"
+        },
+        "passiveKeyLimits": {
+          "items": {
+            "$ref": "#/$defs/UnifiedPassiveKeyLimit"
+          },
+          "type": "array"
+        },
+        "providers": {
+          "items": {
+            "$ref": "#/$defs/UnifiedProviderQuota"
+          },
+          "type": "array"
+        },
+        "schema": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema",
+        "generatedAt",
+        "providers",
+        "passiveKeyLimits"
+      ],
+      "type": "object"
+    },
+    "UnifiedQuotaWindow": {
+      "additionalProperties": false,
+      "properties": {
+        "creditPair": {
+          "$ref": "#/$defs/QuotaCreditPair"
+        },
+        "displayLabel": {
+          "type": "string"
+        },
+        "group": {
+          "$ref": "#/$defs/AntigravityModelFamilyId"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/UnifiedQuotaWindowKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "modelId": {
+          "type": "string"
+        },
+        "notInEffect": {
+          "type": "boolean"
+        },
+        "rejected": {
+          "type": "boolean"
+        },
+        "remainingPercent": {
+          "type": "number"
+        },
+        "resetAt": {
+          "type": "number"
+        },
+        "scope": {
+          "$ref": "#/$defs/QuotaWindowScope"
+        },
+        "unknownBudget": {
+          "type": "boolean"
+        },
+        "usedPercent": {
+          "type": "number"
+        },
+        "weeklyAllowancePercent": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label"
+      ],
+      "type": "object"
+    },
+    "UnifiedQuotaWindowKind": {
+      "enum": [
+        "five_hour",
+        "weekly",
+        "monthly",
+        "credits",
+        "model_family",
+        "custom"
+      ],
+      "type": "string"
+    }
+  },
+  "$id": "https://opencodex.dev/schemas/quota.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpenCodex Unified Quota Contracts"
+}
