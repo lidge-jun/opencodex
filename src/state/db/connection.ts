@@ -4,11 +4,11 @@ import { closeWithoutCheckpoint } from "../sqlite-version-probe";
 
 export const OCX_DB_FILENAME = "ocx.db";
 export const OCX_APPLICATION_ID = 1329813572;
-export const OCX_CURRENT_SCHEMA_VERSION = 1;
+export const OCX_CURRENT_SCHEMA_VERSION = 2;
 export const OCX_MIN_READER_VERSION = 1;
 const OCX_BUSY_TIMEOUT_MS = 5000;
 
-export const OCX_SCHEMA_TABLES = [
+export const OCX_SCHEMA_V1_TABLES = [
   "cache_doc",
   "ocx_meta",
   "outbox",
@@ -18,6 +18,23 @@ export const OCX_SCHEMA_TABLES = [
   "store_file",
   "store_state",
 ] as const;
+
+export const OCX_SCHEMA_TABLES = [
+  "cache_doc",
+  "hub_item",
+  "hub_target",
+  "ocx_meta",
+  "outbox",
+  "schema_migration",
+  "state_doc",
+  "store_conflict",
+  "store_file",
+  "store_state",
+] as const;
+
+export function requiredOcxSchemaTablesForVersion(userVersion: number): readonly string[] {
+  return userVersion >= 2 ? OCX_SCHEMA_TABLES : OCX_SCHEMA_V1_TABLES;
+}
 
 export type OcxDbEngine = "ts" | "rust";
 export type OcxStorePhase = "legacy" | "shadow" | "dual_write" | "sqlite_primary" | "sqlite_only";

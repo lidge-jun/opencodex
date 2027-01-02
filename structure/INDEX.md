@@ -181,6 +181,7 @@ The dashboard, the management API, and third-party client config ownership.
 | [`clients/export-model-names.md`](clients/export-model-names.md) | Per-connection naming policy, router-proven aliases and passive export previews. |
 | [`clients/omo-export-dialect.md`](clients/omo-export-dialect.md) | Opt-in Responses dialect for the managed Pi-based omo export and its refresh lifecycle. |
 | [`clients/integrations.md`](clients/integrations.md) | Third-party client config ownership, snapshots, refresh, disable, and restore. |
+| [`clients/hub-storage.md`](clients/hub-storage.md) | Hub SQLite tables (schema 2), isolated hub-secrets.json storage, standalone integrations/hub-recovery.json, and 7-state ownership reconciliation. |
 | [`clients/integration-writer-lock.md`](clients/integration-writer-lock.md) | Cross-process lock on client configuration files: file format, holder identity, abandoned locks, takeover and lock order. |
 | [`clients/integration-recovery.md`](clients/integration-recovery.md) | Interrupted client configuration changes: pending file format, settlement rules, entry points and the torn history row. |
 | [`clients/client-contract.md`](clients/client-contract.md) | Requests, state projection and profile selectors that the dashboard and ocx client share, with the output and exit codes of ocx client. |
@@ -309,6 +310,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/generated/` | [`runtime.md`](runtime.md) |
 | `src/github/` | [`runtime.md`](runtime.md) |
 | `src/grok/` | [`runtime.md`](runtime.md) |
+| `src/hub/` | [`clients/hub-storage.md`](clients/hub-storage.md) |
 | `src/images/` | [`runtime.md`](runtime.md)<br>[`transports/inventory.md`](transports/inventory.md)<br>[`providers/anthropic-progress.md`](providers/anthropic-progress.md)<br>[`providers/anthropic-cache-lifecycle.md`](providers/anthropic-cache-lifecycle.md) |
 | `src/index.ts` | [`runtime.md`](runtime.md) |
 | `src/integrations/` | [`clients/export-model-names.md`](clients/export-model-names.md)<br>[`clients/integrations.md`](clients/integrations.md)<br>[`clients/integration-writer-lock.md`](clients/integration-writer-lock.md)<br>[`clients/integration-recovery.md`](clients/integration-recovery.md)<br>[`clients/client-contract.md`](clients/client-contract.md)<br>[`clients/connections.md`](clients/connections.md)<br>[`clients/hermes.md`](clients/hermes.md)<br>[`clients/qoder.md`](clients/qoder.md)<br>[`clients/client-support-matrix.md`](clients/client-support-matrix.md)<br>[`clients/t3code.md`](clients/t3code.md)<br>[`clients/github-copilot-app.md`](clients/github-copilot-app.md)<br>[`clients/gemini-cli.md`](clients/gemini-cli.md)<br>[`clients/github-copilot.md`](clients/github-copilot.md) |

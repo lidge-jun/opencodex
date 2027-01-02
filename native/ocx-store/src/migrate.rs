@@ -15,6 +15,7 @@ use crate::{
 
 const EMBEDDED_MANIFEST_JSON: &str = include_str!("../migrations/ocx/manifest.json");
 const EMBEDDED_0001_INIT_SQL: &str = include_str!("../migrations/ocx/0001_init.sql");
+const EMBEDDED_0002_HUB_SQL: &str = include_str!("../migrations/ocx/0002_hub.sql");
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -85,6 +86,7 @@ pub fn embedded_migrations() -> Result<Vec<MigrationEntry>, StoreError> {
     for item in manifest.migrations {
         let sql = match item.file.as_str() {
             "0001_init.sql" => EMBEDDED_0001_INIT_SQL.to_string(),
+            "0002_hub.sql" => EMBEDDED_0002_HUB_SQL.to_string(),
             other => {
                 return Err(StoreError::InvalidManifest(format!(
                     "unknown embedded migration file: {other}"

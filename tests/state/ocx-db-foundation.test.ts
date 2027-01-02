@@ -104,11 +104,18 @@ describe("ocx.db schema 1 foundation", () => {
     expect(report.quickCheck).toEqual(["ok"]);
     expect(report.tables).toEqual([...OCX_SCHEMA_TABLES]);
     expect(report.strictTables).toEqual([...OCX_SCHEMA_TABLES]);
+    const migrations = loadOcxMigrations();
     expect(report.migrations).toEqual([
       {
         version: 1,
         name: "0001_init",
-        sha256: loadOcxMigrations()[0]!.sha256,
+        sha256: migrations[0]!.sha256,
+        appliedByEngine: "ts",
+      },
+      {
+        version: 2,
+        name: "0002_hub",
+        sha256: migrations[1]!.sha256,
         appliedByEngine: "ts",
       },
     ]);
@@ -118,7 +125,7 @@ describe("ocx.db schema 1 foundation", () => {
     const manifest = loadOcxMigrationManifest(defaultOcxMigrationsDir());
     const migrations = loadOcxMigrations(defaultOcxMigrationsDir());
     expect(manifest.applicationId).toBe(OCX_APPLICATION_ID);
-    expect(migrations).toHaveLength(1);
+    expect(migrations).toHaveLength(2);
 
     const crlfEntries: OcxMigrationEntry[] = migrations.map(entry => ({
       ...entry,
@@ -224,15 +231,17 @@ describe("ocx.db schema 1 foundation", () => {
       ).run();
     });
 
-    const v2Sql = "CREATE TABLE phase10b_probe (id INTEGER PRIMARY KEY) STRICT;\n";
+    const vNextSql = "CREATE TABLE phase10b_probe (id INTEGER PRIMARY KEY) STRICT;\n";
+    const baseVersion = OCX_CURRENT_SCHEMA_VERSION;
+    const nextVersion = baseVersion + 1;
     const plan: OcxMigrationEntry[] = [
       ...loadOcxMigrations(),
       {
-        version: 2,
-        name: "0002_probe",
-        file: "0002_probe.sql",
-        sha256: sha256LfNormalized(v2Sql),
-        sql: v2Sql,
+        version: nextVersion,
+        name: "0003_probe",
+        file: "0003_probe.sql",
+        sha256: sha256LfNormalized(vNextSql),
+        sql: vNextSql,
       },
     ];
 
@@ -249,7 +258,7 @@ describe("ocx.db schema 1 foundation", () => {
     const versionAfterAbort = handle.db
       .query<{ user_version: number }, []>("PRAGMA user_version")
       .get()?.user_version;
-    expect(versionAfterAbort).toBe(1);
+    expect(versionAfterAbort).toBe(baseVersion);
     const probeExists = handle.db
       .query<{ cnt: number }, []>(
         "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name = 'phase10b_probe'",
@@ -258,10 +267,10 @@ describe("ocx.db schema 1 foundation", () => {
     expect(probeExists).toBe(0);
 
     const outcome = migrateOcxDb(handle, { migrations: plan, nowUnixMs: 1700000000200 });
-    expect(outcome.fromVersion).toBe(1);
-    expect(outcome.toVersion).toBe(2);
-    expect(outcome.appliedVersions).toEqual([2]);
-    expect(handle.supportedVersion).toBe(2);
+    expect(outcome.fromVersion).toBe(baseVersion);
+    expect(outcome.toVersion).toBe(nextVersion);
+    expect(outcome.appliedVersions).toEqual([nextVersion]);
+    expect(handle.supportedVersion).toBe(nextVersion);
     expect(outcome.backup).not.toBeNull();
     expect(outcome.backup!.quickCheckOk).toBe(true);
     expect(outcome.backup!.path.startsWith(ocxDbBackupDirForHome(root))).toBe(true);
@@ -273,12 +282,12 @@ describe("ocx.db schema 1 foundation", () => {
 
     const backupReport = verifyOcxDbPath(outcome.backup!.path);
     expect(backupReport.ok).toBe(true);
-    expect(backupReport.userVersion).toBe(1);
+    expect(backupReport.userVersion).toBe(baseVersion);
     expect(backupReport.tables).not.toContain("phase10b_probe");
 
     const manualBackup = createVerifiedOcxDbBackup(handle, {
-      fromVersion: 2,
-      toVersion: 2,
+      fromVersion: nextVersion,
+      toVersion: nextVersion,
       nowUnixMs: 1700000000300,
     });
     expect(manualBackup.quickCheckOk).toBe(true);
@@ -287,51 +296,92 @@ describe("ocx.db schema 1 foundation", () => {
   });
 
   test("multi-step migration takes one backup and concurrent skip re-backs up before DDL", () => {
-    const v2Sql = "CREATE TABLE step_v2 (id INTEGER PRIMARY KEY, label TEXT NOT NULL) STRICT;\n";
-    const v3Sql = "CREATE TABLE step_v3 (id INTEGER PRIMARY KEY) STRICT;\n";
+    const stepASql = "CREATE TABLE step_v3 (id INTEGER PRIMARY KEY, label TEXT NOT NULL) STRICT;\n";
+    const stepBSql = "CREATE TABLE step_v4 (id INTEGER PRIMARY KEY) STRICT;\n";
+    const base = loadOcxMigrations();
+    const baseVersion = OCX_CURRENT_SCHEMA_VERSION;
+    const stepAVer = baseVersion + 1;
+    const stepBVer = baseVersion + 2;
     const plan: OcxMigrationEntry[] = [
-      ...loadOcxMigrations(),
-      { version: 2, name: "0002_step_v2", file: "0002_step_v2.sql", sha256: sha256LfNormalized(v2Sql), sql: v2Sql },
-      { version: 3, name: "0003_step_v3", file: "0003_step_v3.sql", sha256: sha256LfNormalized(v3Sql), sql: v3Sql },
+      ...base,
+      { version: stepAVer, name: "0003_step_v3", file: "0003_step_v3.sql", sha256: sha256LfNormalized(stepASql), sql: stepASql },
+      { version: stepBVer, name: "0004_step_v4", file: "0004_step_v4.sql", sha256: sha256LfNormalized(stepBSql), sql: stepBSql },
     ];
 
     const homeA = join(root, "multi-a");
     const handleA = openOcxDb({ path: ocxDbPathForHome(homeA) });
     const outA = migrateOcxDb(handleA, { migrations: plan, nowUnixMs: 1700000001000 });
-    expect(outA.appliedVersions).toEqual([2, 3]);
-    expect(outA.backup?.fromVersion).toBe(1);
-    expect(outA.backup?.toVersion).toBe(3);
+    expect(outA.appliedVersions).toEqual([stepAVer, stepBVer]);
+    expect(outA.backup?.fromVersion).toBe(baseVersion);
+    expect(outA.backup?.toVersion).toBe(stepBVer);
     expect(readdirSync(ocxDbBackupDirForHome(homeA))).toHaveLength(1);
     handleA.close();
 
     const homeB = join(root, "multi-b");
     const dbPathB = ocxDbPathForHome(homeB);
     const handleB = openOcxDb({ path: dbPathB });
-    const planV2 = plan.slice(0, 2);
+    const planStepA = plan.slice(0, base.length + 1);
     const outB = migrateOcxDb(handleB, {
       migrations: plan,
       nowUnixMs: 1700000002000,
       afterBackupVacuumHook: () => {
         const peer = openOcxDb({ path: dbPathB, autoMigrate: false });
-        migrateOcxDb(peer, { migrations: planV2, nowUnixMs: 1700000002001 });
+        migrateOcxDb(peer, { migrations: planStepA, nowUnixMs: 1700000002001 });
         withWriteTransaction(peer, db => {
-          db.query("INSERT INTO step_v2 (id, label) VALUES (7, 'concurrent-v2')").run();
+          db.query("INSERT INTO step_v3 (id, label) VALUES (7, 'concurrent-v3')").run();
         });
         peer.close();
       },
     });
-    expect(outB.appliedVersions).toEqual([3]);
-    expect(handleB.supportedVersion).toBe(3);
-    expect(outB.backup?.fromVersion).toBe(2);
+    expect(outB.appliedVersions).toEqual([stepBVer]);
+    expect(handleB.supportedVersion).toBe(stepBVer);
+    expect(outB.backup?.fromVersion).toBe(stepAVer);
     const backupReader = new Database(outB.backup!.path, { readonly: true });
-    const row = backupReader.query<{ label: string }, []>("SELECT label FROM step_v2 WHERE id = 7").get();
+    const row = backupReader.query<{ label: string }, []>("SELECT label FROM step_v3 WHERE id = 7").get();
     backupReader.close();
-    expect(row?.label).toBe("concurrent-v2");
+    expect(row?.label).toBe("concurrent-v3");
 
     withWriteTransaction(handleB, db => {
-      db.query("INSERT INTO step_v3 (id) VALUES (99)").run();
+      db.query("INSERT INTO step_v4 (id) VALUES (99)").run();
     });
     handleB.close();
+  });
+
+  test("upgrades schema 1 to schema 2 with verified v1 backup and hub STRICT/WITHOUT ROWID tables", () => {
+    const dbPath = ocxDbPathForHome(root);
+    const allMigrations = loadOcxMigrations();
+    const v1Only = allMigrations.slice(0, 1);
+
+    const handle = openOcxDb({ path: dbPath, autoMigrate: false });
+    const out1 = migrateOcxDb(handle, { migrations: v1Only, nowUnixMs: 1700000005000 });
+    expect(out1.fromVersion).toBe(0);
+    expect(out1.toVersion).toBe(1);
+    expect(out1.backup).toBeNull();
+
+    const out2 = migrateOcxDb(handle, { migrations: allMigrations, nowUnixMs: 1700000005100 });
+    expect(out2.fromVersion).toBe(1);
+    expect(out2.toVersion).toBe(2);
+    expect(out2.appliedVersions).toEqual([2]);
+    expect(out2.backup).not.toBeNull();
+
+    const v1BackupReport = verifyOcxDbPath(out2.backup!.path);
+    expect(v1BackupReport.ok).toBe(true);
+    expect(v1BackupReport.userVersion).toBe(1);
+    expect(v1BackupReport.tables).not.toContain("hub_item");
+
+    const hubTargetMeta = handle.db
+      .query<{ wr: number; strict: number }, []>(
+        "SELECT wr, strict FROM pragma_table_list WHERE name = 'hub_target'",
+      )
+      .get();
+    expect(hubTargetMeta).toEqual({ wr: 1, strict: 1 });
+
+    handle.close();
+    const v2Report = verifyOcxDbPath(dbPath);
+    expect(v2Report.ok).toBe(true);
+    expect(v2Report.userVersion).toBe(2);
+    expect(v2Report.tables).toContain("hub_item");
+    expect(v2Report.tables).toContain("hub_target");
   });
 
   test("rolls back failed BEGIN IMMEDIATE write transactions and rejects writes on read-only handles", () => {

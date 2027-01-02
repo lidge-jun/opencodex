@@ -125,6 +125,8 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   credential("codex-installation-secret", "codex-installation-secret", "src/codex/installation-id.ts"),
   credential("dashboard-sessions", "dashboard-sessions.json", "src/server/persistent-gui-session.ts"),
   credential("hub-management-session", "hub-management-session.json", "src/client/hub-session.ts"),
+  credential("hub-secrets", "hub-secrets.json", "src/hub/secrets.ts"),
+  coordination("hub-secrets-lock", "hub-secrets.lock.sqlite", "src/hub/secrets.ts"),
   credential("quota-pool-identity", "quota-pool-identity.json", "src/quota-pool/identity.ts"),
   credential("telemetry-profile", "telemetry-profile.json", "src/telemetry/profile/state.ts"),
   credential("remote-workspace-device", "remote-workspace-device.json", "src/remote-control/workspace-device.ts"),
@@ -300,6 +302,7 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
 
   // Other client integrations.
   authoritative("integration-records", "integrations/records.json", "src/integrations/ownership.ts"),
+  authoritative("hub-recovery", "integrations/hub-recovery.json", "src/hub/recovery-file.ts"),
   authoritative("integration-journal", "integrations/journal.jsonl", "src/integrations/journal.ts"),
   authoritative("integration-maintenance", "integrations/maintenance.json", "src/integrations/journal.ts"),
   credential("integration-snapshots", "integrations/snapshots/*/*", "src/integrations/journal.ts"),

@@ -76,10 +76,13 @@ fn initializes_schema_1_with_strict_tables_and_verifies_cleanly() {
     let expected_tables: Vec<String> = OCX_SCHEMA_TABLES.iter().map(|s| (*s).to_string()).collect();
     assert_eq!(report.tables, expected_tables);
     assert_eq!(report.strict_tables, expected_tables);
-    assert_eq!(report.migrations.len(), 1);
+    assert_eq!(report.migrations.len(), 2);
     assert_eq!(report.migrations[0].version, 1);
     assert_eq!(report.migrations[0].name, "0001_init");
     assert_eq!(report.migrations[0].applied_by_engine, "rust");
+    assert_eq!(report.migrations[1].version, 2);
+    assert_eq!(report.migrations[1].name, "0002_hub");
+    assert_eq!(report.migrations[1].applied_by_engine, "rust");
 }
 
 #[test]
@@ -87,7 +90,7 @@ fn manifest_lf_normalized_checksum_validation_rejects_tampering_before_ddl() {
     let manifest = embedded_manifest().expect("manifest");
     let migrations = embedded_migrations().expect("migrations");
     assert_eq!(manifest.application_id, OCX_APPLICATION_ID);
-    assert_eq!(migrations.len(), 1);
+    assert_eq!(migrations.len(), 2);
 
     let mut crlf_copy = migrations.clone();
     crlf_copy[0].sql = crlf_copy[0].sql.replace('\n', "\r\n");
@@ -158,7 +161,7 @@ fn refuses_newer_version_and_uncheckpointed_wal_upgrade_with_zero_byte_mutation(
         StoreError::NewerSchemaVersion {
             found_version: 9,
             min_reader_version: Some(9),
-            supported_version: 1,
+            supported_version: CURRENT_SCHEMA_VERSION,
         }
     ));
 
@@ -305,14 +308,16 @@ fn backup_before_migrate_creates_verified_snapshot_and_aborts_with_zero_ddl_on_f
     })
     .expect("seed state_doc");
 
-    let v2_sql = "CREATE TABLE phase10b_probe (id INTEGER PRIMARY KEY) STRICT;\n";
-    let mut plan = embedded_migrations().expect("v1");
+    let v3_sql = "CREATE TABLE phase10b_probe (id INTEGER PRIMARY KEY) STRICT;\n";
+    let mut plan = embedded_migrations().expect("base migrations");
+    let base_version = CURRENT_SCHEMA_VERSION;
+    let next_version = base_version + 1;
     plan.push(MigrationEntry {
-        version: 2,
-        name: "0002_probe".to_string(),
-        file: "0002_probe.sql".to_string(),
-        sha256: sha256_lf_normalized(v2_sql),
-        sql: v2_sql.to_string(),
+        version: next_version,
+        name: "0003_probe".to_string(),
+        file: "0003_probe.sql".to_string(),
+        sha256: sha256_lf_normalized(v3_sql),
+        sql: v3_sql.to_string(),
     });
 
     let mig_opts = MigrationOptions {
@@ -322,7 +327,7 @@ fn backup_before_migrate_creates_verified_snapshot_and_aborts_with_zero_ddl_on_f
         now_unix_ms: Some(1_700_000_000_123),
     };
 
-    // Injected backup failure must abort BEFORE any migration 2 SQL runs.
+    // Injected backup failure must abort BEFORE any next-version migration SQL runs.
     let err = migrate_with_plan(&mut db, &plan, &mig_opts, |_| {
         Err(StoreError::BackupFailed("injected disk full".to_string()))
     })
@@ -333,7 +338,7 @@ fn backup_before_migrate_creates_verified_snapshot_and_aborts_with_zero_ddl_on_f
         .connection()
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .expect("user_version");
-    assert_eq!(version_after_abort, 1);
+    assert_eq!(version_after_abort, base_version);
     let probe_table_count: i64 = db
         .connection()
         .query_row(
@@ -347,12 +352,12 @@ fn backup_before_migrate_creates_verified_snapshot_and_aborts_with_zero_ddl_on_f
         "zero DDL must execute after backup failure"
     );
 
-    // Successful backup proceeds to v2 and updates supported_version on the open handle.
-    let outcome = migrate_with_plan(&mut db, &plan, &mig_opts, |_| Ok(())).expect("migrate v2");
-    assert_eq!(outcome.from_version, 1);
-    assert_eq!(outcome.to_version, 2);
-    assert_eq!(outcome.applied_versions, vec![2]);
-    assert_eq!(db.supported_version(), 2);
+    // Successful backup proceeds to next_version and updates supported_version on the open handle.
+    let outcome = migrate_with_plan(&mut db, &plan, &mig_opts, |_| Ok(())).expect("migrate next");
+    assert_eq!(outcome.from_version, base_version);
+    assert_eq!(outcome.to_version, next_version);
+    assert_eq!(outcome.applied_versions, vec![next_version]);
+    assert_eq!(db.supported_version(), next_version);
 
     // Subsequent write transactions on the upgraded handle must succeed cleanly.
     db.with_write_tx(|tx| {
@@ -376,42 +381,46 @@ fn backup_before_migrate_creates_verified_snapshot_and_aborts_with_zero_ddl_on_f
         "backup verify issues: {:?}",
         backup_report.issues
     );
-    assert_eq!(backup_report.user_version, 1);
+    assert_eq!(backup_report.user_version, base_version);
     assert!(!backup_report.tables.contains(&"phase10b_probe".to_string()));
 
     let manual = create_verified_backup(
         db.connection(),
         &ocx_store::BackupOptions {
             backup_dir: ocx_db_backup_dir(dir.path()),
-            from_version: 2,
-            to_version: 2,
+            from_version: next_version,
+            to_version: next_version,
             now_unix_ms: Some(1_700_000_000_999),
         },
     )
     .expect("manual backup");
     assert!(manual.quick_check_ok);
     assert!(manual.path.is_file());
-    db.close().expect("close v2");
+    db.close().expect("close next");
 }
 
 #[test]
 fn multi_step_migration_takes_one_backup_and_concurrent_skip_triggers_rebackup_before_ddl() {
-    let v2_sql = "CREATE TABLE step_v2 (id INTEGER PRIMARY KEY, label TEXT NOT NULL) STRICT;\n";
-    let v3_sql = "CREATE TABLE step_v3 (id INTEGER PRIMARY KEY) STRICT;\n";
-    let mut plan = embedded_migrations().expect("v1");
+    let step_a_sql = "CREATE TABLE step_v3 (id INTEGER PRIMARY KEY, label TEXT NOT NULL) STRICT;\n";
+    let step_b_sql = "CREATE TABLE step_v4 (id INTEGER PRIMARY KEY) STRICT;\n";
+    let mut plan = embedded_migrations().expect("base");
+    let base_len = plan.len();
+    let base_version = CURRENT_SCHEMA_VERSION;
+    let step_a_ver = base_version + 1;
+    let step_b_ver = base_version + 2;
     plan.push(MigrationEntry {
-        version: 2,
-        name: "0002_step_v2".to_string(),
-        file: "0002_step_v2.sql".to_string(),
-        sha256: sha256_lf_normalized(v2_sql),
-        sql: v2_sql.to_string(),
-    });
-    plan.push(MigrationEntry {
-        version: 3,
+        version: step_a_ver,
         name: "0003_step_v3".to_string(),
         file: "0003_step_v3.sql".to_string(),
-        sha256: sha256_lf_normalized(v3_sql),
-        sql: v3_sql.to_string(),
+        sha256: sha256_lf_normalized(step_a_sql),
+        sql: step_a_sql.to_string(),
+    });
+    plan.push(MigrationEntry {
+        version: step_b_ver,
+        name: "0004_step_v4".to_string(),
+        file: "0004_step_v4.sql".to_string(),
+        sha256: sha256_lf_normalized(step_b_sql),
+        sql: step_b_sql.to_string(),
     });
     let mig_opts = MigrationOptions {
         engine: EngineKind::Rust,
@@ -420,14 +429,14 @@ fn multi_step_migration_takes_one_backup_and_concurrent_skip_triggers_rebackup_b
         now_unix_ms: Some(1_700_000_001_000),
     };
 
-    // Case A: multi-step v1 -> v2 -> v3 takes exactly one backup of v1 and preserves its receipt.
+    // Case A: multi-step migration takes exactly one backup of base_version and preserves its receipt.
     let dir_a = tempdir().expect("tempdir A");
     let mut db_a = open_ocx_db(OpenOptions::for_home(dir_a.path())).expect("open A");
     let out_a = migrate_with_plan(&mut db_a, &plan, &mig_opts, |_| Ok(())).expect("migrate A");
-    assert_eq!(out_a.applied_versions, vec![2, 3]);
+    assert_eq!(out_a.applied_versions, vec![step_a_ver, step_b_ver]);
     let receipt_a = out_a.backup.expect("backup A");
-    assert_eq!(receipt_a.from_version, 1);
-    assert_eq!(receipt_a.to_version, 3);
+    assert_eq!(receipt_a.from_version, base_version);
+    assert_eq!(receipt_a.to_version, step_b_ver);
     let backups_a: Vec<_> = fs::read_dir(ocx_db_backup_dir(dir_a.path()))
         .expect("read backups A")
         .collect();
@@ -438,54 +447,54 @@ fn multi_step_migration_takes_one_backup_and_concurrent_skip_triggers_rebackup_b
     );
     db_a.close().expect("close A");
 
-    // Case B: concurrent writer commits v2 + live row while Process A backs up v1 for [v1, v2, v3].
-    // Process A must skip v2, take a verified v2 backup BEFORE applying v3 DDL, and raise supported_version to 3.
+    // Case B: concurrent writer commits step_a_ver + live row while Process A backs up base_version.
     let dir_b = tempdir().expect("tempdir B");
     let mut db_b = open_ocx_db(OpenOptions::for_home(dir_b.path())).expect("open B");
     let db_b_path = ocx_db_path(dir_b.path());
-    let plan_v2 = plan[..2].to_vec();
+    let plan_step_a = plan[..base_len + 1].to_vec();
     let out_b = migrate_with_plan(&mut db_b, &plan, &mig_opts, |_| {
         let mut peer = open_ocx_db(OpenOptions {
             auto_migrate: false,
             ..OpenOptions::for_home(dir_b.path())
         })
         .expect("peer open");
-        migrate_with_plan(&mut peer, &plan_v2, &mig_opts, |_| Ok(())).expect("peer migrate v2");
+        migrate_with_plan(&mut peer, &plan_step_a, &mig_opts, |_| Ok(()))
+            .expect("peer migrate step A");
         peer.with_write_tx(|tx| {
             tx.execute(
-                "INSERT INTO step_v2 (id, label) VALUES (7, 'concurrent-v2')",
+                "INSERT INTO step_v3 (id, label) VALUES (7, 'concurrent-v3')",
                 [],
             )?;
             Ok(())
         })
-        .expect("peer insert v2");
+        .expect("peer insert step A");
         peer.close().expect("peer close");
         Ok(())
     })
     .expect("migrate B");
-    assert_eq!(out_b.applied_versions, vec![3]);
-    assert_eq!(db_b.supported_version(), 3);
+    assert_eq!(out_b.applied_versions, vec![step_b_ver]);
+    assert_eq!(db_b.supported_version(), step_b_ver);
     let receipt_b = out_b.backup.expect("backup B");
     assert_eq!(
-        receipt_b.from_version, 2,
-        "must back up concurrently observed v2 before v3 DDL"
+        receipt_b.from_version, step_a_ver,
+        "must back up concurrently observed step A before step B DDL"
     );
     let backup_conn =
         Connection::open_with_flags(&receipt_b.path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .expect("open v2 backup");
+            .expect("open step A backup");
     let label: String = backup_conn
-        .query_row("SELECT label FROM step_v2 WHERE id = 7", [], |row| {
+        .query_row("SELECT label FROM step_v3 WHERE id = 7", [], |row| {
             row.get(0)
         })
-        .expect("v2 backup must contain concurrent row");
-    assert_eq!(label, "concurrent-v2");
+        .expect("backup must contain concurrent row");
+    assert_eq!(label, "concurrent-v3");
     backup_conn.close().expect("close backup conn");
 
     db_b.with_write_tx(|tx| {
-        tx.execute("INSERT INTO step_v3 (id) VALUES (99)", [])?;
+        tx.execute("INSERT INTO step_v4 (id) VALUES (99)", [])?;
         Ok(())
     })
-    .expect("post-skip write on v3 handle");
+    .expect("post-skip write on upgraded handle");
     let _ = db_b_path;
     db_b.close().expect("close B");
 }
@@ -555,7 +564,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { openOcxDb } from "./src/state/db/open.ts";
 import { verifyOcxDbPath } from "./src/state/db/verify.ts";
-import { withWriteTransaction } from "./src/state/db/connection.ts";
+import { OCX_CURRENT_SCHEMA_VERSION, withWriteTransaction } from "./src/state/db/connection.ts";
 import { createVerifiedOcxDbBackup } from "./src/state/db/backup.ts";
 
 const [rustPath, bunPath, walPath] = process.argv.slice(1);
@@ -572,7 +581,11 @@ withWriteTransaction(rHandle, db => {
      VALUES ('parity', 'from-bun', 1, 1, '{"origin":"bun"}', 'sha-bun', 1700000000002, 'ts')`
   ).run();
 });
-const backup = createVerifiedOcxDbBackup(rHandle, { fromVersion: 1, toVersion: 1, nowUnixMs: 1700000000003 });
+const backup = createVerifiedOcxDbBackup(rHandle, {
+  fromVersion: OCX_CURRENT_SCHEMA_VERSION,
+  toVersion: OCX_CURRENT_SCHEMA_VERSION,
+  nowUnixMs: 1700000000003,
+});
 if (!backup.quickCheckOk) throw new Error("Bun backup quick_check failed");
 rHandle.close();
 
@@ -640,8 +653,9 @@ if (sha(walPath) !== beforeDb || sha(walPath + "-wal") !== beforeWal) throw new 
     // Direction 2: Rust opens and verifies the DB created from scratch by Bun.
     let bun_verify = verify_database_path(&bun_db_path).expect("rust verify bun db");
     assert!(bun_verify.ok, "bun db issues: {:?}", bun_verify.issues);
-    assert_eq!(bun_verify.migrations.len(), 1);
+    assert_eq!(bun_verify.migrations.len(), 2);
     assert_eq!(bun_verify.migrations[0].applied_by_engine, "ts");
+    assert_eq!(bun_verify.migrations[1].applied_by_engine, "ts");
     let bun_opened = open_ocx_db(OpenOptions::for_home(&bun_home)).expect("rust open bun db");
     let created_payload: String = bun_opened
         .connection()
