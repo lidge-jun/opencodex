@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { withVirtualPrefix, baseSharedPrefix } from "../helpers/windows-cli-prefix-fixture";
 import { win32 } from "node:path";
+import { getDebugLogEntries, resetDebugLogBufferForTests } from "../../src/lib/debug-log-buffer";
+import { resetDebugSettingsForTests, setDebugSettings } from "../../src/lib/debug-settings";
 import * as acl from "../../src/lib/windows-owner-acl";
 import { MAX_CODEX_MEMBER_BYTES } from "../../src/codex/cli-update-artifacts";
 import { CODEX_CLI_JOB_REASONS, normalizeCodexCliJobResult } from "../../src/codex/cli-update-job-execution";
@@ -450,5 +452,86 @@ describe("Windows Codex CLI update step timing", () => {
     expect(integrated.line).not.toContain("alice");
     expect(integrated.line).not.toContain("Users");
     expect(integrated.line).not.toContain("\\");
+  });
+
+  test("stays silent on stderr by default on win32 and emits path-free timing only when opted in", async () => {
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
+    const prevTimingEnv = process.env.OPENCODEX_CODEX_UPDATE_TIMING;
+    const prevDebugEnv = process.env.OCX_DEBUG;
+    const prevLegacyDebugEnv = process.env.OCX_DEBUG_FRAMES;
+    const warnLines: string[] = [];
+    const errorLines: string[] = [];
+    const warnSpy = spyOn(console, "warn").mockImplementation((...args) => { warnLines.push(args.join(" ")); });
+    const errorSpy = spyOn(console, "error").mockImplementation((...args) => { errorLines.push(args.join(" ")); });
+    const setPlatform = (value: NodeJS.Platform) => {
+      Object.defineProperty(process, "platform", { ...platformDescriptor, value });
+    };
+
+    try {
+      delete process.env.OPENCODEX_CODEX_UPDATE_TIMING;
+      delete process.env.OCX_DEBUG;
+      delete process.env.OCX_DEBUG_FRAMES;
+      resetDebugSettingsForTests();
+      resetDebugLogBufferForTests();
+
+      setPlatform("win32");
+      await withWindowsCodexUpdateTiming("plan", async () => {
+        measureWindowsUpdateStep("prefix_namespace", () => true);
+      });
+      expect(warnLines).toEqual([]);
+      expect(errorLines).toEqual([]);
+      expect(getDebugLogEntries()).toEqual([]);
+
+      process.env.OPENCODEX_CODEX_UPDATE_TIMING = "1";
+      setPlatform("linux");
+      await withWindowsCodexUpdateTiming("plan", async () => {
+        recordWindowsUpdateDuration("child_pack", 7);
+      });
+      expect(warnLines).toEqual([]);
+      expect(errorLines).toHaveLength(1);
+      expect(errorLines[0]).toContain("[opencodex] Codex CLI update timing (plan, total=");
+      expect(errorLines[0]).toContain("child_pack=7ms");
+      expect(errorLines[0]).not.toMatch(/[\r\n\\/]/);
+      expect(getDebugLogEntries()).toEqual([]);
+
+      delete process.env.OPENCODEX_CODEX_UPDATE_TIMING;
+      setDebugSettings({ debug: true });
+      await withWindowsCodexUpdateTiming("plan", async () => {
+        recordWindowsUpdateDuration("prefix_acl", 5);
+      });
+      expect(errorLines).toHaveLength(1);
+      expect(getDebugLogEntries()).toEqual([]);
+
+      setPlatform("win32");
+      await withWindowsCodexUpdateTiming("apply", async () => {
+        recordWindowsUpdateDuration("cleanup", 9);
+      });
+      expect(warnLines).toEqual([]);
+      expect(errorLines).toHaveLength(2);
+      expect(errorLines[1]).toContain("[opencodex] Codex CLI update timing (apply, total=");
+      expect(errorLines[1]).toContain("cleanup=9ms");
+      expect(getDebugLogEntries().map(entry => entry.line)).toEqual([errorLines[1]!]);
+
+      process.env.OPENCODEX_CODEX_UPDATE_TIMING = "1";
+      await withWindowsCodexUpdateTiming("apply", async () => {
+        recordWindowsUpdateDuration("staging_rm", 4);
+      });
+      expect(warnLines).toEqual([]);
+      expect(errorLines).toHaveLength(3);
+      expect(errorLines[2]).toContain("staging_rm=4ms");
+      expect(getDebugLogEntries().map(entry => entry.line)).toEqual([errorLines[1]!, errorLines[2]!]);
+    } finally {
+      warnSpy.mockRestore();
+      errorSpy.mockRestore();
+      Object.defineProperty(process, "platform", platformDescriptor);
+      if (prevTimingEnv === undefined) delete process.env.OPENCODEX_CODEX_UPDATE_TIMING;
+      else process.env.OPENCODEX_CODEX_UPDATE_TIMING = prevTimingEnv;
+      if (prevDebugEnv === undefined) delete process.env.OCX_DEBUG;
+      else process.env.OCX_DEBUG = prevDebugEnv;
+      if (prevLegacyDebugEnv === undefined) delete process.env.OCX_DEBUG_FRAMES;
+      else process.env.OCX_DEBUG_FRAMES = prevLegacyDebugEnv;
+      resetDebugSettingsForTests();
+      resetDebugLogBufferForTests();
+    }
   });
 });
