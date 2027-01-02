@@ -432,11 +432,6 @@ pub async fn preflight_sse_stream(
                         );
                     }
                     Ok(false) if acc.pending_error.is_some() => {
-                        if acc.boundary.done_seen()
-                            && let Some(error) = acc.pending_error.take()
-                        {
-                            return acc.failure(error, false);
-                        }
                         deadline = deadline.min(tokio::time::Instant::now() + FINAL_ERROR_GRACE);
                     }
                     Ok(false) => {}

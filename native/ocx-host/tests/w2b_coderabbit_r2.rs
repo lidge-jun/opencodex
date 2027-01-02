@@ -466,3 +466,24 @@ async fn truncated_overload_cools_without_retrying_the_interrupted_post() {
     assert_eq!(logs["logs"][0]["attempts"][0]["streamAborted"], true);
     server.shutdown().await;
 }
+
+#[tokio::test]
+async fn premature_done_does_not_discard_output_after_an_overload() {
+    let home = TestHome::new("early_done");
+    let p1 = start_raw_upstream(|mut sock, _| async move {
+        sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n").await.unwrap();
+        write_chunk(&mut sock, b"data: [DONE]\n\n").await.unwrap();
+        write_chunk(&mut sock, BARE_OVERLOAD).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let _ = write_chunk(&mut sock, b"data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n").await;
+        let _ = finish_chunked(&mut sock).await;
+    }).await;
+    let server = spawn_host(&home, single_target_config(p1)).await;
+    let (st, body) = stream_turn(server.port()).await;
+    assert_eq!(st, StatusCode::OK);
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    assert!(text.contains("\"delta\":\"hi\""));
+    assert!(text.find("response.completed").unwrap() < text.find("[DONE]").unwrap());
+    assert_eq!(text.matches("[DONE]").count(), 1);
+    server.shutdown().await;
+}
