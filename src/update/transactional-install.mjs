@@ -1160,7 +1160,7 @@ function* npmUpdateTransaction({
   }
 
   // Before any code of the staged version runs: it must be able to read the data of this home.
-  const incompatible = stateCompatibilityRefusal({ packageDir: stagedPackage, packageVersion: installedPackageVersion(stagedPackage), stateHome });
+  const incompatible = stateCompatibilityRefusal({ packageDir: stagedPackage, packageVersion: installedPackageVersion(stagedPackage), stateHome, currentPackageDir: packageDir });
   if (incompatible) {
     discardStage();
     return { ok: false, phase: "compatibility", error: incompatible };

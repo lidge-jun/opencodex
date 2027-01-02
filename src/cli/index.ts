@@ -16,7 +16,8 @@ import { startServiceHealthSentinel } from "../service/health-sentinel-launch";
 import { releaseStaleServiceOwner } from "./stale-proxy-takeover";
 import { currentExternalCodexModelProvider, restoreNativeCodex, restoreNativeCodexAsync, shouldInjectApiAuthHeader } from "../codex/inject";
 import { stripGrokConfig } from "../grok/inject";
-import { STOP_HISTORY_DEFERRED_EXIT_CODE, STOP_HISTORY_INCOMPLETE_EXIT_CODE, STOP_TEARDOWN_HANDED_OVER_EXIT_CODE } from "../update/stop-contract.mjs";
+import { RESTART_EXIT_CODE, STOP_HISTORY_DEFERRED_EXIT_CODE, STOP_HISTORY_INCOMPLETE_EXIT_CODE, STOP_TEARDOWN_HANDED_OVER_EXIT_CODE } from "../update/stop-contract.mjs";
+import { resolveShutdownTimeoutMs } from "../lib/shutdown-budget";
 import { forgetUpdateTeardownHandover } from "../update/teardown-handover";
 import { resolveCodexHistoryJobTarget, runCodexHistoryJob } from "../codex/history-job";
 import { markCrossHomeSibling, markLiveHomeSibling } from "./cross-home-owner";
@@ -279,10 +280,10 @@ async function serveProxy(bound: BoundStart, context: ServingContext) {
     async function drain() {
       let shutdownSucceeded = false;
       try {
-        shutdownSucceeded = await drainAndShutdown(server, config.shutdownTimeoutMs ?? 5000, () => { syncCleanup(); return undefined; });
+        shutdownSucceeded = await drainAndShutdown(server, resolveShutdownTimeoutMs(config.shutdownTimeoutMs), () => { syncCleanup(); return undefined; });
       } finally {
         const restored = syncCleanup(); // idempotent (cleaned-guard); also re-run by process.on("exit")
-        process.exit(restored && shutdownSucceeded ? handledSignalExitCode(signal) : 1);
+        process.exit(restored && shutdownSucceeded ? handledSignalExitCode(signal) : RESTART_EXIT_CODE);
       }
     }
   };

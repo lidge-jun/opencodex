@@ -616,11 +616,11 @@ describe("installLaunchd: repair must not be an outage (#4236 defect 1)", () => 
       sleepSync: ms => { delays.push(ms); },
     });
 
-    // 125 × 200 ms (launchd's 20 s ExitTimeOut plus margin) per evicted domain, then give up
-    // and try the bootstrap anyway — a wedged domain must reach the diagnosable throw rather
-    // than hang.
-    expect(delays).toEqual(Array.from({ length: 250 }, () => 200));
-    expect(verbs(argv).filter(v => v === "print")).toHaveLength(250);
+    // 125 × 200 ms (launchd's 20 s ExitTimeOut plus margin) shared across the eviction, then
+    // give up and try the bootstrap anyway — a wedged domain must reach the diagnosable throw
+    // rather than hang.
+    expect(delays).toEqual(Array.from({ length: 125 }, () => 200));
+    expect(verbs(argv).filter(v => v === "print")).toHaveLength(125);
   });
 
   test("a job still draining after bootout is waited out, so repair never strands the service", () => {
