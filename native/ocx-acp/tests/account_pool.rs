@@ -7,7 +7,7 @@ use ocx_acp::{
     AccountRefusal, DEFAULT_MAX_FAILOVERS, ModelFamily, PoolAccount, PoolRequestError,
     PoolSelectionDecision, PoolSelectionRequest, QuotaGroup, QuotaTarget, QuotaWindow,
     SIGN_IN_VERDICT_TTL_MS, SelectionReason, SelectionStrategy, SkipReason, UnifiedAccountQuota,
-    fail_over_after_429, ocx_core_wasm, select_account,
+    fail_over_after_429, select_account,
 };
 use serde_json::{Value, json};
 
@@ -73,7 +73,6 @@ fn request(strategy: SelectionStrategy, accounts: Vec<PoolAccount>) -> PoolSelec
 
 fn picked(request: &PoolSelectionRequest) -> (Option<String>, SelectionReason) {
     let decision = select_account(request).unwrap();
-    assert_eq!(decision, ocx_core_wasm::select_account(request).unwrap());
     (decision.account_id, decision.reason)
 }
 
@@ -295,12 +294,7 @@ fn failover_is_bounded_for_every_strategy() {
                 assert!(!tried.contains(&id), "{strategy:?} tried {id} twice");
                 tried.push(id.clone());
                 req.last_account_id = Some(id.clone());
-                let mut core_req = req.clone();
-                let core_decision =
-                    ocx_core_wasm::fail_over_after_429(&mut core_req, &id, NOW + 60_000).unwrap();
                 decision = fail_over_after_429(&mut req, &id, NOW + 60_000).unwrap();
-                assert_eq!(decision, core_decision);
-                assert_eq!(req, core_req);
             }
             assert_eq!(tried.len() as u32, max_failovers + 1, "{strategy:?}");
             assert_eq!(decision.reason, SelectionReason::FailoverLimit);
@@ -390,7 +384,7 @@ fn decision_wire_format_is_stable() {
 }
 
 #[test]
-fn cross_caller_parity_matches_ocx_core_wasm_across_all_features() {
+fn unified_pool_enforces_circuit_refusal_informational_ttl_and_failover_boundaries() {
     let mut open_acct = account("open-circuit", 1.0, 1.0);
     open_acct.circuit = Some(CircuitBreakerSnapshot {
         state: CircuitState::Open,
@@ -446,43 +440,86 @@ fn cross_caller_parity_matches_ocx_core_wasm_across_all_features() {
         account("healthy-low", 0.2, 0.3),
     ];
 
-    for strategy in [
-        SelectionStrategy::StickyCache,
-        SelectionStrategy::RoundRobin,
-        SelectionStrategy::LeastUsed,
-        SelectionStrategy::Pinned,
-    ] {
-        let mut req = PoolSelectionRequest {
-            strategy,
-            now_ms: NOW,
-            target: QuotaTarget {
-                family: ModelFamily::Gemini,
-                window: None,
-            },
-            accounts: base_accounts.clone(),
-            sticky_account_id: Some("refused".to_string()),
-            last_account_id: Some("info-only".to_string()),
-            pinned_account_id: Some("healthy-low".to_string()),
-            conversation_account_id: Some("expired-login".to_string()),
-            attempted_account_ids: vec![],
-            max_failovers: DEFAULT_MAX_FAILOVERS,
-            circuit_config: Some(CircuitBreakerConfig::default()),
-        };
+    let base_skips = [
+        ("open-circuit", SkipReason::CircuitOpen, Some(NOW + 15_000)),
+        ("refused", SkipReason::QuotaExhausted, Some(NOW + 25_000)),
+    ];
 
-        let acp_dec = select_account(&req).unwrap();
-        let core_dec = ocx_core_wasm::select_account(&req).unwrap();
-        assert_eq!(
-            acp_dec, core_dec,
-            "select_account mismatch for {strategy:?}"
-        );
+    let make_req = |strategy| PoolSelectionRequest {
+        strategy,
+        now_ms: NOW,
+        target: QuotaTarget {
+            family: ModelFamily::Gemini,
+            window: None,
+        },
+        accounts: base_accounts.clone(),
+        sticky_account_id: Some("refused".to_string()),
+        last_account_id: Some("info-only".to_string()),
+        pinned_account_id: Some("healthy-low".to_string()),
+        conversation_account_id: Some("expired-login".to_string()),
+        attempted_account_ids: vec![],
+        max_failovers: DEFAULT_MAX_FAILOVERS,
+        circuit_config: Some(CircuitBreakerConfig::default()),
+    };
 
-        if let Some(chosen) = acp_dec.account_id.clone() {
-            let mut core_req = req.clone();
-            let acp_fo = fail_over_after_429(&mut req, &chosen, NOW + 30_000).unwrap();
-            let core_fo =
-                ocx_core_wasm::fail_over_after_429(&mut core_req, &chosen, NOW + 30_000).unwrap();
-            assert_eq!(acp_fo, core_fo, "failover mismatch for {strategy:?}");
-            assert_eq!(req, core_req);
-        }
-    }
+    // StickyCache: refused sticky advances in stored order to info-only (informational 0.0 is ignored).
+    let mut sticky = make_req(SelectionStrategy::StickyCache);
+    let d_sticky = select_account(&sticky).unwrap();
+    assert_eq!(d_sticky.account_id.as_deref(), Some("info-only"));
+    assert_eq!(d_sticky.reason, SelectionReason::NextInOrder);
+    assert_eq!(skips(&d_sticky), base_skips);
+    let fo_sticky = fail_over_after_429(&mut sticky, "info-only", NOW + 30_000).unwrap();
+    assert_eq!(fo_sticky.account_id.as_deref(), Some("expired-login"));
+    assert_eq!(fo_sticky.reason, SelectionReason::NextInOrder);
+    assert_eq!(
+        skips(&fo_sticky),
+        [
+            ("open-circuit", SkipReason::CircuitOpen, Some(NOW + 15_000)),
+            ("refused", SkipReason::QuotaExhausted, Some(NOW + 25_000)),
+            ("info-only", SkipReason::Attempted, Some(NOW + 30_000)),
+        ]
+    );
+    assert_eq!(sticky.attempted_account_ids, ["info-only"]);
+    assert_eq!(sticky.accounts[2].cooldown_until_ms, Some(NOW + 30_000));
+
+    // RoundRobin: keeps conversation_account_id (expired-login is usable at exact TTL boundary),
+    // then after 429 advances after last_account_id ("info-only") to healthy-high.
+    let mut rr = make_req(SelectionStrategy::RoundRobin);
+    let d_rr = select_account(&rr).unwrap();
+    assert_eq!(d_rr.account_id.as_deref(), Some("expired-login"));
+    assert_eq!(d_rr.reason, SelectionReason::Conversation);
+    assert_eq!(skips(&d_rr), base_skips);
+    let fo_rr = fail_over_after_429(&mut rr, "expired-login", NOW + 30_000).unwrap();
+    assert_eq!(fo_rr.account_id.as_deref(), Some("healthy-high"));
+    assert_eq!(fo_rr.reason, SelectionReason::RoundRobin);
+    assert_eq!(rr.attempted_account_ids, ["expired-login"]);
+    assert_eq!(rr.accounts[3].cooldown_until_ms, Some(NOW + 30_000));
+
+    // LeastUsed: keeps conversation_account_id first, then after 429 chooses healthy-high (0.8 > 0.2 > unknown).
+    let mut lu = make_req(SelectionStrategy::LeastUsed);
+    let d_lu = select_account(&lu).unwrap();
+    assert_eq!(d_lu.account_id.as_deref(), Some("expired-login"));
+    assert_eq!(d_lu.reason, SelectionReason::Conversation);
+    assert_eq!(skips(&d_lu), base_skips);
+    let fo_lu = fail_over_after_429(&mut lu, "expired-login", NOW + 30_000).unwrap();
+    assert_eq!(fo_lu.account_id.as_deref(), Some("healthy-high"));
+    assert_eq!(fo_lu.reason, SelectionReason::LeastUsed);
+    assert_eq!(lu.attempted_account_ids, ["expired-login"]);
+
+    // Pinned: selects pinned_account_id only and returns NoUsableAccount with retry deadline after 429.
+    let mut pinned = make_req(SelectionStrategy::Pinned);
+    let d_pin = select_account(&pinned).unwrap();
+    assert_eq!(d_pin.account_id.as_deref(), Some("healthy-low"));
+    assert_eq!(d_pin.reason, SelectionReason::Pinned);
+    assert!(d_pin.skipped.is_empty());
+    let fo_pin = fail_over_after_429(&mut pinned, "healthy-low", NOW + 30_000).unwrap();
+    assert_eq!(fo_pin.account_id, None);
+    assert_eq!(fo_pin.reason, SelectionReason::NoUsableAccount);
+    assert_eq!(fo_pin.retry_at_ms, Some(NOW + 30_000));
+    assert_eq!(
+        skips(&fo_pin),
+        [("healthy-low", SkipReason::Attempted, Some(NOW + 30_000))]
+    );
+    assert_eq!(pinned.attempted_account_ids, ["healthy-low"]);
+    assert_eq!(pinned.accounts[5].cooldown_until_ms, Some(NOW + 30_000));
 }

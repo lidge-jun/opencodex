@@ -407,11 +407,20 @@ fn home_and_child_pick_identical_accounts_for_shared_pool_inputs() {
         ]
     };
 
-    for strategy in [
-        SelectionStrategy::StickyCache,
-        SelectionStrategy::RoundRobin,
-        SelectionStrategy::LeastUsed,
-        SelectionStrategy::Pinned,
+    for (strategy, expected_order) in [
+        (
+            SelectionStrategy::StickyCache,
+            vec!["acct-zeta", "acct-alpha", "acct-info"],
+        ),
+        (
+            SelectionStrategy::RoundRobin,
+            vec!["acct-zeta", "acct-alpha", "acct-info"],
+        ),
+        (
+            SelectionStrategy::LeastUsed,
+            vec!["acct-zeta", "acct-alpha", "acct-info"],
+        ),
+        (SelectionStrategy::Pinned, vec!["acct-alpha"]),
     ] {
         let accounts = make_accounts();
         let mut cfg = AcpFallbackConfig::disabled(root.join("home"));
@@ -457,8 +466,10 @@ fn home_and_child_pick_identical_accounts_for_shared_pool_inputs() {
         );
 
         let mut attempted = Vec::new();
+        let mut observed_order = Vec::new();
         let mut current = child_initial;
         while let Some(failed_id) = current.account_id.clone() {
+            observed_order.push(failed_id.clone());
             let child_next = router
                 .record_429_and_failover("gemini-3.8-flash", &failed_id, now, &mut attempted)
                 .unwrap();
@@ -470,6 +481,10 @@ fn home_and_child_pick_identical_accounts_for_shared_pool_inputs() {
             assert_eq!(attempted, home_req.attempted_account_ids);
             current = child_next;
         }
+        assert_eq!(
+            observed_order, expected_order,
+            "selection order mismatch for {strategy:?}"
+        );
     }
 
     let _ = std::fs::remove_dir_all(&root);
