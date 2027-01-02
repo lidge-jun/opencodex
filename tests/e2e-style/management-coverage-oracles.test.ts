@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { getConfigDir } from "../../src/config/paths";
 import { accountPauseEvidenceSchema } from "../../src/config/schema/account-auto-pause";
 import { configSchema } from "../../src/config/schema/config-schema";
@@ -88,27 +89,92 @@ function walkShapeFieldPaths(shape: FieldShape, prefix = "", out = new Set<strin
   return out;
 }
 
-function collectCoveredPaths(value: unknown, shape: FieldShape, prefix = "", out = new Set<string>()): Set<string> {
-  if (value === undefined) return out;
-  if (shape.kind === "object" && value && typeof value === "object" && !Array.isArray(value)) {
-    const rec = value as Record<string, unknown>;
+function normalizePlainValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(normalizePlainValue);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, normalizePlainValue(v)]),
+    );
+  }
+  return value;
+}
+
+function isAllowedCanonicalTransform(path: string, raw: unknown, parsed: unknown): boolean {
+  return path === "providers.*.upstreamHttpVersion" && raw === null && parsed === undefined;
+}
+
+function collectPreservedPaths(
+  raw: unknown,
+  parsed: unknown,
+  shape: FieldShape,
+  prefix = "",
+  covered = new Set<string>(),
+  dropped: string[] = [],
+): void {
+  if (raw === undefined) return;
+  if (shape.kind === "leaf") {
+    if (RETIRED_SCHEMA_FIELDS.has(prefix)) return;
+    if (isAllowedCanonicalTransform(prefix, raw, parsed)) return;
+    if (isDeepStrictEqual(normalizePlainValue(raw), normalizePlainValue(parsed))) {
+      covered.add(prefix);
+    } else {
+      dropped.push(`${prefix}: raw=${JSON.stringify(raw)} parsed=${JSON.stringify(parsed)}`);
+    }
+    return;
+  }
+  if (shape.kind === "object") {
+    if (raw === null) {
+      if (parsed === null) covered.add(prefix);
+      else dropped.push(`${prefix}: raw=null parsed=${JSON.stringify(parsed)}`);
+      return;
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      dropped.push(`${prefix}: object dropped to ${JSON.stringify(parsed)}`);
+      return;
+    }
+    if (prefix) covered.add(prefix);
+    const rawRec = raw as Record<string, unknown>;
+    const parsedRec = parsed as Record<string, unknown>;
     for (const [key, child] of shape.fields) {
-      if (Object.hasOwn(rec, key) && rec[key] !== undefined) {
+      if (Object.hasOwn(rawRec, key) && rawRec[key] !== undefined) {
         const path = prefix ? `${prefix}.${key}` : key;
-        out.add(path);
-        collectCoveredPaths(rec[key], child, path, out);
+        if (RETIRED_SCHEMA_FIELDS.has(path)) continue;
+        collectPreservedPaths(rawRec[key], parsedRec[key], child, path, covered, dropped);
       }
     }
-  } else if (shape.kind === "record" && value && typeof value === "object" && !Array.isArray(value)) {
-    for (const entry of Object.values(value as Record<string, unknown>)) {
-      collectCoveredPaths(entry, shape.value, prefix ? `${prefix}.*` : "*", out);
+    return;
+  }
+  if (shape.kind === "record") {
+    if (raw === null) {
+      if (parsed === null) covered.add(prefix);
+      else dropped.push(`${prefix}: raw=null parsed=${JSON.stringify(parsed)}`);
+      return;
     }
-  } else if (shape.kind === "array" && Array.isArray(value)) {
-    for (const item of value) {
-      collectCoveredPaths(item, shape.element, prefix ? `${prefix}[]` : "[]", out);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      dropped.push(`${prefix}: record dropped to ${JSON.stringify(parsed)}`);
+      return;
+    }
+    if (prefix) covered.add(prefix);
+    const rawRec = raw as Record<string, unknown>;
+    const parsedRec = parsed as Record<string, unknown>;
+    for (const [k, v] of Object.entries(rawRec)) {
+      collectPreservedPaths(v, parsedRec[k], shape.value, prefix ? `${prefix}.*` : "*", covered, dropped);
+    }
+    return;
+  }
+  if (shape.kind === "array") {
+    if (!Array.isArray(raw)) return;
+    if (!Array.isArray(parsed) || parsed.length !== raw.length) {
+      dropped.push(`${prefix}: array dropped or resized (raw=${raw.length}, parsed=${Array.isArray(parsed) ? parsed.length : typeof parsed})`);
+      return;
+    }
+    if (prefix) covered.add(prefix);
+    for (let i = 0; i < raw.length; i += 1) {
+      collectPreservedPaths(raw[i], parsed[i], shape.element, `${prefix}[]`, covered, dropped);
     }
   }
-  return out;
 }
 
 function evaluateConfigCoverage(
@@ -116,20 +182,17 @@ function evaluateConfigCoverage(
   configFixtures: readonly unknown[],
   pauseEvidenceFixture: unknown,
   shape: FieldShape,
-): { uncovered: string[]; parseErrors: string[] } {
+): { uncovered: string[]; parseErrors: string[]; silentDrops: string[] } {
   const covered = new Set<string>();
   const parseErrors: string[] = [];
+  const silentDrops: string[] = [];
   for (const [index, fixture] of configFixtures.entries()) {
     const parsed = configSchema.safeParse(fixture);
     if (!parsed.success) {
       parseErrors.push(`configFixture[${index}]: ${parsed.error.issues.map(i => `${i.path.join(".")}:${i.message}`).join("; ")}`);
       continue;
     }
-    const rawPaths = collectCoveredPaths(fixture, shape);
-    const parsedPaths = collectCoveredPaths(parsed.data, shape);
-    for (const path of rawPaths) {
-      if (RETIRED_SCHEMA_FIELDS.has(path) || parsedPaths.has(path)) covered.add(path);
-    }
+    collectPreservedPaths(fixture, parsed.data, shape, "", covered, silentDrops);
   }
   const pauseParsed = accountPauseEvidenceSchema.safeParse(pauseEvidenceFixture);
   if (!pauseParsed.success) {
@@ -138,13 +201,17 @@ function evaluateConfigCoverage(
     const rawObj = pauseEvidenceFixture as Record<string, unknown>;
     const parsedObj = pauseParsed.data as Record<string, unknown>;
     for (const key of Object.keys(rawObj)) {
-      if (rawObj[key] !== undefined && parsedObj[key] !== undefined) covered.add(`accountPauseEvidence.${key}`);
+      if (rawObj[key] !== undefined && isDeepStrictEqual(rawObj[key], parsedObj[key])) {
+        covered.add(`accountPauseEvidence.${key}`);
+      } else if (rawObj[key] !== undefined) {
+        silentDrops.push(`accountPauseEvidence.${key}: raw=${JSON.stringify(rawObj[key])} parsed=${JSON.stringify(parsedObj[key])}`);
+      }
     }
   }
   const uncovered = [...requiredFields]
     .filter(path => !RETIRED_SCHEMA_FIELDS.has(path) && !covered.has(path))
     .sort();
-  return { uncovered, parseErrors };
+  return { uncovered, parseErrors, silentDrops };
 }
 
 describe("config schema fixture coverage oracle", () => {
@@ -174,6 +241,7 @@ describe("config schema fixture coverage oracle", () => {
 
     const result = evaluateConfigCoverage(required, [primary, variants], pauseEvidence, shape);
     expect(result.parseErrors).toEqual([]);
+    expect(result.silentDrops).toEqual([]);
     expect(result.uncovered).toEqual([]);
 
     const manifest = JSON.parse(
@@ -226,6 +294,29 @@ describe("config schema fixture coverage oracle", () => {
     );
     expect(removedFixtureField.uncovered).toContain("workflowBudget");
     expect(removedFixtureField.uncovered).toContain("workflowBudget.maxPhysicalSends");
+
+    const catchNullDropped = structuredClone(primary);
+    catchNullDropped.accountAutoPausePolicyRevisions = { "synthetic-openai": "not-a-uuid" };
+    const catchNullResult = evaluateConfigCoverage(
+      new Set([...walkZodFieldPaths(configSchema), ...walkShapeFieldPaths(shape)]),
+      [catchNullDropped, variants],
+      pauseEvidence,
+      shape,
+    );
+    expect(catchNullResult.parseErrors).toEqual([]);
+    expect(catchNullResult.silentDrops.some(d => d.startsWith("accountAutoPausePolicyRevisions:"))).toBe(true);
+
+    const catchUndefinedDropped = structuredClone(primary);
+    catchUndefinedDropped.subscriptionReserve = { enabled: true, soft: 99, hard: 0.8, targets: ["synthetic-openai/gpt-5.4"] };
+    const catchUndefinedResult = evaluateConfigCoverage(
+      new Set([...walkZodFieldPaths(configSchema), ...walkShapeFieldPaths(shape)]),
+      [catchUndefinedDropped, variants],
+      pauseEvidence,
+      shape,
+    );
+    expect(catchUndefinedResult.parseErrors).toEqual([]);
+    expect(catchUndefinedResult.silentDrops.some(d => d.startsWith("subscriptionReserve:"))).toBe(true);
+    expect(catchUndefinedResult.uncovered).toContain("subscriptionReserve.soft");
   });
 });
 

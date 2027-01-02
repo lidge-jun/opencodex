@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { loadCases } from "../compare/load";
-import { assertSafePort, createIsolatedHomes, removeTemporaryFolder } from "../drive/guards";
+import { assertSafePort, createIsolatedHomes, removeTemporaryFolder, type IsolatedHomes } from "../drive/guards";
 import { assertCleanTeardown, errorText, launchIsolated, type IsolatedProcess } from "../drive/launch";
 import { allocateLoopbackPort } from "../drive/loopback";
 import { assertEgressBlocked } from "../drive/network";
@@ -269,8 +269,15 @@ function replaceRuntimeTokens(
   const spyRe = new RegExp(`(?<![\\w.])(127\\.0\\.0\\.1|localhost|\\[::1\\]):${tokens.spyPort}(?!\\d)`, "g");
   out = out.replace(engineRe, "$1:<<engine_port>>");
   out = out.replace(spyRe, "$1:<<upstream_port>>");
-  if (tokens.tempRoot && out.includes(tokens.tempRoot)) {
-    out = out.replaceAll(tokens.tempRoot, "<<temp_root>>");
+  if (tokens.tempRoot) {
+    const spellings = new Set([
+      tokens.tempRoot.replaceAll("\\", "\\\\"),
+      tokens.tempRoot,
+      tokens.tempRoot.replaceAll("\\", "/"),
+    ]);
+    for (const spelling of spellings) {
+      if (spelling && out.includes(spelling)) out = out.replaceAll(spelling, "<<temp_root>>");
+    }
   }
   return { value: out, substituted: out !== text };
 }
@@ -505,16 +512,19 @@ export async function runManagementGoldenCase(
   const allowOpenEgress = options.allowOpenEgress ?? false;
   if (!allowOpenEgress) await assertEgressBlocked();
 
-  const spy = await startOutboundSpy();
-  const port = assertSafePort(await allocateLoopbackPort());
-  const adminToken = randomBytes(32).toString("hex");
-  const homes = createIsolatedHomes("ocx-e2e-mgmt");
+  let spy: OutboundSpyHandle | null = null;
+  let homes: IsolatedHomes | null = null;
   let proc: IsolatedProcess | null = null;
 
   let primaryError: unknown = null;
   let result: ManagementGoldenRecording | undefined;
   try {
     result = await (async (): Promise<ManagementGoldenRecording> => {
+      spy = await startOutboundSpy();
+      const port = assertSafePort(await allocateLoopbackPort());
+      const adminToken = randomBytes(32).toString("hex");
+      homes = createIsolatedHomes("ocx-e2e-mgmt");
+
       const baseConfig = hydrateConfigUrls(resolveContentJson(parityCase.home.config), spy.baseUrl) as Record<string, unknown>;
       baseConfig.port = port;
       writeFileSync(join(homes.ocxHome, "config.json"), `${JSON.stringify(baseConfig, null, 2)}\n`, { mode: 0o600 });
@@ -531,8 +541,9 @@ export async function runManagementGoldenCase(
 
       for (const [relPath, content] of Object.entries(spec.externalCatalogSentinels)) {
         const target = resolve(homes.root, relPath);
-        if (!target.startsWith(homes.root + sep)) {
-          throw new Error(`External sentinel path escapes isolated root: ${relPath}`);
+        const insideExternalTree = target.startsWith(homes.codexHome + sep) || target.startsWith(homes.home + sep);
+        if (!insideExternalTree) {
+          throw new Error(`External sentinel path must reside under codex-home/ or home/: ${relPath}`);
         }
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, content, { mode: 0o600 });
@@ -652,17 +663,24 @@ export async function runManagementGoldenCase(
         cleanupErrors.push(errorText(err));
       }
     }
-    try {
-      removeTemporaryFolder(homes.root);
-    } catch (err) {
-      cleanupErrors.push(errorText(err));
+    if (homes) {
+      try {
+        removeTemporaryFolder(homes.root);
+      } catch (err) {
+        cleanupErrors.push(errorText(err));
+      }
     }
-    try {
-      await spy.close();
-    } catch (err) {
-      cleanupErrors.push(errorText(err));
+    if (spy) {
+      try {
+        await spy.close();
+      } catch (err) {
+        cleanupErrors.push(errorText(err));
+      }
     }
     if (primaryError !== null) {
+      if (cleanupErrors.length > 0) {
+        throw new Error(`${errorText(primaryError)}\nTeardown errors: ${cleanupErrors.join("; ")}`, { cause: primaryError });
+      }
       throw primaryError;
     }
     if (cleanupErrors.length > 0) {

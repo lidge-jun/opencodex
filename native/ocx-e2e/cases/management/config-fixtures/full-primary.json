@@ -19,7 +19,7 @@
   },
   "remoteGui": {
     "allowInsecureHttp": false,
-    "allowedTailscaleUsers": ["operator@example.invalid"]
+    "allowedTailscaleUsers": ["operator@example.test"]
   },
   "unauthenticatedLoopbackListener": {
     "enabled": true,
@@ -146,7 +146,7 @@
   "pausedCodexAccountIds": ["acct-beta"],
   "creditCodexAccountIds": ["acct-alpha"],
   "accountAutoPausePolicyRevisions": {
-    "synthetic-openai": "rev-policy-1"
+    "synthetic-openai": "22222222-2222-4222-8222-222222222222"
   },
   "agentTaskRecovery": {
     "enabled": true,
@@ -514,7 +514,7 @@
       "apiKeyPool": [
         {
           "id": "pool-key-1",
-          "key": "sk-synthetic-provider-pool-0001",
+          "key": "ocx-synthetic-provider-pool-0001",
           "label": "Primary Pool Key",
           "disabled": false,
           "addedAt": 1767225600000,
