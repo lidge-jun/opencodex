@@ -71,11 +71,16 @@ pub fn strip_large_base64(value: &Value, redact: bool, depth: usize) -> Value {
     match value {
         Value::String(s) => {
             if s.starts_with("data:") && s.len() > 512 {
-                let mime = s[5..]
-                    .split(';')
-                    .next()
-                    .filter(|m| !m.is_empty())
-                    .unwrap_or("binary");
+                let raw_mime = s[5..].split([';', ',']).next().unwrap_or("");
+                let mime = if !raw_mime.is_empty()
+                    && raw_mime.len() <= 64
+                    && raw_mime.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'/' | b'+' | b'-' | b'.')
+                    }) {
+                    raw_mime
+                } else {
+                    "binary"
+                };
                 let kb = ((s.len() as f64 * 0.75) / 1024.0).round().max(1.0) as u64;
                 return Value::String(format!("[data-uri: {mime}, ~{kb} KB]"));
             }

@@ -20,15 +20,16 @@ pub use ledger::{
     advisor_ledger_key, advisor_task_boundary,
 };
 pub use settings::{
-    ADVISOR_CONTEXT_SHARING_CONSENT_VERSION, AdvisorContentPart, AdvisorContextMode,
-    AdvisorConversationIds, AdvisorEffort, AdvisorMessage, AdvisorParsedRequest, AdvisorPolicy,
-    AdvisorRole, AdvisorSettings, AdvisorToolDef, AdvisorTrigger,
-    MAX_ADVISOR_CONSULTATIONS_PER_REQUEST, advisor_context_sharing_blocked, advisor_runnable,
-    resolve_advisor_settings, resolve_effective_advisor_model,
+    ADVISOR_CONTEXT_SHARING_CONSENT_VERSION, AdvisorActivity, AdvisorBlockReason,
+    AdvisorConsultOutcome, AdvisorContentPart, AdvisorContextMode, AdvisorConversationIds,
+    AdvisorEffort, AdvisorMessage, AdvisorParsedRequest, AdvisorPolicy, AdvisorRole,
+    AdvisorSettings, AdvisorToolDef, AdvisorTrigger, MAX_ADVISOR_CONSULTATIONS_PER_REQUEST,
+    advisor_context_sharing_blocked, advisor_runnable, resolve_advisor_settings,
+    resolve_effective_advisor_model,
 };
 
 use self::budget::{AdvisorTaskBudget, BudgetReservation};
-use self::consult::{AdvisorConsultationResult, AdvisorUsage};
+use self::consult::AdvisorConsultationResult;
 use self::context::{
     ADVISOR_BACKOFF_NOTICE, AdvisorContextInput, AdvisorUnavailableKind,
     advisor_preflight_messages, format_advisor_advice, format_advisor_unavailable,
@@ -39,37 +40,6 @@ use self::evidence::{AdvisorRepairEvidence, collect_advisor_repair_evidence};
 const MAX_ACTIVITY_ENTRIES: usize = 100;
 const ACTIVITY_RETENTION_MS: i64 = 86_400_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AdvisorBlockReason {
-    Settings,
-    Consent,
-    Cooldown,
-    Limit,
-    Budget,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AdvisorConsultOutcome {
-    pub ok: bool,
-    pub is_error: bool,
-    pub cancelled: bool,
-    pub blocked: Option<AdvisorBlockReason>,
-    pub content: String,
-    pub usage: Option<AdvisorUsage>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AdvisorActivity {
-    pub trigger: AdvisorTrigger,
-    pub worker_model: String,
-    pub advisor_model: String,
-    pub requested_effort: AdvisorEffort,
-    pub status: &'static str,
-    pub duration_ms: u64,
-    pub block_reason: Option<AdvisorBlockReason>,
-    pub started_at_ms: i64,
-}
-
 /// Request-scoped Advisor plan. Created only when enabled with a non-matching advisor model.
 pub struct AdvisorRuntimePlan {
     settings: AdvisorSettings,
@@ -79,6 +49,7 @@ pub struct AdvisorRuntimePlan {
     ledger: Arc<AdvisorPreflightLedger>,
     budget: Arc<dyn AdvisorTaskBudget>,
     backoff: Arc<AdvisorFailureBackoffStore>,
+    anonymous_backoff: AdvisorFailureBackoffStore,
     fingerprints: HashSet<String>,
     preflight_used: bool,
     consultations: u32,
@@ -132,6 +103,7 @@ impl AdvisorRuntimePlan {
             ledger,
             budget,
             backoff,
+            anonymous_backoff: AdvisorFailureBackoffStore::new(),
             fingerprints: HashSet::new(),
             preflight_used: false,
             consultations: 0,
@@ -144,12 +116,18 @@ impl AdvisorRuntimePlan {
     pub fn update_settings(&mut self, settings: AdvisorSettings) {
         if self.settings != settings {
             self.backoff.clear();
+            self.anonymous_backoff.clear();
         }
         self.settings = settings;
     }
 
-    fn backoff_scope_key(&mut self, parsed: &AdvisorParsedRequest, advisor_model: &str) -> String {
+    fn backoff_scope(
+        &mut self,
+        parsed: &AdvisorParsedRequest,
+        advisor_model: &str,
+    ) -> (bool, String) {
         let task_key = self.budget_key(parsed);
+        let is_shared = task_key.is_some();
         let mode = match self.settings.context_mode {
             AdvisorContextMode::Context => "context",
             AdvisorContextMode::Full => "full",
@@ -160,13 +138,22 @@ impl AdvisorRuntimePlan {
             AdvisorPolicy::Preflight => "preflight",
             AdvisorPolicy::Adaptive => "adaptive",
         };
-        AdvisorFailureBackoffStore::scope_key(
+        let key = AdvisorFailureBackoffStore::scope_key(
             task_key.as_deref(),
             advisor_model,
             self.settings.effort.as_str(),
             mode,
             policy,
-        )
+        );
+        (is_shared, key)
+    }
+
+    fn is_backoff_paused(&self, is_shared: bool, scope: &str, now_ms: i64) -> bool {
+        if is_shared {
+            self.backoff.is_paused(scope, now_ms)
+        } else {
+            self.anonymous_backoff.is_paused(scope, now_ms)
+        }
     }
 
     pub fn consultations_used(&self) -> u32 {
@@ -185,8 +172,8 @@ impl AdvisorRuntimePlan {
         )
         .map(str::to_owned)
         {
-            let scope = self.backoff_scope_key(parsed, &advisor_model);
-            if self.backoff.is_paused(&scope, now_ms) {
+            let (is_shared, scope) = self.backoff_scope(parsed, &advisor_model);
+            if self.is_backoff_paused(is_shared, &scope, now_ms) {
                 return true;
             }
         }
@@ -305,8 +292,8 @@ impl AdvisorRuntimePlan {
             }
         }
 
-        let backoff_scope = self.backoff_scope_key(parsed, &advisor_model);
-        if self.backoff.is_paused(&backoff_scope, now_ms) {
+        let (backoff_shared, backoff_scope) = self.backoff_scope(parsed, &advisor_model);
+        if self.is_backoff_paused(backoff_shared, &backoff_scope, now_ms) {
             return blocked_outcome(
                 AdvisorBlockReason::Cooldown,
                 ADVISOR_BACKOFF_NOTICE.to_owned(),
@@ -416,7 +403,12 @@ impl AdvisorRuntimePlan {
         if let Some(backoff_ms) = result.backoff_ms
             && !result.cancelled
         {
-            self.backoff.pause(&backoff_scope, now_ms, backoff_ms);
+            if backoff_shared {
+                self.backoff.pause(&backoff_scope, now_ms, backoff_ms);
+            } else {
+                self.anonymous_backoff
+                    .pause(&backoff_scope, now_ms, backoff_ms);
+            }
             self.fingerprints.remove(&fp);
             let content = if reason == AdvisorTrigger::Manual {
                 format_advisor_unavailable(

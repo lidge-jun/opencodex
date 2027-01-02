@@ -141,7 +141,17 @@ impl LockFileGuard {
         }
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let path_meta = fs::symlink_metadata(&lock_path)?;
+            if !is_safe_regular_file(&path_meta)
+                || fd_meta.dev() != path_meta.dev()
+                || fd_meta.ino() != path_meta.ino()
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "budget lock replaced during open",
+                ));
+            }
             file.set_permissions(fs::Permissions::from_mode(0o600))?;
         }
         file.try_lock().map_err(|_| {

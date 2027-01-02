@@ -10,8 +10,8 @@ use serde_json::Value;
 use super::StoredSession;
 use super::codec::{deserialize_session, repair_turn_numbers_and_tree, serialize_session_v2};
 use super::memory_budget::{
-    MemoryLimits, fit_captured_turn, is_safe_regular_file, read_private_file_bounded,
-    trim_session_raw_bodies, write_private_file,
+    MemoryLimits, fit_captured_turn, is_safe_real_dir, is_safe_regular_file,
+    read_private_file_bounded, trim_session_raw_bodies, write_private_file,
 };
 use super::retained_size::{MAX_RAW_BODY_TURNS_PER_SESSION, retained_session_bytes};
 
@@ -23,10 +23,7 @@ pub(crate) fn load_sessions_from_dir(
     sessions: &mut BTreeMap<String, StoredSession>,
     initial_total_bytes: usize,
 ) {
-    let Ok(meta) = fs::symlink_metadata(dir) else {
-        return;
-    };
-    if !meta.file_type().is_dir() || meta.file_type().is_symlink() {
+    if !is_safe_real_dir(dir) || dir.parent().is_some_and(|p| !is_safe_real_dir(p)) {
         return;
     }
     let Ok(read_dir) = fs::read_dir(dir) else {
@@ -57,9 +54,10 @@ pub(crate) fn load_sessions_from_dir(
         if loaded_bytes >= limits.max_total_bytes {
             break;
         }
-        let file_cap = limits
+        let file_cap = (limits
             .max_session_bytes
-            .min(limits.max_total_bytes - loaded_bytes) as u64;
+            .min(limits.max_total_bytes - loaded_bytes) as u64)
+            .min(max_file);
         let Ok(raw) = read_private_file_bounded(&path, file_cap) else {
             continue;
         };

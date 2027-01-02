@@ -468,12 +468,23 @@ fn consult_http_sse_parser_enforces_bounds_terminal_and_backoff() {
     assert!(!res_huge.ok);
     assert!(res_huge.error.as_deref().unwrap().contains("byte bound"));
 
-    // HTTP-date Retry-After and saturating huge digit Retry-After.
+    // HTTP-date Retry-After, saturating huge digits, and malicious/overflowing dates never panic.
     let now_ms = 1_767_225_600_000i64; // 2026-01-01T00:00:00Z
     let date_delay = advisor_backoff_ms_at(Some("Thu, 01 Jan 2026 03:00:00 GMT"), now_ms);
     assert_eq!(date_delay, 3 * 60 * 60 * 1_000);
     let overflow_delay = advisor_backoff_ms_at(Some("999999999999999999999999999"), now_ms);
     assert!(overflow_delay > ADVISOR_FAILURE_BACKOFF_MS);
+    for bad_date in [
+        "Wed, 01 Jan 9223372036854775807 00:00:00 GMT",
+        "Wed, 01 Jan -9223372036854775808 00:00:00 GMT",
+        "Wed, 01 Jan 2026 -9000000000000000:00:00 GMT",
+        "Wed, 30 Feb 2026 00:00:00 GMT",
+    ] {
+        assert_eq!(
+            advisor_backoff_ms_at(Some(bad_date), now_ms),
+            ADVISOR_FAILURE_BACKOFF_MS
+        );
+    }
 }
 
 #[test]
@@ -538,4 +549,50 @@ fn shared_backoff_persists_across_requests_and_clears_on_settings_change() {
         |ctx, _| ok_consult(ctx.advisor_model, "Recovered on new model."),
     );
     assert!(r3.ok);
+
+    // Identity-less (anonymous) requests must NOT poison the shared backoff table for other anonymous plans.
+    let mut anon_req = sample_parsed_request("ignored");
+    anon_req.identities = AdvisorConversationIds::default();
+    let shared_backoff = Arc::new(AdvisorFailureBackoffStore::new());
+    let mut anon_plan1 = AdvisorRuntimePlan::try_new_with_backoff(
+        enabled_adaptive_settings(),
+        "deepseek-chat",
+        None,
+        "deepseek-chat",
+        Arc::clone(&ledger),
+        budget.clone(),
+        Arc::clone(&shared_backoff),
+    )
+    .unwrap();
+    let a1 = anon_plan1.run_consultation(
+        &anon_req,
+        AdvisorTrigger::Manual,
+        Some("Anon Q1"),
+        None,
+        30_000,
+        |_, _| parse_advisor_http_response(429, None, None, None, b"", "claude-opus-4-6", 5),
+    );
+    assert_eq!(a1.blocked, Some(AdvisorBlockReason::Cooldown));
+    assert!(anon_plan1.cooling_down(&anon_req, 31_000));
+
+    let mut anon_plan2 = AdvisorRuntimePlan::try_new_with_backoff(
+        enabled_adaptive_settings(),
+        "deepseek-chat",
+        None,
+        "deepseek-chat",
+        Arc::clone(&ledger),
+        budget,
+        shared_backoff,
+    )
+    .unwrap();
+    assert!(!anon_plan2.cooling_down(&anon_req, 31_000));
+    let a2 = anon_plan2.run_consultation(
+        &anon_req,
+        AdvisorTrigger::Manual,
+        Some("Anon Q1"),
+        None,
+        31_000,
+        |ctx, _| ok_consult(ctx.advisor_model, "Unaffected anonymous request"),
+    );
+    assert!(a2.ok);
 }

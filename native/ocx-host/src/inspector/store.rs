@@ -2,7 +2,6 @@
 //! legacy `.json` session loading, and 0-byte body copying when disabled.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs;
 use std::io;
 use std::path::PathBuf;
 
@@ -14,9 +13,9 @@ use super::codec::{
     summarize_turn, sync_session_metadata,
 };
 use super::memory_budget::{
-    evict_one_for_total_budget, fit_all_session_caps, fit_captured_turn, measure_storage_bytes,
-    read_private_file_bounded, trim_session_raw_bodies, trim_session_turn_cap, virtual_store_bytes,
-    write_private_file,
+    clear_safe_session_files, evict_one_for_total_budget, fit_all_session_caps, fit_captured_turn,
+    measure_storage_bytes, read_private_file_bounded, remove_safe_session_file,
+    trim_session_raw_bodies, trim_session_turn_cap, virtual_store_bytes, write_private_file,
 };
 use super::parser::{ParsePromptOptions, parse_prompt_payload};
 use super::retained_size::{
@@ -239,7 +238,8 @@ impl SessionInspectorStore {
                 if let Some(prev) = self.sessions.get(prev_sid).cloned() {
                     let _ = self.persist_session(&prev);
                 } else {
-                    let _ = fs::remove_file(self.session_json_path(prev_sid));
+                    let dir = self.sessions_dir();
+                    let _ = remove_safe_session_file(&dir, &self.session_json_path(prev_sid));
                 }
             }
         }
@@ -460,7 +460,8 @@ impl SessionInspectorStore {
         self.load_from_disk_if_needed();
         let removed_mem = self.sessions.remove(session_id).is_some();
         self.rebuild_indices();
-        let removed_disk = fs::remove_file(self.session_json_path(session_id)).is_ok();
+        let dir = self.sessions_dir();
+        let removed_disk = remove_safe_session_file(&dir, &self.session_json_path(session_id));
         removed_mem || removed_disk
     }
 
@@ -470,14 +471,7 @@ impl SessionInspectorStore {
         self.pending_by_request_id.clear();
         self.turn_session_index.clear();
         self.sessions_loaded = true;
-        if let Ok(entries) = fs::read_dir(self.sessions_dir()) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().and_then(|e| e.to_str()) == Some("json") {
-                    let _ = fs::remove_file(&path);
-                }
-            }
-        }
+        clear_safe_session_files(&self.sessions_dir());
         count
     }
 

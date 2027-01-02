@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::consult::AdvisorUsage;
+
 pub const ADVISOR_CONTEXT_SHARING_CONSENT_VERSION: &str = "v1";
 pub const MAX_ADVISOR_CONSULTATIONS_PER_REQUEST: u32 = 3;
 
@@ -295,4 +297,35 @@ pub struct AdvisorParsedRequest {
     pub messages: Vec<AdvisorMessage>,
     pub tools: Vec<AdvisorToolDef>,
     pub identities: AdvisorConversationIds,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdvisorBlockReason {
+    Settings,
+    Consent,
+    Cooldown,
+    Limit,
+    Budget,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdvisorConsultOutcome {
+    pub ok: bool,
+    pub is_error: bool,
+    pub cancelled: bool,
+    pub blocked: Option<AdvisorBlockReason>,
+    pub content: String,
+    pub usage: Option<AdvisorUsage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdvisorActivity {
+    pub trigger: AdvisorTrigger,
+    pub worker_model: String,
+    pub advisor_model: String,
+    pub requested_effort: AdvisorEffort,
+    pub status: &'static str,
+    pub duration_ms: u64,
+    pub block_reason: Option<AdvisorBlockReason>,
+    pub started_at_ms: i64,
 }

@@ -354,7 +354,49 @@ pub(crate) fn write_private_file(path: &Path, data: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+pub(crate) fn is_safe_real_dir(dir: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(dir) else {
+        return false;
+    };
+    meta.file_type().is_dir() && !meta.file_type().is_symlink()
+}
+
+pub(crate) fn remove_safe_session_file(sessions_dir: &Path, file_path: &Path) -> bool {
+    if !is_safe_real_dir(sessions_dir)
+        || sessions_dir.parent().is_some_and(|p| !is_safe_real_dir(p))
+    {
+        return false;
+    }
+    let Ok(meta) = fs::symlink_metadata(file_path) else {
+        return false;
+    };
+    if !meta.file_type().is_file() || meta.file_type().is_symlink() {
+        return false;
+    }
+    fs::remove_file(file_path).is_ok()
+}
+
+pub(crate) fn clear_safe_session_files(sessions_dir: &Path) {
+    if !is_safe_real_dir(sessions_dir)
+        || sessions_dir.parent().is_some_and(|p| !is_safe_real_dir(p))
+    {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(sessions_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) == Some("json") {
+            let _ = remove_safe_session_file(sessions_dir, &path);
+        }
+    }
+}
+
 pub(crate) fn measure_storage_bytes(dir: &Path) -> u64 {
+    if !is_safe_real_dir(dir) || dir.parent().is_some_and(|p| !is_safe_real_dir(p)) {
+        return 0;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return 0;
     };

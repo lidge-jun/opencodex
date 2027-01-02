@@ -245,3 +245,55 @@ fn google_tools_media_and_max_turns_per_session_and_hardlink_rejection() {
     }
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn non_base64_data_uri_cannot_bypass_redaction_and_symlink_sessions_dir_never_deletes_external() {
+    let sentinel = concat!("sk-", "unit-test-sentinel-value-123456");
+    let secret_payload = format!(
+        "data:text/plain,Authorization: {} {sentinel} {}",
+        "Bearer",
+        "x".repeat(600)
+    );
+    let parsed = parse_prompt_payload(
+        &json!({
+            "model": "gpt-5.4",
+            "prompt_cache_key": secret_payload,
+            "tools": [{
+                "name": "t1",
+                "parameters": { "note": secret_payload }
+            }],
+            "input": [{ "role": "user", "content": "hi" }]
+        }),
+        &ParsePromptOptions {
+            redact_secrets: true,
+            ..Default::default()
+        },
+    );
+    let meta_str = serde_json::to_string(&parsed.request_metadata).unwrap();
+    assert!(!meta_str.contains(sentinel));
+    assert!(meta_str.contains("[data-uri: text/plain,"));
+    let tools_str = serde_json::to_string(&parsed.blocks).unwrap();
+    assert!(!tools_str.contains(sentinel));
+
+    #[cfg(unix)]
+    {
+        let root = unique_temp_dir("symlink-dir");
+        let external_dir = root.join("external-victim");
+        fs::create_dir_all(&external_dir).unwrap();
+        let victim_file = external_dir.join("precious.json");
+        fs::write(&victim_file, b"{\"keep\":true}").unwrap();
+
+        let inspector_root = root.join("home").join("session-inspector");
+        fs::create_dir_all(&inspector_root).unwrap();
+        std::os::unix::fs::symlink(&external_dir, inspector_root.join("sessions")).unwrap();
+
+        let mut store = SessionInspectorStore::new(root.join("home"), true);
+        store.clear_sessions();
+        assert!(
+            victim_file.exists(),
+            "clear_sessions must not delete through symlinked sessions dir"
+        );
+        assert_eq!(store.settings_state(1_000).storage_bytes, 0);
+        let _ = fs::remove_dir_all(&root);
+    }
+}

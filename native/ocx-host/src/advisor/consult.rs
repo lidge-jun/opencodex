@@ -82,6 +82,28 @@ pub fn advisor_backoff_ms_at(retry_after: Option<&str>, now_ms: i64) -> i64 {
     ADVISOR_FAILURE_BACKOFF_MS
 }
 
+fn parse_ascii_u32(raw: &str) -> Option<u32> {
+    if raw.is_empty() || raw.len() > 4 || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    raw.parse().ok()
+}
+
+fn days_in_month(year: i64, month: i64) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
 fn parse_http_date_ms(raw: &str) -> Option<i64> {
     // IMF-fixdate: "Wed, 21 Oct 2015 07:28:00 GMT"
     let (_, rest) = raw.split_once(',')?;
@@ -89,7 +111,7 @@ fn parse_http_date_ms(raw: &str) -> Option<i64> {
     if parts.len() != 5 || !parts[4].eq_ignore_ascii_case("GMT") {
         return None;
     }
-    let day: i64 = parts[0].parse().ok()?;
+    let day = parse_ascii_u32(parts[0])?;
     let month: i64 = match parts[1].to_ascii_lowercase().as_str() {
         "jan" => 1,
         "feb" => 2,
@@ -105,21 +127,27 @@ fn parse_http_date_ms(raw: &str) -> Option<i64> {
         "dec" => 12,
         _ => return None,
     };
-    let year: i64 = parts[2].parse().ok()?;
+    let year = i64::from(parse_ascii_u32(parts[2])?);
+    if !(100..=9999).contains(&year) {
+        return None;
+    }
+    if day < 1 || day > days_in_month(year, month) {
+        return None;
+    }
     let hms: Vec<&str> = parts[3].split(':').collect();
     if hms.len() != 3 {
         return None;
     }
-    let hour: i64 = hms[0].parse().ok()?;
-    let minute: i64 = hms[1].parse().ok()?;
-    let second: i64 = hms[2].parse().ok()?;
-    if !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
+    let hour = parse_ascii_u32(hms[0])?;
+    let minute = parse_ascii_u32(hms[1])?;
+    let second = parse_ascii_u32(hms[2])?;
+    if hour > 23 || minute > 59 || second > 60 {
         return None;
     }
-    let days = crate::combo_cooldown::days_from_civil(year, month, day);
+    let days = crate::combo_cooldown::days_from_civil(year, month, i64::from(day));
     let secs = days
         .saturating_mul(86_400)
-        .saturating_add(hour * 3600 + minute * 60 + second);
+        .saturating_add(i64::from(hour) * 3600 + i64::from(minute) * 60 + i64::from(second));
     Some(secs.saturating_mul(1_000))
 }
 
