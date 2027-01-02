@@ -9,28 +9,7 @@ use crate::ir::{AdapterEvent, Usage};
 use crate::json_doc::{JsonDoc, JsonObject};
 
 pub fn parse_responses_usage(raw: Option<&JsonObject>) -> Option<Usage> {
-    let u = raw?;
-    let input = obj_u64(u, "input_tokens").unwrap_or(0);
-    let output = obj_u64(u, "output_tokens").unwrap_or(0);
-    let total = obj_u64(u, "total_tokens");
-    let in_details = obj_map(u, "input_tokens_details");
-    let cached = in_details.and_then(|d| obj_u64(d, "cached_tokens"));
-    let cache_write = in_details.and_then(|d| obj_u64(d, "cache_write_tokens"));
-    let cache_write_1h = in_details.and_then(|d| obj_u64(d, "cache_write_1h_tokens"));
-    let reasoning =
-        obj_map(u, "output_tokens_details").and_then(|d| obj_u64(d, "reasoning_tokens"));
-    Some(Usage {
-        input_tokens: input,
-        output_tokens: output,
-        total_tokens: total,
-        cached_input_tokens: cached,
-        cache_read_input_tokens: cached,
-        cache_creation_input_tokens: cache_write,
-        cache_creation_1h_input_tokens: cache_write_1h,
-        reasoning_output_tokens: reasoning,
-        upstream_reported: true,
-        ..Usage::default()
-    })
+    crate::codecs::usage::normalize_responses_usage(raw)
 }
 
 struct ResponsesSseState {
