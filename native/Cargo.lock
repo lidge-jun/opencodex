@@ -1050,6 +1050,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "idna",
+ "ocx-config",
  "ocx-protocol",
  "rcgen",
  "serde",
