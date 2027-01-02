@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "contractSource": "contracts/management-routes.json",
-  "summary": {"totalRoutes":420,"totalNonRegistryPaths":38,"readOnlyGetMutatingHomeCount":32,"externalCatalogTouchCount":183,"passiveSafeGetCount":148},
+  "summary": {"totalRoutes":421,"totalNonRegistryPaths":38,"readOnlyGetMutatingHomeCount":32,"externalCatalogTouchCount":183,"passiveSafeGetCount":149},
   "routes": [
     {"method":"GET","path":"/api/stop","module":"server/management-api","declaredMutates":false,"mutatesHomeOnRead":false,"touchesExternalCatalog":false,"outboundBehavior":"none"},
     {"method":"POST","path":"/api/stop","module":"server/management-api","declaredMutates":true,"mutatesHomeOnRead":false,"touchesExternalCatalog":false,"outboundBehavior":"none"},
@@ -380,6 +380,7 @@
     {"method":"GET","path":"/api/system/capabilities","module":"server/management/system-routes","declaredMutates":false,"mutatesHomeOnRead":false,"touchesExternalCatalog":false,"outboundBehavior":"none"},
     {"method":"GET","path":"/api/system/health","module":"server/management/system-routes","declaredMutates":false,"mutatesHomeOnRead":false,"touchesExternalCatalog":false,"outboundBehavior":"none"},
     {"method":"GET","path":"/api/system/memory","module":"server/management/system-routes","declaredMutates":false,"mutatesHomeOnRead":false,"touchesExternalCatalog":false,"outboundBehavior":"none"},
+    {"method": "GET", "path": "/api/system/runtime", "module": "server/management/runtime-routes", "declaredMutates": false, "mutatesHomeOnRead": false, "touchesExternalCatalog": false, "outboundBehavior": "none"},
     {"method":"GET","path":"/api/system/windows-replace-retries","module":"server/management/system-routes","declaredMutates":false,"mutatesHomeOnRead":false,"touchesExternalCatalog":false,"outboundBehavior":"none"},
     {"method":"POST","path":"/api/system/restart","module":"server/management/system-routes","declaredMutates":true,"mutatesHomeOnRead":false,"touchesExternalCatalog":false,"outboundBehavior":"none"},
     {"method":"GET","path":"/api/telemetry","module":"server/management/telemetry-routes","declaredMutates":false,"mutatesHomeOnRead":false,"touchesExternalCatalog":false,"outboundBehavior":"none"},
