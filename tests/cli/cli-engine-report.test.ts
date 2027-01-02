@@ -69,7 +69,7 @@ describe("ocx engine report", () => {
         stale: false,
         conflict: false,
         serving: { probed: true, ok: false, port: 10100 },
-        summary: `service failed with Authorization: Bearer ${plantedBearer}, x-api-key: ${plantedHeaderSecret}, url https://${plantedUrlCreds}@proxy.example:8443/v1?sig=${plantedQuerySecret}#frag`,
+        summary: `service failed with Authorization: Bearer ${plantedBearer}, x-api-key: ${plantedHeaderSecret}, url https://${plantedUrlCreds}@proxy.example:8443/v1?sig=${plantedQuerySecret}#frag and https://${plantedUrlCreds}@proxy.internal:8443, retrying`,
         logPath: `C:/Users/${plantedUser}/.opencodex/service.log`,
         ownershipLease: `held in d:\\work\\${plantedUser}\\cfg and ${plantedCustomHome}/.opencodex/lock`,
         desktopLogin: `key=${plantedApiKey} path=/tmp/${plantedUser}/state`,

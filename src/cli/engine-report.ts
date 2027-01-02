@@ -47,6 +47,7 @@ const KEY_SCHEMA_STORES = [
 ] as const;
 
 const URL_PATTERN = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'`<>)\]]+/gi;
+const URL_USERINFO_FALLBACK_PATTERN = /\b([a-z][a-z0-9+.-]*:\/\/)([^/\s@]+)@/gi;
 const WINDOWS_FORWARD_USER_PATH = /([A-Za-z]:\/Users\/)[^/\s"'`<>]+/gi;
 
 const EXTRA_TOKEN_PATTERNS: readonly RegExp[] = [
@@ -208,7 +209,12 @@ function redactDiagnosticText(
     const pattern = new RegExp(`([\\\\/])${escapeRegExp(username)}(?=[\\\\/]|$)`, "gi");
     out = out.replace(pattern, "$1[USER]");
   }
-  out = out.replace(URL_PATTERN, match => redactUrlForLog(match));
+  out = out.replace(URL_PATTERN, match => {
+    const trailing = /[,.;:}]+$/.exec(match)?.[0] ?? "";
+    const core = trailing ? match.slice(0, -trailing.length) : match;
+    return `${redactUrlForLog(core)}${trailing}`;
+  });
+  out = out.replace(URL_USERINFO_FALLBACK_PATTERN, `$1${REDACTED_SECRET}@`);
   out = out.replace(WINDOWS_FORWARD_USER_PATH, "$1[USER]");
   out = redactUserPath(out);
   out = redactSecretString(out);

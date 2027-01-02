@@ -62,6 +62,11 @@ test("the observed plan carries the request's downgrade permission", async () =>
     .toMatchObject({ canApply: false, reason: "downgrade-refused" });
   expect(await observeOrchestratedPlan({ ok: true, mode: "plan", version: "2.97.0", allowDowngrade: true }, { ...deps, rollbackFloor: () => { throw new Error("corrupt"); } }))
     .toMatchObject({ canApply: false, reason: "plan-unavailable" });
+  expect(await observeOrchestratedPlan({ ok: true, mode: "plan", version: "2.97.0", allowDowngrade: true }, {
+    ...deps,
+    install: () => ({ installer: "standalone", cliRoot: process.execPath, desktopPath: true }),
+    rollbackFloor: () => { throw new Error("ENOTDIR"); },
+  })).toMatchObject({ canApply: false, reason: "desktop-app-owned" });
 });
 
 test("a downgrade that would leave a linked Child behind is refused, and stderr says how to go on", async () => {

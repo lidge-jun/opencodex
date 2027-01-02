@@ -168,9 +168,11 @@ export async function observeOrchestratedPlan(request: Request, deps: Orchestrat
   try { identity = await deps.identity(); } catch { unavailable = true; }
   try { const owner = deps.ownership(identity); runtimeOwner = owner.runtimeOwner; permits = owner.permits; } catch { runtimeOwner = "unknown"; }
   const installer = install.installer === "standalone" ? (install.desktopPath || runtimeOwner === "desktop-app" ? "desktop-app" : "unknown") : install.installer;
-  try {
-    rollbackFloor = deps.rollbackFloor ? deps.rollbackFloor(install.cliRoot) : null;
-  } catch { unavailable = true; }
+  if (installer === "npm" || installer === "pnpm" || installer === "bun") {
+    try {
+      rollbackFloor = deps.rollbackFloor ? deps.rollbackFloor(install.cliRoot) : null;
+    } catch { unavailable = true; }
+  }
   try {
     const selector = request.version ?? request.tag ?? defaultUpdateTag(currentVersion);
     const resolved = deps.target(selector, installer);
