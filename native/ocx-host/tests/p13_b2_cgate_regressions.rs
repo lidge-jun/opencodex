@@ -61,7 +61,8 @@ async fn cgate_r1_regressions_pending_rotation_generic_pool_legacy_key_and_combo
         serde_json::to_vec_pretty(&json!({
             "providers": {
                 "openai": { "adapter": "openai", "baseUrl": "https://api.openai.com/v1", "apiKey": "sk-legacy-11112222" },
-                "kiro": { "adapter": "kiro", "baseUrl": "https://kiro.example.com" }
+                "kiro": { "adapter": "kiro", "baseUrl": "https://kiro.example.com" },
+                "qwen": { "adapter": "qwen", "baseUrl": "https://qwen.example.com", "oauthAccountFailover": { "enabled": true } }
             },
             "injectionModel": "policy/smart"
         }))
@@ -149,6 +150,28 @@ async fn cgate_r1_regressions_pending_rotation_generic_pool_legacy_key_and_combo
         after["providers"]["kiro"]["oauthAccountFailover"]["maxConcurrentPerAccount"],
         4
     );
+
+    // Non-kiro generic OAuth pool accepts standard strategies and rejects least-loaded
+    let (st, qwen_ok) = read_json(call_b2(
+        &ctx,
+        Method::PUT,
+        "/api/pool/settings",
+        None,
+        json!({ "provider": "qwen", "strategy": "quota" }),
+    ))
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(qwen_ok["kind"], "generic");
+    assert_eq!(qwen_ok["strategy"], "quota");
+    let (st, _) = read_json(call_b2(
+        &ctx,
+        Method::PUT,
+        "/api/pool/settings",
+        None,
+        json!({ "provider": "qwen", "strategy": "least-loaded" }),
+    ))
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
 
     // P1 #7: POST /api/providers/keys seeds legacy apiKey into pool so it is never lost
     let (st, _) = read_json(call_b2(

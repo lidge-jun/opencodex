@@ -318,16 +318,17 @@ fn handle_put_pool_settings(ctx: &Batch2Context, req: &Batch2Request<'_>) -> Res
                 }
                 if let Some(s) = body.get("strategy")
                     && !s.is_null()
-                    && !matches!(
+                {
+                    let valid_strategy = matches!(
                         s.as_str(),
                         Some("quota" | "round-robin" | "fill-first" | "reset-first" | "sticky-cache")
-                            | Some("least-loaded") if provider == "kiro"
-                    )
-                {
-                    return Err(json_response(
-                        StatusCode::BAD_REQUEST,
-                        &json!({ "error": "invalid generic OAuth pool strategy" }),
-                    ));
+                    ) || (provider == "kiro" && s.as_str() == Some("least-loaded"));
+                    if !valid_strategy {
+                        return Err(json_response(
+                            StatusCode::BAD_REQUEST,
+                            &json!({ "error": "invalid generic OAuth pool strategy" }),
+                        ));
+                    }
                 }
                 if let Some(v) = body.get("stickyLimit")
                     && !v.is_null()
