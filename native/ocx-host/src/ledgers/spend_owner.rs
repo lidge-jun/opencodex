@@ -1,10 +1,8 @@
-use std::fs::{self, File, OpenOptions};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::ledgers::fs_io::{
-    PrivateIoError, assert_safe_private_file, ensure_private_dir, entry_exists, harden_private_file,
-};
+use crate::ledgers::fs_io::{SidecarLock, SidecarLockError, ensure_private_dir};
 
 pub const SPEND_LEDGER_OWNER_LOCK_FILENAME: &str = "spend-ledger-owner.lock";
 
@@ -53,7 +51,7 @@ impl std::error::Error for SpendLedgerOwnerError {}
 struct ActiveOwner {
     home_key: String,
     home_dir: PathBuf,
-    lock_file: File,
+    _lock: SidecarLock,
     references: usize,
     generation: u64,
 }
@@ -106,42 +104,19 @@ fn canonical_home_identity(home_dir: &Path) -> Result<(String, PathBuf), SpendLe
     Ok((key, canonical))
 }
 
-fn lock_owner_file(home_dir: &Path) -> Result<File, SpendLedgerOwnerError> {
+fn lock_owner_file(home_dir: &Path) -> Result<SidecarLock, SpendLedgerOwnerError> {
     let lock_path = home_dir.join(SPEND_LEDGER_OWNER_LOCK_FILENAME);
-    let existed = entry_exists(&lock_path).map_err(unavailable_io)?;
-    if existed {
-        assert_safe_private_file(&lock_path).map_err(unavailable_io)?;
-    }
-    let mut opts = OpenOptions::new();
-    opts.create(true).read(true).write(true).truncate(false);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let file = opts
-        .open(&lock_path)
-        .map_err(|err| unavailable_io(PrivateIoError::Io(err)))?;
-    assert_safe_private_file(&lock_path).map_err(unavailable_io)?;
-    harden_private_file(&lock_path);
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(fs::TryLockError::WouldBlock) => Err(SpendLedgerOwnerError::new(
+    match SidecarLock::try_acquire(&lock_path) {
+        Ok(lock) => Ok(lock),
+        Err(SidecarLockError::Busy) => Err(SpendLedgerOwnerError::new(
             SpendLedgerOwnerErrorCode::Busy,
             "Another OpenCodex process already owns this spend ledger. Use a separate OPENCODEX_HOME for an independent instance.",
         )),
-        Err(fs::TryLockError::Error(_)) => Err(SpendLedgerOwnerError::new(
+        Err(SidecarLockError::Io(_)) => Err(SpendLedgerOwnerError::new(
             SpendLedgerOwnerErrorCode::Unavailable,
             "Spend-ledger ownership could not be established safely.",
         )),
     }
-}
-
-fn unavailable_io(_err: PrivateIoError) -> SpendLedgerOwnerError {
-    SpendLedgerOwnerError::new(
-        SpendLedgerOwnerErrorCode::Unavailable,
-        "Spend-ledger ownership could not be established safely.",
-    )
 }
 
 impl SpendLedgerOwnerRegistry {
@@ -179,14 +154,14 @@ impl SpendLedgerOwnerRegistry {
                 released: false,
             });
         }
-        let lock_file = lock_owner_file(&canonical_dir)?;
+        let lock = lock_owner_file(&canonical_dir)?;
         guard.generation_counter += 1;
         let generation = guard.generation_counter;
         guard.bound_home_key = Some(home_key.clone());
         guard.active = Some(ActiveOwner {
             home_key,
             home_dir: canonical_dir,
-            lock_file,
+            _lock: lock,
             references: 1,
             generation,
         });
@@ -273,9 +248,7 @@ impl SpendLedgerOwnerRegistry {
             _ => false,
         };
         if should_drop {
-            if let Some(active) = guard.active.take() {
-                let _ = active.lock_file.unlock();
-            }
+            let _ = guard.active.take();
             guard.bound_home_key = None;
         }
     }

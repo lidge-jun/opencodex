@@ -580,6 +580,59 @@ fn cross_engine_ts_rust_roundtrip_and_grok_retention_before_capacity() {
     assert_eq!(grok_raw["operations"]["fresh-op"]["status"], "settled");
     assert_eq!(grok_raw["operations"]["fresh-op"]["code"], "redeemed");
 
+    // Terminal Grok records are immutable and illegal transitions are rejected.
+    assert!(
+        !ledger
+            .settle_grok_coupon(
+                &GrokSettlementInput {
+                    operation_id: "fresh-op",
+                    account_id: "xai-1",
+                    token_id: Some("tok-9"),
+                    expected_status: GrokCouponStatus::Settled,
+                    final_status: GrokCouponStatus::Failed,
+                    code: "tampered",
+                },
+                now + 30,
+            )
+            .unwrap()
+    );
+    assert!(matches!(
+        ledger
+            .open_grok_coupon("open-no-tok", "xai-1", None, now + 31)
+            .unwrap(),
+        GrokOpenDecision::Execute { .. }
+    ));
+    assert!(
+        !ledger
+            .settle_grok_coupon(
+                &GrokSettlementInput {
+                    operation_id: "open-no-tok",
+                    account_id: "xai-1",
+                    token_id: None,
+                    expected_status: GrokCouponStatus::Open,
+                    final_status: GrokCouponStatus::Settled,
+                    code: "redeemed",
+                },
+                now + 32,
+            )
+            .unwrap()
+    );
+    assert!(
+        ledger
+            .settle_grok_coupon(
+                &GrokSettlementInput {
+                    operation_id: "open-no-tok",
+                    account_id: "xai-1",
+                    token_id: None,
+                    expected_status: GrokCouponStatus::Open,
+                    final_status: GrokCouponStatus::Failed,
+                    code: "no_coupon",
+                },
+                now + 33,
+            )
+            .unwrap()
+    );
+
     // Anthropic retry window & lease release round-trip.
     let anth_id = AnthropicIdentity {
         operation_id: "anth-op-1".to_owned(),

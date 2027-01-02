@@ -481,7 +481,36 @@ fn newer_version_file_never_drops_tables_and_forward_fields_are_preserved() {
     ));
     assert_eq!(fs::read(&sqlite_path).unwrap(), hdr);
 
-    for h in [h1, h2, h3] {
+    // 4. Real TS SQLite store (`user_version == 0`) fails closed without creating empty JSON.
+    let h4 = temp_home("ts-sqlite-v0");
+    let ts_sqlite_path = h4.join(API_KEY_BUDGETS_SQLITE_FILENAME);
+    let mut ts_hdr = [0u8; 100];
+    ts_hdr[..16].copy_from_slice(b"SQLite format 3\0");
+    ts_hdr[40..44].copy_from_slice(&7u32.to_be_bytes());
+    fs::write(&ts_sqlite_path, ts_hdr).unwrap();
+    assert!(matches!(
+        ApiKeyBudgetStore::open(&h4, true),
+        Err(KeyBudgetStoreError::UnmigratedSqliteCompanion)
+    ));
+    assert!(!h4.join(API_KEY_BUDGETS_JSON_FILENAME).exists());
+    assert_eq!(fs::read(&ts_sqlite_path).unwrap(), ts_hdr);
+    let mut rt4 = ApiKeyBudgetRuntime::new(&h4);
+    let s4 = rt4.budget_statuses(
+        "k1",
+        &[ApiKeyBudgetRule {
+            id: "b1".to_owned(),
+            metric: BudgetMetric::Usd,
+            limit: 5.0,
+            period: BudgetPeriod::Day,
+            provider: None,
+            model: None,
+        }],
+        now,
+    );
+    assert_eq!(s4[0].unavailable, Some(BudgetUnavailableReason::Storage));
+    assert!(!h4.join(API_KEY_BUDGETS_JSON_FILENAME).exists());
+
+    for h in [h1, h2, h3, h4] {
         let _ = fs::remove_dir_all(h);
     }
 }

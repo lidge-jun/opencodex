@@ -56,6 +56,7 @@ pub fn micro_usd_to_usd(micro_usd: i128) -> f64 {
 pub enum KeyBudgetStoreError {
     ForwardFormat(ForwardFormatError),
     ForeignDatabase,
+    UnmigratedSqliteCompanion,
     Corrupt(String),
     Busy,
     Io(PrivateIoError),
@@ -68,6 +69,9 @@ impl std::fmt::Display for KeyBudgetStoreError {
             Self::ForeignDatabase => {
                 f.write_str("api-key budget storage path holds a foreign database")
             }
+            Self::UnmigratedSqliteCompanion => f.write_str(
+                "api-key-budgets.sqlite is present without a matching migrated JSON snapshot; refusing fail-closed",
+            ),
             Self::Corrupt(msg) => write!(f, "corrupt api-key budget store: {msg}"),
             Self::Busy => f.write_str("api-key budget store lock is busy"),
             Self::Io(err) => write!(f, "{err}"),
@@ -301,11 +305,15 @@ impl ApiKeyBudgetStore {
         let home_dir = home_dir.into();
         let path = home_dir.join(API_KEY_BUDGETS_JSON_FILENAME);
         let sqlite_path = home_dir.join(API_KEY_BUDGETS_SQLITE_FILENAME);
-        // Never touch, migrate, or checkpoint an existing SQLite store of a newer format.
-        check_sqlite_companion(&sqlite_path)?;
         let existed = read_private_utf8(&path, MAX_BUDGET_FILE_BYTES)?.is_some();
-        if !existed && !create {
-            return Ok(None);
+        // Never touch, migrate, or checkpoint an existing SQLite store, and never open an
+        // empty JSON store while a TS `api-key-budgets.sqlite` (`user_version == 0`) exists
+        // without a verified migrated snapshot.
+        if !existed {
+            check_sqlite_companion(&sqlite_path, None)?;
+            if !create {
+                return Ok(None);
+            }
         }
         let store = Self { home_dir, path };
         let _lock = store.lock()?;
@@ -336,8 +344,9 @@ impl ApiKeyBudgetStore {
     }
 
     fn read_doc_locked(&self) -> Result<ApiKeyBudgetStoreDoc, KeyBudgetStoreError> {
-        check_sqlite_companion(&self.home_dir.join(API_KEY_BUDGETS_SQLITE_FILENAME))?;
+        let sqlite_path = self.home_dir.join(API_KEY_BUDGETS_SQLITE_FILENAME);
         let Some(raw) = read_private_utf8(&self.path, MAX_BUDGET_FILE_BYTES)? else {
+            check_sqlite_companion(&sqlite_path, None)?;
             return Ok(ApiKeyBudgetStoreDoc::default());
         };
         let parsed =
@@ -362,11 +371,15 @@ impl ApiKeyBudgetStore {
                 supported: API_KEY_BUDGETS_SCHEMA_VERSION,
             }));
         }
+        check_sqlite_companion(&sqlite_path, Some(&doc.meta))?;
         Ok(doc)
     }
 
     fn write_doc_locked(&self, doc: &ApiKeyBudgetStoreDoc) -> Result<(), KeyBudgetStoreError> {
-        check_sqlite_companion(&self.home_dir.join(API_KEY_BUDGETS_SQLITE_FILENAME))?;
+        check_sqlite_companion(
+            &self.home_dir.join(API_KEY_BUDGETS_SQLITE_FILENAME),
+            Some(&doc.meta),
+        )?;
         if let Some(existing) = read_private_utf8(&self.path, MAX_BUDGET_FILE_BYTES)? {
             let _ = parse_json_store_guarded(
                 "api-key-budgets",
@@ -541,19 +554,33 @@ impl ApiKeyBudgetStore {
     }
 }
 
-fn check_sqlite_companion(sqlite_path: &Path) -> Result<(), KeyBudgetStoreError> {
+fn check_sqlite_companion(
+    sqlite_path: &Path,
+    json_meta: Option<&BTreeMap<String, String>>,
+) -> Result<(), KeyBudgetStoreError> {
     match probe_sqlite_header_readonly(sqlite_path)? {
         SqliteHeaderProbe::Missing => Ok(()),
         SqliteHeaderProbe::ForeignOrCorrupt => Err(KeyBudgetStoreError::ForeignDatabase),
-        SqliteHeaderProbe::Valid { user_version, .. } => {
+        SqliteHeaderProbe::Valid {
+            user_version,
+            schema_cookie,
+        } => {
             if u64::from(user_version) > API_KEY_BUDGETS_SCHEMA_VERSION {
-                Err(KeyBudgetStoreError::ForwardFormat(ForwardFormatError {
+                return Err(KeyBudgetStoreError::ForwardFormat(ForwardFormatError {
                     store_id: "api-key-budgets".to_owned(),
                     found: u64::from(user_version),
                     supported: API_KEY_BUDGETS_SCHEMA_VERSION,
-                }))
-            } else {
+                }));
+            }
+            // TS stores schema_version in SQLite `meta` while leaving `user_version == 0`.
+            // Fail closed unless an explicit migration recorded this exact SQLite schema_cookie.
+            let migrated_cookie = json_meta
+                .and_then(|meta| meta.get("migrated_sqlite_schema_cookie"))
+                .and_then(|raw| raw.parse::<u32>().ok());
+            if migrated_cookie == Some(schema_cookie) {
                 Ok(())
+            } else {
+                Err(KeyBudgetStoreError::UnmigratedSqliteCompanion)
             }
         }
     }

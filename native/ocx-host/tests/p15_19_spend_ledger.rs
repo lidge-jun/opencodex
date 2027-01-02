@@ -280,6 +280,23 @@ fn single_engine_owner_claim_contention_conflict_and_generation_fencing() {
         SpendLedgerOwnerErrorCode::NotHeld
     );
 
+    #[cfg(unix)]
+    {
+        use ocx_host::ledgers::spend_owner::SPEND_LEDGER_OWNER_LOCK_FILENAME;
+        let sym_home = temp_home("owner-symlink");
+        let target = sym_home.join("real.txt");
+        fs::write(&target, b"x").unwrap();
+        std::os::unix::fs::symlink(&target, sym_home.join(SPEND_LEDGER_OWNER_LOCK_FILENAME))
+            .unwrap();
+        let sym_engine = SpendLedgerOwnerRegistry::new();
+        let err = sym_engine
+            .acquire(&sym_home)
+            .err()
+            .expect("symlink refused");
+        assert_eq!(err.code, SpendLedgerOwnerErrorCode::Unavailable);
+        let _ = fs::remove_dir_all(&sym_home);
+    }
+
     let _ = fs::remove_dir_all(&home1);
     let _ = fs::remove_dir_all(&home2);
 }
@@ -525,6 +542,47 @@ fn ts_spend_ledger_jsonl_fixtures_and_pool_continuity_parity() {
             includes_unbound_pool_history: true,
             ..
         })
+    ));
+
+    // Pool aliases without `canonical_provider_ids` must NOT falsely fail pool continuity.
+    let mut valid_aliases = BTreeMap::new();
+    valid_aliases.insert(
+        "0123456789abcdef0123456789abcdef".to_owned(),
+        "openai".to_owned(),
+    );
+    let mut unrostered = SpendReservationLedger::open(
+        MemoryJournal {
+            lines: vec![],
+            fail_appends: false,
+        },
+        salt.clone(),
+        SpendReservationPolicy {
+            pool_aliases: Some(valid_aliases),
+            canonical_provider_ids: None,
+            pool: SpendScopeLimit {
+                max_tokens: Some(100),
+            },
+            ..SpendReservationPolicy::default()
+        },
+        1_798_400_000_000,
+    )
+    .unwrap();
+    assert_eq!(unrostered.check_pool_continuity(), None);
+    assert!(matches!(
+        unrostered
+            .reserve(&SpendReservationRequest {
+                send_id: "unrostered-ok".to_owned(),
+                scopes: SpendScopes {
+                    pool_id: Some("anthropic".to_owned()),
+                    ..Default::default()
+                },
+                input_tokens: 10,
+                output_ceiling_tokens: 10,
+                at: 1_798_400_000_001,
+                already_sent: false,
+            })
+            .unwrap(),
+        SpendReservationDecision::Reserved { .. }
     ));
 
     // Owned pool alias conflict fails closed (`PoolHistoryUnresolved`).

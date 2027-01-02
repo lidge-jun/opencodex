@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use crate::ledgers::spend::{ScopeState, SpendReservationLedger};
 use crate::ledgers::spend_journal::{
     CheckpointScopeEntry, CheckpointSendEntry, JournalRecord, ScopeRef, SpendJournal,
-    SpendJournalError, SpendScope, validate_pool_aliases,
+    SpendJournalError, SpendScope, validate_pool_alias_owners,
 };
 use crate::ledgers::spend_owner::SpendLedgerOwnerError;
 use crate::ledgers::spend_types::{
@@ -86,10 +86,10 @@ impl<J: SpendJournal> SpendReservationLedger<J> {
             providers.push(req.to_owned());
         }
         if !self.pool_continuity.valid
-            || !validate_pool_aliases(
+            || !validate_pool_alias_owners(
                 self.policy.pool_aliases.as_ref(),
                 &self.salt,
-                Some(&providers),
+                &providers,
             )
         {
             return Some(SpendDenial::PoolHistoryUnresolved);

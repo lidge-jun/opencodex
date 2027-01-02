@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::ledgers::fs_io::{
     PrivateIoError, append_private_line, assert_safe_private_file, ensure_private_dir,
     entry_exists, harden_private_file, random_hex, read_private_utf8, sha256_hex,
-    sync_parent_directory, write_private_atomic,
+    sync_parent_directory, verify_opened_private_handle, write_private_atomic,
 };
 use crate::ledgers::spend_owner::{
     SpendLedgerOwnerError, SpendLedgerOwnerErrorCode, SpendLedgerStorage,
@@ -450,6 +450,31 @@ fn resolve_chain(bindings: &HashMap<String, String>, original: &str) -> Option<S
     Some(current.to_owned())
 }
 
+/// Shape check + semantic owner check (`validatePoolAliasOwners` in TS):
+/// validates alias shape and rejects mapping a provider's own alias to another provider,
+/// without requiring target providers to appear in `provider_ids`.
+pub fn validate_pool_alias_owners(
+    pool_aliases: Option<&BTreeMap<String, String>>,
+    salt: &str,
+    provider_ids: &[String],
+) -> bool {
+    if !validate_pool_aliases(pool_aliases, salt, None) {
+        return false;
+    }
+    let Some(map) = pool_aliases else {
+        return true;
+    };
+    for provider in provider_ids {
+        let owned = hash_spend_alias(salt, "pool", provider);
+        if let Some(target) = map.get(&owned)
+            && target != provider
+        {
+            return false;
+        }
+    }
+    true
+}
+
 pub fn validate_pool_aliases(
     pool_aliases: Option<&BTreeMap<String, String>>,
     salt: &str,
@@ -601,6 +626,7 @@ pub fn load_or_create_spend_ledger_salt(
         opts.mode(0o600);
     }
     let mut file = opts.open(path).map_err(PrivateIoError::Io)?;
+    verify_opened_private_handle(&file, path)?;
     let write_res = file
         .write_all(format!("{salt}\n").as_bytes())
         .and_then(|()| file.sync_all());

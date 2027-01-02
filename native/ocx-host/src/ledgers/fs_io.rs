@@ -252,6 +252,40 @@ pub fn sync_parent_directory(parent: &Path) -> io::Result<()> {
     }
 }
 
+pub(crate) fn verify_opened_private_handle(file: &File, path: &Path) -> Result<(), PrivateIoError> {
+    let fd_meta = file.metadata()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if fd_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(PrivateIoError::Refused(PrivateFileRefusal::SymbolicLink));
+        }
+    }
+    if !fd_meta.file_type().is_file() {
+        return Err(PrivateIoError::Refused(PrivateFileRefusal::NotRegularFile));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let path_meta = fs::symlink_metadata(path)?;
+        if fd_meta.dev() != path_meta.dev() || fd_meta.ino() != path_meta.ino() {
+            return Err(PrivateIoError::Refused(PrivateFileRefusal::SymbolicLink));
+        }
+        if fd_meta.nlink() != 1 {
+            return Err(PrivateIoError::Refused(PrivateFileRefusal::ExtraHardLink));
+        }
+        let anchor = path.parent().unwrap_or_else(|| Path::new("."));
+        if fd_meta.uid() != current_euid(anchor)? {
+            return Err(PrivateIoError::Refused(PrivateFileRefusal::ForeignOwner));
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
 /// Open an existing private file without following symlinks or Windows reparse points.
 pub fn open_private_readonly(path: &Path) -> Result<Option<File>, PrivateIoError> {
     if !entry_exists(path)? {
@@ -275,25 +309,7 @@ pub fn open_private_readonly(path: &Path) -> Result<Option<File>, PrivateIoError
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(PrivateIoError::Io(err)),
     };
-    let fd_meta = file.metadata()?;
-    if !fd_meta.file_type().is_file() {
-        return Err(PrivateIoError::Refused(PrivateFileRefusal::NotRegularFile));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let path_meta = fs::symlink_metadata(path)?;
-        if fd_meta.dev() != path_meta.dev() || fd_meta.ino() != path_meta.ino() {
-            return Err(PrivateIoError::Refused(PrivateFileRefusal::SymbolicLink));
-        }
-        if fd_meta.nlink() != 1 {
-            return Err(PrivateIoError::Refused(PrivateFileRefusal::ExtraHardLink));
-        }
-        let anchor = path.parent().unwrap_or_else(|| Path::new("."));
-        if fd_meta.uid() != current_euid(anchor)? {
-            return Err(PrivateIoError::Refused(PrivateFileRefusal::ForeignOwner));
-        }
-    }
+    verify_opened_private_handle(&file, path)?;
     Ok(Some(file))
 }
 
@@ -392,6 +408,7 @@ pub fn append_private_line(path: &Path, line: &str) -> Result<(), PrivateIoError
         opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
     let mut file = opts.open(path)?;
+    verify_opened_private_handle(&file, path)?;
     let mut buf = String::with_capacity(line.len() + 1);
     buf.push_str(line);
     buf.push('\n');
@@ -457,6 +474,7 @@ impl SidecarLock {
         let file = opts
             .open(lock_path)
             .map_err(|err| SidecarLockError::Io(PrivateIoError::Io(err)))?;
+        verify_opened_private_handle(&file, lock_path).map_err(SidecarLockError::Io)?;
         harden_private_file(lock_path);
         match file.try_lock() {
             Ok(()) => Ok(Self {

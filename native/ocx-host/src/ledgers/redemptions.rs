@@ -477,10 +477,18 @@ impl RedemptionLedger {
         settlement: &GrokSettlementInput<'_>,
         now_ms: i64,
     ) -> Result<bool, RedemptionError> {
-        if !matches!(
-            settlement.final_status,
-            GrokCouponStatus::Settled | GrokCouponStatus::Failed
-        ) {
+        // Exact TS Grok transition matrix (`src/grok/reset-coupon-ledger.ts`):
+        // only `(Open -> Failed)` and `(Attempted -> Settled with token_id: Some)` are legal.
+        // Terminal (`Settled`/`Failed`) records are immutable and never overwritten.
+        let legal_transition = matches!(
+            (settlement.expected_status, settlement.final_status),
+            (GrokCouponStatus::Open, GrokCouponStatus::Failed)
+                | (GrokCouponStatus::Attempted, GrokCouponStatus::Settled)
+        );
+        if !legal_transition {
+            return Ok(false);
+        }
+        if settlement.final_status == GrokCouponStatus::Settled && settlement.token_id.is_none() {
             return Ok(false);
         }
         let _lock = self.lock()?;
