@@ -1,9 +1,13 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, isAbsolute, join, relative, resolve } from "node:path";
-import { browserSecurityHeaders } from "./auth-cors";
+import { browserSecurityHeaders, isApiAuthRequired, jsonResponse, type RequestPolicyView } from "./auth-cors";
 import type { GuiSessionBootstrap } from "./gui-session";
+import type { ServerIngress } from "./index/serve-contract";
+import { issueGuiSession, type ManagementAuthState } from "./management-auth";
+import { handleRecoveryRequest, isRecoveryPath } from "./recovery-page";
 import { packageVersion } from "../lib/package-version";
 import { isStandaloneBinary, standaloneRoot } from "../lib/standalone";
+import type { OcxConfig } from "../types";
 
 const VERSION = packageVersion("0.0.0");
 
@@ -225,6 +229,48 @@ export function serveGuiFile(
       ...browserSecurityHeaders(),
     },
   });
+}
+
+interface GuiOrRecoveryRequest {
+  readonly req: Request;
+  readonly url: URL;
+  readonly ingress: ServerIngress;
+  readonly config: OcxConfig;
+  readonly policy: RequestPolicyView;
+  readonly managementAuth: ManagementAuthState;
+  readonly peerAddress?: string | null;
+  readonly guiDist?: string | null;
+}
+
+export async function handleGuiOrRecoveryRequest(input: GuiOrRecoveryRequest): Promise<Response | null> {
+  if (isRecoveryPath(input.url.pathname)) {
+    return handleRecoveryRequest({
+      req: input.req,
+      url: input.url,
+      ingress: input.ingress,
+      config: input.config,
+      managementAuth: input.managementAuth,
+      peerAddress: input.peerAddress,
+    });
+  }
+  const guiSessionCandidate = input.req.method === "GET"
+    && (input.url.pathname === "/" || !input.url.pathname.includes("."))
+    ? issueGuiSession(input.req, input.config, input.managementAuth, {
+      trustedTailscaleIngress: input.ingress === "hub-management",
+    })
+    : null;
+  const guiFile = serveGuiFile(
+    input.url.pathname,
+    input.guiDist,
+    guiSessionCandidate ?? undefined,
+    input.config.runtimeRole ?? "standalone",
+    isApiAuthRequired(input.policy),
+  );
+  if (guiFile) return guiFile;
+  if (input.url.pathname === "/" && input.req.method === "GET") {
+    return jsonResponse(rootFallbackPayload());
+  }
+  return null;
 }
 
 export function rootFallbackPayload() {
