@@ -19,11 +19,16 @@ import {
   syncAdvisorMcpClients,
   type AdvisorMcpSyncResult,
 } from "../../advisor/client-mcp";
+import { readAdvisorHubStatus, type AdvisorHubStatus } from "../../advisor/hub-migration";
 import { runExternalAdvisorConsult } from "../../advisor/external-consult";
 
 const INVALID_BODY = Symbol("invalid-body");
 
-function advisorInfo(config: ManagementContext["config"], mcpSync?: AdvisorMcpSyncResult): Record<string, unknown> {
+function advisorInfo(
+  config: ManagementContext["config"],
+  mcpSync?: AdvisorMcpSyncResult,
+  hubStatus?: AdvisorHubStatus | null,
+): Record<string, unknown> {
   const settings = resolveAdvisorSettings(config);
   const warning = settings.enabled && settings.model.trim() === ""
     ? "advisor_enabled_without_model"
@@ -41,6 +46,7 @@ function advisorInfo(config: ManagementContext["config"], mcpSync?: AdvisorMcpSy
         errors: mcpSync.errors,
       },
     } : {}),
+    ...(hubStatus ? { hubStatus } : {}),
     // Enabled without a model cannot consult. Enabled with a model but without current
     // consent must not send task context; the warning names that block.
     ...(warning ? { warning } : {}),
@@ -86,7 +92,10 @@ export async function handleAdvisorRoutes(ctx: ManagementContext): Promise<Respo
   }
   if (url.pathname !== "/api/advisor/settings") return null;
 
-  if (req.method === "GET") return jsonResponse(advisorInfo(config), 200, req, config);
+  if (req.method === "GET") {
+    const hubStatus = ctx.deps.saveConfigPreservingClaudeCode ? null : readAdvisorHubStatus(getConfigDir());
+    return jsonResponse(advisorInfo(config, undefined, hubStatus), 200, req, config);
+  }
   if (req.method === "PUT") return putAdvisorSettings(ctx);
   return null;
 }
@@ -138,7 +147,8 @@ async function putAdvisorSettings(ctx: ManagementContext): Promise<Response> {
       adoptPersistedAdvisor(config, candidate.advisor);
       activateAdvisor(config);
       const mcpSync = ctx.deps.saveConfigPreservingClaudeCode ? undefined : syncAdvisorMcpClients(config);
-      return jsonResponse(advisorInfo(config, mcpSync), 200, req, config);
+      const hubStatus = ctx.deps.saveConfigPreservingClaudeCode ? null : readAdvisorHubStatus(getConfigDir());
+      return jsonResponse(advisorInfo(config, mcpSync, hubStatus), 200, req, config);
     });
   } catch (error) {
     if (published || isConfigWriteRefusal(error)) throw error;

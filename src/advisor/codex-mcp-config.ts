@@ -27,7 +27,7 @@ type ManagedRecord = { configPath: string; entry: string };
 type EditResult = ({ ok: true } | { ok: false; error: string }) & { changed: boolean };
 type RecordedEdit = EditResult & { record?: ManagedRecord };
 
-const MARKER = "# ocx-managed:advisor-codex-mcp:v1";
+export const CODEX_ADVISOR_MARKER = "# ocx-managed:advisor-codex-mcp:v1";
 const MAX_CONFIG_BYTES = 1024 * 1024;
 
 export function codexAdvisorPaths(home: string, env: NodeJS.ProcessEnv, explicitHome: boolean) {
@@ -135,7 +135,7 @@ function makeBlock(name: string, registration: ManagedRegistration, eol: string,
     "",
   ].join(eol);
   const entry = digest(configPath, owner, separator, body);
-  return { record: { configPath, entry }, text: `${MARKER} ${separator} ${entry}${eol}${body}${MARKER} end${eol}` };
+  return { record: { configPath, entry }, text: `${CODEX_ADVISOR_MARKER} ${separator} ${entry}${eol}${body}${CODEX_ADVISOR_MARKER} end${eol}` };
 }
 
 export function syncCodexAdvisorRegistration(
