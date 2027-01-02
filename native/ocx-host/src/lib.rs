@@ -23,6 +23,7 @@ pub mod turn;
 pub mod turn_guard;
 pub mod upstream_http;
 pub mod usage_store;
+pub mod ws;
 
 pub use config::{CliArgs, ComboConfig, ComboTarget, HostConfig, ProviderConfig};
 pub use errors::HostError;
