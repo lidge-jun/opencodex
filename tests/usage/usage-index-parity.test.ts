@@ -1,12 +1,24 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
+import { UnsafeSqlitePathError } from "../../src/lib/private-sqlite-path";
 import { flushWindowsSecretAclReapsBeforeRemoval } from "../../src/lib/windows-secret-acl";
 import { computeRoutingAnalytics } from "../../src/routing/analytics";
+import { healthEvidenceForCandidate, clearHealthHistoryCacheForTests } from "../../src/routing/health";
 import { decodeHistoryCursor, encodeHistoryCursor } from "../../src/routing/history/cursor";
 import {
   closeRequestHistoryIndex,
@@ -53,6 +65,7 @@ import {
 } from "../../src/usage/index/rebuild";
 import { compactUsageLedger } from "../../src/usage/ledger-compaction";
 import { USAGE_LEDGER_MAX_ROW_BYTES, usageSegmentsDir } from "../../src/usage/ledger-layout";
+import { UsageLedgerRebuildRequiredError } from "../../src/usage/ledger-scanner";
 import { resetUsageReadCacheForTests, type PersistedUsageEntry } from "../../src/usage/log";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
@@ -186,6 +199,7 @@ beforeEach(() => {
   process.env.OPENCODEX_HOME = testDir;
   resetUsageReadCacheForTests();
   resetUsageFilterIndexForTests();
+  clearHealthHistoryCacheForTests();
   closeRequestHistoryIndex();
 });
 
@@ -398,17 +412,19 @@ describe("unified usage-index schema, rebuild, and dual-index parity", () => {
         since: BASE_TIME - 1_000,
         maxSamples: 100,
       });
-      const legacyHealthRows = legacyHistoryDb.query<{ status: number; durationMs: number; timestamp: number }, [string, string, number, number]>(
-        `SELECT status, duration_ms AS durationMs, timestamp FROM history_rows
-         WHERE provider_ref = (SELECT id FROM history_names WHERE value = ?)
-           AND model_ref = (SELECT id FROM history_names WHERE value = ?)
-           AND timestamp >= ? AND sent_upstream = 1 AND attempt_count <= 1
-         ORDER BY timestamp DESC LIMIT ?`,
-      ).all("openai", "gpt-5", BASE_TIME - 1_000, 100);
-      expect(healthSamples.length).toBeGreaterThanOrEqual(legacyHealthRows.length);
-      for (const sample of legacyHealthRows.slice(0, 10)) {
-        expect(healthSamples.some(s => s.timestamp === sample.timestamp && s.status === sample.status && s.durationMs === sample.durationMs)).toBe(true);
-      }
+      const legacyEvidence = healthEvidenceForCandidate({ provider: "openai", model: "gpt-5", now: BASE_TIME + 500_000 });
+      const scoredUnified = healthSamples.filter(s => s.closeReason !== "client_cancel" && s.status !== 499 && !(s.status >= 400 && s.status < 500 && s.status !== 429));
+      expect(scoredUnified.length).toBe(legacyEvidence.sampleCount ?? 0);
+      const acctSamples = queryUsageHealthSamples(unifiedDb, {
+        provider: "openai",
+        model: "gpt-5",
+        accountRef: "key-a",
+        since: BASE_TIME - 1_000,
+        maxSamples: 100,
+      });
+      const legacyAcct = healthEvidenceForCandidate({ provider: "openai", model: "gpt-5", accountRef: "key-a", now: BASE_TIME + 500_000 });
+      const scoredAcct = acctSamples.filter(s => s.closeReason !== "client_cancel" && s.status !== 499 && !(s.status >= 400 && s.status < 500 && s.status !== 429));
+      expect(scoredAcct.length).toBe(legacyAcct.sampleCount ?? 0);
     } finally {
       unifiedDb.close();
     }
@@ -614,6 +630,79 @@ describe("unified usage-index schema, rebuild, and dual-index parity", () => {
       expect(collectUsageFilterCandidateOffsets(db, { provider: null, model: null, apiKeyId: null })).toEqual(legacy.offsets);
     } finally {
       db.close();
+    }
+  });
+
+  test("recovers interrupted incremental appends, corrupt DBs, symlink targets, and concurrent ledger replacement", async () => {
+    const rand = mulberry32(808);
+    const seed = Array.from({ length: 10 }, (_, i) => JSON.stringify(makeEntry(rand, i, { requestId: `init-${i}` }))).join("\n") + "\n";
+    writeFileSync(ledgerFile(), seed, "utf8");
+    const initMeta = await refreshUsageIndex({ configDir: testDir });
+    expect(initMeta.historyIndexedRows).toBe(10);
+
+    const extra600 = Array.from({ length: 650 }, (_, i) =>
+      JSON.stringify(makeEntry(rand, 10 + i, { requestId: `tail-${10 + i}`, failureCause: i === 5 ? "local-refusal" : undefined })),
+    ).join("\n") + "\n";
+    appendFileSync(ledgerFile(), extra600, "utf8");
+
+    const abort = new AbortController();
+    await expect(
+      refreshUsageIndex({
+        configDir: testDir,
+        signal: abort.signal,
+        onProgress(position, end) {
+          if (position >= Math.floor(end * 0.85) && position < end) abort.abort(new Error("interrupted mid-append"));
+        },
+      }),
+    ).rejects.toThrow("interrupted mid-append");
+
+    const midDb = openUsageIndexForRead(usageIndexPath(testDir));
+    try {
+      expect((midDb.query("SELECT COUNT(*) AS n FROM usage_rows").get() as { n: number }).n).toBeGreaterThan(10);
+      expect(queryUsageHistoryRowById(midDb, "tail-10")).toBeNull();
+      expect(queryUsageHistoryPage(midDb, {}, null, 50).length).toBe(10);
+    } finally {
+      midDb.close();
+    }
+
+    const recovered = await refreshUsageIndex({ configDir: testDir });
+    expect(recovered.filterIndexedRows).toBe(660);
+    expect(recovered.historyIndexedRows).toBe(660);
+    const postDb = openUsageIndexForRead(usageIndexPath(testDir));
+    try {
+      expect(queryUsageHistoryRowById(postDb, "tail-10")?.request_id).toBe("tail-10");
+      expect(queryUsageHistoryRowById(postDb, "tail-659")?.request_id).toBe("tail-659");
+    } finally {
+      postDb.close();
+    }
+
+    const idxBytes = Buffer.from(readFileSync(usageIndexPath(testDir)));
+    idxBytes.fill(0xff, 100, Math.min(512, idxBytes.length));
+    writeFileSync(usageIndexPath(testDir), idxBytes);
+    expect(inspectUsageIndexHealth({ configDir: testDir })).toEqual({ state: "stale", reason: "unreadable" });
+    const afterCorruptRefresh = await refreshUsageIndex({ configDir: testDir });
+    expect(afterCorruptRefresh.historyIndexedRows).toBe(660);
+
+    let replaced = false;
+    await expect(
+      rebuildUsageIndex({
+        configDir: testDir,
+        onProgress() {
+          if (replaced) return;
+          replaced = true;
+          unlinkSync(ledgerFile());
+          writeFileSync(ledgerFile(), JSON.stringify(makeEntry(rand, 999, { requestId: "replaced-1" })) + "\n", "utf8");
+        },
+      }),
+    ).rejects.toThrow(UsageLedgerRebuildRequiredError);
+
+    if (process.platform !== "win32") {
+      const symDir = join(testDir, "sym-home");
+      mkdirSync(symDir, { recursive: true });
+      writeFileSync(join(symDir, "usage.jsonl"), JSON.stringify(makeEntry(rand, 1, { requestId: "sym-1" })) + "\n", "utf8");
+      const victimPath = usageIndexPath(testDir);
+      symlinkSync(victimPath, usageIndexPath(symDir));
+      await expect(rebuildUsageIndex({ configDir: symDir })).rejects.toThrow(UnsafeSqlitePathError);
     }
   });
 });

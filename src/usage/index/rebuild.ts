@@ -4,15 +4,20 @@ import { basename, dirname, join } from "node:path";
 import { getConfigDir } from "../../config";
 import { recordOwnedConfigPath } from "../../lib/config-ownership";
 import { flushPathToDisk, renameDurably } from "../../lib/durable-sync";
-import { assertPrivateSqliteSidecars, preparePrivateSqliteDatabase } from "../../lib/private-sqlite-path";
+import {
+  assertPrivateSqliteEntryOrMissing,
+  assertPrivateSqliteSidecars,
+  preparePrivateSqliteDatabase,
+} from "../../lib/private-sqlite-path";
 import { holderPidMayBeAlive } from "../../lib/process-holder.mjs";
 import { hardenSecretPath } from "../../lib/windows-secret-acl";
-import { currentUsageLogRevision, openUsageLedger, type UsageLogRevision } from "../ledger-file";
+import { openUsageLedger, type UsageLogRevision } from "../ledger-file";
 import { usageLedgerBoundaryMatchesSync, UsageLedgerRebuildRequiredError } from "../ledger-scanner";
 import {
   persistedUsageLogIdentityMatches,
   reconcilePersistedUsageLogRevision,
   usageLogIdentityKey,
+  usageLogPath,
   usageLogRevisionKey,
 } from "../log";
 import { ingestUsageLedgerToDb } from "./ingest";
@@ -24,6 +29,7 @@ import {
   isUsageIndexCorruptError,
   loadUsageIndexMigration,
   openUsageIndexForWrite,
+  readLedgerPathRevision,
   readUsageIndexMeta,
   registerUsageIndexOwnership,
   USAGE_INDEX_SCHEMA_VERSION,
@@ -116,6 +122,7 @@ function removeTargetSidecars(targetPath: string): void {
 }
 
 function swapBuildIntoPlace(buildPath: string, targetPath: string): void {
+  assertPrivateSqliteEntryOrMissing(targetPath);
   assertPrivateSqliteSidecars(targetPath);
   if (!existsSync(targetPath)) {
     removeTargetSidecars(targetPath);
@@ -128,7 +135,17 @@ function swapBuildIntoPlace(buildPath: string, targetPath: string): void {
     renameDurably(buildPath, targetPath, { replace: true });
     return;
   }
-  const existing = new Database(targetPath, { readwrite: true, create: false });
+  let existing: Database;
+  try {
+    existing = new Database(targetPath, { readwrite: true, create: false });
+  } catch (error) {
+    if (isUsageIndexCorruptError(error)) {
+      removeTargetSidecars(targetPath);
+      renameDurably(buildPath, targetPath, { replace: true });
+      return;
+    }
+    throw error;
+  }
   let inExclusive = false;
   let closed = false;
   const closeExisting = () => {
@@ -138,7 +155,14 @@ function swapBuildIntoPlace(buildPath: string, targetPath: string): void {
   };
   try {
     existing.exec("PRAGMA busy_timeout = 0");
-    if (classifyUsageIndexDatabase(existing) === "foreign") throw new UsageIndexForeignError();
+    const kind = classifyUsageIndexDatabase(existing);
+    if (kind === "foreign") throw new UsageIndexForeignError();
+    if (kind === "corrupt") {
+      closeExisting();
+      removeTargetSidecars(targetPath);
+      renameDurably(buildPath, targetPath, { replace: true });
+      return;
+    }
     const modeStmt = existing.prepare<{ journal_mode: string }, []>("PRAGMA journal_mode = DELETE");
     let mode: string | undefined;
     try { mode = modeStmt.get()?.journal_mode; } finally { modeStmt.finalize(); }
@@ -158,6 +182,12 @@ function swapBuildIntoPlace(buildPath: string, targetPath: string): void {
     if (inExclusive) {
       try { existing.exec("ROLLBACK"); } catch { /* close releases lock */ }
     }
+    if (isUsageIndexCorruptError(error)) {
+      closeExisting();
+      removeTargetSidecars(targetPath);
+      renameDurably(buildPath, targetPath, { replace: true });
+      return;
+    }
     throw error;
   } finally {
     closeExisting();
@@ -167,6 +197,7 @@ function swapBuildIntoPlace(buildPath: string, targetPath: string): void {
 export async function rebuildUsageIndex(options: UsageIndexRebuildOptions = {}): Promise<UsageIndexMeta> {
   const configDir = options.configDir ?? getConfigDir();
   const targetPath = options.dbPath ?? usageIndexPath(configDir);
+  const ledgerPath = options.ledgerPath ?? usageLogPath(configDir);
   const reason = options.reason ?? "rebuild";
   options.signal?.throwIfAborted();
   removeAbandonedUsageIndexBuilds(targetPath);
@@ -174,7 +205,7 @@ export async function rebuildUsageIndex(options: UsageIndexRebuildOptions = {}):
   let snapshotRevision: UsageLogRevision | null = null;
   let storedBytes = 0;
   try {
-    const probe = openUsageLedger(options.ledgerPath);
+    const probe = openUsageLedger(ledgerPath);
     try {
       snapshotRevision = probe.revision();
       storedBytes = probe.storedBytes(0, snapshotRevision.size);
@@ -207,7 +238,7 @@ export async function rebuildUsageIndex(options: UsageIndexRebuildOptions = {}):
       writeUsageIndexMeta(buildDb, meta);
     } else {
       const ingest = await ingestUsageLedgerToDb(buildDb, {
-        ledgerPath: options.ledgerPath ?? snapshotRevision.path,
+        ledgerPath,
         startAtBytes: 0,
         endOffset: snapshotRevision.size,
         expectedIdentityKey: usageLogIdentityKey(snapshotRevision),
@@ -298,15 +329,16 @@ function verifyDriftedBoundary(meta: UsageIndexMeta, ledgerPath?: string): boole
 export async function refreshUsageIndex(options: UsageIndexRefreshOptions = {}): Promise<UsageIndexMeta> {
   const configDir = options.configDir ?? getConfigDir();
   const targetPath = options.dbPath ?? usageIndexPath(configDir);
+  const ledgerPath = options.ledgerPath ?? usageLogPath(configDir);
   if (options.rebuild || !existsSync(targetPath)) {
-    return rebuildUsageIndex({ ...options, configDir, dbPath: targetPath });
+    return rebuildUsageIndex({ ...options, configDir, dbPath: targetPath, ledgerPath });
   }
   let db: Database;
   try {
     db = openUsageIndexForWrite(configDir, targetPath);
   } catch (error) {
     if (error instanceof UsageIndexForeignError || isUsageIndexBusyError(error)) throw error;
-    if (isUsageIndexCorruptError(error)) return rebuildUsageIndex({ ...options, configDir, dbPath: targetPath, reason: "corrupt" });
+    if (isUsageIndexCorruptError(error)) return rebuildUsageIndex({ ...options, configDir, dbPath: targetPath, ledgerPath, reason: "corrupt" });
     throw error;
   }
 
@@ -316,17 +348,7 @@ export async function refreshUsageIndex(options: UsageIndexRefreshOptions = {}):
       needsRebuildReason = "schema";
     } else {
       const meta = readUsageIndexMeta(db);
-      const liveRevision = options.ledgerPath
-        ? (() => {
-            try {
-              const file = openUsageLedger(options.ledgerPath);
-              try { return file.revision(); } finally { file.close(); }
-            } catch (error) {
-              if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-              throw error;
-            }
-          })()
-        : currentUsageLogRevision();
+      const liveRevision = readLedgerPathRevision(ledgerPath);
 
       if (!persistedUsageLogIdentityMatches(meta.revision, liveRevision)) {
         needsRebuildReason = "identity_changed";
@@ -344,10 +366,11 @@ export async function refreshUsageIndex(options: UsageIndexRefreshOptions = {}):
           if (!reconciled || usageLogRevisionKey(reconciled) !== usageLogRevisionKey(liveRevision)) {
             needsRebuildReason = "same_size_changed";
           } else if (devDrifted) {
-            if (!verifyDriftedBoundary(effectiveMeta, options.ledgerPath)) {
+            if (!verifyDriftedBoundary(effectiveMeta, ledgerPath)) {
               needsRebuildReason = "drifted_boundary_mismatch";
             } else {
               withUsageIndexWriteTx(db, () => writeUsageIndexMeta(db, effectiveMeta));
+              hardenUsageIndexSidecars(targetPath);
               return effectiveMeta;
             }
           } else {
@@ -356,7 +379,7 @@ export async function refreshUsageIndex(options: UsageIndexRefreshOptions = {}):
         } else {
           try {
             const ingest = await ingestUsageLedgerToDb(db, {
-              ledgerPath: options.ledgerPath ?? liveRevision.path,
+              ledgerPath,
               startAtBytes: effectiveMeta.indexedOffset,
               expectedIdentityKey: usageLogIdentityKey(effectiveMeta.revision),
               expectedBoundaryDigest: effectiveMeta.boundaryDigest,
@@ -379,6 +402,7 @@ export async function refreshUsageIndex(options: UsageIndexRefreshOptions = {}):
               lastError: ingest.historyInsertedRows > 0 || ingest.filterInsertedRows > 0 ? "" : effectiveMeta.lastError,
             };
             withUsageIndexWriteTx(db, () => writeUsageIndexMeta(db, next));
+            hardenUsageIndexSidecars(targetPath);
             return next;
           } catch (error) {
             if (error instanceof UsageLedgerRebuildRequiredError || isUsageIndexCorruptError(error)) {
@@ -395,5 +419,5 @@ export async function refreshUsageIndex(options: UsageIndexRefreshOptions = {}):
     db.close();
   }
 
-  return rebuildUsageIndex({ ...options, configDir, dbPath: targetPath, reason: needsRebuildReason ?? "rebuild" });
+  return rebuildUsageIndex({ ...options, configDir, dbPath: targetPath, ledgerPath, reason: needsRebuildReason ?? "rebuild" });
 }

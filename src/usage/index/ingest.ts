@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { baseProviderLabel } from "../../providers/label";
-import { currentUsageLogRevision, openUsageLedger, type UsageLedgerFile, type UsageLogRevision } from "../ledger-file";
+import { openUsageLedger, type UsageLedgerFile, type UsageLogRevision } from "../ledger-file";
 import { USAGE_LEDGER_MAX_ROW_BYTES } from "../ledger-layout";
 import { usageLedgerLineHash } from "../ledger-lines";
 import { USAGE_LEDGER_BOUNDARY_DIGEST_BYTES, UsageLedgerRebuildRequiredError } from "../ledger-scanner";
@@ -14,46 +14,38 @@ import {
   type PersistedUsageEntry,
 } from "../log";
 import { usageAttributions } from "../summary";
-import { isUsageIndexBusyError, UsageIndexSourceError, type UsageIndexTornSuffix } from "./open";
+import {
+  isUsageIndexBusyError,
+  readLedgerPathRevision,
+  UsageIndexSourceError,
+  withUsageIndexWriteTx,
+  type UsageIndexTornSuffix,
+} from "./open";
 
 export const USAGE_INDEX_INSERT_BATCH = 500;
 const USAGE_INDEX_READ_CHUNK_BYTES = 64 * 1024;
+const MAX_CACHED_DIMS = 50_000;
 const MAX_CACHED_STRINGS = 100_000;
 const BATCH_BUSY_RETRIES = 3;
 const BATCH_BUSY_RETRY_MS = 5;
 const MAX_SCAN_SLICE_MS = 8;
 
 export interface UsageIndexIngestOptions {
-  ledgerPath?: string;
-  startAtBytes?: number;
-  endOffset?: number;
-  expectedIdentityKey?: string;
-  expectedBoundaryDigest?: string;
-  signal?: AbortSignal;
-  onBatch?: () => void;
-  onProgress?: (position: number, end: number) => void;
+  ledgerPath?: string; startAtBytes?: number; endOffset?: number;
+  expectedIdentityKey?: string; expectedBoundaryDigest?: string;
+  signal?: AbortSignal; onBatch?: () => void; onProgress?: (position: number, end: number) => void;
 }
 
 export interface UsageIndexIngestResult {
-  revision: UsageLogRevision | null;
-  filterInsertedRows: number;
-  historyInsertedRows: number;
-  invalidRows: number;
-  oversizedRows: number;
-  tornSuffix: Exclude<UsageIndexTornSuffix, "unknown">;
-  bytesRead: number;
-  processedThroughBytes: number;
-  processedThroughDigest: string;
-  minTimestamp: number | null;
-  maxTimestamp: number | null;
+  revision: UsageLogRevision | null; filterInsertedRows: number; historyInsertedRows: number;
+  invalidRows: number; oversizedRows: number; tornSuffix: Exclude<UsageIndexTornSuffix, "unknown">;
+  bytesRead: number; processedThroughBytes: number; processedThroughDigest: string;
+  minTimestamp: number | null; maxTimestamp: number | null;
 }
 
 interface PendingUnifiedRow {
-  offset: number;
-  length: number;
-  lineHash: number;
-  filterEntry: PersistedUsageEntry | null;
-  historyEntry: PersistedUsageEntry | null;
+  offset: number; length: number; lineHash: number;
+  filterEntry: PersistedUsageEntry | null; historyEntry: PersistedUsageEntry | null;
 }
 
 class RollingByteWindow {
@@ -61,16 +53,10 @@ class RollingByteWindow {
   private start = 0;
   private length = 0;
   constructor(private readonly capacity: number) { this.bytes = Buffer.allocUnsafe(capacity); }
-
   append(source: Buffer, from = 0, to = source.byteLength): void {
     const n = to - from;
     if (n <= 0) return;
-    if (n >= this.capacity) {
-      source.copy(this.bytes, 0, to - this.capacity, to);
-      this.start = 0;
-      this.length = this.capacity;
-      return;
-    }
+    if (n >= this.capacity) { source.copy(this.bytes, 0, to - this.capacity, to); this.start = 0; this.length = this.capacity; return; }
     const overflow = Math.max(0, this.length + n - this.capacity);
     this.start = (this.start + overflow) % this.capacity;
     this.length -= overflow;
@@ -80,26 +66,18 @@ class RollingByteWindow {
     if (first < n) source.copy(this.bytes, 0, from + first, to);
     this.length += n;
   }
-
   appendByte(byte: number): void {
-    if (this.length < this.capacity) {
-      this.bytes[(this.start + this.length) % this.capacity] = byte;
-      this.length += 1;
-    } else {
-      this.bytes[this.start] = byte;
-      this.start = (this.start + 1) % this.capacity;
-    }
+    if (this.length < this.capacity) { this.bytes[(this.start + this.length) % this.capacity] = byte; this.length += 1; return; }
+    this.bytes[this.start] = byte;
+    this.start = (this.start + 1) % this.capacity;
   }
-
   appendWindow(source: RollingByteWindow): void {
     if (source.length === 0) return;
     const first = Math.min(source.length, source.capacity - source.start);
     this.append(source.bytes, source.start, source.start + first);
     if (first < source.length) this.append(source.bytes, 0, source.length - first);
   }
-
   reset(): void { this.start = 0; this.length = 0; }
-
   digest(): string {
     const hash = createHash("sha256");
     if (this.length === 0) return hash.digest("hex");
@@ -114,10 +92,11 @@ interface DimensionWriter {
   provider(value: unknown): number | null;
   model(value: unknown): number | null;
   text(value: unknown): number | null;
+  clearCache(): void;
   finalize(): void;
 }
 
-function makeDimPool(db: Database, table: string, col: string, maxSize: number | null) {
+function makeDimPool(db: Database, table: string, col: string, maxSize: number) {
   const find = db.prepare<{ id: number }, [string]>(`SELECT id FROM ${table} WHERE ${col} = ?`);
   const add = db.prepare<unknown, [string]>(`INSERT INTO ${table} (${col}) VALUES (?)`);
   const cache = new Map<string, number>();
@@ -127,22 +106,24 @@ function makeDimPool(db: Database, table: string, col: string, maxSize: number |
       const cached = cache.get(value);
       if (cached !== undefined) return cached;
       const id = find.get(value)?.id ?? Number(add.run(value).lastInsertRowid);
-      if (maxSize !== null && cache.size >= maxSize) cache.clear();
+      if (cache.size >= maxSize) cache.clear();
       cache.set(value, id);
       return id;
     },
+    clear() { cache.clear(); },
     finalize() { find.finalize(); add.finalize(); },
   };
 }
 
 function createDimensionWriter(db: Database): DimensionWriter {
-  const providers = makeDimPool(db, "usage_providers", "name", null);
-  const models = makeDimPool(db, "usage_models", "name", null);
+  const providers = makeDimPool(db, "usage_providers", "name", MAX_CACHED_DIMS);
+  const models = makeDimPool(db, "usage_models", "name", MAX_CACHED_DIMS);
   const strings = makeDimPool(db, "usage_strings", "value", MAX_CACHED_STRINGS);
   return {
     provider: providers.get,
     model: models.get,
     text: strings.get,
+    clearCache() { providers.clear(); models.clear(); strings.clear(); },
     finalize() { providers.finalize(); models.finalize(); strings.finalize(); },
   };
 }
@@ -278,6 +259,7 @@ function commitBatch(db: Database, writers: PreparedWriters, batch: readonly Pen
       return { filterInserted, historyInserted };
     } catch (error) {
       try { db.exec("ROLLBACK"); } catch { /* lock already released */ }
+      writers.dims.clearCache();
       if (!isUsageIndexBusyError(error) || attempt >= BATCH_BUSY_RETRIES) throw error;
       Bun.sleepSync(BATCH_BUSY_RETRY_MS);
     }
@@ -302,11 +284,15 @@ function validateScanBoundary(
   ledger: UsageLedgerFile,
   startAtBytes: number,
   scanEnd: number,
+  expectedIdentityKey: string | undefined,
   expectedDigest: string | undefined,
   scratch: Buffer,
   committedTail: RollingByteWindow,
   signal: AbortSignal | undefined,
 ): void {
+  if (startAtBytes > 0 && (expectedIdentityKey === undefined || expectedDigest === undefined)) {
+    throw new TypeError("usage index append requires expectedIdentityKey and expectedBoundaryDigest");
+  }
   if (scanEnd < startAtBytes) throw new UsageLedgerRebuildRequiredError("shrink");
   if (startAtBytes > 0) {
     const prev = Buffer.allocUnsafe(1);
@@ -324,6 +310,15 @@ function validateScanBoundary(
   if (committedTail.digest() !== expectedDigest) throw new UsageLedgerRebuildRequiredError("content_changed");
 }
 
+function clearUncommittedTailRows(db: Database, startAtBytes: number): void {
+  if (startAtBytes <= 0) return;
+  withUsageIndexWriteTx(db, () => {
+    db.query("DELETE FROM usage_attributions WHERE byte_offset >= ?").run(startAtBytes);
+    db.query("DELETE FROM usage_attempts WHERE byte_offset >= ?").run(startAtBytes);
+    db.query("DELETE FROM usage_rows WHERE byte_offset >= ?").run(startAtBytes);
+  });
+}
+
 async function verifyPostScanRevision(
   ledger: UsageLedgerFile,
   openedRevision: UsageLogRevision,
@@ -339,7 +334,7 @@ async function verifyPostScanRevision(
   if (usageLogIdentityKey(ending) !== openedIdentityKey || ending.size < scanEnd) {
     throw new UsageLedgerRebuildRequiredError(ending.size < scanEnd ? "shrink" : "identity_mismatch");
   }
-  const pathRev = options.ledgerPath ? ending : currentUsageLogRevision();
+  const pathRev = readLedgerPathRevision(openedRevision.path);
   if (!pathRev || usageLogIdentityKey(pathRev) !== openedIdentityKey || pathRev.size < scanEnd) {
     throw new UsageLedgerRebuildRequiredError(pathRev && pathRev.size < scanEnd ? "shrink" : "identity_mismatch");
   }
@@ -355,6 +350,12 @@ async function verifyPostScanRevision(
     if (pos < scanEnd) await new Promise<void>(resolve => setTimeout(resolve, 0));
   }
   if (capturedHash.digest("hex") !== hash.digest("hex")) throw new UsageLedgerRebuildRequiredError("content_changed");
+  const verifiedFd = ledger.revision();
+  const verifiedPath = readLedgerPathRevision(openedRevision.path);
+  if (!verifiedPath || usageLogIdentityKey(verifiedFd) !== openedIdentityKey || usageLogIdentityKey(verifiedPath) !== openedIdentityKey) {
+    throw new UsageLedgerRebuildRequiredError("identity_mismatch");
+  }
+  if (verifiedFd.size < scanEnd || verifiedPath.size < scanEnd) throw new UsageLedgerRebuildRequiredError("shrink");
 }
 
 function openLedgerForIngest(options: UsageIndexIngestOptions, startAtBytes: number): UsageLedgerFile | null {
@@ -400,18 +401,10 @@ export async function ingestUsageLedgerToDb(
   const pendingTail = new RollingByteWindow(USAGE_LEDGER_BOUNDARY_DIGEST_BYTES);
   const capturedHash = createHash("sha256");
 
-  let lineLength = 0;
-  let droppingOversized = false;
-  let pendingLineBytes = 0;
+  let lineLength = 0, droppingOversized = false, pendingLineBytes = 0;
   let pending: PendingUnifiedRow[] = [];
-  let filterInsertedRows = 0;
-  let historyInsertedRows = 0;
-  let invalidRows = 0;
-  let oversizedRows = 0;
-  let bytesRead = 0;
-  let processedThroughBytes = startAtBytes;
-  let minTimestamp: number | null = null;
-  let maxTimestamp: number | null = null;
+  let filterInsertedRows = 0, historyInsertedRows = 0, invalidRows = 0, oversizedRows = 0, bytesRead = 0;
+  let processedThroughBytes = startAtBytes, minTimestamp: number | null = null, maxTimestamp: number | null = null;
   let lastYieldAt = performance.now();
 
   const flushPending = () => {
@@ -444,7 +437,8 @@ export async function ingestUsageLedgerToDb(
       throw new UsageLedgerRebuildRequiredError("identity_mismatch");
     }
     const scanEnd = options.endOffset === undefined ? openedRevision.size : Math.min(openedRevision.size, options.endOffset);
-    validateScanBoundary(ledger, startAtBytes, scanEnd, options.expectedBoundaryDigest, line, committedTail, options.signal);
+    validateScanBoundary(ledger, startAtBytes, scanEnd, options.expectedIdentityKey, options.expectedBoundaryDigest, line, committedTail, options.signal);
+    clearUncommittedTailRows(db, startAtBytes);
 
     const storedTotal = ledger.storedBytes(0, scanEnd);
     for (let position = startAtBytes; position < scanEnd;) {

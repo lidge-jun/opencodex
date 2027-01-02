@@ -298,9 +298,9 @@ export function queryUsageApiKeyRollups(
   return { groups: [...groups.values()], attributionSince };
 }
 
-function historyWhere(filters: RequestHistoryFilters): { clauses: string[]; values: Array<string | number> } {
-  const clauses: string[] = ["is_history_primary = 1"];
-  const values: Array<string | number> = [];
+function historyWhere(filters: RequestHistoryFilters, indexedOffset: number): { clauses: string[]; values: Array<string | number> } {
+  const clauses: string[] = ["is_history_primary = 1", "byte_offset < ?"];
+  const values: Array<string | number> = [indexedOffset];
   const add = (clause: string, value: string | number | undefined): void => {
     if (value === undefined) return;
     clauses.push(clause);
@@ -328,10 +328,11 @@ export function queryUsageHistoryPage(
   cursor: HistoryCursor | null,
   limit: number,
 ): HistoryRowLocation[] {
-  const { clauses, values } = historyWhere(filters);
+  const indexedOffset = readUsageIndexMeta(db).indexedOffset;
+  const { clauses, values } = historyWhere(filters, indexedOffset);
   if (cursor) {
-    clauses.push(`(timestamp < ? OR (timestamp = ? AND byte_offset < COALESCE((SELECT byte_offset FROM usage_rows WHERE request_id = ?), ${Number.MAX_SAFE_INTEGER})))`);
-    values.push(cursor.t, cursor.t, cursor.i);
+    clauses.push(`(timestamp < ? OR (timestamp = ? AND byte_offset < COALESCE((SELECT byte_offset FROM usage_rows WHERE request_id = ? AND byte_offset < ?), ${Number.MAX_SAFE_INTEGER})))`);
+    values.push(cursor.t, cursor.t, cursor.i, indexedOffset);
   }
   let select = `SELECT ${HISTORY_ROW_COLUMNS} FROM usage_rows WHERE ${clauses.join(" AND ")}`;
   let parameters = values;
@@ -346,17 +347,19 @@ export function queryUsageHistoryPage(
 }
 
 export function queryUsageHistoryRowById(db: Database, requestId: string): HistoryRowLocation | null {
-  return db.query<HistoryRowLocation, [string]>(
-    `SELECT ${HISTORY_ROW_COLUMNS} FROM usage_rows WHERE request_id = ? AND is_history_primary = 1`,
-  ).get(requestId) ?? null;
+  const indexedOffset = readUsageIndexMeta(db).indexedOffset;
+  return db.query<HistoryRowLocation, [string, number]>(
+    `SELECT ${HISTORY_ROW_COLUMNS} FROM usage_rows WHERE request_id = ? AND is_history_primary = 1 AND byte_offset < ?`,
+  ).get(requestId, indexedOffset) ?? null;
 }
 
 export function queryUsageHealthSamples(
   db: Database,
   input: { provider: string; model: string; accountRef?: string; since: number; maxSamples: number },
 ): UsageIndexHealthSample[] {
-  const where = ["is_history_primary = 1", `provider_id = ${PROVIDER_REF_SQL}`, `model_id = ${MODEL_REF_SQL}`, "timestamp >= ?"];
-  const values: Array<string | number> = [input.provider, input.model, input.since];
+  const indexedOffset = readUsageIndexMeta(db).indexedOffset;
+  const where = ["is_history_primary = 1", "byte_offset < ?", `provider_id = ${PROVIDER_REF_SQL}`, `model_id = ${MODEL_REF_SQL}`, "timestamp >= ?"];
+  const values: Array<string | number> = [indexedOffset, input.provider, input.model, input.since];
   if (input.accountRef) { where.push(`raw_api_key_id = ${STRING_REF_SQL}`); values.push(input.accountRef); }
   const terminalCols = `(SELECT value FROM usage_strings WHERE id = close_reason_id) AS closeReason, (SELECT value FROM usage_strings WHERE id = terminal_status_id) AS terminalStatus`;
   type RowShape = UsageIndexHealthSample & { byteOffset: number; attemptCount: number; sentUpstream: number };
@@ -368,12 +371,12 @@ export function queryUsageHealthSamples(
   const attemptRows = db.query<Pick<RowShape, "byteOffset" | "timestamp" | "closeReason" | "terminalStatus">, Array<string | number>>(
     `SELECT r.byte_offset AS byteOffset, r.timestamp, ${terminalCols}
      FROM (SELECT DISTINCT timestamp, byte_offset FROM usage_attempts
-       WHERE provider_id = ${PROVIDER_REF_SQL} AND model_id = ${MODEL_REF_SQL} AND timestamp >= ?
+       WHERE byte_offset < ? AND provider_id = ${PROVIDER_REF_SQL} AND model_id = ${MODEL_REF_SQL} AND timestamp >= ?
          AND NOT EXISTS (SELECT 1 FROM usage_rows own WHERE own.byte_offset = usage_attempts.byte_offset AND own.provider_id = usage_attempts.provider_id AND own.model_id = usage_attempts.model_id)
        ORDER BY timestamp DESC, byte_offset DESC LIMIT ?
      ) hit JOIN usage_rows r ON r.byte_offset = hit.byte_offset
-     WHERE r.is_history_primary = 1 ORDER BY r.timestamp DESC, r.byte_offset DESC`,
-  ).all(input.provider, input.model, input.since, input.maxSamples);
+     WHERE r.is_history_primary = 1 AND r.byte_offset < ? ORDER BY r.timestamp DESC, r.byte_offset DESC`,
+  ).all(indexedOffset, input.provider, input.model, input.since, input.maxSamples, indexedOffset);
 
   const expand = (row: Pick<RowShape, "byteOffset" | "timestamp" | "closeReason" | "terminalStatus">) => {
     const attempts = db.query<{ status: number | null; durationMs: number | null; sent: number; finalSend: number }, [number, string, string]>(
@@ -410,7 +413,7 @@ export function queryUsageAnalyticsRows(
   filters: Pick<RequestHistoryFilters, "provider" | "model" | "profileId" | "surface" | "from" | "to">,
   maxRows: number,
 ): { rows: UsageIndexAnalyticsRow[]; historyTruncated: boolean } {
-  const { clauses, values } = historyWhere(filters);
+  const { clauses, values } = historyWhere(filters, readUsageIndexMeta(db).indexedOffset);
   const selected = db.query<RawAnalyticsRow, Array<string | number>>(`SELECT ${HISTORY_ROW_COLUMNS},
     (SELECT name FROM usage_providers WHERE id = provider_id) AS provider,
     (SELECT name FROM usage_models WHERE id = model_id) AS model,

@@ -4,9 +4,14 @@ import { chmodSync, existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { getConfigDir } from "../../config";
 import { recordOwnedConfigPath } from "../../lib/config-ownership";
-import { preparePrivateSqliteDatabase, SQLITE_SIDECAR_SUFFIXES } from "../../lib/private-sqlite-path";
+import {
+  assertPrivateSqliteEntryOrMissing,
+  assertPrivateSqliteSidecars,
+  preparePrivateSqliteDatabase,
+  SQLITE_SIDECAR_SUFFIXES,
+} from "../../lib/private-sqlite-path";
 import { hardenSecretPath } from "../../lib/windows-secret-acl";
-import type { UsageLogRevision } from "../log";
+import { openUsageLedger, type UsageLogRevision } from "../ledger-file";
 
 export const USAGE_INDEX_SCHEMA_VERSION = 1;
 export const USAGE_INDEX_DB_FILENAME = "usage-index.sqlite";
@@ -303,12 +308,23 @@ function listUsageIndexTables(db: Database): string[] {
   return rows.map(row => row.name);
 }
 
-export function classifyUsageIndexDatabase(db: Database): "fresh" | "ours" | "foreign" {
+export function readLedgerPathRevision(ledgerPath: string): UsageLogRevision | null {
+  try {
+    const file = openUsageLedger(ledgerPath);
+    try { return file.revision(); } finally { file.close(); }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+export function classifyUsageIndexDatabase(db: Database): "fresh" | "ours" | "foreign" | "corrupt" {
   let names: string[];
   try {
     names = listUsageIndexTables(db);
   } catch (error) {
     if (isUsageIndexBusyError(error)) throw error;
+    if (errorCode(error) === "SQLITE_CORRUPT") return "corrupt";
     return "foreign";
   }
   if (names.length === 0) return "fresh";
@@ -355,6 +371,7 @@ export function openUsageIndexForWrite(configDir: string, dbPath = usageIndexPat
     db.exec(`PRAGMA busy_timeout = ${USAGE_INDEX_BUSY_TIMEOUT_MS}`);
     const classification = classifyUsageIndexDatabase(db);
     if (classification === "foreign") throw new UsageIndexForeignError();
+    if (classification === "corrupt") throw new UsageIndexCorruptError();
     keepWalSidecars(db);
     if (!existed) {
       recordOwnedConfigPath(configDir, dbPath);
@@ -368,6 +385,7 @@ export function openUsageIndexForWrite(configDir: string, dbPath = usageIndexPat
       hardenSecretPath(dbPath, { required: false });
     }
     db.exec("PRAGMA journal_mode = WAL");
+    hardenUsageIndexSidecars(dbPath);
     registerUsageIndexOwnership(configDir, dbPath);
     if (classification === "fresh") {
       const migration = loadUsageIndexMigration();
@@ -388,9 +406,13 @@ export function openUsageIndexForRead(dbPath = usageIndexPath()): Database {
     return new Database(dbPath, { readonly: true });
   } catch (error) {
     if (!existsSync(dbPath)) throw error;
+    assertPrivateSqliteEntryOrMissing(dbPath);
+    assertPrivateSqliteSidecars(dbPath);
     const db = new Database(dbPath, { create: false });
     try {
-      if (classifyUsageIndexDatabase(db) !== "ours") throw new UsageIndexForeignError();
+      const classification = classifyUsageIndexDatabase(db);
+      if (classification === "corrupt") throw new UsageIndexCorruptError();
+      if (classification !== "ours") throw new UsageIndexForeignError();
       keepWalSidecars(db);
       return db;
     } catch (inner) {

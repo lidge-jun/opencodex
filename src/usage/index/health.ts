@@ -1,19 +1,20 @@
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { getConfigDir } from "../../config";
-import { openUsageLedger, usageLedgerStoredBytes, type UsageLedgerFile } from "../ledger-file";
+import { openUsageLedger, type UsageLedgerFile } from "../ledger-file";
 import { usageLedgerBoundaryMatchesSync } from "../ledger-scanner";
 import {
-  currentUsageLogRevision,
   persistedUsageLogIdentityMatches,
   reconcilePersistedUsageLogRevision,
   usageLogIdentityKey,
+  usageLogPath,
   usageLogRevisionKey,
   type UsageLogRevision,
 } from "../log";
 import {
   classifyUsageIndexDatabase,
   isUsageIndexBusyError,
+  readLedgerPathRevision,
   readUsageIndexMeta,
   usageIndexPath,
   usageIndexSchemaIsCurrent,
@@ -59,7 +60,6 @@ function verifyHealthDriftedBoundary(
   meta: UsageIndexMeta,
   revision: UsageLogRevision,
   recordedSize: number,
-  ledgerPath?: string,
 ): number | null {
   const liveIdentity = usageLogIdentityKey(revision);
   let checkedRevision = revision;
@@ -70,7 +70,7 @@ function verifyHealthDriftedBoundary(
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (!usageLedgerBoundaryMatchesSync(ledger, meta.indexedOffset, meta.boundaryDigest)) return null;
     const afterOpened = ledger.revision();
-    const afterPath = ledgerPath ? afterOpened : currentUsageLogRevision();
+    const afterPath = readLedgerPathRevision(revision.path);
     if (!sameLive(afterOpened) || !sameLive(afterPath)) return null;
     const checkedKey = usageLogRevisionKey(checkedRevision);
     const afterOpenedKey = usageLogRevisionKey(afterOpened);
@@ -82,8 +82,7 @@ function verifyHealthDriftedBoundary(
   return null;
 }
 
-function ledgerBytesForPath(ledgerPath?: string): number {
-  if (!ledgerPath) return usageLedgerStoredBytes();
+function ledgerBytesForPath(ledgerPath: string): number {
   let ledger: UsageLedgerFile;
   try {
     ledger = openUsageLedger(ledgerPath);
@@ -105,8 +104,9 @@ export function inspectUsageIndexHealth(options: {
 } = {}): UsageIndexHealth {
   const configDir = options.configDir ?? getConfigDir();
   const dbPath = options.dbPath ?? usageIndexPath(configDir);
+  const ledgerPath = options.ledgerPath ?? usageLogPath(configDir);
   if (!existsSync(dbPath)) {
-    return { state: "missing", ledgerBytes: ledgerBytesForPath(options.ledgerPath) };
+    return { state: "missing", ledgerBytes: ledgerBytesForPath(ledgerPath) };
   }
   let ledger: UsageLedgerFile | undefined;
   let db: Database;
@@ -119,10 +119,11 @@ export function inspectUsageIndexHealth(options: {
     db.exec("BEGIN");
     const classification = classifyUsageIndexDatabase(db);
     if (classification === "foreign") return { state: "foreign" };
+    if (classification === "corrupt") return { state: "stale", reason: "unreadable" };
     if (classification === "fresh" || !usageIndexSchemaIsCurrent(db)) return { state: "stale", reason: "schema" };
     const meta = readUsageIndexMeta(db);
     try {
-      ledger = openUsageLedger(options.ledgerPath);
+      ledger = openUsageLedger(ledgerPath);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
@@ -140,7 +141,7 @@ export function inspectUsageIndexHealth(options: {
       return { state: "stale", reason: "ledger_replaced" };
     }
     const verifiedSize = devDrifted
-      ? verifyHealthDriftedBoundary(ledger, meta, revision, recordedSize, options.ledgerPath)
+      ? verifyHealthDriftedBoundary(ledger, meta, revision, recordedSize)
       : revision.size;
     if (verifiedSize === null) return { state: "stale", reason: "ledger_replaced" };
     if (meta.tornSuffix === "unknown" && (meta.invalidRows > 0 || meta.oversizedRows > 0)) {
