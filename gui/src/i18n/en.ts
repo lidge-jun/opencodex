@@ -32,6 +32,7 @@ import { startupV2Copy } from "./v2-pages/startup-copy";
 import { proxyV2Copy } from "./v2-pages/proxy-copy";
 import { proxyTelemetryCopy } from "./v2-pages/proxy-telemetry-copy";
 import { telemetryProfileCopy } from "./v2-pages/telemetry-profile-copy";
+import { engineV2Copy } from "./v2-pages/engine-copy";
 import { shell } from "./locales/en/shell";
 import { dashboard } from "./locales/en/dashboard";
 import { providers } from "./locales/en/providers";
@@ -97,6 +98,7 @@ export const en = {
   ...proxyV2Copy("en"),
   ...proxyTelemetryCopy("en"),
   ...telemetryProfileCopy("en"),
+  ...engineV2Copy("en"),
   ...shell,
   ...dashboard,
   ...providers,

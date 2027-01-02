@@ -13,7 +13,7 @@ import { IconMenu, IconGlobe, IconPower, IconX, IconRefresh } from "./icons";
 import { groupForPage, visibleGroupPages } from "./nav-groups";
 import { SidebarNav } from "./components/sidebar-nav";
 import { SectionSwitcher } from "./components/SectionSwitcher";
-import { useI18n, useT, LOCALES, localeDisplayName, type Locale, type TKey } from "./i18n/translation-context";
+import { useI18n, useT, LOCALES, localeDisplayName, type Locale } from "./i18n/translation-context";
 import { Notice, Select, ToastNotice, type NoticeTone } from "./ui";
 import { bootstrapApiSession, configureApiTargets, DEVICE_PROOF_CHANGED_EVENT, hasApiSession, hasRememberedDashboardDevice, installApiAuthFetch, logoutApiSession, SESSION_CHANGED_EVENT, SESSION_UNAVAILABLE_EVENT, TARGET_CHANGED_EVENT } from "./api";
 import { apiBaseForPlane, apiTargetIdentity, ClientStateChangedError, discoverApiTargets, isConnectedRuntime, runtimeRoleFromDocument, standaloneApiTargets, type ApiTargets } from "./api-targets";
@@ -21,7 +21,7 @@ import { createTargetDiscovery } from "./api-target-lifecycle";
 import { useRemoteWorkspaceAvailability } from "./use-remote-workspace-availability";
 import { ConnectPairingForm } from "./connect-pairing";
 import { validateRemoteLinkSession } from "./connect-pairing-transport";
-import { type Page } from "./app-routing";
+import { PAGE_TKEY, type Page } from "./app-routing";
 import { readModelsTab, type ModelsTab } from "./pages/models-tab";
 import { useAppRouteState } from "./use-app-route-state";
 import { requestProxyStop } from "./stop-proxy";
@@ -46,28 +46,6 @@ import { installHostVisibilityAttribute } from "./host-visibility";
 
 type Theme = ThemeMode;
 
-const PAGE_TKEY: Record<Page, TKey> = {
-  home: "shellV2.navHome",
-  setup: "shellV2.pageChecklist",
-  advanced: "shellV2.pageAllSettings",
-  // The old dashboard is now the "Proxy details" member of the Advanced row.
-  dashboard: "shellV2.pageProxyDetails",
-  startup: "nav.startup",
-  providers: "nav.providers",
-  models: "nav.models",
-  subagents: "nav.subagents",
-  advisor: "nav.advisor",
-  logs: "nav.logs",
-  sessions: "nav.sessions",
-  usage: "nav.usage",
-  storage: "nav.storage",
-  remote: "nav.remote",
-  "remote-workspace": "nav.remoteWorkspace",
-  "codex-set": "nav.codexSet",
-  integrations: "nav.connect",
-  claude: "nav.claude",
-};
-
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 const INITIAL_TARGETS = standaloneApiTargets(API_BASE);
 configureApiTargets(INITIAL_TARGETS);
@@ -86,6 +64,7 @@ const Logs = retryableLazy(() => import("./pages/Logs"));
 const Sessions = retryableLazy(() => import("./pages/Sessions"));
 const Usage = retryableLazy(() => import("./pages/Usage"));
 const Storage = retryableLazy(() => import("./pages/Storage"));
+const Engine = retryableLazy(() => import("./pages/Engine"));
 const CodexSet = retryableLazy(() => import("./pages/CodexSet"));
 const Integrations = retryableLazy(() => import("./pages/Integrations"));
 const Startup = retryableLazy(() => import("./pages/Startup"));
@@ -114,6 +93,16 @@ export function RemoteWorkspaceRoute({ available, apiBase, hubOrigin, onOpenRemo
       <RemoteWorkspace apiBase={apiBase} hubOrigin={hubOrigin} />
     </Suspense>
   );
+}
+
+function renderSharedBasePage(page: Page, apiBase: string, navigate: (page: Page, subPath?: string) => void): ReactElement | null {
+  if (page === "subagents") return <Subagents key={apiBase} apiBase={apiBase} />;
+  if (page === "advisor") return <Advisor key={apiBase} apiBase={apiBase} />;
+  if (page === "logs") return <Logs apiBase={apiBase} />;
+  if (page === "sessions") return <Sessions key={apiBase} apiBase={apiBase} />;
+  if (page === "storage") return <Storage apiBase={apiBase} />;
+  if (page === "engine") return <Engine apiBase={apiBase} navigate={navigate} />;
+  return null;
 }
 
 function readStoredTheme(): Theme {
@@ -725,12 +714,8 @@ export default function App() {
                   {page === "startup" && <Startup apiBase={sharedBase} machineApiBase={machineBase} connected={targets.connected} />}
                   {page === "providers" && <Providers apiBase={sharedBase} targetKey={sharedTarget.key} targetLabel={sharedTarget.label} />}
                   {page === "models" && <Models key={sharedBase} apiBase={sharedBase} restartEpoch={codexRestartEpoch} connected={targets.connected} catalogSyncedAt={targets.catalogSyncedAt} reportRestart={report} />}
-                  {page === "subagents" && <Subagents key={sharedBase} apiBase={sharedBase} />}
-                  {page === "advisor" && <Advisor key={sharedBase} apiBase={sharedBase} />}
-                  {page === "logs" && <Logs apiBase={sharedBase} />}
-                  {page === "sessions" && <Sessions key={sharedBase} apiBase={sharedBase} />}
+                  {renderSharedBasePage(page, sharedBase, navigateToPage)}
                   {page === "usage" && <Usage apiBase={sharedBase} transport={targets.shared.transport} connected={targets.connected || isConnectedRuntime()} apiKeyId={targets.apiKeyId} topology={targetError || (isConnectedRuntime() && !targets.connected) ? "unknown" : targets.usageTopology} />}
-                  {page === "storage" && <Storage apiBase={sharedBase} />}
                   {page === "remote" && !remotePairingFormOpen && <RemoteLink key={`${sharedBase}:${sharedSessionEpoch}`} apiBase={sharedBase} diagnosticsApiBase={targets.link ? machineBase : sharedBase} sessionReady={sharedSessionReady}
                     statusApiBase={targets.link ? machineBase : sharedBase} statusSessionReady={targets.link ? hasApiSession("machine") : sharedSessionReady} childLink={targets.link}
                     pairingRecoveryAvailable={hubPairingAvailable} onRequestPairing={() => setHubPairingOpen(true)} workspaceAvailable={remoteWorkspaceAvailable} onOpenWorkspace={() => navigateToPage("remote-workspace")} />}

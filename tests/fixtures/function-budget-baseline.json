@@ -1,5 +1,5 @@
 {
-  "gui/src/App.tsx::App": {"lines":532,"branches":107},
+  "gui/src/App.tsx::App": {"lines":528,"branches":102},
   "gui/src/api.ts::installApiAuthFetch/fetch": {"lines":118,"branches":93},
   "gui/src/combo-workspace-data.ts::draftEquals": {"lines":40,"branches":50},
   "gui/src/combo-workspace-data.ts::parseComboList": {"lines":68,"branches":45},

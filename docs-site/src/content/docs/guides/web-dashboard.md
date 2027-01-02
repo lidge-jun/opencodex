@@ -175,12 +175,12 @@ On viewports wider than `760px`, collapsing the sidebar (via the top strip toggl
 
 - **Top mark and toggle**: Windows, Linux, and browser sessions center the brand mark in the `56px` top strip and place the expand toggle at the bottom of the rail. macOS desktop keeps traffic lights and the collapse toggle in the top strip.
 - **Navigation and Search**: The rail centers the menu search button (`Cmd+K` / `Ctrl+K`, closed with `Escape`, the close button, or clicking outside) above centered **Everyday** route icons with tooltips and a left active indicator bar.
-- **Fine-tuning flyout**: Selecting the collapsed **Fine-tuning** button opens a portaled menu listing **Proxy details**, **Advisor**, and **All settings** with arrow-key navigation, `Tab` exit, and `Escape` dismissal.
+- **Fine-tuning flyout**: Selecting the collapsed **Fine-tuning** button opens a portaled menu listing **Proxy details**, **Engine & runtime**, **Advisor**, and **All settings** with arrow-key navigation, `Tab` exit, and `Escape` dismissal.
 - **Footer popovers**: Condensed **Proxy** and **Preferences & links** (`...`) buttons open portaled popovers containing proxy status/controls (including stopping and reloading labels), the language picker, theme switch, GitHub/version row, and update indicator. Narrow screens (`760px` and below) keep the slide-out mobile drawer.
 
 ## Dashboard layout
 
-The sidebar has eight daily rows in order: **Home**, **Route**, **Providers**, **Models**, **Accounts & limits**, **Subagents**, **Usage & Logs**, and **Remote Link**. A second **Fine-tuning** tier contains **Proxy details**, **Advisor**, and **All settings**. **Home** includes Startup (`#startup`). **Route** opens client integrations and includes the setup checklist plus Claude as a tab. **Providers** opens provider configuration, while **Models** manages the model catalog. **Accounts & limits** is the Codex account pool. **Subagents** opens Subagents. **Usage & Logs** groups Usage, Logs, Sessions, and Storage. **Remote Link** groups Remote Link (`#remote`) and Remote Workspace (`#remote-workspace`, when available). Preserved URLs include `#codex-set`, `#claude`, `#claude/code`, and `#claude/desktop`; the former `#claude/settings` bookmark opens Code, and the former `#claude/account` bookmark redirects to `#providers?provider=anthropic&tab=accounts`.
+The sidebar has eight daily rows in order: **Home**, **Route**, **Providers**, **Models**, **Accounts & limits**, **Subagents**, **Usage & Logs**, and **Remote Link**. A second **Fine-tuning** tier contains **Proxy details**, **Engine & runtime** (`#engine`), **Advisor**, and **All settings**. **Home** includes Startup (`#startup`). **Route** opens client integrations and includes the setup checklist plus Claude as a tab. **Providers** opens provider configuration, while **Models** manages the model catalog. **Accounts & limits** is the Codex account pool. **Subagents** opens Subagents. **Usage & Logs** groups Usage, Logs, Sessions, and Storage. **Remote Link** groups Remote Link (`#remote`) and Remote Workspace (`#remote-workspace`, when available). Preserved URLs include `#codex-set`, `#claude`, `#claude/code`, and `#claude/desktop`; the former `#claude/settings` bookmark opens Code, and the former `#claude/account` bookmark redirects to `#providers?provider=anthropic&tab=accounts`.
 
 Responses first-output timing includes streamed function arguments and custom-tool input, as well
 as text and reasoning. A tool-only turn can therefore have a first-output time even without prose.
@@ -277,12 +277,32 @@ and never forces an upstream refresh.
 | **Remote Link** | Inspect SSH paths and route status for each Home link, recover forced-revoke residuals, inspect operation journal details and resolve eligible residual operations, and inspect Child operation history and diagnostics. Destructive path removal, recovery and operation resolution require explicit confirmation. |
 | **Usage / Debug** | Inspect token-usage coverage and trends. Usage can aggregate the selected period for all marked classifier stages or one stage; **All traffic** remains distinct from both marked stages and includes legacy/unmarked traffic. The Models table also breaks each model down into input tokens, output tokens, cache hits, cache writes, and cache hit rate; a dash means cache telemetry for that metric is unavailable. Or enable opt-in provider transport and usage-extraction diagnostics. |
 | **Storage** | Read-only CODEX_HOME disk breakdown (sessions, archives, DBs, attachments). Optional archived cleanup: preview the oldest N%, then quarantine to `CODEX_HOME/.trash` (default) or permanently delete behind an explicit checkbox. **Auto-cleanup policy** is opt-in and **default OFF** (`storageCleanupPolicy.enabled`); configure threshold/target/schedule/mode on the Storage page, or trigger **Run now**. Quarantined entries can be restored from the Storage page (JSONL + threads). Active sessions stay read-only. Cleanup and restore are refused while Codex holds the newest/active `state_*.sqlite` locked. |
+| **Engine & runtime** | Read-only runtime status at `#engine` under **Fine-tuning**, showing six operational cards backed by `GET /api/system/runtime` and `GET /api/feature-safety`, with engine switching locked to Bun TypeScript (`ts`). See [Engine & runtime](#engine-and-runtime). |
 | **Stop** | Gracefully stop the proxy and installed background service, restore native Codex, and exit (`POST /api/stop`). On Windows with the Task Scheduler backend the dashboard refuses and asks you to run `ocx stop` instead: that wrapper can respawn the proxy after the task ends, and only a stop running outside this process can verify the restart window before restoring your client config. Nothing is changed when it refuses. It also refuses for a proxy the OpenCodex desktop app runs, which the app would start again: use the app's tray **Stop proxy** or **Quit** there. |
 
 If some usage records cannot be included, the Usage page, Dashboard, provider workspace, provider
 catalog, and API key views show a warning even when no readable records remain. Counts, dates, and
 usage rankings reflect readable records only. **Models → Most used snapshot → Apply order** refuses
 to save an incomplete snapshot; choose another order or repair the history before retrying.
+
+<a id="engine-and-runtime"></a>
+
+### Engine & runtime
+
+Open **Fine-tuning → Engine & runtime** (`#engine`) — also reachable from the collapsed **Fine-tuning** flyout and menu search — to inspect a read-only snapshot from `GET /api/system/runtime` and `GET /api/feature-safety`.
+
+Bun TypeScript (`ts`) remains the default runtime. The **Switch engine (locked)** control stays locked on this screen and displays server-supplied `blockers[]` verbatim rather than computing eligibility in the browser.
+
+Six operational cards report each area independently across loading, error, unknown, and reported states, displaying **Unknown** for missing or null fields instead of fabricating `0` or a healthy status:
+
+1. **Engine**: active runtime (`Bun TypeScript runtime (ts)`), version, build commit, start time, runtime role, home lease state and epoch (local scope), and the locked switch control with server `blockers[]`.
+2. **Core compute (`ocx-core-wasm`)**: backend, ABI version, enabled/loaded flags, manifest status, build commit/version, artifact SHA-256, fallback reason, active/supported responsibilities, and a **Copy diagnostics** action that copies secret-free JSON.
+3. **Helper processes**: tracked `ocx-acp` and helper process counts, `ocx-child` Remote Link role/listener/tunnel summary, and **Open Remote Link** (`#remote`).
+4. **Storage**: state manifest status and schema, last writer, recorded/known store counts, `ocx.db`, `usage-index.sqlite`, and usage ledger format versions, and **Open Storage** (`#storage`).
+5. **Updates & recovery**: installer, release channel, update job state, boot/rollback journal and eligibility summary, and a direct **Open /recovery** link to `/recovery`.
+6. **Feature safety & kill-switches**: `feature-safety.json` status, active kill-switches from the file and `OCX_DISABLE_FEATURES`, degraded/unreadable safety-file warnings, stale-refresh error alerts, and a restart-required indicator.
+
+When viewed over a remote scope (`scope: "remote"`), the server omits local-only fields such as `blockers[]`, home-lease details, `ocx-core-wasm` manifest hashes, owned-process counts, and per-store format versions. The page shows the server-reported blocker count when available, explains that detailed blocker reasons require a local session, and marks omitted fields as **Unknown**.
 
 ### Account selection
 
@@ -774,6 +794,8 @@ The GUI is a thin client over the proxy's JSON management API. Useful endpoints 
 | `GET` / `PUT /api/settings` | Read settings or update Codex autostart, stream/memory settings, and account-targeting picker visibility. |
 | `GET` / `POST /api/github/star` | Read the `gh`-derived star state, or star the repository. The POST is refused with `403` `agent_consent_required` for agent-driven callers without a dashboard session. |
 | `GET /api/startup-health` | Read secret-free routing, service, shim, and restart-safety diagnostics. |
+| `GET /api/system/runtime` | Read secret-free runtime, `ocx-core-wasm`, helper-process, storage-manifest, and update/rollback status (`scope: "local"` or reduced `"remote"`). |
+| `GET /api/feature-safety` | Read active emergency kill-switches from `feature-safety.json` and `OCX_DISABLE_FEATURES` plus restart-required state. |
 | `POST /api/startup-action` | Install the background service or Codex launcher shim through fixed, allowlisted actions. |
 | `GET` / `POST /api/windows-tray` | Read or change the Windows tray installation and visible-process state. POST accepts `install`, `start`, `stop`, or `uninstall`. |
 | `POST /api/sync` | Rebuild the shared model catalog and stale the Codex model cache. |

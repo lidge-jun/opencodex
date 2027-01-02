@@ -32,6 +32,7 @@ import { startupV2Copy } from "./v2-pages/startup-copy";
 import { proxyV2Copy } from "./v2-pages/proxy-copy";
 import { proxyTelemetryCopy } from "./v2-pages/proxy-telemetry-copy";
 import { telemetryProfileCopy } from "./v2-pages/telemetry-profile-copy";
+import { engineV2Copy } from "./v2-pages/engine-copy";
 import { shell } from "./locales/ko/shell";
 import { dashboard } from "./locales/ko/dashboard";
 import { providers } from "./locales/ko/providers";
@@ -93,6 +94,7 @@ export const ko: Record<TKey, string> = {
   ...proxyV2Copy("ko"),
   ...proxyTelemetryCopy("ko"),
   ...telemetryProfileCopy("ko"),
+  ...engineV2Copy("ko"),
   ...shell,
   ...dashboard,
   ...providers,

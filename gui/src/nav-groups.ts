@@ -1,6 +1,6 @@
 import type { Page } from "./app-routing";
 import type { TKey } from "./i18n/translation-context";
-import { IconActivity, IconBot, IconBoxes, IconCodex, IconGrid, IconList, IconMonitor, IconPlug, IconRoute, IconServer, IconStar } from "./icons";
+import { IconActivity, IconBot, IconBoxes, IconCodex, IconGrid, IconList, IconMonitor, IconPlug, IconRoute, IconServer, IconSliders, IconStar } from "./icons";
 
 export type NavGroupId =
   | "home"
@@ -12,6 +12,7 @@ export type NavGroupId =
   | "connect"
   | "remote"
   | "proxy"
+  | "engine"
   | "advisor"
   | "advanced";
 
@@ -52,6 +53,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   // Fine-tuning keeps its surfaces visible too; the All settings hub is the searchable index
   // of every one of them, including the ones that live inside other pages.
   { id: "proxy", tier: "advanced", tkey: "shellV2.pageProxyDetails", Icon: IconServer, pages: ["dashboard"] },
+  { id: "engine", tier: "advanced", tkey: "engineV2.nav", Icon: IconSliders, pages: ["engine"] },
   { id: "advisor", tier: "advanced", tkey: "nav.advisor", Icon: IconStar, pages: ["advisor"] },
   { id: "advanced", tier: "advanced", tkey: "shellV2.pageAllSettings", Icon: IconList, pages: ["advanced"] },
 ];
