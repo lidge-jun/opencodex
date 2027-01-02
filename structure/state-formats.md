@@ -208,11 +208,14 @@ home another process owns.
 ## Unified SQLite store foundation (`ocx.db`)
 
 `src/state/db/` and `native/ocx-store/` share a single SQL source of truth under
-`native/ocx-store/migrations/ocx/0001_init.sql` (verified against LF-normalized SHA-256 digests in
-`native/ocx-store/migrations/ocx/manifest.json` and packaged in the npm tarball). Every table in
+`native/ocx-store/migrations/ocx/0001_init.sql` and `native/ocx-store/migrations/ocx/0002_hub.sql`
+(verified against LF-normalized SHA-256 digests in
+`native/ocx-store/migrations/ocx/manifest.json` and packaged in the npm tarball). Every table across
 schema 1 (`ocx_meta`, `schema_migration`, `store_state`, `store_file`, `outbox`, `store_conflict`,
-`cache_doc`, `state_doc`) is declared `STRICT`, tagged with `PRAGMA application_id = 1329813572`,
-and holds zero secrets.
+`cache_doc`, `state_doc`) and schema 2 (`hub_item`, `hub_target` as `STRICT, WITHOUT ROWID`) is
+declared `STRICT`, tagged with `PRAGMA application_id = 1329813572`, and holds zero secrets. Hub
+secret values live exclusively in `hub-secrets.json` (`credential`, `0o600`), and standalone
+target recovery metadata lives in `integrations/hub-recovery.json` (`authoritative`, zero secrets).
 
 - Before any writable open or DDL, `open` probes `PRAGMA application_id`, `PRAGMA user_version`,
   and `ocx_meta` through SQLite read-only URIs so newer or foreign databases (including
@@ -222,4 +225,5 @@ and holds zero secrets.
   aborts with zero migration statements run.
 - All write transactions use `BEGIN IMMEDIATE`. All live stores remain on the `legacy` phase until
   per-store cutover work begins.
-- Covered by `tests/state/ocx-db-foundation.test.ts` and `native/ocx-store/tests/store_foundation.rs`.
+- Covered by `tests/state/ocx-db-foundation.test.ts`, `native/ocx-store/tests/store_foundation.rs`,
+  and `native/ocx-store/tests/hub_migration.rs`.

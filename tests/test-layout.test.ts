@@ -21,6 +21,7 @@ const DOMAINS: Record<string, readonly string[]> = {
   "e2e-style": [],
   features: [],
   gui: [],
+  hub: [],
   images: [],
   integrations: [],
   lab: [],

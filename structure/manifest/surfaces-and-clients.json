@@ -206,6 +206,15 @@
     ]
   },
   {
+    "path": "clients/hub-storage.md",
+    "tier": 5,
+    "title": "Hub Storage And Ownership Reconciliation",
+    "scope": "Hub SQLite tables (schema 2), isolated hub-secrets.json storage, standalone integrations/hub-recovery.json, and 7-state ownership reconciliation.",
+    "documents": [
+      "src/hub/"
+    ]
+  },
+  {
     "path": "clients/integration-writer-lock.md",
     "tier": 5,
     "title": "Integration Writer Lock",

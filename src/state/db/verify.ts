@@ -7,8 +7,8 @@ import {
 import { readSqliteWithoutWriting } from "../sqlite-version-probe";
 import {
   OCX_APPLICATION_ID,
-  OCX_SCHEMA_TABLES,
   readVersionOnConnection,
+  requiredOcxSchemaTablesForVersion,
   type OcxDbHandle,
 } from "./connection";
 import { loadOcxMigrations, type OcxMigrationEntry } from "./migrate";
@@ -39,20 +39,25 @@ export interface OcxDbVerifyOptions {
   readonly migrationsDir?: string;
 }
 
-function inspectTables(db: Database): { tables: string[]; strictTables: string[] } {
+function inspectTables(
+  db: Database,
+): { tables: string[]; strictTables: string[]; withoutRowidTables: string[] } {
   const rows = db
-    .query<{ schema: string; name: string; type: string; strict: number }, []>("PRAGMA table_list")
+    .query<{ schema: string; name: string; type: string; wr: number; strict: number }, []>("PRAGMA table_list")
     .all();
   const tables: string[] = [];
   const strictTables: string[] = [];
+  const withoutRowidTables: string[] = [];
   for (const row of rows) {
     if (row.schema !== "main" || row.type !== "table" || row.name.startsWith("sqlite_")) continue;
     tables.push(row.name);
+    if (row.wr === 1) withoutRowidTables.push(row.name);
     if (row.strict === 1) strictTables.push(row.name);
   }
   tables.sort();
   strictTables.sort();
-  return { tables, strictTables };
+  withoutRowidTables.sort();
+  return { tables, strictTables, withoutRowidTables };
 }
 
 function readAppliedMigrations(db: Database): OcxAppliedMigrationRecord[] {
@@ -101,15 +106,19 @@ function verifyDatabaseConnection(
     issues.push(`PRAGMA quick_check reported: ${JSON.stringify(quickCheck)}`);
   }
 
-  const { tables, strictTables } = inspectTables(db);
+  const { tables, strictTables, withoutRowidTables } = inspectTables(db);
   const tableSet = new Set(tables);
   const strictSet = new Set(strictTables);
-  for (const required of OCX_SCHEMA_TABLES) {
+  const withoutRowidSet = new Set(withoutRowidTables);
+  for (const required of requiredOcxSchemaTablesForVersion(state.userVersion)) {
     if (!tableSet.has(required)) {
       issues.push(`missing required table: ${required}`);
     } else if (!strictSet.has(required)) {
       issues.push(`table ${required} is not declared STRICT`);
     }
+  }
+  if (state.userVersion >= 2 && tableSet.has("hub_target") && !withoutRowidSet.has("hub_target")) {
+    issues.push("table hub_target is not declared WITHOUT ROWID");
   }
 
   const migrations = tableSet.has("schema_migration") ? readAppliedMigrations(db) : [];

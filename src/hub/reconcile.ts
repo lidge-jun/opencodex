@@ -1,0 +1,234 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { existsSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { canonicalHubJson } from "./store";
+import {
+  HubMissingSecretRefError,
+  HubPlanFingerprintMismatchError,
+  type HubReconcileAction,
+  type HubReconcileInput,
+  type HubReconcilePlan,
+  type HubReconcilePlanItem,
+  type HubSecretRef,
+  type HubTargetState,
+} from "./types";
+
+const DEFAULT_PROFILE_ID = "default";
+const AGENTS_MD_NAME = "agents.md";
+const AGENTS_OVERRIDE_FILENAME = "AGENTS.override.md";
+
+function normalizePosixPath(path: string): string {
+  return path.replaceAll("\\", "/");
+}
+
+export function findAgentsOverrideShadow(
+  targetPath: string,
+  existingSiblingPaths?: readonly string[],
+): string | null {
+  const normalizedTarget = normalizePosixPath(targetPath);
+  if (basename(normalizedTarget).toLowerCase() !== AGENTS_MD_NAME) {
+    return null;
+  }
+  const dir = dirname(normalizedTarget);
+  const expectedOverride = dir === "." ? AGENTS_OVERRIDE_FILENAME : `${dir}/${AGENTS_OVERRIDE_FILENAME}`;
+  if (existingSiblingPaths !== undefined) {
+    const targetLower = expectedOverride.toLowerCase();
+    for (const candidate of existingSiblingPaths) {
+      if (normalizePosixPath(candidate).toLowerCase() === targetLower) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+  const fsCandidate = join(dirname(targetPath), AGENTS_OVERRIDE_FILENAME);
+  return existsSync(fsCandidate) ? fsCandidate : null;
+}
+
+function resolveShadowingPath(input: HubReconcileInput): string | null {
+  if (input.observation.shadowedByPath) {
+    return input.observation.shadowedByPath;
+  }
+  if (input.observation.existingSiblingPaths !== undefined) {
+    return findAgentsOverrideShadow(input.desired.targetPath, input.observation.existingSiblingPaths);
+  }
+  return findAgentsOverrideShadow(input.desired.targetPath);
+}
+
+function buildPlanItem(
+  input: HubReconcileInput,
+  classifiedState: HubTargetState,
+  action: HubReconcileAction,
+  reason: string,
+  shadowedByPath: string | null,
+  missingSecretRefs: readonly HubSecretRef[] = [],
+): HubReconcilePlanItem {
+  const profileId = input.desired.profileId ?? input.record?.profileId ?? DEFAULT_PROFILE_ID;
+  return {
+    itemId: input.desired.itemId,
+    clientId: input.desired.clientId,
+    profileId,
+    targetPath: input.desired.targetPath,
+    targetKey: input.desired.targetKey,
+    previousState: input.record?.state ?? null,
+    classifiedState,
+    action,
+    reason,
+    writtenSha256: input.record?.writtenSha256 ?? null,
+    observedSha256: input.observation.observedSha256,
+    desiredSha256: input.desired.desiredSha256,
+    shadowedByPath,
+    missingSecretRefs: [...missingSecretRefs].sort(),
+  };
+}
+
+export function classifyHubTarget(input: HubReconcileInput): HubReconcilePlanItem {
+  const { desired, record, observation } = input;
+  const missingRefs = desired.missingSecretRefs ?? [];
+
+  if (!observation.supported) {
+    return buildPlanItem(input, "unsupported", "noop", "target-unsupported", null);
+  }
+
+  const recoveryActive =
+    observation.recoveryPending === true
+    || (record?.state === "recovering" && observation.recoverySettled !== true);
+  if (recoveryActive) {
+    return buildPlanItem(input, "recovering", "recover", "recovery-pending", null);
+  }
+
+  const shadowedByPath = resolveShadowingPath(input);
+  const ownedWrittenSha = record?.writtenSha256 ?? null;
+  const hashMatchesOwned =
+    observation.entryExists
+    && ownedWrittenSha !== null
+    && observation.observedSha256 !== null
+    && observation.observedSha256 === ownedWrittenSha;
+
+  if (shadowedByPath !== null) {
+    if (!desired.enabled && hashMatchesOwned) {
+      return buildPlanItem(input, "shadowed", "remove", "shadowed-hash-matched-remove", shadowedByPath);
+    }
+    return buildPlanItem(input, "shadowed", "noop", "shadowed-by-override", shadowedByPath);
+  }
+
+  if (!observation.entryExists) {
+    if (!desired.enabled) {
+      return buildPlanItem(input, "absent", "noop", "already-absent", null);
+    }
+    if (missingRefs.length > 0) {
+      return buildPlanItem(input, "absent", "blocked", "missing-secret-ref", null, missingRefs);
+    }
+    return buildPlanItem(input, "absent", "create", "create-missing-entry", null);
+  }
+
+  if (ownedWrittenSha === null) {
+    return buildPlanItem(input, "foreign", "noop", "foreign-entry-unowned", null);
+  }
+
+  if (!hashMatchesOwned) {
+    return buildPlanItem(input, "drifted", "preserve", "drifted-hash-mismatch", null);
+  }
+
+  if (!desired.enabled) {
+    return buildPlanItem(input, "applied", "remove", "hash-matched-remove", null);
+  }
+  if (missingRefs.length > 0) {
+    return buildPlanItem(input, "applied", "blocked", "missing-secret-ref", null, missingRefs);
+  }
+  if (desired.desiredSha256 !== null && desired.desiredSha256 === ownedWrittenSha) {
+    return buildPlanItem(input, "applied", "noop", "already-applied", null);
+  }
+  return buildPlanItem(input, "applied", "update", "hash-matched-update", null);
+}
+
+function comparePlanItems(a: HubReconcilePlanItem, b: HubReconcilePlanItem): number {
+  return (
+    a.itemId.localeCompare(b.itemId)
+    || a.clientId.localeCompare(b.clientId)
+    || a.profileId.localeCompare(b.profileId)
+    || a.targetPath.localeCompare(b.targetPath)
+    || a.targetKey.localeCompare(b.targetKey)
+  );
+}
+
+export function computeHubPlanFingerprint(items: readonly HubReconcilePlanItem[]): string {
+  const sorted = [...items].sort(comparePlanItems);
+  return createHash("sha256").update(canonicalHubJson(sorted), "utf8").digest("hex");
+}
+
+export function buildHubReconcilePlan(inputs: readonly HubReconcileInput[]): HubReconcilePlan {
+  const items = inputs.map(classifyHubTarget).sort(comparePlanItems);
+  return {
+    planFingerprint: computeHubPlanFingerprint(items),
+    items,
+  };
+}
+
+function fingerprintsEqual(expected: string, provided: string): boolean {
+  const left = Buffer.from(expected, "utf8");
+  const right = Buffer.from(provided, "utf8");
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+export function assertHubPlanFingerprint(plan: HubReconcilePlan, providedFingerprint: string): void {
+  const recomputed = computeHubPlanFingerprint(plan.items);
+  if (!fingerprintsEqual(recomputed, plan.planFingerprint)) {
+    throw new HubPlanFingerprintMismatchError(recomputed, plan.planFingerprint);
+  }
+  if (!fingerprintsEqual(plan.planFingerprint, providedFingerprint)) {
+    throw new HubPlanFingerprintMismatchError(plan.planFingerprint, providedFingerprint);
+  }
+}
+
+export interface HubApplyRequest {
+  readonly planFingerprint: string;
+  readonly reverifyInputs?: readonly HubReconcileInput[];
+}
+
+export interface HubApplyOutcome<TResult> {
+  readonly planFingerprint: string;
+  readonly executed: readonly { readonly item: HubReconcilePlanItem; readonly result: TResult }[];
+  readonly skipped: readonly HubReconcilePlanItem[];
+}
+
+const MUTATING_ACTIONS: ReadonlySet<HubReconcileAction> = new Set([
+  "create",
+  "update",
+  "remove",
+  "recover",
+]);
+
+export function applyHubReconcilePlan<TResult>(
+  plan: HubReconcilePlan,
+  request: HubApplyRequest,
+  executor: (item: HubReconcilePlanItem) => TResult,
+): HubApplyOutcome<TResult> {
+  assertHubPlanFingerprint(plan, request.planFingerprint);
+  if (request.reverifyInputs !== undefined) {
+    const freshPlan = buildHubReconcilePlan(request.reverifyInputs);
+    if (!fingerprintsEqual(plan.planFingerprint, freshPlan.planFingerprint)) {
+      throw new HubPlanFingerprintMismatchError(freshPlan.planFingerprint, request.planFingerprint);
+    }
+  }
+  const blockedRefs = plan.items
+    .filter(item => item.action === "blocked")
+    .flatMap(item => item.missingSecretRefs);
+  if (blockedRefs.length > 0) {
+    throw new HubMissingSecretRefError([...new Set(blockedRefs)].sort());
+  }
+
+  const executed: { readonly item: HubReconcilePlanItem; readonly result: TResult }[] = [];
+  const skipped: HubReconcilePlanItem[] = [];
+  for (const item of plan.items) {
+    if (!MUTATING_ACTIONS.has(item.action)) {
+      skipped.push(item);
+      continue;
+    }
+    executed.push({ item, result: executor(item) });
+  }
+  return {
+    planFingerprint: plan.planFingerprint,
+    executed,
+    skipped,
+  };
+}

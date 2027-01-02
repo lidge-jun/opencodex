@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::conn::{read_connection_version_state, read_sqlite_without_writing};
 use crate::migrate::{MigrationEntry, embedded_migrations};
-use crate::{OCX_APPLICATION_ID, OCX_SCHEMA_TABLES, StoreError};
+use crate::{OCX_APPLICATION_ID, StoreError, required_tables_for_version};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -90,15 +90,26 @@ pub fn verify_database(
         issues.push(format!("PRAGMA quick_check reported: {quick_check:?}"));
     }
 
-    let (tables, strict_tables) = inspect_tables(conn)?;
+    let inspected = inspect_tables(conn)?;
+    let tables = inspected.tables;
+    let strict_tables = inspected.strict_tables;
+    let without_rowid_tables = inspected.without_rowid_tables;
     let table_set: BTreeSet<&str> = tables.iter().map(String::as_str).collect();
     let strict_set: BTreeSet<&str> = strict_tables.iter().map(String::as_str).collect();
-    for required in OCX_SCHEMA_TABLES {
+    let without_rowid_set: BTreeSet<&str> =
+        without_rowid_tables.iter().map(String::as_str).collect();
+    for required in required_tables_for_version(state.user_version) {
         if !table_set.contains(required) {
             issues.push(format!("missing required table: {required}"));
         } else if !strict_set.contains(required) {
             issues.push(format!("table {required} is not declared STRICT"));
         }
+    }
+    if state.user_version >= 2
+        && table_set.contains("hub_target")
+        && !without_rowid_set.contains("hub_target")
+    {
+        issues.push("table hub_target is not declared WITHOUT ROWID".to_string());
     }
 
     let migrations = if table_set.contains("schema_migration") {
@@ -178,31 +189,47 @@ fn run_quick_check(conn: &Connection) -> Result<Vec<String>, StoreError> {
     Ok(rows)
 }
 
-fn inspect_tables(conn: &Connection) -> Result<(Vec<String>, Vec<String>), StoreError> {
+struct InspectedTables {
+    tables: Vec<String>,
+    strict_tables: Vec<String>,
+    without_rowid_tables: Vec<String>,
+}
+
+fn inspect_tables(conn: &Connection) -> Result<InspectedTables, StoreError> {
     // PRAGMA table_list columns: schema, name, type, ncol, wr, strict
     let mut stmt = conn.prepare("PRAGMA table_list")?;
     let mut tables = Vec::new();
     let mut strict_tables = Vec::new();
+    let mut without_rowid_tables = Vec::new();
     let rows = stmt.query_map([], |row| {
         let schema: String = row.get(0)?;
         let name: String = row.get(1)?;
         let kind: String = row.get(2)?;
+        let wr: i64 = row.get(4)?;
         let strict: i64 = row.get(5)?;
-        Ok((schema, name, kind, strict))
+        Ok((schema, name, kind, wr, strict))
     })?;
     for row in rows {
-        let (schema, name, kind, strict) = row?;
+        let (schema, name, kind, wr, strict) = row?;
         if schema != "main" || kind != "table" || name.starts_with("sqlite_") {
             continue;
         }
         tables.push(name.clone());
+        if wr == 1 {
+            without_rowid_tables.push(name.clone());
+        }
         if strict == 1 {
             strict_tables.push(name);
         }
     }
     tables.sort();
     strict_tables.sort();
-    Ok((tables, strict_tables))
+    without_rowid_tables.sort();
+    Ok(InspectedTables {
+        tables,
+        strict_tables,
+        without_rowid_tables,
+    })
 }
 
 fn read_applied_migrations(conn: &Connection) -> Result<Vec<AppliedMigrationRecord>, StoreError> {

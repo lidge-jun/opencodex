@@ -1,4 +1,4 @@
-//! Layer-2 crash-safe SQLite foundation for `ocx.db` schema 1.
+//! Layer-2 crash-safe SQLite foundation for `ocx.db`.
 #![forbid(unsafe_code)]
 
 use std::fmt;
@@ -14,9 +14,9 @@ pub mod open;
 pub mod verify;
 
 pub const OCX_APPLICATION_ID: i32 = 1_329_813_572;
-pub const CURRENT_SCHEMA_VERSION: i32 = 1;
+pub const CURRENT_SCHEMA_VERSION: i32 = 2;
 pub const MIN_READER_VERSION: i32 = 1;
-pub const OCX_SCHEMA_TABLES: [&str; 8] = [
+pub const OCX_SCHEMA_V1_TABLES: [&str; 8] = [
     "cache_doc",
     "ocx_meta",
     "outbox",
@@ -26,6 +26,26 @@ pub const OCX_SCHEMA_TABLES: [&str; 8] = [
     "store_file",
     "store_state",
 ];
+pub const OCX_SCHEMA_TABLES: [&str; 10] = [
+    "cache_doc",
+    "hub_item",
+    "hub_target",
+    "ocx_meta",
+    "outbox",
+    "schema_migration",
+    "state_doc",
+    "store_conflict",
+    "store_file",
+    "store_state",
+];
+
+pub const fn required_tables_for_version(user_version: i32) -> &'static [&'static str] {
+    if user_version >= 2 {
+        &OCX_SCHEMA_TABLES
+    } else {
+        &OCX_SCHEMA_V1_TABLES
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineKind {
