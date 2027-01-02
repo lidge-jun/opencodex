@@ -22,6 +22,7 @@ export const HUB_SECRETS_LOCK_FILENAME = "hub-secrets.lock.sqlite";
 export const HUB_SECRETS_FORMAT_VERSION = 1;
 const HUB_SECRET_REF_RE = /^hubsec_[0-9a-f]{32}$/;
 const HUB_SECRETS_LOCK_BUSY_TIMEOUT_MS = 5000;
+const MAX_HUB_SECRETS_LOCK_BUSY_TIMEOUT_MS = 60_000;
 const activeSecretsLockHomes = new Set<string>();
 
 export function hubSecretsPathForHome(homeDir = getConfigDir()): string {
@@ -38,45 +39,56 @@ function isSqliteBusyError(error: unknown): boolean {
   return code === "SQLITE_BUSY" || code === "SQLITE_LOCKED" || /database is locked/i.test(error.message);
 }
 
+function normalizeBusyTimeoutMs(value: number | undefined): number {
+  const raw = value ?? HUB_SECRETS_LOCK_BUSY_TIMEOUT_MS;
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0) {
+    throw new HubStoreValidationError("busyTimeoutMs must be a non-negative finite number");
+  }
+  return Math.min(MAX_HUB_SECRETS_LOCK_BUSY_TIMEOUT_MS, Math.trunc(raw));
+}
+
+function canonicalLockKey(homeDir: string): string {
+  const resolved = realpathSync.native(homeDir);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
 export function withHubSecretsLock<T>(
   homeDir: string,
   fn: () => T,
   options: { readonly busyTimeoutMs?: number } = {},
 ): T {
+  const busyTimeoutMs = normalizeBusyTimeoutMs(options.busyTimeoutMs);
   mkdirSync(homeDir, { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") chmodSync(homeDir, 0o700);
-  const canonicalHome = realpathSync(homeDir);
-  if (activeSecretsLockHomes.has(canonicalHome)) {
+  const canonicalHome = realpathSync.native(homeDir);
+  const lockKey = canonicalLockKey(canonicalHome);
+  if (activeSecretsLockHomes.has(lockKey)) {
     throw new HubSecretsLockContendedError();
   }
   const lockPath = hubSecretsLockPathForHome(canonicalHome);
   preparePrivateSqliteDatabase(lockPath);
-  const busyTimeoutMs = options.busyTimeoutMs ?? HUB_SECRETS_LOCK_BUSY_TIMEOUT_MS;
   const lockDb = new Database(lockPath);
   let txOpen = false;
   try {
     if (process.platform !== "win32") chmodSync(lockPath, 0o600);
     lockDb.exec(`PRAGMA busy_timeout = ${busyTimeoutMs};`);
     try {
-      lockDb.exec("BEGIN IMMEDIATE");
+      lockDb.exec("BEGIN EXCLUSIVE");
     } catch (error) {
       if (isSqliteBusyError(error)) throw new HubSecretsLockContendedError();
       throw error;
     }
     txOpen = true;
-    lockDb.exec("CREATE TABLE IF NOT EXISTS hub_secrets_lock (id INTEGER PRIMARY KEY CHECK (id = 1)) STRICT;");
-    activeSecretsLockHomes.add(canonicalHome);
+    activeSecretsLockHomes.add(lockKey);
     try {
-      const result = fn();
-      lockDb.exec("COMMIT");
-      txOpen = false;
-      return result;
+      return fn();
     } finally {
-      activeSecretsLockHomes.delete(canonicalHome);
+      activeSecretsLockHomes.delete(lockKey);
     }
   } finally {
     if (txOpen) {
-      try { lockDb.exec("ROLLBACK"); } catch { /* preserve primary failure */ }
+      // Pure-mutex transaction never writes pages; ROLLBACK releases the lock without EXCLUSIVE upgrade.
+      try { lockDb.exec("ROLLBACK"); } catch { /* closing releases the lock */ }
     }
     try { lockDb.close(); } catch { /* best-effort close */ }
   }
@@ -180,21 +192,23 @@ export function putHubSecret(
   if (typeof value !== "string" || value.length === 0) {
     throw new HubStoreValidationError("secret value must be a non-empty string");
   }
-  const doc = readHubSecretsFile(homeDir);
-  let ref = mintHubSecretRef();
-  while (Object.hasOwn(doc.entries, ref)) {
-    ref = mintHubSecretRef();
-  }
-  const createdAtMs = options.nowUnixMs ?? Date.now();
-  const nextEntries: Record<string, HubSecretEntry> = {
-    ...doc.entries,
-    [ref]: options.label ? { value, createdAtMs, label: options.label } : { value, createdAtMs },
-  };
-  writeHubSecretsDocument(homeDir, { version: HUB_SECRETS_FORMAT_VERSION, entries: nextEntries });
-  return ref;
+  return withHubSecretsLock(homeDir, () => {
+    const doc = readHubSecretsFile(homeDir);
+    let ref = mintHubSecretRef();
+    while (Object.hasOwn(doc.entries, ref)) {
+      ref = mintHubSecretRef();
+    }
+    const createdAtMs = options.nowUnixMs ?? Date.now();
+    const nextEntries: Record<string, HubSecretEntry> = {
+      ...doc.entries,
+      [ref]: options.label ? { value, createdAtMs, label: options.label } : { value, createdAtMs },
+    };
+    writeHubSecretsDocument(homeDir, { version: HUB_SECRETS_FORMAT_VERSION, entries: nextEntries });
+    return ref;
+  });
 }
 
-export function putHubSecrets(
+export function putHubSecretsUnlocked(
   homeDir: string,
   values: Readonly<Record<string, string>>,
   options: { readonly nowUnixMs?: number } = {},
@@ -219,6 +233,15 @@ export function putHubSecrets(
   }
   writeHubSecretsDocument(homeDir, { version: HUB_SECRETS_FORMAT_VERSION, entries: nextEntries });
   return minted;
+}
+
+export function putHubSecrets(
+  homeDir: string,
+  values: Readonly<Record<string, string>>,
+  options: { readonly nowUnixMs?: number } = {},
+): Record<string, HubSecretRef> {
+  if (Object.keys(values).length === 0) return {};
+  return withHubSecretsLock(homeDir, () => putHubSecretsUnlocked(homeDir, values, options));
 }
 
 export function resolveHubSecrets(
@@ -247,7 +270,7 @@ export function getHubSecret(homeDir: string, secretRef: string): string {
   return resolved[secretRef as HubSecretRef]!;
 }
 
-export function deleteHubSecrets(homeDir: string, secretRefs: readonly string[]): readonly string[] {
+export function deleteHubSecretsUnlocked(homeDir: string, secretRefs: readonly string[]): readonly string[] {
   if (secretRefs.length === 0) return [];
   const filePath = hubSecretsPathForHome(homeDir);
   if (!assertPrivateRegularOrMissing(filePath)) return [];
@@ -266,13 +289,18 @@ export function deleteHubSecrets(homeDir: string, secretRefs: readonly string[])
   return removed.sort();
 }
 
+export function deleteHubSecrets(homeDir: string, secretRefs: readonly string[]): readonly string[] {
+  if (secretRefs.length === 0) return [];
+  return withHubSecretsLock(homeDir, () => deleteHubSecretsUnlocked(homeDir, secretRefs));
+}
+
 export interface HubSecretGcResult {
   readonly removedRefs: readonly string[];
   readonly retainedCount: number;
   readonly wroteFile: boolean;
 }
 
-export function gcOrphanHubSecrets(
+export function gcOrphanHubSecretsUnlocked(
   homeDir: string,
   referencedRefs: ReadonlySet<string>,
 ): HubSecretGcResult {
@@ -299,6 +327,13 @@ export function gcOrphanHubSecrets(
     retainedCount: Object.keys(nextEntries).length,
     wroteFile: removedRefs.length > 0,
   };
+}
+
+export function gcOrphanHubSecrets(
+  homeDir: string,
+  referencedRefs: ReadonlySet<string>,
+): HubSecretGcResult {
+  return withHubSecretsLock(homeDir, () => gcOrphanHubSecretsUnlocked(homeDir, referencedRefs));
 }
 
 function containsPlaintextSecret(value: unknown, secretValues: readonly string[]): boolean {

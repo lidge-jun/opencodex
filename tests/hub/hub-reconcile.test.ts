@@ -449,5 +449,80 @@ describe("hub ownership reconciler (7-state rules)", () => {
     expect(freshItem.action).toBe("create");
     expect(unobservedOld.action).toBe("preserve");
     expect(unobservedOld.reason).toBe("relocated-old-location-unobserved");
+
+    // Case 4: trailing slash differences and Windows drive/path casing represent the SAME location (no false relocation/remove).
+    const trailingSlashPlan = buildHubReconcilePlan([
+      {
+        desired: {
+          itemId: "skill-dir",
+          clientId: "codex",
+          targetPath: "/workspace/skills/my-skill",
+          targetKey: "my-skill",
+          enabled: true,
+          desiredSha256: "sha-skill-1",
+        },
+        record: ownedRecord({
+          itemId: "skill-dir",
+          clientId: "codex",
+          targetPath: "/workspace/skills/my-skill/",
+          targetKey: "my-skill",
+          writtenSha256: "sha-skill-1",
+        }),
+        observation: { supported: true, entryExists: true, observedSha256: "sha-skill-1" },
+      },
+    ]);
+    expect(trailingSlashPlan.items).toHaveLength(1);
+    expect(trailingSlashPlan.items[0]!.classifiedState).toBe("applied");
+    expect(trailingSlashPlan.items[0]!.action).toBe("noop");
+
+    const winCasePlan = buildHubReconcilePlan([
+      {
+        desired: {
+          itemId: "win-item",
+          clientId: "claude-code",
+          targetPath: "c:/users/dev/.claude.json",
+          targetKey: "github",
+          enabled: true,
+          desiredSha256: "sha-win-1",
+        },
+        record: ownedRecord({
+          itemId: "win-item",
+          clientId: "claude-code",
+          targetPath: "C:\\Users\\Dev\\.claude.json",
+          targetKey: "github",
+          writtenSha256: "sha-win-1",
+        }),
+        observation: { supported: true, entryExists: true, observedSha256: "sha-win-1" },
+      },
+    ]);
+    expect(winCasePlan.items).toHaveLength(1);
+    expect(winCasePlan.items[0]!.classifiedState).toBe("applied");
+    expect(winCasePlan.items[0]!.action).toBe("noop");
+
+    // Case 5: POSIX case differences remain distinct paths (no false ownership across /a/Foo vs /a/foo).
+    if (process.platform !== "win32") {
+      const posixCasePlan = buildHubReconcilePlan([
+        {
+          desired: {
+            itemId: "posix-item",
+            clientId: "claude-code",
+            targetPath: "/workspace/Foo.json",
+            targetKey: "github",
+            enabled: true,
+            desiredSha256: "sha-posix-1",
+          },
+          record: ownedRecord({
+            itemId: "posix-item",
+            clientId: "claude-code",
+            targetPath: "/workspace/foo.json",
+            targetKey: "github",
+            writtenSha256: "sha-posix-1",
+          }),
+          observation: { supported: true, entryExists: true, observedSha256: "sha-posix-1" },
+        },
+      ]);
+      expect(posixCasePlan.items).toHaveLength(2);
+      expect(posixCasePlan.items.find(i => i.targetPath === "/workspace/Foo.json")!.classifiedState).toBe("foreign");
+    }
   });
 });

@@ -22,6 +22,8 @@ import {
   createHubItemWithSecrets,
   createVerifiedOcxDbBackup,
   deleteHubItemWithSecrets,
+  deleteHubSecrets,
+  gcOrphanHubSecrets,
   gcOrphanHubSecretsForDb,
   getHubItem,
   getHubSecret,
@@ -33,11 +35,13 @@ import {
   ocxDbPathForHome,
   openOcxDb,
   putHubSecret,
+  putHubSecrets,
   readHubSecretsFile,
   resolveHubSecrets,
   syncHubRecoveryFileFromDb,
   updateHubItemWithSecrets,
   upsertHubTarget,
+  withHubSecretsLock,
 } from "../../src/index";
 import { StateStoreForwardFormatError } from "../../src/state/format-guard";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -395,8 +399,12 @@ describe("hub secret isolation", () => {
       buildSpec: refs => ({ env: refs }),
       nowUnixMs: 1700000020100,
       onBeforeDbWrite: () => {
-        // Same-process re-entrant GC fails closed instead of reaping the in-flight secret.
+        // Same-process re-entrant GC and direct secret mutators all fail closed under the shared lock.
         expect(() => gcOrphanHubSecretsForDb(handle, home)).toThrow(HubSecretsLockContendedError);
+        expect(() => gcOrphanHubSecrets(home, new Set())).toThrow(HubSecretsLockContendedError);
+        expect(() => putHubSecret(home, "blocked")).toThrow(HubSecretsLockContendedError);
+        expect(() => putHubSecrets(home, { K: "blocked" })).toThrow(HubSecretsLockContendedError);
+        expect(() => deleteHubSecrets(home, [genuineOrphanRef])).toThrow(HubSecretsLockContendedError);
 
         // Separate OS process cannot acquire the lock while secret-first write is mid-flight.
         const probe = Bun.spawnSync([process.execPath, "-e", contendedProbeScript, home], {
@@ -462,6 +470,8 @@ describe("hub secret isolation", () => {
       [rotatedRef]: "ocx_race_safe_secret_value_2",
     });
     expect(() => resolveHubSecrets(home, [createdRef])).toThrow(HubMissingSecretRefError);
+    expect(() => withHubSecretsLock(home, () => "bad", { busyTimeoutMs: -1 })).toThrow(HubStoreValidationError);
+    expect(() => withHubSecretsLock(home, () => "bad", { busyTimeoutMs: Number.NaN })).toThrow(HubStoreValidationError);
     handle.close();
   });
 });

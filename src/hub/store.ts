@@ -3,10 +3,10 @@ import type { Database } from "bun:sqlite";
 import { withWriteTransaction, type OcxDbHandle } from "../state/db/connection";
 import {
   assertNoPlaintextSecretLeak,
-  deleteHubSecrets,
-  gcOrphanHubSecrets,
+  deleteHubSecretsUnlocked,
+  gcOrphanHubSecretsUnlocked,
   isValidHubSecretRef,
-  putHubSecrets,
+  putHubSecretsUnlocked,
   withHubSecretsLock,
   type HubSecretGcResult,
 } from "./secrets";
@@ -415,7 +415,7 @@ export function createHubItemWithSecrets(
   // SECURITY: Hold cross-process secret lock from secret-file write through ocx.db commit so GC cannot reap in-flight refs.
   return withHubSecretsLock(homeDir, () => {
     const mintedRefs = secretKeys.length > 0
-      ? putHubSecrets(homeDir, input.secrets!, { nowUnixMs: input.nowUnixMs })
+      ? putHubSecretsUnlocked(homeDir, input.secrets!, { nowUnixMs: input.nowUnixMs })
       : {};
     let spec: unknown;
     try {
@@ -424,7 +424,7 @@ export function createHubItemWithSecrets(
         assertNoPlaintextSecretLeak([spec], input.secrets, canonicalHubJson);
       }
     } catch (error) {
-      deleteHubSecrets(homeDir, Object.values(mintedRefs));
+      deleteHubSecretsUnlocked(homeDir, Object.values(mintedRefs));
       throw error;
     }
     input.onBeforeDbWrite?.(mintedRefs);
@@ -468,7 +468,7 @@ export function updateHubItemWithSecrets(
       }
     }
     const mintedRefs = secretKeys.length > 0
-      ? putHubSecrets(homeDir, patch.secrets!, { nowUnixMs: patch.nowUnixMs })
+      ? putHubSecretsUnlocked(homeDir, patch.secrets!, { nowUnixMs: patch.nowUnixMs })
       : {};
     let spec: unknown;
     try {
@@ -477,7 +477,7 @@ export function updateHubItemWithSecrets(
         assertNoPlaintextSecretLeak([spec], patch.secrets, canonicalHubJson);
       }
     } catch (error) {
-      deleteHubSecrets(homeDir, Object.values(mintedRefs));
+      deleteHubSecretsUnlocked(homeDir, Object.values(mintedRefs));
       throw error;
     }
     patch.onBeforeDbWrite?.(mintedRefs);
@@ -494,7 +494,7 @@ export function updateHubItemWithSecrets(
     });
     // SECURITY: Remove superseded secrets ONLY AFTER ocx.db commits the new refs.
     patch.onBeforeSecretDelete?.(updated.orphanedSecretRefs);
-    return { item: updated.item, mintedRefs, deletedSecretRefs: deleteHubSecrets(homeDir, updated.orphanedSecretRefs) };
+    return { item: updated.item, mintedRefs, deletedSecretRefs: deleteHubSecretsUnlocked(homeDir, updated.orphanedSecretRefs) };
   });
 }
 
@@ -509,10 +509,10 @@ export function deleteHubItemWithSecrets(
     const outcome = deleteHubItem(handle, id);
     if (!outcome.deleted) return { deleted: false, deletedSecretRefs: [] };
     options.onBeforeSecretDelete?.(outcome.orphanedSecretRefs);
-    return { deleted: true, deletedSecretRefs: deleteHubSecrets(homeDir, outcome.orphanedSecretRefs) };
+    return { deleted: true, deletedSecretRefs: deleteHubSecretsUnlocked(homeDir, outcome.orphanedSecretRefs) };
   });
 }
 
 export function gcOrphanHubSecretsForDb(handle: OcxDbHandle, homeDir: string): HubSecretGcResult {
-  return withHubSecretsLock(homeDir, () => gcOrphanHubSecrets(homeDir, collectReferencedSecretRefs(handle)));
+  return withHubSecretsLock(homeDir, () => gcOrphanHubSecretsUnlocked(homeDir, collectReferencedSecretRefs(handle)));
 }

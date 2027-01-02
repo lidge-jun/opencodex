@@ -19,8 +19,18 @@ const DEFAULT_PROFILE_ID = "default";
 const AGENTS_MD_NAME = "agents.md";
 const AGENTS_OVERRIDE_FILENAME = "AGENTS.override.md";
 
+const WINDOWS_PATH_RE = /^(?:[A-Za-z]:\/|\/\/)/;
+
 function normalizePosixPath(path: string): string {
-  return posix.normalize(path.replaceAll("\\", "/"));
+  const normalized = posix.normalize(path.replaceAll("\\", "/"));
+  if (normalized === "/" || /^[A-Za-z]:\/$/.test(normalized)) return normalized;
+  return normalized.replace(/\/+$/, "");
+}
+
+function canonicalLocationPath(path: string): string {
+  const normalized = normalizePosixPath(path);
+  const caseInsensitive = process.platform === "win32" || WINDOWS_PATH_RE.test(normalized);
+  return caseInsensitive ? normalized.toLowerCase() : normalized;
 }
 
 export function findAgentsOverrideShadow(
@@ -58,7 +68,7 @@ function resolveShadowingPath(input: HubReconcileInput): string | null {
 
 function sameTargetLocation(record: HubTargetRecord, desired: HubDesiredTarget): boolean {
   return (
-    normalizePosixPath(record.targetPath) === normalizePosixPath(desired.targetPath)
+    canonicalLocationPath(record.targetPath) === canonicalLocationPath(desired.targetPath)
     && record.targetKey === desired.targetKey
   );
 }
