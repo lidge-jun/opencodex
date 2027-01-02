@@ -173,13 +173,26 @@ function snapshotHomeTree(root: string): Map<string, FileDigest> {
   const out = new Map<string, FileDigest>();
   if (!existsSync(root)) return out;
   const walk = (dir: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    for (const entry of entries) {
       const full = join(dir, entry.name);
       if (entry.isDirectory()) {
         walk(full);
       } else if (entry.isFile()) {
         const rel = relative(root, full).replaceAll("\\", "/");
-        const buf = readFileSync(full);
+        let buf: Buffer;
+        try {
+          buf = readFileSync(full);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+          throw error;
+        }
         out.set(rel, {
           bytes: buf.byteLength,
           sha256: createHash("sha256").update(buf).digest("hex"),
@@ -305,7 +318,7 @@ function engineArgv(kind: "ts" | "rust", port: number, rustBin: string): string[
 }
 
 function engineEnv(kind: "ts" | "rust"): Record<string, string> {
-  return kind === "ts" ? { OCX_DISABLE_FEATURES: "client-writers" } : {};
+  return kind === "ts" ? { OCX_DISABLE_FEATURES: "client-writers", NODE_ENV: "test" } : {};
 }
 
 function attachLogDrains(proc: IsolatedProcess): { stdout: string[]; stderr: string[] } {
@@ -425,11 +438,12 @@ async function waitForUsageSummary(
   adminToken: string,
   expectedRequests: number,
   timeoutMs = 4_000,
+  extraQuery = "",
 ): Promise<UsageSummarySnapshot> {
   const deadline = Date.now() + timeoutMs;
   let lastSummary: UsageSummarySnapshot | null = null;
   while (Date.now() < deadline) {
-    const res = await httpRequestJson(`http://127.0.0.1:${port}/api/usage?range=all&surface=all`, {
+    const res = await httpRequestJson(`http://127.0.0.1:${port}/api/usage?range=all&surface=all${extraQuery}`, {
       headers: { authorization: `Bearer ${adminToken}` },
       timeoutMs: 1_500,
     });
@@ -722,7 +736,8 @@ export async function runEngineSwitchDrill(options: SwitchDrillOptions = {}): Pr
     const tsReturnObservedUsage = await waitForUsageSummary(port, adminToken, usageAfterRust.length);
 
     await sendLiveTurn(port, "ts return turn");
-    await waitForUsageSummary(port, adminToken, usageAfterRust.length + 1);
+    // Unfiltered /api/usage retains a 60s cache on the same TS instance; provider filter forces a fresh scan.
+    await waitForUsageSummary(port, adminToken, usageAfterRust.length + 1, 4_000, "&provider=p1");
 
     await stopEngineCleanly(active);
     active = null;
