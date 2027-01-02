@@ -5,6 +5,10 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
+import { performCodexRestart, resetCodexRestartInFlightForTests } from "../../src/codex/app-server-restart-service";
+import type { CodexRestartServiceIo } from "../../src/codex/app-server-restart-service";
+import type { SshAppServerIo, SshAppServerOwner } from "../../src/codex/app-server-macos-ssh";
+import { handleCodexAppRestart } from "../../src/workers/codex-operations";
 
 const WORKER_SCRIPT = repoPath("src", "workers", "file-editor-worker.ts");
 
@@ -466,5 +470,227 @@ describe("file-editor-worker NDJSON subprocess", () => {
     proc.kill("SIGTERM");
     const exitCode = await proc.exited;
     expect(exitCode).toBe(143);
+  });
+
+  test("preserves ExportModel metadata across integration prepare and apply", async () => {
+    const ws = createTempWorkspace();
+    const factoryDir = join(ws.home, ".factory");
+    const droidPath = join(factoryDir, "settings.json");
+    const opencodeDir = join(ws.xdgConfig, "opencode");
+    const opencodePath = join(opencodeDir, "opencode.json");
+    mkdirSync(factoryDir, { recursive: true });
+    mkdirSync(opencodeDir, { recursive: true });
+    writeFileSync(droidPath, "{}\n", "utf8");
+    writeFileSync(opencodePath, "{}\n", "utf8");
+
+    const richModel = {
+      namespaced: "openai/gpt-5",
+      provider: "openai",
+      id: "gpt-5",
+      displayName: "GPT-5",
+      contextWindow: 400000,
+      maxInputTokens: 272000,
+      maxTokens: 128000,
+      defaultMaxTokens: 32000,
+      inputModalities: ["text", "image"],
+      reasoningEfforts: ["low", "high"],
+      defaultReasoningEffort: "high",
+      fastRowAvailable: true,
+      supportsThinkingToggle: false,
+      supportsReasoningEffort: true,
+      defaultThinkingEnabled: false,
+      supportsTools: true,
+      supportsReasoning: true,
+      supportsReasoningSummaries: true,
+    };
+
+    const droidParams = {
+      mode: "integration",
+      clientId: "droid",
+      operation: "apply",
+      port: 14555,
+      home: ws.home,
+      env: { HOME: ws.home, XDG_CONFIG_HOME: ws.xdgConfig },
+      storeRoot: join(ws.ocxHome, "integrations"),
+      models: [richModel],
+      droidReasoningDefaults: { "openai/gpt-5": "high" },
+    };
+    const droidPrep = await runWorkerBatch([req("droid-prep", "client.prepare", droidParams)], ws.env);
+    expect(droidPrep.responses[0]!.ok).toBe(true);
+    const droidPlan = droidPrep.responses[0]!.result!.plan as { fingerprint: string; canApply: boolean };
+    const droidPre = droidPrep.responses[0]!.result!.preImage as { existed: boolean; sha256: string };
+    expect(droidPlan.canApply).toBe(true);
+
+    const droidApply = await runWorkerBatch([
+      req("droid-apply", "client.apply", {
+        ...droidParams,
+        expectedPlanFingerprint: droidPlan.fingerprint,
+        expectedExisted: droidPre.existed,
+        expectedPreImageSha256: droidPre.sha256,
+      }),
+    ], ws.env);
+    expect(droidApply.responses[0]!.ok).toBe(true);
+    const droidConfig = JSON.parse(readFileSync(droidPath, "utf8")) as {
+      customModels: Array<{ model: string; noImageSupport: boolean; extraHeaders?: Record<string, string> }>;
+    };
+    const primaryRow = droidConfig.customModels.find(row => row.model === "openai/gpt-5");
+    const fastRow = droidConfig.customModels.find(row => row.model === "openai/gpt-5--fast");
+    expect(primaryRow?.noImageSupport).toBe(false);
+    expect(primaryRow?.extraHeaders?.["x-opencodex-droid-default-effort"]).toBe("high");
+    expect(fastRow?.noImageSupport).toBe(false);
+
+    const opencodeParams = {
+      mode: "integration",
+      clientId: "opencode",
+      operation: "apply",
+      port: 14555,
+      home: ws.home,
+      env: { HOME: ws.home, XDG_CONFIG_HOME: ws.xdgConfig },
+      storeRoot: join(ws.ocxHome, "integrations"),
+      models: [richModel],
+    };
+    const ocPrep = await runWorkerBatch([req("oc-prep", "client.prepare", opencodeParams)], ws.env);
+    const ocPlan = ocPrep.responses[0]!.result!.plan as { fingerprint: string };
+    const ocPre = ocPrep.responses[0]!.result!.preImage as { existed: boolean; sha256: string };
+    const ocApply = await runWorkerBatch([
+      req("oc-apply", "client.apply", {
+        ...opencodeParams,
+        expectedPlanFingerprint: ocPlan.fingerprint,
+        expectedExisted: ocPre.existed,
+        expectedPreImageSha256: ocPre.sha256,
+      }),
+    ], ws.env);
+    expect(ocApply.responses[0]!.ok).toBe(true);
+    const ocConfig = JSON.parse(readFileSync(opencodePath, "utf8")) as {
+      provider: {
+        opencodex: {
+          models: Record<string, {
+            limit?: { context?: number; input?: number; output?: number };
+            modalities?: { input?: string[] };
+            variants?: Record<string, unknown>;
+          }>;
+        };
+      };
+    };
+    const exportedModels = ocConfig.provider.opencodex.models;
+    expect(exportedModels["openai/gpt-5"]?.limit?.input).toBe(272000);
+    expect(exportedModels["openai/gpt-5"]?.modalities?.input).toContain("image");
+    expect(exportedModels["openai/gpt-5"]?.variants).toHaveProperty("high");
+    expect(exportedModels["openai/gpt-5--fast"]).toBeDefined();
+
+    const invalidMeta = await runWorkerBatch([
+      req("bad-meta", "client.prepare", {
+        ...opencodeParams,
+        models: [{ namespaced: "openai/gpt-5", provider: "openai", id: "gpt-5", inputModalities: [42] }],
+      }),
+    ], ws.env);
+    expect(invalidMeta.responses[0]!.ok).toBe(false);
+    expect(invalidMeta.responses[0]!.error?.code).toBe("INVALID_REQUEST");
+  });
+
+  test("refuses file-cas prepare and apply on invalid UTF-8 bytes without modifying the file", async () => {
+    const ws = createTempWorkspace();
+    const targetPath = join(ws.home, "non-utf8.json");
+    const rawBytes = Buffer.from([0x7b, 0x22, 0x6b, 0x22, 0x3a, 0x22, 0xff, 0xfe, 0x22, 0x7d, 0x0a]);
+    writeFileSync(targetPath, rawBytes);
+    const rawSha = createHash("sha256").update(rawBytes).digest("hex");
+
+    const { responses, exitCode } = await runWorkerBatch([
+      req("utf8-prep", "client.prepare", {
+        mode: "file-cas",
+        targetPath,
+        format: "json",
+        jsonPatch: { ocxMarker: "v1" },
+      }),
+      req("utf8-apply", "client.apply", {
+        mode: "file-cas",
+        targetPath,
+        format: "json",
+        jsonPatch: { ocxMarker: "v1" },
+        expectedExisted: true,
+        expectedPreImageSha256: rawSha,
+      }),
+    ], ws.env);
+
+    expect(exitCode).toBe(0);
+    expect(responses[0]!.ok).toBe(false);
+    expect(responses[0]!.error?.code).toBe("REFUSED");
+    expect(responses[0]!.error?.message).toContain("UTF-8");
+    expect(responses[1]!.ok).toBe(false);
+    expect(responses[1]!.error?.code).toBe("REFUSED");
+    expect(readFileSync(targetPath).equals(rawBytes)).toBe(true);
+  });
+
+  test("codex-app.restart full mode with port preserves macOS lifecycle and forwards port", async () => {
+    resetCodexRestartInFlightForTests();
+    let capturedIo: CodexRestartServiceIo | undefined;
+    let capturedOptions: { port?: number } | undefined;
+    let syncedPort: number | undefined;
+    const signalled: number[] = [];
+    const sshEvents: string[] = [];
+
+    const initialOwner: SshAppServerOwner = { pid: 41, startedAtMs: 100, socket: "/tmp/ocx-test.sock" };
+    const replacementOwner: SshAppServerOwner = { pid: 42, startedAtMs: 200, socket: "/tmp/ocx-test.sock" };
+    let currentOwner: SshAppServerOwner | null = initialOwner;
+    const macSsh: SshAppServerIo = {
+      owner: async () => currentOwner ? { kind: "owned", owner: currentOwner } : { kind: "absent" },
+      ready: async () => true,
+      idle: async () => true,
+      sameProcess: owner => currentOwner?.pid === owner.pid,
+      stop: ({ pid }, signal) => {
+        sshEvents.push(`stop:${pid}:${signal}`);
+        currentOwner = null;
+      },
+      start: async () => {
+        sshEvents.push("start");
+        currentOwner = replacementOwner;
+      },
+      now: () => 1_000,
+      sleep: async () => {},
+    };
+
+    const res = await handleCodexAppRestart("restart-full-port", { mode: "full", port: 14555 }, {
+      performRestart: async (io, options) => {
+        capturedIo = io;
+        capturedOptions = options;
+        return performCodexRestart({
+          ...io,
+          macSsh,
+          syncCatalog: async port => {
+            syncedPort = port;
+            return true;
+          },
+          resetStateCache: () => {},
+          desktopPickerState: async () => "current",
+          catalogBinding: async () => "same",
+          collectState: () => ({
+            state: "stale",
+            catalogMtimeMs: 10,
+            processes: [{ pid: 60, startedAtMs: 1 }, { pid: 70, startedAtMs: 2 }],
+          }),
+          listProcesses: () => [
+            { pid: 60, commandLine: "/Applications/Codex.app/Contents/Resources/codex app-server --listen stdio://" },
+            { pid: 70, commandLine: "/usr/local/bin/codex app-server --listen stdio://" },
+          ],
+          readStartMs: () => new Map([[60, 1], [70, 2]]),
+          restart: targets => {
+            for (const target of targets) signalled.push(target.pid);
+            return { requested: targets.map(t => t.pid), stopped: targets.map(t => t.pid), surviving: [], failed: [] };
+          },
+        }, options);
+      },
+    });
+
+    expect(res.ok).toBe(true);
+    expect(capturedIo).toEqual({});
+    expect(capturedOptions).toEqual({ port: 14555 });
+    expect(syncedPort).toBe(14555);
+    expect(sshEvents).toEqual(["stop:41:SIGTERM", "start"]);
+    expect(signalled).toEqual([60]);
+    if (res.ok) {
+      expect(res.result.mode).toBe("full");
+      expect(res.result.sshAppServer).toBe("restarted");
+      expect(res.result.stopped).toEqual([41, 60]);
+    }
   });
 });

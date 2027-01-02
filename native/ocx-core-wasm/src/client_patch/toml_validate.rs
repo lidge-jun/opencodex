@@ -1,6 +1,6 @@
 //! Structural and value-level syntax validator for TOML 1.0 documents.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use super::toml_lex::{
     HeaderKind, SourceLine, parse_assignment_line, parse_dotted_key, parse_table_header,
@@ -263,8 +263,16 @@ fn strip_value_trailing_comment(raw: &str) -> &str {
             }
             continue;
         }
-        if bytes[i] == b'#' && sq == 0 && cu == 0 {
-            return raw[..i].trim_end();
+        if bytes[i] == b'#' {
+            if sq == 0 && cu == 0 {
+                return raw[..i].trim_end();
+            }
+            if sq > 0 {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
         }
         if bytes[i..].starts_with(b"\"\"\"") {
             quote = Some(b'"');
@@ -430,8 +438,16 @@ fn find_array_elem_end(text: &str, start: usize) -> usize {
             }
             continue;
         }
-        if bytes[i] == b'#' && sq == 0 && cu == 0 {
-            return i;
+        if bytes[i] == b'#' {
+            if sq == 0 && cu == 0 {
+                return i;
+            }
+            if sq > 0 {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
         }
         if bytes[i..].starts_with(b"\"\"\"") {
             quote = Some((b'"', true));
@@ -490,18 +506,16 @@ fn validate_toml_array(val: &str, depth: usize) -> Result<(), PatchError> {
     Ok(())
 }
 
+fn trim_inline_ws(text: &str) -> &str {
+    text.trim_matches(|c| matches!(c, ' ' | '\t'))
+}
+
 fn validate_inline_table(val: &str, depth: usize) -> Result<(), PatchError> {
-    let inner = val[1..val.len() - 1].trim();
+    let inner = trim_inline_ws(&val[1..val.len() - 1]);
     if inner.is_empty() {
         return Ok(());
     }
-    if inner.contains('\n') || inner.contains('\r') {
-        return Err(PatchError::new(
-            PatchErrorCode::InvalidSyntax,
-            "TOML 1.0 inline table cannot span multiple lines",
-        ));
-    }
-    let mut seen = HashSet::new();
+    let mut nodes: HashMap<Vec<ScopeSeg>, NodeKind> = HashMap::new();
     let mut pos = 0usize;
     while pos < inner.len() {
         let (path, next) = parse_dotted_key(inner, pos)?;
@@ -512,15 +526,16 @@ fn validate_inline_table(val: &str, depth: usize) -> Result<(), PatchError> {
                 "expected '=' inside TOML inline table",
             ));
         }
-        if !seen.insert(path) {
-            return Err(PatchError::new(
-                PatchErrorCode::DuplicateKey,
-                "duplicate key inside TOML inline table",
-            ));
-        }
         let val_start = skip_inline_ws(inner, eq + 1);
         let val_end = find_inline_value_end(inner, val_start)?;
-        validate_toml_value_depth(inner[val_start..val_end].trim(), depth)?;
+        let val_slice = trim_inline_ws(&inner[val_start..val_end]);
+        validate_toml_value_depth(val_slice, depth)?;
+        let leaf_kind = if val_slice.starts_with('{') {
+            NodeKind::InlineTable
+        } else {
+            NodeKind::Scalar
+        };
+        insert_assignment_path(&[], &path, leaf_kind, &mut nodes)?;
         pos = skip_inline_ws(inner, val_end);
         if pos < inner.len() {
             if inner.as_bytes()[pos] != b',' {
@@ -546,10 +561,20 @@ fn find_inline_value_end(text: &str, start: usize) -> Result<usize, PatchError> 
     let mut i = start;
     let mut sq = 0usize;
     let mut cu = 0usize;
-    let mut quote: Option<u8> = None;
+    let mut quote: Option<(u8, bool)> = None;
     while i < bytes.len() {
-        if let Some(q) = quote {
-            if q == b'"' && bytes[i] == b'\\' {
+        if let Some((q, multi)) = quote {
+            if multi {
+                let delim: &[u8] = if q == b'"' { b"\"\"\"" } else { b"'''" };
+                if bytes[i..].starts_with(delim) {
+                    i += quote_run_len(bytes, i, q);
+                    quote = None;
+                } else if q == b'"' && bytes[i] == b'\\' {
+                    i += if i + 1 < bytes.len() { 2 } else { 1 };
+                } else {
+                    i += 1;
+                }
+            } else if q == b'"' && bytes[i] == b'\\' {
                 i += if i + 1 < bytes.len() { 2 } else { 1 };
             } else if bytes[i] == q {
                 quote = None;
@@ -559,10 +584,37 @@ fn find_inline_value_end(text: &str, start: usize) -> Result<usize, PatchError> 
             }
             continue;
         }
+        if bytes[i..].starts_with(b"\"\"\"") {
+            quote = Some((b'"', true));
+            i += 3;
+            continue;
+        }
+        if bytes[i..].starts_with(b"'''") {
+            quote = Some((b'\'', true));
+            i += 3;
+            continue;
+        }
         match bytes[i] {
             b'"' | b'\'' => {
-                quote = Some(bytes[i]);
+                quote = Some((bytes[i], false));
                 i += 1;
+            }
+            b'#' if sq > 0 => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'#' if sq == 0 && cu == 0 => {
+                return Err(PatchError::new(
+                    PatchErrorCode::InvalidSyntax,
+                    "comments are not permitted inside TOML 1.0 inline tables",
+                ));
+            }
+            b'\n' | b'\r' if sq == 0 && cu == 0 => {
+                return Err(PatchError::new(
+                    PatchErrorCode::InvalidSyntax,
+                    "TOML 1.0 inline table cannot contain newlines outside value tokens",
+                ));
             }
             b'[' => {
                 sq += 1;

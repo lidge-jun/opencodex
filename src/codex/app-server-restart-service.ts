@@ -108,12 +108,23 @@ export async function readCodexAppServerState(
   return { state: status.state, runningCount: status.processes.length };
 }
 
+interface CodexRestartOptions {
+  port?: number;
+}
+
 export function performCodexRestart(
   io: CodexRestartServiceIo = {},
+  options: CodexRestartOptions = {},
 ): Promise<CodexRestartResponse> {
   if (inFlight) return inFlight;
-  const useMacLifecycle = io.macSsh !== undefined || (process.platform === "darwin" && Object.keys(io).length === 0);
-  const run = (useMacLifecycle ? runMacCodexRestart(io) : runCodexRestart(io)).finally(() => {
+  const hasLifecycleOverride = Object.entries(io).some(
+    ([key, value]) => key !== "listenPort" && value !== undefined,
+  );
+  const useMacLifecycle = io.macSsh !== undefined || (process.platform === "darwin" && !hasLifecycleOverride);
+  const effectiveIo: CodexRestartServiceIo = options.port !== undefined && io.listenPort === undefined
+    ? { ...io, listenPort: () => options.port }
+    : io;
+  const run = (useMacLifecycle ? runMacCodexRestart(effectiveIo) : runCodexRestart(effectiveIo)).finally(() => {
     inFlight = null;
   });
   inFlight = run;
