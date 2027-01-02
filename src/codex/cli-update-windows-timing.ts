@@ -1,6 +1,4 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { appendDebugLogLine } from "../lib/debug-log-buffer";
-import { isDebugEnabled } from "../lib/debug-settings";
 
 type WindowsUpdateTimingPhase = "plan" | "apply";
 
@@ -67,11 +65,10 @@ const TIMING_ENV = "OPENCODEX_CODEX_UPDATE_TIMING";
 const timingStorage = new AsyncLocalStorage<TimingScope>();
 let timingSinkForTests: WindowsCodexUpdateTimingSink | null = null;
 
-function resolveTimingEmission(): { emit: boolean; recordDebugBuffer: boolean } {
-  const debugEnabled = isDebugEnabled();
+function resolveTimingEmission(): boolean {
   const envOptIn = process.env[TIMING_ENV] === "1";
-  const emit = envOptIn || (process.platform === "win32" && debugEnabled);
-  return { emit, recordDebugBuffer: emit && debugEnabled };
+  const debugEnv = process.env.OCX_DEBUG === "1" || process.env.OPENCODEX_DEBUG === "1";
+  return envOptIn || (process.platform === "win32" && debugEnv);
 }
 
 function safeToken(value: string): string {
@@ -145,13 +142,12 @@ async function runWithWindowsCodexUpdateTiming<T>(phase: WindowsUpdateTimingPhas
       return await run();
     } finally {
       const sink = timingSinkForTests;
-      const { emit, recordDebugBuffer } = resolveTimingEmission();
+      const emit = resolveTimingEmission();
       if (emit || sink !== null) {
         const record = snapshotScope(scope);
         const line = formatWindowsCodexUpdateTimingSummary(record);
         if (emit) {
           try {
-            if (recordDebugBuffer) appendDebugLogLine(line);
             console.error(line);
           } catch {
             /* diagnostics must never affect update handling */
