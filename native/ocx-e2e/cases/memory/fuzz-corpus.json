@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "malformedJson": [
+    { "id": "json-empty", "body": "" },
+    { "id": "json-truncated", "body": "{\"model\":\"p1/m1\",\"input\":[{\"role\":\"user\",\"content\":\"hel" },
+    { "id": "json-trailing-comma", "body": "{\"model\":\"p1/m1\",\"stream\":true,}" },
+    { "id": "json-root-null", "body": "null" },
+    { "id": "json-root-array", "body": "[1,2,3]" },
+    { "id": "json-root-string", "body": "\"not-an-object\"" },
+    { "id": "json-root-number", "body": "12345" },
+    { "id": "json-huge-exponent", "body": "{\"model\":\"p1/m1\",\"temperature\":1e9999999}" },
+    { "id": "json-control-char", "body": "{\"model\":\"p1/m1\",\"input\":\"bad\u0000null\"}" },
+    { "id": "json-invalid-utf8", "bodyBase64": "eyJtb2RlbCI6InAxL20xIiwiaW5wdXQiOiL//4CAIn0=" },
+    { "id": "json-deep-nesting", "depth": 180 },
+    { "id": "json-wrong-types", "body": "{\"model\":123,\"stream\":\"yes\",\"input\":{\"bad\":true}}" }
+  ],
+  "malformedSse": [
+    "truncated",
+    "invalid-json",
+    "split-utf8",
+    "binary-garbage",
+    "comment-flood",
+    "double-terminal"
+  ],
+  "malformedPath": [
+    { "id": "path-dotdot", "method": "GET", "rawPath": "/../etc/passwd" },
+    { "id": "path-encoded-dotdot", "method": "GET", "rawPath": "/%2e%2e/%2e%2e/etc/passwd" },
+    { "id": "path-double-encoded", "method": "GET", "rawPath": "/%252e%252e/api/config" },
+    { "id": "path-null-byte", "method": "GET", "rawPath": "/api/logs%00.json" },
+    { "id": "path-backslash", "method": "GET", "rawPath": "/v1/responses/..\\..\\secret" },
+    { "id": "path-bad-percent", "method": "GET", "rawPath": "/readyz%ZZ" },
+    { "id": "path-readyz-encoded-slash", "method": "GET", "rawPath": "/readyz%2F" },
+    { "id": "path-duplicate-usage-query", "method": "GET", "rawPath": "/api/usage?range=today&range=7d&surface=bad" },
+    { "id": "path-overlong-segment", "method": "GET", "overlongSegmentLength": 4096 }
+  ],
+  "malformedWs": [
+    {
+      "id": "ws-missing-key",
+      "rawRequest": "GET /v1/responses HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    },
+    {
+      "id": "ws-bad-version",
+      "rawRequest": "GET /v1/responses HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 99\r\n\r\n"
+    },
+    {
+      "id": "ws-invalid-key-length",
+      "rawRequest": "GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: short\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    },
+    {
+      "id": "ws-rsv-and-bad-opcode-frame",
+      "rawRequest": "GET /v1/responses HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+      "trailingFrameHex": "fb8000000000"
+    },
+    {
+      "id": "ws-truncated-frame",
+      "rawRequest": "GET /v1/responses HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+      "trailingFrameHex": "81fe7fff"
+    },
+    {
+      "id": "ws-unmasked-control-frame",
+      "rawRequest": "GET /v1/responses HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+      "trailingFrameHex": "090568656c6c6f"
+    }
+  ]
+}
