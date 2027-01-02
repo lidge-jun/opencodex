@@ -7,3 +7,6 @@ export type { EngineKind, EngineBlockerKind, EngineBlocker, EngineIdentity, Engi
 export { ENGINE_ROUTE_UNPORTED_CODE, ENGINE_ROUTE_UNPORTED_STATUS } from "./error";
 export type { ApiErrorDetail, ApiErrorEnvelope, ManagementErrorEnvelope, EngineRouteUnportedDetail, EngineRouteUnportedEnvelope } from "./error";
 export type { HealthStatus, ReadyzStatus, HealthzResponse, ReadyzResponse, SystemHealthResponse } from "./health";
+export type { ComboStrategy, ComboEffort } from "./management";
+export { UNIFIED_QUOTA_SCHEMA } from "./quota";
+export type { QuotaSource, QuotaStatus, QuotaDetail, QuotaWindowKind, UnifiedQuotaWindowKind, AntigravityModelFamilyId, AccountQuotaMode, ClaudeExtraUsageStatus, QuotaWindowScope, PassiveKeyLimitDimension, PassiveKeyLimitWindow, QuotaBucket, QuotaGroup, UnifiedAccountQuota, CodexCredits, QuotaCreditPair, UnifiedQuotaCreditsUsd, UnifiedQuotaWindow, UnifiedAntigravityGroup, UnifiedPassiveKeyWindow, UnifiedPassiveKeyLimit, UnifiedProjectionAccountQuota, UnifiedProviderQuota, UnifiedQuotaSnapshot } from "./quota";

@@ -1,3 +1,4 @@
+import type { CodexCredits } from "../../../src/generated/contracts";
 import { confirmedResume, resumeFailure } from "../account-resume";
 import type { TKey } from "../i18n/translation-context";
 import { parseHardLockOverrides, parseHardLockWindows } from "../main-hard-lock-parse";
@@ -42,14 +43,7 @@ export function hardLockThresholds(value: unknown): { short: number; long: numbe
   return { ...DEFAULT_MAIN_HARD_LOCK_THRESHOLDS };
 }
 
-export interface CodexCredits {
-  hasCredits?: boolean;
-  unlimited?: boolean;
-  overageLimitReached?: boolean;
-  balance?: string;
-  approxLocalMessages?: [number, number];
-  approxCloudMessages?: [number, number];
-}
+export type { CodexCredits };
 
 export interface CodexAccountEntry {
   id: string;

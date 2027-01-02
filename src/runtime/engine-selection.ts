@@ -1,18 +1,9 @@
 import { getConfigDir } from "../config/config-dir";
+import type { EngineBlocker, EngineSelection, EngineSelectionResponse } from "../generated/contracts";
 import { homeLeaseSnapshot } from "./home-lease";
 import { HOME_LOCK_UNSUPPORTED, readHomeLeaseDescriptor } from "./home-lease-descriptor";
 
-export interface EngineBlocker {
-  kind: "version" | "home" | "provider";
-  id: string;
-  message: string;
-}
-
-export interface EngineSelection {
-  requested: string;
-  engine: "ts";
-  blockers: EngineBlocker[];
-}
+export type { EngineBlocker, EngineSelection };
 
 /** One decision for the entire proxy. No provider or client can opt into another engine. */
 export function resolveEngineSelection(requested = "ts", lockBlocked = false): EngineSelection {
@@ -38,7 +29,9 @@ export function localEngineSelection(requested?: string, configDir = getConfigDi
   return resolveEngineSelection(requested, restriction === HOME_LOCK_UNSUPPORTED);
 }
 
-export function engineRefusal(engineSelection: EngineSelection) {
+export function engineRefusal(
+  engineSelection: EngineSelection,
+): (EngineSelectionResponse & { ok: false; code: string; error: string }) | null {
   if (!engineSelection.blockers.length) return null;
   return { ok: false, code: "engine_blocked", error: "Engine change blocked. Configuration was not changed.", engineSelection };
 }

@@ -320,6 +320,7 @@ export function buildManagementRouteLedger(routes: readonly ManagementRoute[]): 
       mutates: route.mutates,
       ...(route.mechanism !== undefined ? { mechanism: route.mechanism } : {}),
       ...(route.exempt !== undefined ? { exempt: route.exempt } : {}),
+      ...(route.deprecated !== undefined ? { deprecated: route.deprecated } : {}),
       phase: classification.phase,
       auth,
       engine: classification.engine,

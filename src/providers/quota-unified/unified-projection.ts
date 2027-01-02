@@ -1,4 +1,16 @@
 /** Unified quota backend projection (`GET /api/unified-quotas`, schema `ocx.unified-quotas/1`). */
+import {
+  UNIFIED_QUOTA_SCHEMA,
+  type AntigravityModelFamilyId,
+  type ClaudeExtraUsageStatus,
+  type UnifiedAntigravityGroup,
+  type UnifiedPassiveKeyLimit,
+  type UnifiedProjectionAccountQuota,
+  type UnifiedProviderQuota as GeneratedUnifiedProviderQuota,
+  type UnifiedQuotaSnapshot as GeneratedUnifiedQuotaSnapshot,
+  type UnifiedQuotaWindow,
+  type UnifiedQuotaWindowKind,
+} from "../../generated/contracts";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import type {
   AccountQuotaMode,
@@ -48,7 +60,6 @@ import {
 } from "../account-pool/unified-pool-contract";
 import { isAnthropicOAuthInstance } from "../anthropic-instance";
 import { listPassiveKeyLimits } from "../passive-key-observation";
-import type { PassiveKeyLimitReading } from "../quota/passive-key-limits";
 import { providerRoutingQuota } from "../../server/management/provider-routing-quota";
 import { getRequestLogEntries, type RequestLogEntry } from "../../server/request-log";
 import { emailMaskingEnabled } from "../../lib/privacy";
@@ -69,50 +80,16 @@ import {
 import type { OpenAiPrepaidBalance } from "./openai-prepaid-balance";
 import { projectOpenAiPrepaidBalance } from "./openai-prepaid-projection";
 
-export const UNIFIED_QUOTA_SCHEMA = "ocx.unified-quotas/1" as const;
-
-type UnifiedQuotaWindowKind =
-  | "five_hour"
-  | "weekly"
-  | "monthly"
-  | "credits"
-  | "model_family"
-  | "custom";
-
-type AntigravityModelFamilyId = "gemini" | "claude_gpt" | "other";
-
-export interface UnifiedQuotaWindow {
-  id: string;
-  kind: UnifiedQuotaWindowKind;
-  label: string;
-  displayLabel?: string;
-  usedPercent?: number;
-  remainingPercent?: number;
-  resetAt?: number;
-  scope?: "model";
-  modelId?: string;
-  weeklyAllowancePercent?: number;
-  notInEffect?: boolean;
-  unknownBudget?: boolean;
-  rejected?: boolean;
-  group?: AntigravityModelFamilyId;
-  creditPair?: { used: number; limit: number };
-}
-
-interface UnifiedAntigravityGroup {
-  id: AntigravityModelFamilyId;
-  label: string;
-  windows: UnifiedQuotaWindow[];
-}
+export { UNIFIED_QUOTA_SCHEMA };
+export type { UnifiedPassiveKeyLimit, UnifiedQuotaWindow };
 
 interface UnifiedProviderExtensions {
   antigravityGroups?: UnifiedAntigravityGroup[];
-  claudeExtraUsage?: "enabled" | "disabled" | "exhausted";
+  claudeExtraUsage?: ClaudeExtraUsageStatus;
   codexWindows?: {
     fiveHour?: UnifiedQuotaWindow;
     weekly?: UnifiedQuotaWindow;
   };
-  /** Present for `openai-apikey` only; an unavailable balance carries a reason and no amount. */
   openaiPrepaidBalance?: OpenAiPrepaidBalance;
   grokCredits?: ProviderQuotaCreditsUsd;
   museMsp?: {
@@ -122,55 +99,27 @@ interface UnifiedProviderExtensions {
   };
 }
 
-export interface UnifiedAccountQuota {
-  accountId: string;
-  label: string;
-  plan?: string;
-  active: boolean;
-  paused: boolean;
-  needsReauth: boolean;
+export interface UnifiedAccountQuota extends Omit<UnifiedProjectionAccountQuota, "quotaMode" | "quotaFailure" | "quotaUnknownReason"> {
   quotaMode: AccountQuotaMode;
-  quotaUnavailable?: boolean;
   quotaFailure?: QuotaFailureCode;
   quotaUnknownReason?: QuotaUnknownReason;
-  quotaReadAt?: number;
-  updatedAt?: number;
-  /** Live cooldown state of this account. Absent when the pool tracks none for it. */
   circuitState?: PoolCircuitState;
-  windows: UnifiedQuotaWindow[];
 }
 
-export interface UnifiedPassiveKeyLimit {
-  provider: string;
-  keyId: string;
-  model: string;
-  windows: PassiveKeyLimitReading[];
-}
-
-export interface UnifiedProviderQuota {
-  provider: string;
-  label: string;
-  adapter: string;
+export interface UnifiedProviderQuota extends Omit<GeneratedUnifiedProviderQuota, "authMode" | "accounts" | "passiveKeyLimits" | "creditsUsd"> {
   authMode?: OcxProviderConfig["authMode"];
-  source?: string;
-  observed: boolean;
-  updatedAt?: number;
-  windows: UnifiedQuotaWindow[];
   accounts: UnifiedAccountQuota[];
   passiveKeyLimits: UnifiedPassiveKeyLimit[];
-  /** Combined cooldown state of the provider's accounts or keys. Absent when it has no pool. */
   circuitState?: PoolCircuitState;
   routingQuota?: ProviderRoutingQuota;
   aggregation?: CodexCapacityAggregation;
   creditsUsd?: ProviderQuotaCreditsUsd;
   workbuddyCredits?: WorkBuddyCreditBalance;
-  claudeExtraUsage?: "enabled" | "disabled" | "exhausted";
   extensions?: UnifiedProviderExtensions;
 }
 
-export interface UnifiedQuotaSnapshot {
+export interface UnifiedQuotaSnapshot extends Omit<GeneratedUnifiedQuotaSnapshot, "schema" | "providers" | "passiveKeyLimits"> {
   schema: typeof UNIFIED_QUOTA_SCHEMA;
-  generatedAt: number;
   providers: UnifiedProviderQuota[];
   passiveKeyLimits: UnifiedPassiveKeyLimit[];
 }

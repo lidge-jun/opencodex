@@ -51,6 +51,12 @@ type NonLiteralMechanism =
   | "ends-with"
   | "regex";
 
+export interface RouteDeprecation {
+  readonly since: string;
+  readonly replacement: string;
+  readonly reason: string;
+}
+
 export interface ManagementRoute {
   readonly method: HttpMethod;
   readonly path: string;
@@ -59,6 +65,7 @@ export interface ManagementRoute {
   readonly mutates: boolean;
   readonly mechanism?: NonLiteralMechanism;
   readonly exempt?: RouteExemption;
+  readonly deprecated?: RouteDeprecation;
 }
 
 export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
@@ -88,9 +95,9 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "POST", path: "/api/codex-auth/login", module: "codex/auth-api/routes", mutates: true },
   { method: "POST", path: "/api/codex-auth/login/cancel", module: "codex/auth-api/routes", mutates: true },
   { method: "POST", path: "/api/codex-auth/login/code", module: "codex/auth-api/routes", mutates: true },
-  { method: "POST", path: "/api/codex-auth/reset-credits/consume", module: "codex/auth-api/routes", mutates: true, exempt: { reason: "session-only", why: "Spending a ChatGPT reset credit requires a human dashboard session (codex/auth-api/routes.ts consumeResetCreditRoute); the admin token is refused." } },
+  { method: "POST", path: "/api/codex-auth/reset-credits/consume", module: "codex/auth-api/routes", mutates: true, exempt: { reason: "session-only", why: "Spending a ChatGPT reset credit requires a human dashboard session (codex/auth-api/routes.ts consumeResetCreditRoute); the admin token is refused." }, deprecated: { since: "2.100.0", replacement: "POST /api/codex-auth/reset-credits/consume-confirmed", reason: "Superseded by receipt-confirmed credit redemption; kept for 1 stable release notice." } },
   { method: "POST", path: "/api/codex-auth/reset-credits/consume-confirmed", module: "codex/auth-api/routes", mutates: true, exempt: { reason: "session-only", why: "Spending a ChatGPT reset credit requires a human dashboard session (codex/auth-api/routes.ts consumeResetCreditRoute); the admin token is refused." } },
-  { method: "POST", path: "/api/codex-auth/reset-credits/consume-selected", module: "codex/auth-api/routes", mutates: true, exempt: { reason: "session-only", why: "Spending a ChatGPT reset credit requires a human dashboard session (codex/auth-api/routes.ts consumeResetCreditRoute); the admin token is refused." } },
+  { method: "POST", path: "/api/codex-auth/reset-credits/consume-selected", module: "codex/auth-api/routes", mutates: true, exempt: { reason: "session-only", why: "Spending a ChatGPT reset credit requires a human dashboard session (codex/auth-api/routes.ts consumeResetCreditRoute); the admin token is refused." }, deprecated: { since: "2.100.0", replacement: "POST /api/codex-auth/reset-credits/consume-confirmed", reason: "Superseded by receipt-confirmed credit redemption; kept for 1 stable release notice." } },
   { method: "PUT", path: "/api/codex-auth/accounts/alias", module: "codex/auth-api/routes", mutates: true },
   { method: "PUT", path: "/api/codex-auth/accounts/pause", module: "codex/auth-api/routes", mutates: true },
   { method: "PUT", path: "/api/codex-auth/accounts/pause-exhausted", module: "codex/auth-api/routes", mutates: true },
@@ -181,8 +188,8 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "PUT", path: "/api/orca/route", module: "server/management/orca-routes", mutates: true, exempt: { reason: "session-only", why: "Changing the next Orca launch requires the local dashboard session." } },
   { method: "POST", path: "/api/orca/launch", module: "server/management/orca-routes", mutates: true, exempt: { reason: "session-only", why: "Starting the installed Orca app requires an explicit action in a local dashboard session." } },
   // server/management/aside-profile-routes
-  { method: "GET", path: "/api/client-integrations/aside", module: "server/management/aside-profile-routes", mutates: false, mechanism: "path-constant", exempt: { reason: "compatibility-alias", why: "Legacy Aside status alias; the current CLI reads the same aggregate through GET /api/client-integrations/aside/profiles." } },
-  { method: "PUT", path: "/api/client-integrations/aside", module: "server/management/aside-profile-routes", mutates: true, mechanism: "path-constant", exempt: { reason: "compatibility-alias", why: "Legacy Aside toggle alias; the current CLI uses PUT /api/client-integrations/aside/profiles so older servers cannot mistake a bulk request for a current-account toggle." } },
+  { method: "GET", path: "/api/client-integrations/aside", module: "server/management/aside-profile-routes", mutates: false, mechanism: "path-constant", exempt: { reason: "compatibility-alias", why: "Legacy Aside status alias; the current CLI reads the same aggregate through GET /api/client-integrations/aside/profiles." }, deprecated: { since: "2.100.0", replacement: "GET /api/client-integrations/aside/profiles", reason: "Legacy Aside status alias; kept for 1 stable release notice." } },
+  { method: "PUT", path: "/api/client-integrations/aside", module: "server/management/aside-profile-routes", mutates: true, mechanism: "path-constant", exempt: { reason: "compatibility-alias", why: "Legacy Aside toggle alias; the current CLI uses PUT /api/client-integrations/aside/profiles so older servers cannot mistake a bulk request for a current-account toggle." }, deprecated: { since: "2.100.0", replacement: "PUT /api/client-integrations/aside/profiles", reason: "Legacy Aside toggle alias; kept for 1 stable release notice." } },
   { method: "GET", path: "/api/client-integrations/aside/profiles", module: "server/management/aside-profile-routes", mutates: false, mechanism: "path-constant" },
   { method: "PUT", path: "/api/client-integrations/aside/profiles", module: "server/management/aside-profile-routes", mutates: true, mechanism: "path-constant" },
   { method: "POST", path: "/api/client-integrations/aside/sync", module: "server/management/aside-profile-routes", mutates: true },
@@ -235,7 +242,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "POST", path: "/api/sync", module: "server/management/config-action-routes", mutates: true },
   { method: "POST", path: "/api/update/run", module: "server/management/config-action-routes", mutates: true },
   { method: "POST", path: "/api/windows-tray", module: "server/management/config-action-routes", mutates: true, exempt: { reason: "local-transport", why: "ocx tray install, start, stop and uninstall run the same Windows tray actions in process and never fetch this route." } },
-  { method: "PUT", path: "/api/config", module: "server/management/config-read-routes", mutates: true, exempt: { reason: "disabled", why: "Returns 405 by design; provider changes go through POST /api/providers." } },
+  { method: "PUT", path: "/api/config", module: "server/management/config-read-routes", mutates: true, exempt: { reason: "disabled", why: "Returns 405 by design; provider changes go through POST /api/providers." }, deprecated: { since: "2.100.0", replacement: "POST /api/providers", reason: "Full config PUT returns 405 by design; kept for 1 stable release notice." } },
   { method: "PUT", path: "/api/settings", module: "server/management/config-settings-routes", mutates: true },
   { method: "PUT", path: "/api/auto-review-settings", module: "server/management/config-mutation-settings-routes", mutates: true },
   { method: "PUT", path: "/api/shadow-call-settings", module: "server/management/config-mutation-settings-routes", mutates: true },
@@ -317,7 +324,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "POST", path: "/api/model-discovery/acknowledge", module: "server/management/model-discovery-routes", mutates: true },
   { method: "POST", path: "/api/model-discovery/refresh", module: "server/management/model-discovery-routes", mutates: true },
   { method: "PUT", path: "/api/default-aliases", module: "server/management/model-alias-routes", mutates: true },
-  { method: "PUT", path: "/api/disabled-models", module: "server/management/model-client-config-routes", mutates: true, exempt: { reason: "compatibility-alias", why: "Replaces the whole hidden-model list. The dashboard and ocx models enable and disable change named models through PUT /api/model-visibility instead." } },
+  { method: "PUT", path: "/api/disabled-models", module: "server/management/model-client-config-routes", mutates: true, exempt: { reason: "compatibility-alias", why: "Replaces the whole hidden-model list. The dashboard and ocx models enable and disable change named models through PUT /api/model-visibility instead." }, deprecated: { since: "2.100.0", replacement: "PUT /api/model-visibility", reason: "Legacy full-list replacement; kept for 1 stable release notice." } },
   { method: "PUT", path: "/api/model-discovery", module: "server/management/model-discovery-routes", mutates: true },
   { method: "PUT", path: "/api/model-presets", module: "server/management/model-selection-routes", mutates: true },
   { method: "PUT", path: "/api/model-settings", module: "server/management/model-settings-routes", mutates: true },

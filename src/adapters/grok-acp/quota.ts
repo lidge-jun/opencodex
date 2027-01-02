@@ -2,7 +2,7 @@
 // `quota_exhausted`, `unavailable`, `error`) for `Grok Build (ACP)` (`grok-acp`).
 import { getConfigDir } from "../../config/paths";
 import { markDisplayOnlyQuota, type ProviderQuota, type ProviderQuotaWindow } from "../../providers/quota-types";
-import { usedPercentFromFraction } from "../../providers/quota-unified/types";
+import { usedPercentFromFraction, type QuotaStatus as GrokAcpQuotaStatus } from "../../providers/quota-unified/types";
 import type { OcxProviderConfig } from "../../types";
 import { ACP_AUTH_REQUIRED } from "../acp-core/framing";
 import {
@@ -27,8 +27,6 @@ import { GROK_ACP_DISPLAY_NAME, GROK_ACP_PROVIDER_ID } from "./metadata";
 import { grokProfileStore, launchForGrokProfile } from "./profiles";
 import { disabledFeatures } from "../../features/kill-switches";
 import { disabledProviderMessage } from "../../features/provider-kill-switch";
-
-type GrokAcpQuotaStatus = "ok" | "needs_login" | "not_eligible" | "unavailable" | "error";
 
 type GrokAcpQuotaSource = "grok_usage_json" | "grok_billing_credits";
 

@@ -1,3 +1,4 @@
+import type { ComboEffort as OcxComboDefaultEffort, ComboStrategy as OcxComboStrategy } from "../generated/contracts";
 import type { OcxProviderConfig } from "./provider";
 import type { CodexAccount, CodexAccountLoginConfig } from "./accounts";
 import type { AnthropicAccountPoolConfig, OcxAccountPoolRotationStrategy } from "./anthropic-account-pool";
@@ -778,8 +779,7 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   fallback?: OcxFallbackConfig;
 }
 
-export type OcxComboStrategy = "failover" | "round-robin" | "random" | "least-used" | "reset-window" | "jev";
-export type OcxComboDefaultEffort = "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+export type { OcxComboStrategy, OcxComboDefaultEffort };
 export type OcxComboDefaultEffortMode = "fallback" | "force";
 
 /** How a combo derives the reasoning ladder it publishes to the picker. */

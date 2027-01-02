@@ -4,6 +4,7 @@ import { SUPPORTED_NATIVE_OPENAI_SLUGS } from "../../src/codex/catalog/native-mo
 import { PROVIDER_QUOTA_MAX_AGE_MS } from "../../src/providers/quota-types";
 import { normalizeJevSessionPin, type JevSessionPinConfig } from "../../src/combos/jev-session-pin-config";
 import { isComboSpeedTiers, type OcxComboSpeedTier } from "../../src/types/combo-speed-tier";
+import type { ComboEffort, ComboStrategy } from "../../src/generated/contracts";
 import { isJevCostTier, type JevCostTier } from "../../src/combos/jev-decision-contract";
 import type { TKey } from "./i18n/translation-context";
 import {
@@ -17,11 +18,9 @@ import {
   jevDecisionModelForbidden,
 } from "./jev-decision-service";
 
-export type ComboStrategy = "failover" | "round-robin" | "random" | "least-used" | "reset-window" | "jev";
-export type ComboEffort = "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+export type { ComboStrategy, ComboEffort };
 
 export const COMBO_EFFORTS: ComboEffort[] = ["low", "medium", "high", "xhigh", "max", "ultra"];
-/** Mirrors OcxComboStrategy in src/types/config.ts. */
 export const COMBO_STRATEGIES: readonly ComboStrategy[] = [
   "failover",
   "round-robin",

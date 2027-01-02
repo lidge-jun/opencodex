@@ -1,5 +1,6 @@
 import type { RefObject } from "react";
 import { useEffect, useRef } from "react";
+import type { SystemHealthResponse } from "../../../src/generated/contracts";
 import {
   DEFAULT_VISION_TIMEOUT_MS,
   MAX_VISION_TIMEOUT_MS,
@@ -38,13 +39,10 @@ export async function requireJson<T>(res: Response, fallbackMessage?: string): P
   return data;
 }
 
-export interface HealthData {
-  status: string;
-  version: string;
-  uptime: number;
-  engineSelection?: unknown;
-  engineSelectionUnavailable?: boolean;
-}
+export type HealthData = Pick<
+  SystemHealthResponse,
+  "status" | "version" | "uptime" | "engineSelection" | "engineSelectionUnavailable"
+> & Partial<Pick<SystemHealthResponse, "service" | "pid">>;
 export interface ProviderInfo { name: string; adapter: string; baseUrl: string; defaultModel?: string; hasApiKey: boolean; authMode?: string; disabled?: boolean; nativeOnlyCompaction?: boolean }
 export interface ModelInfo { id: string; provider: string; namespaced: string; owned_by?: string; reasoningEfforts?: string[]; native?: boolean; disabled?: boolean; compactionRecoveryRedirected?: true }
 export interface SettingsData {

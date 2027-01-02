@@ -1,4 +1,5 @@
 import { runtimeHealth } from "../runtime-capabilities";
+import type { HealthzResponse, ReadyzResponse } from "../../generated/contracts";
 import { expectedBuildRefusal } from "../expected-build";
 import { CAPABILITIES_PROOF_HEADER, capabilitiesProof } from "../../lib/runtime-capability-proof";
 import { preSend } from "../responses/pre-send";
@@ -636,7 +637,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
           providerReloadCapability: LOCAL_PROVIDER_RELOAD_CAPABILITY_VERSION,
           asideSyncCapability: LOCAL_ASIDE_SYNC_CAPABILITY_VERSION,
           guiPairCapability: GUI_PAIR_CAPABILITY_VERSION,
-        }, 200, req, policy);
+        } satisfies HealthzResponse & Record<string, unknown>, 200, req, policy);
         const challenge = req.headers.get(LOCAL_ATTESTATION_CHALLENGE_HEADER);
         if (challenge) {
           const proof = createLocalAttestationProof(localAttestationSecret, challenge, process.pid, healthPort);
@@ -662,7 +663,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         // sync). Report pending so `ocx ready --wait` and external supervisors
         // keep polling instead of promoting a proxy that is draining.
         const status = isDraining() ? "pending" : readinessGate.getStatus();
-        const body = {
+        const body: ReadyzResponse = {
           service: "opencodex",
           version: VERSION,
           uptime: process.uptime(),

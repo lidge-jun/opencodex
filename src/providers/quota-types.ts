@@ -1,3 +1,4 @@
+import type { UnifiedQuotaCreditsUsd } from "../generated/contracts";
 // Provider quota shapes, split out of `quota.ts` so a provider-specific quota module can describe its
 // result without importing the aggregator that will consume it.
 
@@ -65,14 +66,7 @@ export interface ProviderQuotaWindow {
   rejected?: true;
 }
 
-export interface ProviderQuotaCreditsUsd {
-  used: number;
-  limit: number;
-  remaining: number;
-  percent: number;
-  expiresAt?: number;
-  unlimited?: boolean;
-}
+export type ProviderQuotaCreditsUsd = UnifiedQuotaCreditsUsd;
 
 export interface CursorPlanMetadata {
   planName?: string;

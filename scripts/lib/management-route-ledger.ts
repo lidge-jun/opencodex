@@ -66,6 +66,7 @@ export interface ManagementRouteLedgerEntry {
   readonly mutates: boolean;
   readonly mechanism?: ManagementRoute["mechanism"];
   readonly exempt?: ManagementRoute["exempt"];
+  readonly deprecated?: ManagementRoute["deprecated"];
   readonly phase: RoutePhase;
   readonly auth: ManagementRouteAuth;
   readonly engine: RouteEngine;
@@ -182,6 +183,21 @@ function checkRegistryMetadataMatch(
   if (JSON.stringify(entry.exempt ?? null) !== JSON.stringify(expected.exempt ?? null)) {
     errors.push(`${label}: exempt metadata mismatch`);
   }
+  if (JSON.stringify(entry.deprecated ?? null) !== JSON.stringify(expected.deprecated ?? null)) {
+    errors.push(`${label}: deprecated metadata mismatch`);
+  }
+  if (entry.deprecated !== undefined) {
+    const { since, replacement, reason } = entry.deprecated;
+    if (typeof since !== "string" || !since.trim()) {
+      errors.push(`${label}: deprecated.since must be non-empty`);
+    }
+    if (typeof reason !== "string" || !reason.trim()) {
+      errors.push(`${label}: deprecated.reason must be non-empty`);
+    }
+    if (typeof replacement !== "string" || !/^(?:GET|POST|PUT|PATCH|DELETE|HEAD) \/api\//.test(replacement)) {
+      errors.push(`${label}: deprecated.replacement must match "METHOD /api/..."`);
+    }
+  }
 }
 
 function validateRegistryRoutes(
@@ -218,6 +234,14 @@ function validateRegistryRoutes(
   for (const route of registryRoutes) {
     const key = routeKey(route.method, route.path);
     if (!seen.has(key)) errors.push(`missing ledger entry for registered route: ${key}`);
+    if (route.deprecated) {
+      const target = expectedByKey.get(route.deprecated.replacement);
+      if (!target) {
+        errors.push(`${key}: deprecated.replacement "${route.deprecated.replacement}" is not in MANAGEMENT_ROUTES`);
+      } else if (target.deprecated) {
+        errors.push(`${key}: deprecated.replacement "${route.deprecated.replacement}" is itself deprecated`);
+      }
+    }
   }
   return seen;
 }

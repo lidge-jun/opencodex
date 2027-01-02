@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MANAGEMENT_ROUTES } from "../../src/server/management/route-registry";
+import { handleManagementAPI } from "../../src/server/management-api";
 import {
   scanBackgroundLifecycleStarters,
   validateBackgroundJobsFiles,
@@ -16,6 +17,7 @@ import {
   type ManagementRouteLedger,
 } from "../../scripts/lib/management-route-ledger";
 import { scanPathConstantRoutes } from "../helpers/management-route-scan";
+import { ManagementRequest } from "../helpers/management-auth";
 import { repoPath, repoRoot } from "../helpers/repo-root";
 
 function readRouteLedger(): ManagementRouteLedger {
@@ -113,6 +115,66 @@ describe("management route ledger contract", () => {
     expect(errors.some(err => err.includes('engine="partial" requires non-empty pending[]'))).toBe(true);
     expect(errors.some(err => err.includes('pending is only allowed when engine="partial"'))).toBe(true);
     expect(errors.some(err => err.includes("src/server/does-not-exist.ts does not exist"))).toBe(true);
+  });
+
+  test("validates deprecation metadata in the ledger and emits RFC deprecation headers without breaking callers", async () => {
+    const ledger = readRouteLedger();
+    const deprecated = MANAGEMENT_ROUTES.filter(route => route.deprecated !== undefined);
+    expect(deprecated.length).toBeGreaterThanOrEqual(4);
+    for (const route of deprecated) {
+      const ledgerEntry = ledger.routes.find(item => item.method === route.method && item.path === route.path);
+      expect(ledgerEntry?.deprecated).toEqual(route.deprecated);
+    }
+
+    const badDeprecatedRoutes = MANAGEMENT_ROUTES.map((route, idx) =>
+      idx === 0
+        ? { ...route, deprecated: { since: "", replacement: "PUT /api/does-not-exist", reason: "" } }
+        : route);
+    const badLedger = {
+      ...ledger,
+      routes: ledger.routes.map((entry, idx) =>
+        idx === 0
+          ? { ...entry, deprecated: { since: "", replacement: "PUT /api/does-not-exist", reason: "" } }
+          : entry),
+    };
+    const deprecationErrors = validateManagementRouteLedger(badLedger, badDeprecatedRoutes);
+    expect(deprecationErrors.some(err => err.includes("deprecated.since must be non-empty"))).toBe(true);
+    expect(deprecationErrors.some(err => err.includes("deprecated.reason must be non-empty"))).toBe(true);
+    expect(deprecationErrors.some(err => err.includes("is not in MANAGEMENT_ROUTES"))).toBe(true);
+
+    const config = { port: 10199, hostname: "127.0.0.1", providers: {}, defaultProvider: "openai" } as unknown as Parameters<typeof handleManagementAPI>[2];
+    const invoke = async (method: string, path: string, body?: unknown) => {
+      const req = new ManagementRequest(`http://127.0.0.1:10199${path}`, {
+        method,
+        ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }),
+      });
+      const res = await handleManagementAPI(req, new URL(req.url), config);
+      expect(res, `${method} ${path}`).not.toBeNull();
+      return res!;
+    };
+
+    const deprecatedCases: ReadonlyArray<readonly [string, string, string, number, unknown?]> = [
+      ["PUT", "/api/config", "/api/providers", 405],
+      ["PUT", "/api/disabled-models", "/api/model-visibility", 400, { models: "not-an-array" }],
+      ["POST", "/api/codex-auth/reset-credits/consume", "/api/codex-auth/reset-credits/consume-confirmed", 403, {}],
+      ["POST", "/api/codex-auth/reset-credits/consume-selected", "/api/codex-auth/reset-credits/consume-confirmed", 403, {}],
+    ];
+    for (const [method, path, successorPath, expectedStatus, body] of deprecatedCases) {
+      const res = await invoke(method, path, body);
+      expect(res.status, `${method} ${path}`).toBe(expectedStatus);
+      expect(res.headers.get("deprecation"), `${method} ${path}`).toBe("true");
+      expect(res.headers.get("link"), `${method} ${path}`).toContain(`<${successorPath}>; rel="successor-version"`);
+    }
+
+    const activeCases: ReadonlyArray<readonly [string, string, unknown?]> = [
+      ["GET", "/api/config"],
+      ["PUT", "/api/model-visibility", {}],
+      ["POST", "/api/codex-auth/reset-credits/consume-confirmed", {}],
+    ];
+    for (const [method, path, body] of activeCases) {
+      const res = await invoke(method, path, body);
+      expect(res.headers.get("deprecation"), `${method} ${path}`).toBeNull();
+    }
   });
 });
 
