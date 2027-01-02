@@ -40,5 +40,5 @@ export function pump(source: ReadableStream<Uint8Array>, stage: Stage) {
       stage.stop();
       return reader.cancel(reason);
     },
-  });
+  }, { highWaterMark: 0 });
 }

@@ -16,7 +16,7 @@ import {
 } from "../../src/server/sse-payload-rewrite";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";
 import { fixturePath } from "../helpers/repo-root";
-import { relaySseWithFailedTail } from "../../src/server/relay";
+import { relaySseWithFailedTail, responseWithDeferredRequestLog } from "../../src/server/relay";
 
 function streamFromText(text: string): ReadableStream<Uint8Array> {
   const chunk = new TextEncoder().encode(text);
@@ -670,6 +670,19 @@ describe("reply label stream rewrite", () => {
     const body = { object: "response", id: "r", status: "completed", ...structuredClone(copy) };
     const labeledBody = { ...body, output_text: text + label, output: [{ ...reply, content: [{ ...part, text: text + label }] }] };
     expect(JSON.parse(await decorate(JSON.stringify(body), { type: "application/json" }))).toEqual(labeledBody);
+    for (const read of [false, true]) {
+      const logs: unknown[] = [];
+      let pulls = 0;
+      const source = new ReadableStream({ pull(c) { pulls++; c.enqueue(Buffer.from(JSON.stringify(body))); c.close(); } }, { highWaterMark: 0 });
+      const logged = responseWithDeferredRequestLog(new Response(source, { headers: { "content-type": "application/json" } }),
+        "r", 0, { model: "m", provider: "p" }, entry => logs.push([entry.status, entry.closeReason]));
+      const out = decorateReply(logged, () => label);
+      await Bun.sleep(0);
+      expect(pulls).toBe(0);
+      if (read) expect(JSON.parse(await out.text())).toEqual(labeledBody);
+      else await out.body!.cancel("client left");
+      expect(logs).toEqual([read ? [200, "non_stream"] : [499, "client_cancel"]]);
+    }
     const raw = Buffer.from(encode(numbered(replyStream([], copy)), "\r\n") + "data: [DONE]\r\n\r\n");
     for (const stride of [1, 2, 5, 29, 64, 8192]) {
       const chunks = new ReadableStream({ start(c) { for (let i = 0; i < raw.length; i += stride) c.enqueue(raw.subarray(i, i + stride)); c.close(); } });
