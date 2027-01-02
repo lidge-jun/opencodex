@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 132 built-in presets: 107 key-based, 19 OAuth, five local, and one default
+opencodex ships 133 built-in presets: 108 key-based, 19 OAuth, five local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -246,6 +246,18 @@ default; choose another discovered model if your key does not allow it. The prov
 prefixes remain separate: `tokenlab/gpt-5.6-terra` sends `gpt-5.6-terra` upstream.
 TokenLab's [terms](https://tokenlab.sh/tos) and [privacy policy](https://tokenlab.sh/privacy-policy)
 apply to requests sent to this service.
+
+**[Scenepond](https://open.scenepond.ai)** is a pay-as-you-go OpenAI-compatible gateway starting
+from a $1 prepaid balance (no monthly subscription). Create an
+[API key](https://open.scenepond.ai/keys), select **Scenepond** in `ocx init` or the dashboard's
+**Add provider** picker (or run `ocx provider add scenepond`), and paste your `sk-...` key or
+`${SCENEPOND_API_KEY}`. The preset targets `https://open.scenepond.ai/v1` over `openai-chat`.
+`GET /v1/models` rejects missing or invalid Bearer tokens with `401`, so key validation works
+during login; live discovery is disabled because `/v1/models` also lists asynchronous media task
+models (`scenepond-task`). Seeded chat models are `deepseek-flash` (default), `deepseek-v4-pro`,
+`gpt-6-luna`, `gpt-6-sol`, `gpt-6.1-sol`, and `gpt-6-astra`. See the
+[terms](https://open.scenepond.ai/user-agreement) and
+[privacy policy](https://open.scenepond.ai/privacy-policy). Maintained by `@lingozhi`; report endpoint, auth, or catalog issues via [GitHub issues](https://github.com/lingozhi/scenepond-mcp/issues).
 
 **Modelflare** is an OpenAI-compatible relay at `https://modelflare.dev/v1`. Select **Modelflare**
 in `ocx init` or the dashboard's **Add provider** picker, or run `ocx provider add modelflare`, and
