@@ -22,36 +22,41 @@ export function charsPerToken(modelId?: string): number {
 /** Chars per token for CJK text, applied to the CJK characters alone. */
 const CJK_CHARS_PER_TOKEN = 1.5;
 
-// Reuse a sticky Unicode matcher so astral Han needs no substring or per-character regex.
-const SUPPLEMENTARY_HAN = /\p{Script=Han}/uy;
+// A run must stop before BMP Han like 々, which falls outside the ranges below.
+const SUPPLEMENTARY_HAN = /[\p{Script=Han}&&[\u{10000}-\u{10ffff}]]+/vy;
+
+const BMP_CJK = new Uint8Array(0x10000 / 8);
+
+for (const [first, last] of [
+  [0x1100, 0x11ff], [0x3040, 0x30ff], [0x3130, 0x318f],
+  [0x3400, 0x4dbf], [0x4e00, 0x9fff], [0xac00, 0xd7a3],
+] as const) {
+  for (let code = first; code <= last; code++) BMP_CJK[code >>> 3] |= 1 << (code & 7);
+}
 
 /**
- * Count CJK characters exactly, in one pass, with no allocation and no regex object per char.
- *
  * Ranges: Hangul syllables and jamo, BMP CJK ideographs, hiragana/katakana, and astral Han.
  * Surrogate pairs (rare CJK extensions beyond the BMP) are counted as their two code units,
  * which slightly over-counts them — again the safe direction.
  */
 export function countCjk(text: string): number {
+  // UTF-8 bytes equal UTF-16 code units only for ASCII.
+  if (text.charCodeAt(0) < 0x80 && Buffer.byteLength(text) === text.length) return 0;
+
   let cjk = 0;
   for (let i = 0; i < text.length; i++) {
     const c = text.charCodeAt(i);
-    if (c >= 0xd800 && c <= 0xdbff) {
+
+    if ((c & 0xfc00) === 0xd800) {
       SUPPLEMENTARY_HAN.lastIndex = i;
       if (SUPPLEMENTARY_HAN.test(text)) {
-        cjk += 2;
-        i++;
+        cjk += SUPPLEMENTARY_HAN.lastIndex - i;
+        i = SUPPLEMENTARY_HAN.lastIndex - 1;
         continue;
       }
     }
-    if (
-      (c >= 0xac00 && c <= 0xd7a3)
-      || (c >= 0x1100 && c <= 0x11ff)
-      || (c >= 0x3130 && c <= 0x318f)
-      || (c >= 0x4e00 && c <= 0x9fff)
-      || (c >= 0x3400 && c <= 0x4dbf)
-      || (c >= 0x3040 && c <= 0x30ff)
-    ) cjk++;
+
+    cjk += (BMP_CJK[c >>> 3] >>> (c & 7)) & 1;
   }
   return cjk;
 }

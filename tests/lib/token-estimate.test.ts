@@ -16,9 +16,9 @@ describe("supplementary Han token estimates", () => {
   }
 
   test("mixed supplementary Han, Hangul and Latin keep the existing model ratios", () => {
-    const text = "abc".repeat(30) + "한".repeat(20) + String.fromCodePoint(0x20000).repeat(10);
+    const text = "abc".repeat(30) + "한".repeat(20) + String.fromCodePoint(0x20000).repeat(10) + "々".repeat(8);
     for (const model of [undefined, "gpt-5", "claude-sonnet-5", "kiro/kiro-auto"]) {
-      expect(estimateTokens(text, model)).toBe(estimateTokensFromCharacterCounts(90, 40, model));
+      expect(estimateTokens(text, model)).toBe(estimateTokensFromCharacterCounts(98, 40, model));
     }
   });
 
@@ -50,6 +50,18 @@ describe("script-segmented ratio", () => {
     const cjk = cjkOf(s);
     return Math.ceil((s.length - cjk) / latin + cjk / 1.5);
   };
+
+  test("every BMP code unit keeps its script weight", () => {
+    const mismatches: number[] = [];
+
+    for (let code = 0; code <= 0xffff; code++) {
+      const text = String.fromCharCode(code).repeat(4);
+
+      if (estimateTokens(text) !== expected(text, 4)) mismatches.push(code);
+    }
+
+    expect(mismatches).toEqual([]);
+  });
 
   test("pre-counted script buckets preserve estimates without replacement strings", () => {
     expect(estimateTokensFromCharacterCounts(10, 3, "kiro/kiro-auto"))
