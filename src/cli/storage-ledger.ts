@@ -203,11 +203,22 @@ function formatFieldTable(rows: readonly UsageLedgerFieldStat[]): string[] {
   ];
 }
 
-function fieldReportLines(report: UsageLedgerFieldReport): string[] {
+interface IncompleteLedgerHistory {
+  waitingRowBytes: number;
+  strandedRows?: boolean;
+}
+
+function fieldReportLines(report: UsageLedgerFieldReport, incomplete?: IncompleteLedgerHistory): string[] {
   const lines = [
     `Total bytes: ${report.totalBytes} (${formatBytes(report.totalBytes)}), lines: ${report.lines} (parsed: ${report.parsedLines}, blank: ${report.blankLines}, malformed: ${report.malformedLines}, oversized: ${report.oversizedLines})`,
     `Accounting: fields ${report.attributedBytes} B + framing ${report.framingBytes} B + unparsed ${report.unparsedBytes} B = ${report.totalBytes} B`,
   ];
+  if (incomplete) {
+    const detail = incomplete.strandedRows
+      ? "stranded rows from an interrupted restore are not included; run `ocx storage ledger status` for recovery steps."
+      : `late rows are not included yet. ${FINISH_HINT}`;
+    lines.push(`Warning: ${incomplete.waitingRowBytes} bytes of ${detail}`);
+  }
   if (report.fields.length > 0) {
     lines.push("Top-level fields:", ...formatFieldTable(report.fields));
   }
@@ -221,9 +232,18 @@ async function fields(argv: string[]): Promise<void> {
   const args = [...argv];
   const wantsJson = takeFlag(args, "--json");
   rejectArgs(args, STORAGE_LEDGER_USAGE);
-  const { analyzeUsageLedgerFields } = await import("../usage/ledger-field-report");
-  const report = analyzeUsageLedgerFields();
-  printData(report, wantsJson, fieldReportLines(report));
+  const [{ analyzeUsageLedgerFields }, { usageLogPath }, { strandedRows, waitingRowBytes }] = await Promise.all([
+    import("../usage/ledger-field-report"), import("../usage/log"), import("../usage/ledger-compaction"),
+  ]);
+  const ledgerPath = usageLogPath();
+  const report = analyzeUsageLedgerFields({ ledgerPath });
+  const waiting = waitingRowBytes(ledgerPath);
+  const hasStranded = Boolean(strandedRows(ledgerPath));
+  const incomplete: IncompleteLedgerHistory | undefined = waiting > 0 || hasStranded
+    ? { waitingRowBytes: waiting, ...(hasStranded ? { strandedRows: true } : {}) }
+    : undefined;
+  const payload = incomplete ? { ...report, incompleteHistory: incomplete } : report;
+  printData(payload, wantsJson, fieldReportLines(report, incomplete));
 }
 
 export async function handleStorageLedger(argv: string[]): Promise<void> {

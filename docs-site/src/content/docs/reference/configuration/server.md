@@ -702,9 +702,17 @@ then both copies need space. If a check fails, the plain file stays.
 
 ```bash
 ocx storage ledger status    # size, saved space, and why nothing is saved if a check fails
+ocx storage ledger fields    # per-field byte and line breakdown (supports --json)
 ocx storage ledger print     # every row as plain JSON lines, for scripts
 ocx storage ledger restore   # shows what a restore would do and changes nothing
 ```
+
+`ocx storage ledger fields [--json]` streams both plain `usage.jsonl` and compressed
+`usage-segments/` files and reports each field's total bytes, share, line count, and average bytes
+per line. Its byte accounting partitions every stored byte into attributed fields, JSON/line framing
+bytes, and unparsed bytes (`attributedBytes + framingBytes + unparsedBytes === totalBytes`). For
+privacy, it emits only static schema field names (collapsing unknown keys to `<unknown>`) and never
+outputs field values, request IDs, account labels, paths, or prompts.
 
 To put everything back into one plain `usage.jsonl`, run `ocx stop` and then
 `ocx storage ledger restore --yes`.

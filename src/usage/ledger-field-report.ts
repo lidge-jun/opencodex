@@ -49,11 +49,11 @@ const KNOWN_NESTED_FIELDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ])],
   ["routeDecision", new Set([
     "version", "decisionId", "createdAt", "requestedModel", "routeKind",
-    "profile", "requirements", "candidates", "selected", "fallback",
+    "profile", "requirements", "candidates", "selected", "fallback", "truncated",
   ])],
   ["jevDecision", new Set([
     "version", "comboId", "backend", "selected", "gate", "latencyMs",
-    "quota", "confidence", "chosenProbability", "usage",
+    "quota", "confidence", "chosenProbability", "usage", "pinned", "pinReason",
   ])],
   ["claudeCompatibility", new Set(["decision", "featureCodes", "reason"])],
   ["protocolTrace", new Set([
@@ -66,7 +66,7 @@ const KNOWN_NESTED_FIELDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ["tierOutcome", new Set([
     "jevQuotaPacing", "canonical", "wireKind", "wireValue", "fastOutcome", "fastDowngradeReason",
     "callerTierDropped", "callerFastSuppressedByConfig", "confirmation", "responseServiceTier",
-    "firstPartyAnthropicFast", "firstPartyOpenAiFlexModel",
+    "responseTierAuthoritative", "firstPartyAnthropicFast", "firstPartyOpenAiFlexModel",
   ])],
   ["link", new Set(["transport", "continuation", "continuationReason", "threadRef", "turnRef"])],
 ]);
@@ -111,6 +111,32 @@ function skipWs(buf: Buffer, pos: number, end: number): number {
   return pos;
 }
 
+const isCont = (b: number): boolean => (b & 0xc0) === 0x80;
+
+function scanUtf8Char(buf: Buffer, pos: number, end: number): number {
+  const b0 = buf[pos]!;
+  if (b0 >= 0xc2 && b0 <= 0xdf) {
+    return pos + 1 < end && isCont(buf[pos + 1]!) ? pos + 2 : -1;
+  }
+  if (b0 >= 0xe0 && b0 <= 0xef) {
+    if (pos + 2 >= end) return -1;
+    const b1 = buf[pos + 1]!;
+    if (!isCont(buf[pos + 2]!)) return -1;
+    if (b0 === 0xe0) return b1 >= 0xa0 && b1 <= 0xbf ? pos + 3 : -1;
+    if (b0 === 0xed) return b1 >= 0x80 && b1 <= 0x9f ? pos + 3 : -1;
+    return isCont(b1) ? pos + 3 : -1;
+  }
+  if (b0 >= 0xf0 && b0 <= 0xf4) {
+    if (pos + 3 >= end) return -1;
+    const b1 = buf[pos + 1]!;
+    if (!isCont(buf[pos + 2]!) || !isCont(buf[pos + 3]!)) return -1;
+    if (b0 === 0xf0) return b1 >= 0x90 && b1 <= 0xbf ? pos + 4 : -1;
+    if (b0 === 0xf4) return b1 >= 0x80 && b1 <= 0x8f ? pos + 4 : -1;
+    return isCont(b1) ? pos + 4 : -1;
+  }
+  return -1;
+}
+
 function scanString(buf: Buffer, pos: number, end: number): number {
   if (pos >= end || buf[pos] !== 0x22) return -1;
   pos += 1;
@@ -118,6 +144,11 @@ function scanString(buf: Buffer, pos: number, end: number): number {
     const byte = buf[pos]!;
     if (byte === 0x22) return pos + 1;
     if (byte < 0x20) return -1;
+    if (byte >= 0x80) {
+      pos = scanUtf8Char(buf, pos, end);
+      if (pos < 0) return -1;
+      continue;
+    }
     if (byte === 0x5c) {
       pos += 1;
       if (pos >= end) return -1;
@@ -375,13 +406,15 @@ export function analyzeUsageLedgerFields(options?: AnalyzeUsageLedgerFieldsOptio
   let attributedBytes = 0, framingBytes = 0, unparsedBytes = 0;
 
   const commitLine = (lineBuf: Buffer, lineStartOffset: number, lineEndOffset: number): void => {
-    if (ledger.storedBytes(lineStartOffset, lineEndOffset) === 0) return;
-    const lineBytes = lineBuf.byteLength;
+    const stored = ledger.storedBytes(lineStartOffset, lineEndOffset);
+    if (stored === 0) return;
+    const effectiveBuf = stored < lineBuf.byteLength ? lineBuf.subarray(0, stored) : lineBuf;
+    const lineBytes = effectiveBuf.byteLength;
     totalBytes += lineBytes;
     lines += 1;
     topSpans.length = 0;
     nestedSpans.length = 0;
-    const kind = parseLineFields(lineBuf, topSpans, nestedSpans);
+    const kind = parseLineFields(effectiveBuf, topSpans, nestedSpans);
     if (kind === "blank") { blankLines += 1; framingBytes += lineBytes; return; }
     if (kind === "malformed") { malformedLines += 1; unparsedBytes += lineBytes; return; }
     parsedLines += 1;
@@ -391,44 +424,47 @@ export function analyzeUsageLedgerFields(options?: AnalyzeUsageLedgerFieldsOptio
     framingBytes += lineBytes - lineAttributed;
   };
 
-  const commitOversized = (byteCount: number, lineStartOffset: number, lineEndOffset: number): void => {
-    if (ledger.storedBytes(lineStartOffset, lineEndOffset) === 0) return;
-    totalBytes += byteCount;
+  const commitOversized = (lineStartOffset: number, lineEndOffset: number): void => {
+    const stored = ledger.storedBytes(lineStartOffset, lineEndOffset);
+    if (stored === 0) return;
+    totalBytes += stored;
     lines += 1;
     oversizedLines += 1;
-    unparsedBytes += byteCount;
+    unparsedBytes += stored;
   };
 
   try {
     const chunk = Buffer.allocUnsafe(chunkBytes);
     let pending: Buffer[] = [];
-    let pendingBytes = 0, oversizedBytes = 0, lineStartOffset = 0, position = 0;
+    let pendingBytes = 0, lineStartOffset = 0, position = 0;
     let oversizedMode = false;
 
     for (;;) {
       const count = ledger.read(chunk, 0, chunk.byteLength, position);
       if (count === 0) break;
+      const slice = chunk.subarray(0, count);
       const chunkStart = position;
       position += count;
       let from = 0;
       while (from < count) {
-        const nl = chunk.indexOf(0x0a, from);
-        if (nl >= 0 && nl < count) {
+        const nl = slice.indexOf(0x0a, from);
+        if (nl >= 0) {
           const pieceLen = nl - from + 1;
           const lineEndOffset = chunkStart + nl + 1;
+          const stored = ledger.storedBytes(lineStartOffset, lineEndOffset);
           if (oversizedMode) {
-            commitOversized(oversizedBytes + pieceLen, lineStartOffset, lineEndOffset);
+            commitOversized(lineStartOffset, lineEndOffset);
             oversizedMode = false;
-            oversizedBytes = 0;
-          } else if (pendingBytes + pieceLen > maxLineBytes) {
-            commitOversized(pendingBytes + pieceLen, lineStartOffset, lineEndOffset);
+          } else if (stored > maxLineBytes) {
+            commitOversized(lineStartOffset, lineEndOffset);
             pending = [];
             pendingBytes = 0;
           } else if (pendingBytes === 0) {
-            commitLine(chunk.subarray(from, nl + 1), lineStartOffset, lineEndOffset);
+            commitLine(slice.subarray(from, nl + 1), lineStartOffset, lineEndOffset);
           } else {
-            pending.push(Buffer.from(chunk.subarray(from, nl + 1)));
-            commitLine(Buffer.concat(pending, pendingBytes + pieceLen), lineStartOffset, lineEndOffset);
+            const needed = Math.min(pieceLen, Math.max(0, stored - pendingBytes));
+            if (needed > 0) pending.push(Buffer.from(slice.subarray(from, from + needed)));
+            commitLine(Buffer.concat(pending, stored), lineStartOffset, lineEndOffset);
             pending = [];
             pendingBytes = 0;
           }
@@ -437,21 +473,21 @@ export function analyzeUsageLedgerFields(options?: AnalyzeUsageLedgerFieldsOptio
           continue;
         }
         const remLen = count - from;
-        if (oversizedMode) oversizedBytes += remLen;
-        else if (pendingBytes + remLen > maxLineBytes) {
-          oversizedMode = true;
-          oversizedBytes = pendingBytes + remLen;
-          pending = [];
-          pendingBytes = 0;
-        } else {
-          pending.push(Buffer.from(chunk.subarray(from, count)));
-          pendingBytes += remLen;
+        if (!oversizedMode) {
+          if (ledger.storedBytes(lineStartOffset, chunkStart + count) > maxLineBytes) {
+            oversizedMode = true;
+            pending = [];
+            pendingBytes = 0;
+          } else {
+            pending.push(Buffer.from(slice.subarray(from, count)));
+            pendingBytes += remLen;
+          }
         }
         break;
       }
     }
 
-    if (oversizedMode) commitOversized(oversizedBytes, lineStartOffset, position);
+    if (oversizedMode) commitOversized(lineStartOffset, position);
     else if (pendingBytes > 0) commitLine(Buffer.concat(pending, pendingBytes), lineStartOffset, position);
   } finally {
     ledger.close();

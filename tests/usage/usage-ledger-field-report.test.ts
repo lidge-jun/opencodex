@@ -187,4 +187,57 @@ describe("usage ledger field-by-byte report", () => {
       nestedFields: [],
     });
   });
+
+  test("excludes synthetic gap LF after rotating a piece without a trailing newline", async () => {
+    const rowNoLf = JSON.stringify({
+      requestId: "req_no_lf",
+      timestamp: 1700000000000,
+      provider: "openai",
+      model: "gpt-5",
+      status: 200,
+      durationMs: 100,
+      usageStatus: "reported",
+      routeDecision: { version: 1, truncated: true },
+      jevDecision: { version: 1, pinned: true, pinReason: "manual" },
+      tierOutcome: { fastOutcome: "applied", confirmation: "confirmed", responseTierAuthoritative: true },
+    });
+    const fillerRows = Array.from({ length: 40 }, () => `${rowNoLf}\n`).join("");
+    const content = fillerRows + rowNoLf;
+    const exactTotalBytes = Buffer.byteLength(content, "utf-8");
+    const maxLineBytes = Buffer.byteLength(rowNoLf, "utf-8") + 1;
+    writeFileSync(ledgerPath, content, "utf-8");
+
+    const beforeRotation = analyzeUsageLedgerFields({ ledgerPath, maxLineBytes });
+    expect(beforeRotation.totalBytes).toBe(exactTotalBytes);
+    expect(beforeRotation.parsedLines).toBe(41);
+    expect(beforeRotation.oversizedLines).toBe(0);
+    expect(beforeRotation.nestedFields.find(item => item.field === "routeDecision.truncated")?.lines).toBe(41);
+    expect(beforeRotation.nestedFields.find(item => item.field === "jevDecision.pinned")?.lines).toBe(41);
+    expect(beforeRotation.nestedFields.find(item => item.field === "jevDecision.pinReason")?.lines).toBe(41);
+    expect(beforeRotation.nestedFields.find(item => item.field === "tierOutcome.responseTierAuthoritative")?.lines).toBe(41);
+
+    await compactUsageLedger({ ledgerPath, rotate: true, rotateBytes: 1024, graceMs: 0 });
+    const afterRotation = analyzeUsageLedgerFields({ ledgerPath, maxLineBytes });
+    expect(afterRotation.totalBytes).toBe(exactTotalBytes);
+    expect(afterRotation.framingBytes).toBe(beforeRotation.framingBytes);
+    expect(afterRotation.oversizedLines).toBe(0);
+    expect(afterRotation.parsedLines).toBe(41);
+    expect(afterRotation.fields).toEqual(beforeRotation.fields);
+  });
+
+  test("rejects invalid UTF-8 bytes inside JSON strings as malformed and unparsed", () => {
+    const valid = Buffer.from(`${JSON.stringify({ requestId: "req_ok", provider: "openai", model: "gpt-5-✓" })}\n`, "utf-8");
+    const badByte = Buffer.concat([Buffer.from('{"model":"', "utf-8"), Buffer.from([0xff]), Buffer.from('"}\n', "utf-8")]);
+    const badOverlong = Buffer.concat([Buffer.from('{"model":"', "utf-8"), Buffer.from([0xc0, 0xaf]), Buffer.from('"}\n', "utf-8")]);
+    const badSurrogate = Buffer.concat([Buffer.from('{"model":"', "utf-8"), Buffer.from([0xed, 0xa0, 0x80]), Buffer.from('"}\n', "utf-8")]);
+    const payload = Buffer.concat([valid, badByte, badOverlong, badSurrogate]);
+    writeFileSync(ledgerPath, payload);
+
+    const report = analyzeUsageLedgerFields({ ledgerPath });
+    expect(report.totalBytes).toBe(payload.byteLength);
+    expect(report.parsedLines).toBe(1);
+    expect(report.malformedLines).toBe(3);
+    expect(report.unparsedBytes).toBe(badByte.byteLength + badOverlong.byteLength + badSurrogate.byteLength);
+    expect(report.attributedBytes + report.framingBytes + report.unparsedBytes).toBe(payload.byteLength);
+  });
 });
