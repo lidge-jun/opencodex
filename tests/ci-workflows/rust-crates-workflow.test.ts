@@ -59,6 +59,18 @@ describe("Rust port policy", () => {
       expect(() => check({ ["native/ocx-host/" + name]: "" })).toThrow("shadows");
     }
     expect(() => check({ "native/ocx-protocol/Cargo.toml": '[lints.clippy]\ndisallowed_methods = "allow"' })).toThrow("deny");
+    expect(() => check({ "native/Cargo.toml": '[workspace]\nmembers = ["ocx-protocol"]\n[workspace.lints.clippy]\ndisallowed_methods = "warn"\n' })).toThrow("deny");
+    expect(() =>
+      checkPortPolicy(
+        [...tracked, "native/sub/Cargo.toml", "native/sub/rogue/Cargo.toml"],
+        [...owned, "native/sub/rogue"],
+        file =>
+          ({
+            "native/sub/Cargo.toml": '[workspace]\nmembers = ["rogue"]\n[workspace.lints.clippy]\ndisallowed_methods = "allow"\n',
+            "native/sub/rogue/Cargo.toml": '[package]\nname = "rogue"\n[lints]\nworkspace = true\n',
+          })[file] ?? readRepo(file),
+      ),
+    ).toThrow("deny");
     expect(() => check({ "native/clippy.toml": "disallowed-methods = []" })).toThrow("tokio::spawn");
   });
 
@@ -150,7 +162,7 @@ describe("crate discovery", () => {
 
 describe("crate selection", () => {
   test("shared Rust port policy changes reach both CI-owned packages as well", () => {
-    for (const file of ["native/clippy.toml", "scripts/ci/check-port-lints.ts", "scripts/ci/rust-port-policy.ts"]) {
+    for (const file of ["native/clippy.toml", "native/deny.toml", "scripts/check-rust-layers.ts", "scripts/ci/check-port-lints.ts", "scripts/ci/rust-port-policy.ts"]) {
       expect(select(file), file).toEqual(all);
     }
   });
@@ -286,6 +298,9 @@ describe("the workflow", () => {
     expect(run).toContain("bun scripts/ci/rust-crates.ts --base 'HEAD^1'\n");
     expect(run).toContain("bun scripts/ci/rust-crates.ts --all\n");
     expect(step("changes", "Checkout").with?.["fetch-depth"]).toBe(2);
+    const layers = step("changes", "Check Rust workspace layers and TLS policy");
+    expect(layers.if).toBeUndefined();
+    expect(layers.run).toBe("bun scripts/check-rust-layers.ts");
   });
 
   test("each run compares native/goat2 with its lock before anything can be skipped", () => {

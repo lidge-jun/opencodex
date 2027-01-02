@@ -1,5 +1,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { DESKTOP_RESTART_EXIT_CODE } from "../update/stop-contract.mjs";
 import { isLocalAttestationSecret } from "./local-management-attestation";
+
+export { DESKTOP_RESTART_EXIT_CODE };
 
 export const SYSTEM_RESTART_METHOD = "POST";
 export const SYSTEM_RESTART_PATH = "/api/system/restart";
@@ -66,8 +69,6 @@ export function takeRestartParentMarker(
 }
 
 export const DESKTOP_SUPERVISED_ENV = "OCX_DESKTOP_SUPERVISED";
-/** EX_TEMPFAIL, "run me again": the desktop's supervisor restarts promptly on exactly this code. */
-export const DESKTOP_RESTART_EXIT_CODE = 75;
 /**
  * The link-mode port-reclaim budget under the desktop app. With the pinned port's prefer-retry after
  * it (`PINNED_PREFER_RETRY_MS` in `src/client/runtime.ts`) a start that cannot bind gives up within

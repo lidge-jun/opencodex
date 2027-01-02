@@ -13,6 +13,8 @@
  * Pure arithmetic; the callers own the clock.
  */
 
+import { DEFAULT_SHUTDOWN_TIMEOUT_MS, PROXY_STOP_EXIT_GRACE_MS } from "../lib/shutdown-budget";
+
 /** Caps of the individual steps, in ms. Part A and Part B enforce exactly these. */
 export const WINDOWS_STOP_CAPS = {
   registrationProbe: 2_000,
@@ -30,7 +32,7 @@ export const WINDOWS_STOP_CAPS = {
   postAnswer: 10_000,
   forcedKill: 5_000,
   forcedExitWait: 5_000,
-  childExitMargin: 3_000,
+  childExitMargin: PROXY_STOP_EXIT_GRACE_MS,
   inheritedReceiptProbe: 3_000,
   partBHoldFloor: 6_000,
   partBWindowCeiling: 12_000,
@@ -41,8 +43,6 @@ export const WINDOWS_STOP_CAPS = {
 
 /** The <stoptimeout> of the generated WinSW definition. */
 export const DEFAULT_WINSW_STOP_TIMEOUT_MS = 20_000;
-/** shutdownTimeoutMs default the child exit row is computed from. */
-const DEFAULT_SHUTDOWN_TIMEOUT_MS = 5_000;
 /** Deadline of a caller that passes none (a terminal, a script, an older Desktop). */
 export const DEFAULT_WINDOWS_STOP_DEADLINE_MS = 60_000;
 // Deadline of the stop a package update runs before it replaces files, when that stop is given

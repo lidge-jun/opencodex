@@ -219,6 +219,14 @@ describe("state manifest", () => {
     expect(writeStateManifest({ version: "1.0.0", allowExportDowngrade: true })).toEqual({ kind: "unsupported", schema: 2 });
     expect(text()).toBe(later);
   });
+
+  test("records rollbackFloor for builds at or above the safety floor and ratchets upward", () => {
+    expect(writeStateManifest({ version: "2.100.0" })).toEqual({ kind: "written", previous: "missing" });
+    expect(parsed().rollbackFloor).toBe("2.97.0");
+    writeFileSync(path(), JSON.stringify({ ...parsed(), rollbackFloor: "2.99.0" }));
+    expect(writeStateManifest({ version: "2.100.1" })).toEqual({ kind: "written", previous: "ready" });
+    expect(parsed().rollbackFloor).toBe("2.99.0");
+  });
 });
 
 describe("state manifest at startup", () => {
