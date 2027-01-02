@@ -276,6 +276,28 @@ pub struct HostConfig {
     pub api_keys: Vec<SecretString>,
     #[serde(default)]
     pub websockets: Option<bool>,
+    #[serde(default)]
+    pub management_usage_max_read_bytes: Option<u64>,
+    #[serde(default)]
+    pub app_owned_memory_budget_mb: Option<u64>,
+    #[serde(default)]
+    pub fast_rows: Option<bool>,
+    #[serde(default)]
+    pub openai_provider_tier_version: Option<u32>,
+    #[serde(default)]
+    pub provider_default_models_version: Option<u32>,
+    #[serde(default)]
+    pub helper_model_defaults_version: Option<u32>,
+    #[serde(default)]
+    pub subagent_models_version: Option<u32>,
+    #[serde(default)]
+    pub subagent_models: Vec<String>,
+    #[serde(default)]
+    pub codex_reserve_enabled: Option<bool>,
+    #[serde(default)]
+    pub codex_reserve_migration: Option<u32>,
+    #[serde(default)]
+    pub model_discovery: Option<serde_json::Value>,
 }
 
 impl fmt::Debug for HostConfig {
@@ -326,6 +348,17 @@ impl Default for HostConfig {
             remote_gui: None,
             api_keys: Vec::new(),
             websockets: None,
+            management_usage_max_read_bytes: None,
+            app_owned_memory_budget_mb: None,
+            fast_rows: None,
+            openai_provider_tier_version: None,
+            provider_default_models_version: None,
+            helper_model_defaults_version: None,
+            subagent_models_version: None,
+            subagent_models: Vec::new(),
+            codex_reserve_enabled: None,
+            codex_reserve_migration: None,
+            model_discovery: None,
         }
     }
 }

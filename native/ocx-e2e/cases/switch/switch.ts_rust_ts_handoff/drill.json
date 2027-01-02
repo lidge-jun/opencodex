@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "caseId": "switch.ts_rust_ts_handoff",
+  "rollbackBudgetMs": 15000,
+  "expectedUnportedStatus": 501,
+  "expectedUnportedCode": "engine_route_unported",
+  "expectedUnportedType": "not_implemented",
+  "unportedRouteProbes": [
+    { "method": "GET", "path": "/api/stop", "phase": "13" },
+    { "method": "GET", "path": "/api/connections", "phase": "13" },
+    { "method": "GET", "path": "/api/codex-auth/active", "phase": "13" },
+    { "method": "GET", "path": "/api/claude-code", "phase": "13" },
+    { "method": "GET", "path": "/api/metrics", "phase": "14" },
+    { "method": "GET", "path": "/api/debug/usage-logs", "phase": "14" }
+  ],
+  "unknownRouteProbe": {
+    "method": "GET",
+    "path": "/api/switch-drill-nonexistent-route",
+    "expectedStatus": 404,
+    "expectedCode": "not_found"
+  },
+  "tsTransientLockFiles": [
+    "home-lease.json",
+    "ocx.pid",
+    "runtime-port.json"
+  ]
+}

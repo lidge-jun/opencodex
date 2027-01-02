@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "contractSource": "contracts/management-routes.json",
+  "targetPhase": "14",
+  "knownPhases": ["13","14","15","16","blocked"],
+  "contractSummary": {"totalRoutes":421,"totalNonRegistryPaths":38,"totalEndpoints":459,"byPhase":{"13":232,"14":9,"15":106,"16":73,"blocked":39}},
+  "phaseSummary": {"totalRequired":9,"registryRoutes":4,"nonRegistryPaths":5,"rustPorted":1,"tsOnlyWithBlocker":8},
+  "requiredRoutes": [
+    {"method":"GET","path":"/api/claude/inbound-debug","module":"server/management/logs-usage-routes","mutates":false,"auth":"management","phase":"14","contractEngine":"ts","rustStatus":"unported-501","blocker":{"id":"ts-only-unported","ownerPhase":"14","reason":"Not yet ported to ocx-host; Rust returns 501 engine_route_unported while Bun TS remains the default runtime."}},
+    {"method":"GET","path":"/api/debug/injection-logs","module":"server/management/logs-usage-routes","mutates":false,"auth":"management","phase":"14","contractEngine":"ts","rustStatus":"unported-501","blocker":{"id":"ts-only-unported","ownerPhase":"14","reason":"Not yet ported to ocx-host; Rust returns 501 engine_route_unported while Bun TS remains the default runtime."}},
+    {"method":"GET","path":"/api/debug/usage-logs","module":"server/management/logs-usage-routes","mutates":false,"auth":"management","phase":"14","contractEngine":"ts","rustStatus":"unported-501","blocker":{"id":"ts-only-unported","ownerPhase":"14","reason":"Not yet ported to ocx-host; Rust returns 501 engine_route_unported while Bun TS remains the default runtime."}},
+    {"method":"GET","path":"/api/metrics","module":"server/management/metrics-routes","mutates":false,"auth":"management","phase":"14","contractEngine":"ts","rustStatus":"unported-501","blocker":{"id":"ts-only-unported","ownerPhase":"14","reason":"Not yet ported to ocx-host; Rust returns 501 engine_route_unported while Bun TS remains the default runtime."}}
+  ],
+  "requiredNonRegistryPaths": [
+    {"method":"GET","path":"/api/version","module":"server/index/ollama-routes","mutates":false,"auth":"data-plane-api-auth","phase":"14","contractEngine":"ts","rustStatus":"ported"},
+    {"method":"GET","path":"/api/tags","module":"server/index/ollama-routes","mutates":false,"auth":"data-plane-api-auth","phase":"14","contractEngine":"ts","rustStatus":"unported-501","blocker":{"id":"ollama-inbound-unported","ownerPhase":"14","reason":"Ollama-compatible data-plane route not yet ported to ocx-host; Rust returns 501 engine_route_unported."}},
+    {"method":"POST","path":"/api/show","module":"server/index/ollama-routes","mutates":false,"auth":"data-plane-api-auth","phase":"14","contractEngine":"ts","rustStatus":"unported-501","blocker":{"id":"ollama-inbound-unported","ownerPhase":"14","reason":"Ollama-compatible data-plane route not yet ported to ocx-host; Rust returns 501 engine_route_unported."}},
+    {"method":"POST","path":"/api/chat","module":"server/index/ollama-routes","mutates":true,"auth":"data-plane-api-auth","phase":"14","contractEngine":"ts","rustStatus":"unported-501","blocker":{"id":"ollama-inbound-unported","ownerPhase":"14","reason":"Ollama-compatible data-plane route not yet ported to ocx-host; Rust returns 501 engine_route_unported."}},
+    {"method":"POST","path":"/api/generate","module":"server/index/ollama-routes","mutates":true,"auth":"data-plane-api-auth","phase":"14","contractEngine":"ts","rustStatus":"unported-501","blocker":{"id":"ollama-inbound-unported","ownerPhase":"14","reason":"Ollama-compatible data-plane route not yet ported to ocx-host; Rust returns 501 engine_route_unported."}}
+  ],
+  "blockedAttribution": [
+    {"blockerId":"desktop-compatibility","registryRoutes":8,"nonRegistryPaths":0,"total":8,"reason":"Desktop compatibility authorization, certificate trust, and Windows package activation remain TS-only."},
+    {"blockerId":"lab-automation","registryRoutes":21,"nonRegistryPaths":0,"total":21,"reason":"Compatibility Lab is an opt-in TS subsystem isolated off the core runtime path."},
+    {"blockerId":"remote-workspace","registryRoutes":8,"nonRegistryPaths":2,"total":10,"reason":"Remote workspace executor grants, SSH relay, and management routes remain TS-only."}
+  ]
+}
