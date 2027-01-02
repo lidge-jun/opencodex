@@ -30,7 +30,8 @@ fn p1_h1_build_rs_watches_sources_manifests_index_and_packed_refs() {
     for needle in [
         "\"src\"",
         "\"Cargo.toml\"",
-        "\"Cargo.lock\"",
+        "\"../Cargo.toml\"",
+        "\"../Cargo.lock\"",
         "\"index\"",
         "\"packed-refs\"",
     ] {
@@ -207,7 +208,7 @@ async fn p1_h4_combo_budget_allows_five_plus_targets() {
                 adapter: "openai-responses".to_owned(),
                 base_url: format!("http://127.0.0.1:{port}/v1"),
                 auth_mode: Some("key".to_owned()),
-                api_key: Some("k".to_owned()),
+                api_key: Some("k".into()),
                 models: None,
                 transient_retry_on_5xx: None,
                 allow_private_network: Some(true),
@@ -469,25 +470,23 @@ async fn p1_s2_bounded_logs_fifo_honest_total_and_async_jsonl_flush() {
     for i in 0..total_inserted {
         state.record_request(RequestLogEntry {
             request_id: format!("req_{i}"),
-            logical_request_id: format!("req_{i}"),
-            timestamp: "2026-12-19T00:00:00.000Z".to_owned(),
+            logical_request_id: Some(format!("req_{i}")),
+            timestamp: 1_797_638_400_000,
             provider: "p1".to_owned(),
             model: "m1".to_owned(),
-            requested_model: "p1/m1".to_owned(),
+            requested_model: Some("p1/m1".to_owned()),
             status: 200,
+            duration_ms: 5,
             terminal_status: Some("completed".to_owned()),
-            close_reason: "terminal".to_owned(),
+            close_reason: Some("terminal".to_owned()),
             error_code: None,
             terminal_source: Some("upstream".to_owned()),
             usage_status: "reported".to_owned(),
             usage: Some(UsageTotals::from_counts(1, 2, Some(3))),
             total_tokens: Some(3),
             attempts: vec![],
-            spend: Some(SpendSummary {
-                sends: 1,
-                settled: 1,
-                unresolved: 0,
-            }),
+            spend: Some(SpendSummary::new(1, 1, 0)),
+            extra: Default::default(),
         });
     }
 

@@ -337,11 +337,13 @@ pub fn refuse_cooling_combo(
     plan: &RoutePlan,
     refusal: &CoolingRefusal,
     request_id: &str,
+    request_start: Instant,
 ) -> Response<RespBody> {
     let (retry_after, body) = combo_unavailable_body(refusal);
     record_non_stream_final(
         state,
         request_id,
+        request_start,
         plan,
         503,
         None,

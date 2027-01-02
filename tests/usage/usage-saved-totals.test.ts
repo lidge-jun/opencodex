@@ -1,5 +1,6 @@
 /** Usage totals survive a restart, and only while they are what a scan of the ledger would give. */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { provableOwnerScope } from "../../src/lib/process-holder.mjs";
@@ -12,7 +13,8 @@ import type { OcxConfig } from "../../src/types/config";
 import { compactUsageLedger } from "../../src/usage/ledger-compaction";
 import * as ledgerScanner from "../../src/usage/ledger-scanner";
 import { refreshPriceCatalogs, resetPriceCatalogForTests, setPriceCatalogFetchForTests } from "../../src/usage/price-catalog";
-import { createUsageSummaryAccumulator, USAGE_RANGES, USAGE_SURFACES, type UsageSummaryAccumulator } from "../../src/usage/summary";
+import { readSavedUsageTotals, saveUsageTotals } from "../../src/usage/saved-totals";
+import { createUsageSummaryAccumulator, USAGE_RANGES, USAGE_SUMMARY_SHAPE_VERSION, USAGE_SURFACES, type UsageSummaryAccumulator } from "../../src/usage/summary";
 import { refreshUserCostOverlays } from "../../src/usage/user-cost-overlays";
 import { installCatalogSandbox, MODELS_DEV_URL, modelsDevFeed } from "../helpers/price-catalog-fixtures";
 import { repoRoot } from "../helpers/repo-root";
@@ -94,6 +96,25 @@ describe("usage totals after a restart", () => {
     appendFileSync(ledger(), rows(200, 203) + "not a row\n");
     expect(await readAfterRestart()).toBe(3);
     if (process.platform !== "win32") expect(statSync(saved()).mode & 0o777).toBe(0o600);
+  });
+
+  test("cache identity depends only on explicit format, shape, and calc versions and invalidates on calc bump", async () => {
+    expect(await readAfterRestart()).toBe(200);
+    await settleBackgroundWork();
+    const expectedCode = createHash("sha256")
+      .update(JSON.stringify([1, USAGE_SUMMARY_SHAPE_VERSION, 1]))
+      .digest("hex");
+    const header = JSON.parse(readFileSync(saved(), "utf8").split("\n")[1]!);
+    expect(header.code).toBe(expectedCode);
+    expect(await readAfterRestart()).toBe(0);
+
+    const restored = readSavedUsageTotals();
+    expect(restored).not.toBeNull();
+    expect(readSavedUsageTotals(2)).toBeNull();
+
+    await saveUsageTotals(restored!, 2);
+    expect(await readAfterRestart()).toBe(200);
+    expect(await readAfterRestart()).toBe(0);
   });
 
   test.each<[string, () => void]>([

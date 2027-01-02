@@ -28,7 +28,7 @@ function childBinary(): string {
   const target = process.env.CARGO_TARGET_DIR?.trim();
   const build = Bun.spawnSync([cargo.bin!, "build", "--locked", "--manifest-path", manifest], { env: cargo.env, stdout: "ignore", stderr: "pipe", timeout: 280_000 });
   if (build.exitCode !== 0) throw new Error("cargo build failed: " + build.stderr.toString() + "\ntoolchain: " + cargo.describe());
-  return join(target ? resolve(target) : repoPath("native/ocx-child/target"), "debug", "ocx-child");
+  return join(target ? resolve(target) : repoPath("native/target"), "debug", "ocx-child");
 }
 
 test("PH-13 link names every case of the runner", async () => {

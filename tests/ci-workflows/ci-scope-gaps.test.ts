@@ -247,7 +247,7 @@ describe("an edit to the remote-workspace helper alone", () => {
 
 describe("an edit to ocx-child, a crate it links or its conformance fixture alone", () => {
   test("selects the remote-helper job, whose Linux-only step formats, lints and tests the crate", () => {
-    for (const path of ["native/ocx-child/src/cli.rs", "native/ocx-acp/src/pool.rs", "native/ocx-protocol/src/lib.rs",
+    for (const path of ["native/Cargo.toml", "native/Cargo.lock", "native/ocx-child/src/cli.rs", "native/ocx-acp/src/pool.rs", "native/ocx-protocol/src/lib.rs",
       "tests/fixtures/link/ocx-child-conformance.json"]) {
       expect(`${path}:${filtersMatching(path).includes("remote_helper")}`).toBe(`${path}:true`);
     }

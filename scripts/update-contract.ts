@@ -10,7 +10,8 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { STATE_STORE_FORMATS, type StateStoreFormat } from "../src/state/formats";
+import { compareStrictSemver, parseStrictSemver } from "../src/lib/strict-semver";
+import { STATE_ROLLBACK_FLOOR, STATE_STORE_FORMATS, type StateStoreFormat } from "../src/state/formats";
 import {
   parseUpdateContract, UPDATE_CONTRACT_FILENAME, UPDATE_CONTRACT_SCHEMA, type UpdateContract,
 } from "../src/update/state-compatibility.mjs";
@@ -21,8 +22,16 @@ export const RELEASE_NPM_PACKAGE = "npm-artifact/package.tgz";
 
 type Stores = readonly StateStoreFormat[];
 
+function resolvedContractRollbackFloor(version: string, override?: string | null): string | null {
+  if (override !== undefined) return override;
+  const parsedVersion = parseStrictSemver(version);
+  const parsedFloor = parseStrictSemver(STATE_ROLLBACK_FLOOR);
+  if (!parsedVersion || !parsedFloor) return null;
+  return compareStrictSemver(parsedVersion, parsedFloor) >= 0 ? STATE_ROLLBACK_FLOOR : null;
+}
+
 export function buildUpdateContract(
-  { version, buildSha, stores = STATE_STORE_FORMATS }: { version: string; buildSha: string; stores?: Stores },
+  { version, buildSha, stores = STATE_STORE_FORMATS, rollbackFloor }: { version: string; buildSha: string; stores?: Stores; rollbackFloor?: string | null },
 ): UpdateContract {
   const contract: UpdateContract = {
     schema: UPDATE_CONTRACT_SCHEMA,
@@ -31,7 +40,7 @@ export function buildUpdateContract(
     engines: ["ts"],
     reads: Object.fromEntries(stores.map(({ id, oldestReadable, format }) => [id, [oldestReadable, format]])),
     writes: Object.fromEntries(stores.map(({ id, format }) => [id, format])),
-    rollbackFloor: null,
+    rollbackFloor: resolvedContractRollbackFloor(version, rollbackFloor),
   };
   // The updater's own rules, so that no package can ship a contract every updater refuses.
   const parsed = parseUpdateContract(JSON.stringify(contract), version);

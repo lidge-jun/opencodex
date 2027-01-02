@@ -388,7 +388,7 @@ describe("deterministic slice hashing and invalidation", () => {
 
     // Adding a brand-new root Cargo.toml or Cargo.lock (absent from base tree) must invalidate
     // desktop-shell, remote-helper, rust-check, rust-package, rust-parity, and rust-netns-parity.
-    for (const rootCargoFile of ["Cargo.toml", "Cargo.lock"] as const) {
+    for (const rootCargoFile of ["Cargo.toml", "Cargo.lock", "native/Cargo.toml", "native/Cargo.lock"] as const) {
       const withRoot = sampleTree({ [rootCargoFile]: "v1" });
       const addedCi = computeCiSliceHashes(withRoot, { fastLane: false });
       const addedRust = computeRustSliceHashes(withRoot, { crates: "native/ocx-host" });

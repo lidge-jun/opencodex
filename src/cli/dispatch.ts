@@ -967,30 +967,13 @@ const commandRunners: Record<string, CommandRunner> = {
       return 2;
     }
   },
-  connections: async deps => {
-    const { handleConnectionsCommand } = await import("./connections");
-    return await handleConnectionsCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy });
-  },
-  system: async deps => {
-    const { handleSystemCommand } = await import("./system-command");
-    return await handleSystemCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy });
-  },
-  config: async deps => {
-    const { handleConfigCommand } = await import("./config-command");
-    return await handleConfigCommand(deps.args.slice(1));
-  },
-  lab: async deps => {
-    const { handleLabCommand } = await import("./lab");
-    return await handleLabCommand(deps.args.slice(1));
-  },
-  "codex-provider": async deps => {
-    const { handleCodexProviderCommand } = await import("./codex-provider");
-    return await handleCodexProviderCommand(deps.args.slice(1));
-  },
-  chatgpt: async deps => {
-    const { handleChatgptCommand } = await import("./chatgpt-command");
-    return await handleChatgptCommand(deps.args.slice(1));
-  },
+  connections: async deps => (await import("./connections")).handleConnectionsCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy }),
+  system: async deps => (await import("./system-command")).handleSystemCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy }),
+  config: async deps => (await import("./config-command")).handleConfigCommand(deps.args.slice(1)),
+  engine: async deps => (await import("./engine-report")).runEngineCommand(deps.args.slice(1)),
+  lab: async deps => (await import("./lab")).handleLabCommand(deps.args.slice(1)),
+  "codex-provider": async deps => (await import("./codex-provider")).handleCodexProviderCommand(deps.args.slice(1)),
+  chatgpt: async deps => (await import("./chatgpt-command")).handleChatgptCommand(deps.args.slice(1)),
   claude: async deps => {
     const { cmdClaude } = await import("./claude");
     // "ocx claude desktop" → write Desktop 3P config

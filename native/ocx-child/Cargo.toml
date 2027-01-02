@@ -6,6 +6,9 @@ rust-version = "1.95"
 license = "MIT"
 publish = false
 
+[package.metadata.ocx]
+layer = 4
+
 [[bin]]
 name = "ocx-child"
 path = "src/main.rs"
@@ -27,25 +30,15 @@ link-ws-test-gate = []
 base64 = "=0.22.1"
 hmac = "=0.12.1"
 ocx-acp = { path = "../ocx-acp" }
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = { version = "=1.0.151", features = ["float_roundtrip"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
 sha2 = "=0.10.9"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 toml_edit = { version = "=0.25.17", default-features = false, features = ["parse"] }
 
-[profile.dev]
-# Tests inherit this profile. Avoid debug bundles and incremental state per worktree.
-debug = false
-incremental = false
-
-[profile.release]
-codegen-units = 1
-lto = "thin"
-opt-level = "s"
-strip = "symbols"
-
-[profile.release.build-override]
-strip = false
+# Platform FFI requires unsafe blocks, so this crate cannot inherit workspace unsafe_code = "forbid".
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
 
 [lints.clippy]
 disallowed_methods = "deny"

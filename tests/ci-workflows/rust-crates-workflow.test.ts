@@ -59,6 +59,18 @@ describe("Rust port policy", () => {
       expect(() => check({ ["native/ocx-host/" + name]: "" })).toThrow("shadows");
     }
     expect(() => check({ "native/ocx-protocol/Cargo.toml": '[lints.clippy]\ndisallowed_methods = "allow"' })).toThrow("deny");
+    expect(() => check({ "native/Cargo.toml": '[workspace]\nmembers = ["ocx-protocol"]\n[workspace.lints.clippy]\ndisallowed_methods = "warn"\n' })).toThrow("deny");
+    expect(() =>
+      checkPortPolicy(
+        [...tracked, "native/sub/Cargo.toml", "native/sub/rogue/Cargo.toml"],
+        [...owned, "native/sub/rogue"],
+        file =>
+          ({
+            "native/sub/Cargo.toml": '[workspace]\nmembers = ["rogue"]\n[workspace.lints.clippy]\ndisallowed_methods = "allow"\n',
+            "native/sub/rogue/Cargo.toml": '[package]\nname = "rogue"\n[lints]\nworkspace = true\n',
+          })[file] ?? readRepo(file),
+      ),
+    ).toThrow("deny");
     expect(() => check({ "native/clippy.toml": "disallowed-methods = []" })).toThrow("tokio::spawn");
   });
 
@@ -150,7 +162,7 @@ describe("crate discovery", () => {
 
 describe("crate selection", () => {
   test("shared Rust port policy changes reach both CI-owned packages as well", () => {
-    for (const file of ["native/clippy.toml", "scripts/ci/check-port-lints.ts", "scripts/ci/rust-port-policy.ts"]) {
+    for (const file of ["native/clippy.toml", "native/deny.toml", "scripts/check-rust-layers.ts", "scripts/ci/check-port-lints.ts", "scripts/ci/rust-port-policy.ts"]) {
       expect(select(file), file).toEqual(all);
     }
   });
@@ -159,6 +171,7 @@ describe("crate selection", () => {
     expect(select("native/ocx-acp/src/pool.rs")).toEqual(["native/ocx-acp"]);
     expect(select("native/ocx-host/build.rs")).toEqual(["native/ocx-host"]);
     expect(select("native/ocx-protocol/src/lib.rs")).toEqual(["native/ocx-core-wasm", "native/ocx-host", "native/ocx-protocol"]);
+    for (const file of ["native/Cargo.toml", "native/Cargo.lock"]) expect(select(file), file).toEqual(REQUIRED_CRATES);
   });
 
   test("the fake agy fixture selects ocx-acp, whose tests run it", () => {
@@ -184,7 +197,7 @@ describe("crate selection", () => {
   });
 
   test("the engine comparison follows ocx-host, its dependencies, the harness and its own wiring", () => {
-    const files = ["native/ocx-host/src/main.rs", "native/ocx-host/Cargo.lock", "native/ocx-protocol/src/lib.rs",
+    const files = ["native/ocx-host/src/main.rs", "native/Cargo.toml", "native/Cargo.lock", "native/ocx-protocol/src/lib.rs",
       "native/ocx-e2e/verifier/comparator.ts", "native/ocx-e2e/upstream/server.ts", ".github/actions/setup-project-bun/action.yml"];
     for (const path of [...files, ...PARITY_INPUTS.filter(input => !input.endsWith("/")), ...CHECK_INPUTS]) {
       expect(readRepo(path).length, path).toBeGreaterThan(0);
@@ -201,7 +214,7 @@ describe("crate selection", () => {
 
 test("the namespace suites follow the TypeScript engine, the harness, the suites and their runner", () => {
   // One suite builds ocx-child, so the crates it links count as well, directly or through another one.
-  const files = ["native/ocx-child/src/relay.rs", "native/ocx-acp/src/lib.rs", "native/goat2/crates/goat2-usage/src/lib.rs", "src/router.ts",
+  const files = ["native/ocx-child/src/relay.rs", "native/Cargo.toml", "native/Cargo.lock", "native/ocx-acp/src/lib.rs", "native/goat2/crates/goat2-usage/src/lib.rs", "src/router.ts",
     "native/ocx-e2e/drive/network.ts", "tests/e2e-style/parity-pool-d12.test.ts", "tests/helpers/netns.ts",
     "tests/fixtures/homes/v2.100.38/linux-x64/clean/usage.jsonl", "scripts/ci/netns-parity-e2e.ts", "scripts/ci/native-parity.ts"];
   for (const path of [...files, ...NETNS_INPUTS.filter(input => !input.endsWith("/")), ...CHECK_INPUTS]) expect(selectsNetnsParity(crates, [path]), path).toBe(true);
@@ -285,6 +298,9 @@ describe("the workflow", () => {
     expect(run).toContain("bun scripts/ci/rust-crates.ts --base 'HEAD^1'\n");
     expect(run).toContain("bun scripts/ci/rust-crates.ts --all\n");
     expect(step("changes", "Checkout").with?.["fetch-depth"]).toBe(2);
+    const layers = step("changes", "Check Rust workspace layers and TLS policy");
+    expect(layers.if).toBeUndefined();
+    expect(layers.run).toBe("bun scripts/check-rust-layers.ts");
   });
 
   test("each run compares native/goat2 with its lock before anything can be skipped", () => {
@@ -345,7 +361,7 @@ describe("the workflow", () => {
     const compare = step("parity", "Compare the TypeScript and Rust engines");
     expect(compare.if).toBe("${{ !cancelled() }}");
     // Without --allow-open-egress: the engines run without a way to the public network, or the job fails.
-    expect(compare.run).toBe("bun scripts/ci/native-parity.ts --rust-bin native/ocx-host/target/debug/ocx-host");
+    expect(compare.run).toBe("bun scripts/ci/native-parity.ts --rust-bin native/target/debug/ocx-host");
     expect(step("parity", "Allow network namespaces").run).toBe("sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0");
     expect((workflow.jobs.changes as unknown as { outputs: Record<string, string> }).outputs.parity).toBe("${{ steps.select.outputs.parity }}");
   });

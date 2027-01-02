@@ -19,7 +19,7 @@ gui/eslint.config.*
 gui/bun.lock
 
 # misc
-native/remote-workspace-helper/target/
+native/target/
 *.test.ts
 *.map
 .DS_Store

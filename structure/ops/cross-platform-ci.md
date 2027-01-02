@@ -142,7 +142,7 @@ runners on full dispatch and Linux for PRs: `cargo fmt` on Linux, then `cargo cl
 the live confinement tests compile only on macOS and Windows. The first filter also lists `ci.yml`.
 Both stay pull-request scope like `docs`, their outputs are validated before any job reads them, and the aggregate gate expects each job exactly when its filter output is `true`.
 The job's Linux leg also checks `native/ocx-child/`, so its filter names that crate, the crates it
-links (`native/ocx-acp/`) and `native/ocx-protocol/`.
+links (`native/ocx-acp/`), `native/ocx-protocol/`, and the unified workspace manifest and lockfile (`native/Cargo.toml`, `native/Cargo.lock`).
 
 `.github/workflows/rust-crates.yml` checks every other crate under `native/` with Rust 1.95: formatting,
 `cargo clippy -D warnings` and `cargo test`, and the two WebAssembly builds of `ocx-core-wasm`. It starts on
@@ -316,8 +316,9 @@ they fail. tests/e2e-style/parity-link-child.test.ts builds `ocx-child`
 with Cargo first and never uses an older binary. A missing Cargo counts like a missing namespace. The harness's supervisor collects ended orphans while the main process runs
 (tests/e2e-style/parity-harness-orphans.test.ts), so an engine that waits for a process group sees it end.
 
-The npm package contains the source of `ocx-child` and the remote-workspace helper. The `packaged rust
-sources` job of the same workflow runs tests/ci-workflows/package-native-sources.test.ts for any change under
+The npm package contains the source of `ocx-child` and the remote-workspace helper alongside the unified
+`native/Cargo.toml`, `native/Cargo.lock`, and the minimal workspace member manifests and sources Cargo needs to
+resolve them. The `packaged rust sources` job of the same workflow runs tests/ci-workflows/package-native-sources.test.ts for any change under
 `native/`: Cargo has to resolve and compile both crates offline from the packed files alone. A new path
 dependency, declared target or included file of a packaged crate therefore needs an entry in the `files` list
 of `package.json`. Outside that job the test does not compile.

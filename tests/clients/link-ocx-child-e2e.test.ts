@@ -39,7 +39,7 @@ function findOrBuildOcxChildBinary(): string {
   const exeSuffix = process.platform === "win32" ? ".exe" : "";
   // Cargo resolves a relative CARGO_TARGET_DIR against its working directory, which is ours.
   const cargoTargetDir = process.env.CARGO_TARGET_DIR?.trim();
-  const targetDir = cargoTargetDir ? resolve(cargoTargetDir) : repoPath("native", "ocx-child", "target");
+  const targetDir = cargoTargetDir ? resolve(cargoTargetDir) : repoPath("native", "target");
   const releaseBin = join(targetDir, "release", `ocx-child${exeSuffix}`);
   const debugBin = join(targetDir, "debug", `ocx-child${exeSuffix}`);
   const cargo = rustToolchainEnv("cargo");

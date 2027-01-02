@@ -4,12 +4,7 @@
 import { randomBytes } from "node:crypto";
 
 export type RouteDecisionKind =
-  | "explicit-account"
-  | "explicit-provider"
-  | "native"
-  | "combo"
-  | "policy"
-  | "default-provider";
+  | "explicit-account" | "explicit-provider" | "native" | "combo" | "policy" | "default-provider";
 
 export type Unknownable = number | boolean | "unknown";
 
@@ -165,12 +160,7 @@ export const MAX_TRACE_STRING = 128;
 export const MAX_TRACE_BYTES = 16 * 1024;
 
 const ROUTE_KINDS = new Set<RouteDecisionKind>([
-  "explicit-account",
-  "explicit-provider",
-  "native",
-  "combo",
-  "policy",
-  "default-provider",
+  "explicit-account", "explicit-provider", "native", "combo", "policy", "default-provider",
 ]);
 
 const REQUIREMENT_OUTCOMES = new Set(["satisfied", "unsatisfied", "unknown"]);
@@ -537,10 +527,7 @@ function parseQuota(raw: unknown, caps: ParseCaps): RouteQuotaEvidence | undefin
 }
 
 const COST_CAP_OUTCOMES = new Set<RouteCostCapOutcome>([
-  "satisfied",
-  "exceeded",
-  "unknown-allowed",
-  "unknown-excluded",
+  "satisfied", "exceeded", "unknown-allowed", "unknown-excluded",
 ]);
 
 /** Whitelisted cost-evidence parse. */
@@ -747,5 +734,17 @@ export function normalizeRouteDecisionTrace(raw: unknown): RouteDecisionTraceV1 
         : {}),
     },
     ...(Object.keys(truncated).length > 0 ? { truncated } : {}),
+  };
+}
+
+export function compactRouteDecisionTrace(trace: RouteDecisionTraceV1): Record<string, unknown> {
+  const { requirements, candidates, selected, ...rest } = trace;
+  const { candidateIndex, ...selectedRest } = selected;
+  return {
+    ...rest,
+    ...(requirements.length > 0 ? { requirements } : {}),
+    candidates: candidates.map(({ exclusions, ...candidate }) =>
+      exclusions.length > 0 ? { ...candidate, exclusions } : candidate),
+    selected: candidateIndex === 0 ? selectedRest : selected,
   };
 }

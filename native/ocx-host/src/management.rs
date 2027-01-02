@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::attestation;
+use crate::errors::{HostError, RouteError};
 use crate::state::{HostState, unix_now_ms};
 use crate::usage_store::UsageRange;
 
@@ -183,15 +184,7 @@ pub fn is_authorized(headers: &HeaderMap, expected_token: &str) -> bool {
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    let len_diff = a.len() ^ b.len();
-    let max_len = a.len().max(b.len());
-    let mut diff = len_diff;
-    for i in 0..max_len {
-        let ab = a.get(i).copied().unwrap_or(0);
-        let bb = b.get(i).copied().unwrap_or(0);
-        diff |= (ab ^ bb) as usize;
-    }
-    diff == 0
+    crate::secret::constant_time_eq_bytes(a, b)
 }
 
 pub fn unauthorized_response() -> Response<RespBody> {
@@ -228,11 +221,7 @@ pub fn handle_logs(state: &HostState) -> Response<RespBody> {
 
 pub fn handle_usage(state: &HostState, uri: &Uri) -> Response<RespBody> {
     let Ok((ranges, surfaces)) = parse_usage_query(uri.query()) else {
-        return error_json_response(
-            StatusCode::BAD_REQUEST,
-            "unsupported_filter",
-            "Malformed query encoding on /api/usage",
-        );
+        return HostError::from(RouteError::MalformedUsageQuery).to_http_response(None);
     };
     // CR#5 & CR-R2#3: Validate decoded filters; do not return unfiltered usage under another filter.
     // Every occurrence counts: a duplicate must repeat the same supported value.
@@ -241,11 +230,7 @@ pub fn handle_usage(state: &HostState, uri: &Uri) -> Response<RespBody> {
         .and_then(UsageRange::parse)
         .filter(|_| surface == Some("all"))
     else {
-        return error_json_response(
-            StatusCode::BAD_REQUEST,
-            "unsupported_filter",
-            "ocx-host /api/usage supports range=today|7d|30d|all and surface=all",
-        );
+        return HostError::from(RouteError::UnsupportedUsageFilter).to_http_response(None);
     };
     let (summary, since) = state.summarize_usage_range(parsed_range);
     json_response(

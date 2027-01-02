@@ -359,6 +359,8 @@ function addSmokeSlices(addSlice, allEntries, desktopScope) {
   addSlice("remote-helper", "remote helper ubuntu-latest", {}, filterEntries(allEntries, path =>
     isCiGlobalFoundation(path)
     || isRustRootConfig(path)
+    || path === "native/Cargo.toml"
+    || path === "native/Cargo.lock"
     || path.startsWith("native/remote-workspace-helper/")
     || path.startsWith("native/ocx-child/")
     || path.startsWith("native/ocx-acp/")

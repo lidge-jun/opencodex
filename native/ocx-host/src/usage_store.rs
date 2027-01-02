@@ -1,16 +1,20 @@
 //! Request log ring, usage summaries, and restart persistence.
 //!
-//! Every logical request is appended to `usage.jsonl` by the writer thread. At
-//! startup the file is read back so `/api/logs` and `/api/usage` survive a restart.
-//! Usage is also kept per UTC day for the last 30 days, which answers `range=today`,
-//! `7d` and `30d` exactly: like `rangeWindow` in `src/usage/summary.ts`, a window
-//! starts at the beginning of the day 0, 6 or 29 days back (this host reports UTC).
+//! Every logical request is appended to `usage.jsonl` by the writer thread with
+//! a numeric Unix-millisecond `timestamp` matching `src/usage/log-normalize.ts`.
+//! At startup the file is read back so `/api/logs` and `/api/usage` survive a
+//! restart, preserving unknown fields written by TypeScript and exposing
+//! skipped/malformed line counts.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::Deserializer;
+use serde::de::{self, Visitor};
 
 use crate::combo_cooldown::days_from_civil;
 use crate::state::{MAX_IN_MEMORY_LOGS, RequestLogEntry, UsageSummary};
@@ -59,20 +63,87 @@ impl UsageRange {
     }
 }
 
+/// Counts observed while loading `usage.jsonl` from disk.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UsageLoadStats {
+    pub loaded_lines: u64,
+    pub skipped_lines: u64,
+    pub malformed_lines: u64,
+    pub oversized_lines: u64,
+    pub had_read_error: bool,
+}
+
+/// Result of reading a `usage.jsonl` file directly.
+pub struct UsageLoadReport {
+    pub entries: Vec<RequestLogEntry>,
+    pub stats: UsageLoadStats,
+    pub read_error: Option<io::Error>,
+}
+
+/// Deserialize a usage row timestamp: accepts numeric Unix ms (integer or finite
+/// float, as written by TypeScript `Date.now()`) as well as legacy ISO-8601 UTC
+/// strings for backward compatibility with older `ocx-host` logs.
+pub fn deserialize_timestamp_ms<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct TimestampVisitor;
+
+    impl Visitor<'_> for TimestampVisitor {
+        type Value = i64;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a Unix millisecond timestamp number or UTC ISO-8601 string")
+        }
+
+        fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
+            Ok(value)
+        }
+
+        fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            i64::try_from(value)
+                .map_err(|_| de::Error::custom("timestamp exceeds i64 millisecond range"))
+        }
+
+        fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            if !value.is_finite() || value < (i64::MIN as f64) || value >= (i64::MAX as f64) {
+                return Err(de::Error::custom("non-finite or out-of-range timestamp"));
+            }
+            Ok(value.trunc() as i64)
+        }
+
+        fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            parse_iso8601_ms(value)
+                .ok_or_else(|| de::Error::custom("invalid ISO-8601 UTC timestamp string"))
+        }
+    }
+
+    deserializer.deserialize_any(TimestampVisitor)
+}
+
 #[derive(Default)]
 pub(crate) struct LogStore {
     pub(crate) entries: VecDeque<RequestLogEntry>,
     pub(crate) total_count: u64,
     pub(crate) summary: UsageSummary,
+    pub(crate) load_stats: UsageLoadStats,
     days: BTreeMap<i64, UsageSummary>,
 }
 
 impl LogStore {
     pub(crate) fn record(&mut self, entry: RequestLogEntry, now_ms: i64) {
         accumulate_usage(&mut self.summary, &entry);
-        if let Some(day) = parse_iso8601_ms(&entry.timestamp).map(|ms| ms.div_euclid(DAY_MS)) {
-            accumulate_usage(self.days.entry(day).or_default(), &entry);
-        }
+        let day = entry.timestamp.div_euclid(DAY_MS);
+        accumulate_usage(self.days.entry(day).or_default(), &entry);
         let oldest = now_ms.div_euclid(DAY_MS) - (RETAINED_DAYS - 1);
         self.days = self.days.split_off(&oldest);
         self.total_count = self.total_count.saturating_add(1);
@@ -102,30 +173,34 @@ impl LogStore {
         (total, Some(first_day * DAY_MS))
     }
 
-    /// Read `usage.jsonl` back: the store, the number of lines skipped as unreadable, and
-    /// an I/O error that stopped the read. A missing file is an empty history, not an
-    /// error; any other open or read failure is reported, so a caller holding a known
+    /// Read `usage.jsonl` back: the store, load/skipped/malformed counts, and any
+    /// I/O error that stopped the read. A missing file is an empty history, not an
+    /// error; any other open or read failure is reported so a caller holding a known
     /// history can keep it instead of replacing it with what little was read.
     pub(crate) fn load_jsonl(path: &Path, now_ms: i64) -> LoadedHistory {
         let mut store = Self::default();
+        let mut stats = UsageLoadStats::default();
         let file = match File::open(path) {
             Ok(file) => file,
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
                 return LoadedHistory {
                     store,
                     skipped: 0,
+                    stats,
                     read_error: None,
                 };
             }
             Err(err) => {
+                stats.had_read_error = true;
+                store.load_stats = stats;
                 return LoadedHistory {
                     store,
                     skipped: 0,
+                    stats,
                     read_error: Some(err),
                 };
             }
         };
-        let mut skipped = 0u64;
         let mut read_error = None;
         let mut reader = BufReader::new(file);
         let mut line = Vec::new();
@@ -139,15 +214,19 @@ impl LogStore {
                 Ok(0) => break,
                 Ok(_) => {}
                 Err(err) => {
-                    skipped += 1;
+                    stats.skipped_lines = stats.skipped_lines.saturating_add(1);
+                    stats.had_read_error = true;
                     read_error = Some(err);
                     break;
                 }
             }
             if line.len() > MAX_RELOAD_LINE_BYTES && line.last() != Some(&b'\n') {
                 // Over-long line: skip the rest of it one buffer at a time.
-                skipped += 1;
-                if discard_through_newline(&mut reader).is_err() {
+                stats.oversized_lines = stats.oversized_lines.saturating_add(1);
+                stats.skipped_lines = stats.skipped_lines.saturating_add(1);
+                if let Err(err) = discard_through_newline(&mut reader) {
+                    stats.had_read_error = true;
+                    read_error = Some(err);
                     break;
                 }
                 continue;
@@ -157,15 +236,35 @@ impl LogStore {
                 continue;
             }
             match serde_json::from_slice::<RequestLogEntry>(text) {
-                Ok(entry) => store.record(entry, now_ms),
-                Err(_) => skipped += 1,
+                Ok(entry) => {
+                    stats.loaded_lines = stats.loaded_lines.saturating_add(1);
+                    store.record(entry, now_ms);
+                }
+                Err(_) => {
+                    stats.malformed_lines = stats.malformed_lines.saturating_add(1);
+                    stats.skipped_lines = stats.skipped_lines.saturating_add(1);
+                }
             }
         }
+        store.load_stats = stats;
         LoadedHistory {
             store,
-            skipped,
+            skipped: stats.skipped_lines,
+            stats,
             read_error,
         }
+    }
+}
+
+/// Public helper to read `usage.jsonl` with full entry preservation and load stats.
+/// Retained `entries` follow the `MAX_IN_MEMORY_LOGS` FIFO ring cap while
+/// `stats.loaded_lines` counts every valid row parsed from the file.
+pub fn load_usage_jsonl(path: &Path, now_ms: i64) -> UsageLoadReport {
+    let loaded = LogStore::load_jsonl(path, now_ms);
+    UsageLoadReport {
+        entries: loaded.store.entries.into_iter().collect(),
+        stats: loaded.stats,
+        read_error: loaded.read_error,
     }
 }
 
@@ -173,6 +272,7 @@ impl LogStore {
 pub(crate) struct LoadedHistory {
     pub store: LogStore,
     pub skipped: u64,
+    pub stats: UsageLoadStats,
     pub read_error: Option<io::Error>,
 }
 
@@ -240,16 +340,26 @@ fn accumulate_usage(summary: &mut UsageSummary, entry: &RequestLogEntry) {
     summary.sends = summary.sends.saturating_add(spend.sends);
     summary.settled_sends = summary.settled_sends.saturating_add(spend.settled);
     summary.unresolved_sends = summary.unresolved_sends.saturating_add(spend.unresolved);
-    if entry.usage_status == "reported" {
-        summary.reported_requests = summary.reported_requests.saturating_add(1);
-        summary.measured_requests = summary.measured_requests.saturating_add(1);
-    } else {
-        summary.unreported_requests = summary.unreported_requests.saturating_add(1);
+    match entry.usage_status.as_str() {
+        "reported" => {
+            summary.reported_requests = summary.reported_requests.saturating_add(1);
+            summary.measured_requests = summary.measured_requests.saturating_add(1);
+        }
+        "estimated" => {
+            summary.measured_requests = summary.measured_requests.saturating_add(1);
+        }
+        _ => {
+            summary.unreported_requests = summary.unreported_requests.saturating_add(1);
+        }
     }
     if let Some(usage) = &entry.usage {
         summary.input_tokens = summary.input_tokens.saturating_add(usage.input_tokens);
         summary.output_tokens = summary.output_tokens.saturating_add(usage.output_tokens);
-        summary.total_tokens = summary.total_tokens.saturating_add(usage.total_tokens);
+        summary.total_tokens = summary
+            .total_tokens
+            .saturating_add(usage.effective_total_tokens(entry.total_tokens));
+    } else if let Some(total) = entry.total_tokens {
+        summary.total_tokens = summary.total_tokens.saturating_add(total);
     }
 }
 
@@ -273,7 +383,7 @@ fn merge(into: &mut UsageSummary, from: &UsageSummary) {
     into.total_tokens = into.total_tokens.saturating_add(from.total_tokens);
 }
 
-/// `YYYY-MM-DDTHH:MM:SS[.fff]Z` (the form `now_iso8601_utc` writes) to Unix ms.
+/// `YYYY-MM-DDTHH:MM:SS[.fff]Z` (legacy ISO-8601 UTC string) to Unix ms.
 pub fn parse_iso8601_ms(ts: &str) -> Option<i64> {
     let b = ts.as_bytes();
     if b.len() < 20
@@ -355,6 +465,7 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::{UsageRange, civil_from_days, now_iso8601_utc, parse_iso8601_ms};
+    use crate::state::RequestLogEntry;
 
     #[test]
     fn parses_written_timestamps_and_ranges() {
@@ -388,5 +499,54 @@ mod tests {
         let ts = now_iso8601_utc();
         assert!(ts.ends_with('Z'));
         assert_eq!(ts.len(), 24);
+    }
+
+    #[test]
+    fn deserializes_numeric_and_legacy_iso_timestamps_and_preserves_unknown_fields() {
+        let ts_row = r#"{"requestId":"r1","timestamp":1798416000000,"provider":"fixture","model":"m1","status":200,"durationMs":12,"usageStatus":"reported","usage":{"inputTokens":7,"outputTokens":3,"cachedInputTokens":2},"client":"codex","customTag":{"v":1}}"#;
+        let parsed: RequestLogEntry = serde_json::from_str(ts_row).unwrap();
+        assert_eq!(parsed.timestamp, 1_798_416_000_000);
+        assert_eq!(parsed.duration_ms, 12);
+        assert_eq!(parsed.usage.as_ref().unwrap().total_tokens, 10);
+        assert_eq!(
+            parsed
+                .usage
+                .as_ref()
+                .unwrap()
+                .extra
+                .get("cachedInputTokens"),
+            Some(&serde_json::json!(2))
+        );
+        assert_eq!(
+            parsed.extra.get("client"),
+            Some(&serde_json::json!("codex"))
+        );
+        assert_eq!(
+            parsed.extra.get("customTag"),
+            Some(&serde_json::json!({"v": 1}))
+        );
+
+        let reserialized: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&parsed).unwrap()).unwrap();
+        assert_eq!(
+            reserialized["timestamp"],
+            serde_json::json!(1_798_416_000_000i64)
+        );
+        assert_eq!(reserialized["client"], "codex");
+        assert_eq!(reserialized["customTag"]["v"], 1);
+        assert_eq!(reserialized["usage"]["cachedInputTokens"], 2);
+
+        let legacy_row = r#"{"requestId":"r2","timestamp":"2026-12-19T00:00:00.000Z","provider":"p1","model":"m1","status":200,"usageStatus":"unreported"}"#;
+        let parsed_legacy: RequestLogEntry = serde_json::from_str(legacy_row).unwrap();
+        assert_eq!(
+            parsed_legacy.timestamp,
+            parse_iso8601_ms("2026-12-19T00:00:00.000Z").unwrap()
+        );
+
+        let total_only = r#"{"requestId":"r3","timestamp":1798416000000,"provider":"p1","model":"m1","status":200,"usageStatus":"reported","totalTokens":42}"#;
+        let parsed_total_only: RequestLogEntry = serde_json::from_str(total_only).unwrap();
+        let mut store = super::LogStore::default();
+        store.record(parsed_total_only, 1_798_416_000_000);
+        assert_eq!(store.summary.total_tokens, 42);
     }
 }

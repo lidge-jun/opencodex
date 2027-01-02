@@ -132,7 +132,7 @@ the commit it was built from, so it is ignored by git and exists only in package
 | `engines` | `["ts"]`. |
 | `reads` | For each store, `[oldestReadable, format]`. |
 | `writes` | For each store, `format`. |
-| `rollbackFloor` | `null`. Nothing sets or acts on it yet. |
+| `rollbackFloor` | `STATE_ROLLBACK_FLOOR` (`2.97.0`, or `null` for versions below it): the minimum safe rollback version containing the update-safety belt. `state-manifest.json` ratchets this floor upward when written by builds at or above it. |
 
 `desktop/scripts/verify-release-assets.ts` checks the file inside the packed tarball in the
 `verify-release` job, which `publish` needs. The contract has to be there once, be valid and name the
@@ -152,6 +152,8 @@ these cases.
 - The manifest is damaged, unreadable or has a later `schema`. A manifest without one of the stores that
   every build records counts as damaged. The next start repairs a damaged one, except for a bad row of a
   store that build does not know, which it copies through.
+- The target version is below (or unreadable against) the effective `rollbackFloor` recorded in the home's
+  `state-manifest.json` or the installed package's `update-contract.json`.
 
 A store with the rollback rule `rebuild` never causes a refusal, and neither does a `derived` store the
 package does not list. For the stores in the fixed record below, the kind comes from that record and
