@@ -20,6 +20,7 @@ import {
 } from "./client-mcp-specs";
 import { inspectAdvisorMcpClientStatus, listAdvisorMcpClientStatuses, type AdvisorMcpClientStatus } from "./client-mcp-status";
 import { inspectCodexAdvisorRegistration, syncCodexAdvisorRegistrationWithRecord } from "./codex-mcp-config";
+import { migrateAdvisorRegistrationsToHub, syncAdvisorHubMirror } from "./hub-migration";
 import {
   ADVISOR_MCP_CLIENT_IDS, advisorRunnable, isAdvisorMcpClientId, resolveAdvisorSettings, type AdvisorMcpClientId,
 } from "./settings";
@@ -40,6 +41,18 @@ export function mountAdvisorMcpForClient(
   clientId: AdvisorMcpClientId,
   options?: AdvisorMcpSyncOptions,
   /** Paths no cleanup may touch; a batch sync passes every selected client's paths. Defaults to this client's own. */
+  cleanupProtection?: ProtectedClientPaths,
+): { ok: boolean; changed: boolean; error?: string; status?: AdvisorMcpClientStatus } {
+  const result = mountAdvisorMcpClientInternal(clientId, options, cleanupProtection);
+  if (resolveSafeHome(options) && !clientWriteRefusal()) {
+    syncAdvisorHubMirror(options);
+  }
+  return result;
+}
+
+function mountAdvisorMcpClientInternal(
+  clientId: AdvisorMcpClientId,
+  options?: AdvisorMcpSyncOptions,
   cleanupProtection?: ProtectedClientPaths,
 ): { ok: boolean; changed: boolean; error?: string; status?: AdvisorMcpClientStatus } {
   const home = resolveSafeHome(options);
@@ -128,6 +141,18 @@ export function mountAdvisorMcpForClient(
 }
 
 export function unmountAdvisorMcpForClient(
+  clientId: AdvisorMcpClientId,
+  options?: AdvisorMcpSyncOptions,
+  protectedPaths?: ProtectedClientPaths,
+): { ok: boolean; changed: boolean; error?: string } {
+  const result = unmountAdvisorMcpClientInternal(clientId, options, protectedPaths);
+  if (resolveSafeHome(options)) {
+    syncAdvisorHubMirror(options);
+  }
+  return result;
+}
+
+function unmountAdvisorMcpClientInternal(
   clientId: AdvisorMcpClientId,
   options?: AdvisorMcpSyncOptions,
   protectedPaths?: ProtectedClientPaths,
@@ -226,6 +251,7 @@ export function reconcileAdvisorMcpForRoutedClient(
   }
   const env = advisorClientEnv(options);
   const configDir = resolveOpencodeConfigDir(options);
+  migrateAdvisorRegistrationsToHub(options);
   const routedSet = readRoutedClientSet(configDir);
   routedSet.delete(clientId);
   const remainingTargets = computeDesiredAdvisorMcpTargets(config, routedSet);
@@ -268,6 +294,7 @@ export function syncAdvisorMcpClients(
   }
   const env = advisorClientEnv(options);
   const configDir = resolveOpencodeConfigDir(options);
+  migrateAdvisorRegistrationsToHub(options);
   const routedSet = readRoutedClientSet(configDir);
   const desiredTargets = computeDesiredAdvisorMcpTargets(config, routedSet);
   const explicitHome = options?.homeDir !== undefined;
@@ -291,7 +318,7 @@ export function syncAdvisorMcpClients(
   }
 
   for (const id of ADVISOR_MCP_CLIENT_IDS) {
-    if (desiredTargets.has(id)) reconcile(id, mounted, () => mountAdvisorMcpForClient(id, options, protectedPaths));
+    if (desiredTargets.has(id)) reconcile(id, mounted, () => mountAdvisorMcpClientInternal(id, options, protectedPaths));
   }
 
   for (const id of ADVISOR_MCP_CLIENT_IDS) {
@@ -299,7 +326,7 @@ export function syncAdvisorMcpClients(
     reconcile(id, unmounted, () => {
       const paths = CLIENT_SPECS[id].resolvePaths(home, env, explicitHome);
       const status = inspectAdvisorMcpClientStatus(id, config, options, routedSet);
-      if (needsCleanup(id, configDir, paths, status, protectedPaths)) return unmountAdvisorMcpForClient(id, options, protectedPaths);
+      if (needsCleanup(id, configDir, paths, status, protectedPaths)) return unmountAdvisorMcpClientInternal(id, options, protectedPaths);
     });
   }
 
@@ -312,6 +339,8 @@ export function syncAdvisorMcpClients(
     // The queue file itself could not be read or written; the items stay where they are for the next sync.
     errors.push({ clientId: ADVISOR_MCP_CLIENT_IDS[0], message: `Advisor cleanup queue could not be updated: ${error instanceof Error ? error.message : String(error)}` });
   }
+
+  syncAdvisorHubMirror(options);
 
   return {
     mounted,
