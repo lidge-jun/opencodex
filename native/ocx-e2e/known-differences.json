@@ -157,7 +157,7 @@
     },
     {
       "id": "dashboard-headers",
-      "reason": "ocx-host sends no CORS, Content-Security-Policy, X-Frame-Options and Vary headers with dashboard answers. It adds Cache-Control and names no charset in its Content-Type.",
+      "reason": "ocx-host sends no CORS, Content-Security-Policy, X-Frame-Options and Vary headers with dashboard answers. It also omits x-opencodex-inference on admin GET /api/models. It adds Cache-Control and names no charset in its Content-Type.",
       "owner": "@lidge-jun",
       "expires": "2027-03-20",
       "differences": [
@@ -198,6 +198,7 @@
         "R10 state.diff|/dashboard/reads/GET ~1api~1models (admin)/headers/content-security-policy|missing",
         "R10 state.diff|/dashboard/reads/GET ~1api~1models (admin)/headers/vary|missing",
         "R10 state.diff|/dashboard/reads/GET ~1api~1models (admin)/headers/x-frame-options|missing",
+        "R10 state.diff|/dashboard/reads/GET ~1api~1models (admin)/headers/x-opencodex-inference|missing",
         "R10 state.diff|/dashboard/reads/GET ~1api~1models/headers/access-control-allow-headers|missing",
         "R10 state.diff|/dashboard/reads/GET ~1api~1models/headers/access-control-allow-methods|missing",
         "R10 state.diff|/dashboard/reads/GET ~1api~1models/headers/access-control-allow-origin|missing",
