@@ -1,95 +1,35 @@
-import {
-  createHash,
-  type Hash,
-} from "node:crypto";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  appendFileSync,
-} from "node:fs";
+import { createHash, type Hash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { chmodIfDrifted, getConfigDir } from "../config";
 import { enforceAppOwnedMemoryBudget } from "../lib/app-owned-memory";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
-
+import { compactRouteDecisionTrace } from "../routing/trace";
 import {
-  currentUsageLogRevision,
-  openUsageLedger,
-  usageLedgerExists,
-  readUsageLedgerExactly,
-  readUsageLedgerToEnd,
-  type UsageLedgerFile,
-  type UsageLogRevision,
+  currentUsageLogRevision, openUsageLedger, usageLedgerExists,
+  readUsageLedgerExactly, readUsageLedgerToEnd, type UsageLedgerFile, type UsageLogRevision,
 } from "./ledger-file";
 export { currentUsageLogRevision, type UsageLogRevision } from "./ledger-file";
 import { usageLedgerLine } from "./ledger-row";
 import { capturePriceReferenceSnapshot } from "./cost";
-import {
-  usageLogPath,
-  normalizeUsageEntry,
-  type PersistedUsageEntry,
-} from "./log-normalize";
+import { usageLogPath, normalizeUsageEntry, type PersistedUsageEntry } from "./log-normalize";
 export {
-  ATTEMPT_RECOVERY_KIND_ROSTER,
-  ATTEMPT_RECOVERY_WITHHELD_ROSTER,
-  REQUEST_FAILURE_CAUSES,
-  REQUEST_FAILURE_STAGES,
-  classifyCacheTelemetryProvenance,
-  normalizeClaudeCompatibilityUsageLog,
-  isCodexUsageAccountLogLabel,
-  isCodexPoolAccountLogLabel,
-  isAnthropicAccountTag,
-  isKnownCacheTelemetryProvenance,
-  encodePersistedRequestedModel,
-  isLogicalRequestId,
-  normalizeRequestSpend,
-  isKnownRequestFailureStage,
-  isKnownRequestFailureCause,
-  normalizeRequestFailureAttribution,
-  isKnownUsageSurface,
-  isKnownAdmissionKind,
-  isKnownInboundProtocol,
-  requestKindField,
-  isKnownTransportPhase,
-  isKnownTerminalSource,
-  isKnownAffinityMove,
-  isKnownAffinityReason,
-  isKnownCacheAffinity,
-  isKnownCacheAffinityReason,
-  usageLogPath,
-  usageAttemptCount,
-  usageTotalTokens,
-  usageForFinalLog,
-  usageStatusForFinalLog,
-  isLabRouteSubjectId,
-  isValidReasoningWireValue,
-  normalizedAttempts,
-  sanitizeServedModel,
-  isClientSelectorEcho,
-  recordObservedServedModel,
-  routeKnownModels,
-  modelIdentityLogFields,
+  ATTEMPT_RECOVERY_KIND_ROSTER, ATTEMPT_RECOVERY_WITHHELD_ROSTER, REQUEST_FAILURE_CAUSES, REQUEST_FAILURE_STAGES,
+  classifyCacheTelemetryProvenance, normalizeClaudeCompatibilityUsageLog, isCodexUsageAccountLogLabel,
+  isCodexPoolAccountLogLabel, isAnthropicAccountTag, isKnownCacheTelemetryProvenance, encodePersistedRequestedModel,
+  isLogicalRequestId, normalizeRequestSpend, isKnownRequestFailureStage, isKnownRequestFailureCause,
+  normalizeRequestFailureAttribution, isKnownUsageSurface, isKnownAdmissionKind, isKnownInboundProtocol,
+  requestKindField, isKnownTransportPhase, isKnownTerminalSource, isKnownAffinityMove, isKnownAffinityReason,
+  isKnownCacheAffinity, isKnownCacheAffinityReason, usageLogPath, usageAttemptCount, usageTotalTokens,
+  usageForFinalLog, usageStatusForFinalLog, isLabRouteSubjectId, isValidReasoningWireValue, normalizedAttempts,
+  sanitizeServedModel, isClientSelectorEcho, recordObservedServedModel, routeKnownModels, modelIdentityLogFields,
   normalizeUsageEntryForTest,
 } from "./log-normalize";
 export type {
-  AttemptRecoveryKind,
-  AttemptRecoveryWithheld,
-  RequestFailureCause,
-  RequestFailureStage,
-  RequestSpendTotals,
-  CacheTelemetryProvenance,
-  PersistedClaudeCompatibilityLog,
-  DroppedUsageAttempts,
-  UsageStatus,
-  UsageAccountLogLabel,
-  CodexUsageAccountLogLabel,
-  UsageCredentialSource,
-  PersistedUsageAttempt,
-  PersistedRequestSpend,
-  PersistedUsageEntry,
-  PersistedRequestFailureAttribution,
-  ServedModelEchoSource,
+  AttemptRecoveryKind, AttemptRecoveryWithheld, RequestFailureCause, RequestFailureStage, RequestSpendTotals,
+  CacheTelemetryProvenance, PersistedClaudeCompatibilityLog, DroppedUsageAttempts, UsageStatus,
+  UsageAccountLogLabel, CodexUsageAccountLogLabel, UsageCredentialSource, PersistedUsageAttempt,
+  PersistedRequestSpend, PersistedUsageEntry, PersistedRequestFailureAttribution, ServedModelEchoSource,
 } from "./log-normalize";
 const USAGE_LOG_PERMISSION_RECHECK_MS = 1_000;
 
@@ -127,15 +67,39 @@ export function setUsageLedgerAppendHook(hook: (() => void) | null): void {
   afterUsageLedgerAppend = hook;
 }
 
+const hasMeasuredUsage = (usage: PersistedUsageEntry["usage"], status: PersistedUsageEntry["usageStatus"]): boolean =>
+  usage !== undefined && (status === "reported" || status === "estimated");
+
+function compactUsageEntryForStorage(entry: PersistedUsageEntry): PersistedUsageEntry {
+  const hasAttempts = Boolean(entry.attempts && entry.attempts.length > 0);
+  const { priceReferenceSnapshot, routeDecision, attempts, ...rest } = entry;
+  const compactAttempts = attempts?.map(attempt => {
+    const { recoveryKinds, priceReferenceSnapshot: attemptSnap, ...attemptRest } = attempt;
+    return {
+      ...attemptRest,
+      ...(recoveryKinds.length > 0 ? { recoveryKinds } : {}),
+      ...(attemptSnap && hasMeasuredUsage(attempt.usage, attempt.usageStatus) ? { priceReferenceSnapshot: attemptSnap } : {}),
+    };
+  });
+  return {
+    ...rest,
+    ...(priceReferenceSnapshot && !hasAttempts && hasMeasuredUsage(entry.usage, entry.usageStatus) ? { priceReferenceSnapshot } : {}),
+    ...(compactAttempts !== undefined ? { attempts: compactAttempts } : {}),
+    ...(routeDecision ? { routeDecision: compactRouteDecisionTrace(routeDecision) } : {}),
+  } as PersistedUsageEntry;
+}
+
 export function appendUsageEntry(entry: PersistedUsageEntry): void {
   const stampedAttempts = entry.attempts?.map(attempt => {
-    if (attempt.priceReferenceSnapshot !== undefined) return attempt;
+    if (attempt.priceReferenceSnapshot !== undefined || !hasMeasuredUsage(attempt.usage, attempt.usageStatus)) return attempt;
     const snap = capturePriceReferenceSnapshot(attempt.provider, attempt.model);
     return snap ? { ...attempt, priceReferenceSnapshot: snap } : attempt;
   });
-  const topSnap = entry.priceReferenceSnapshot !== undefined
-    ? entry.priceReferenceSnapshot
-    : capturePriceReferenceSnapshot(entry.provider, entry.model);
+  const topSnap = entry.attempts?.length || !hasMeasuredUsage(entry.usage, entry.usageStatus)
+    ? undefined
+    : (entry.priceReferenceSnapshot !== undefined
+      ? entry.priceReferenceSnapshot
+      : capturePriceReferenceSnapshot(entry.provider, entry.model));
   const stampedEntry: PersistedUsageEntry = {
     ...entry,
     ...(topSnap ? { priceReferenceSnapshot: topSnap } : {}),
@@ -143,9 +107,10 @@ export function appendUsageEntry(entry: PersistedUsageEntry): void {
   };
   const normalized = normalizeUsageEntry(stampedEntry);
   // Once invalid attempts are removed, persist their loss so future reads can still report it.
-  const line = usageLedgerLine(normalized.attemptNormalizationDropped === true
+  const persisted = compactUsageEntryForStorage(normalized.attemptNormalizationDropped === true
     ? { ...normalized, attemptNormalizationDropped: true }
     : normalized);
+  const line = usageLedgerLine(persisted);
   const path = usageLogPath();
   const now = Date.now();
   const doAppend = (): void => {
