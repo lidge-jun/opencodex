@@ -246,9 +246,8 @@ describe("claude inbound translation", () => {
     expect(reasoningOf(anthropicToResponsesBody({
       ...base, thinking: { type: "disabled" }, output_config: { effort: "high" },
     }))).toEqual({ effort: "none", enabled: false });
-    expect(reasoningOf(anthropicToResponsesBody({
-      ...base, thinking: { type: "adaptive" }, output_config: { effort: "turbo" },
-    }))).toEqual({ summary: "auto" });
+    expect(reasoningOf(anthropicToResponsesBody({ ...base, thinking: { type: "adaptive" }, output_config: { effort: "Bad Name" } }))).toEqual({ summary: "auto" });
+    expect(reasoningOf(anthropicToResponsesBody({ ...base, thinking: { type: "adaptive" }, output_config: { effort: "turbo" } }))).toEqual({ summary: "auto", effort: "turbo" });
   });
 
   test("structured output maps output_config.format to text.format", () => {

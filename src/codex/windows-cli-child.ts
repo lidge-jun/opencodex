@@ -5,6 +5,7 @@ import { WindowsChildPipe } from "./windows-cli-child-pipe";
 import { startWindowsCliRecoveryGuardian } from "./windows-cli-recovery-guardian";
 import { nativeCodexCliJobPath, NT_STATUS, openNtObject, statusText } from "./windows-nt-object";
 import type { CodexCliUpdateNativeRecoveryProof } from "./cli-update-recovery";
+import { recordWindowsUpdateDuration } from "./cli-update-windows-timing";
 
 const JOB_OBJECT_ALL_ACCESS = 0x1f003f; // What CreateJobObjectW asks for.
 /** How long a finished child waits for its recovery observer, which is a PowerShell start of its own. */
@@ -81,6 +82,7 @@ function environmentBlock(env: Readonly<NodeJS.ProcessEnv>, native: WindowsChild
 export class WindowsCliChild {
   readonly pipe: WindowsChildPipe;
   readonly policy: ReturnType<typeof windowsCliChildPolicy>;
+  private readonly policyName: WindowsCliChildPolicy;
   readonly startedAt = Date.now();
   private readonly clockStartedAt = performance.now();
   pid: number | null = null;
@@ -90,6 +92,8 @@ export class WindowsCliChild {
   recoveryGuardian = 0n;
   observerWaitMs = WINDOWS_CLI_OBSERVER_WAIT_MS;
   private observerWaitStartedAt: number | null = null;
+  private childTimingRecorded = false;
+  private guardianTimingRecorded = false;
   private observerFailure: string | null = null;
   setupFailure: string | null = null;
   private stopAt: number | null = null;
@@ -104,6 +108,7 @@ export class WindowsCliChild {
   private observedTerminal: { terminal: true; exitCode: number; unknown: false } | undefined;
   private prestartTerminationFailed = false;
   constructor(readonly native: WindowsChildNative, policy: WindowsCliChildPolicy) {
+    this.policyName = policy;
     this.policy = windowsCliChildPolicy(policy); this.pipe = new WindowsChildPipe(native);
   }
   private fail(reason: string): void { this.failed = true; this.reason ??= reason; }
@@ -152,15 +157,27 @@ export class WindowsCliChild {
         if (this.pipe.error) { this.fail("pipe_read_failed_" + this.pipe.failure); if (this.policy.terminate) this.stop("pipe_read_failed"); }
         const observed = this.observe();
         if (observed.terminal && this.pipe.eof) {
+          if (!this.childTimingRecorded) {
+            this.childTimingRecorded = true;
+            recordWindowsUpdateDuration(`child_${this.policyName}`, performance.now() - this.clockStartedAt);
+          }
           if (this.recoveryGuardian) {
             // The child is over, so its own deadline no longer applies. Only the observer is still awaited.
             this.observerWaitStartedAt ??= performance.now();
             const wait = Number(this.native.k.WaitForSingleObject!(this.recoveryGuardian, 0));
             if (wait === 258) {
               if (performance.now() - this.observerWaitStartedAt >= this.observerWaitMs) {
+                if (!this.guardianTimingRecorded) {
+                  this.guardianTimingRecorded = true;
+                  recordWindowsUpdateDuration(`guardian_${this.policyName}`, performance.now() - this.observerWaitStartedAt);
+                }
                 this.observerFailure = "recovery_observer_timeout"; return this.result(false, null);
               }
               await Bun.sleep(5); continue;
+            }
+            if (!this.guardianTimingRecorded) {
+              this.guardianTimingRecorded = true;
+              recordWindowsUpdateDuration(`guardian_${this.policyName}`, performance.now() - this.observerWaitStartedAt);
             }
             if (wait !== 0) { this.observerFailure = "recovery_observer_wait_failed"; return this.result(false, null); }
             this.observerFailure = null; // A later wait can see the end that an earlier one missed.

@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { standaloneCodexRoutingTarget } from "../../codex/inject";
 import { providerCodexAccountMode } from "../../providers/registry";
+import { canonicalizeListedReasoningLevels } from "../../reasoning-effort";
 import { probeHostname } from "../../server/proxy-liveness";
 import type { OcxConfig } from "../../types";
 import type { ExportContext, OpencodeCatalogModel, OpencodeLaunchEnv } from "./contracts";
@@ -176,7 +177,7 @@ function opencodeProviderConnection(
 // Exact declared choices. An empty array is intentional: omitting variants lets OpenCode synthesize
 // low/medium/high, even for a model whose upstream declares no adjustable effort.
 function opencodeEffortVariants(model: OpencodeCatalogModel): OpencodeModelVariant[] {
-  return (exportReasoningEfforts(model) ?? []).map(effort => ({ id: effort, settings: { reasoningEffort: effort } }));
+  return (exportReasoningEfforts(model, canonicalizeListedReasoningLevels) ?? []).map(effort => ({ id: effort, settings: { reasoningEffort: effort } }));
 }
 
 /** Both provider generations for one resolved base URL. */
@@ -205,7 +206,7 @@ export function opencodeProviderBlocks(
     if (capabilities) Object.assign(entry, capabilities);
     if (typeof model.supportsTools === "boolean") entry.tool_call = model.supportsTools;
     v1Models[key] = entry;
-    const defaultEffort = exportDefaultReasoningEffort(model);
+    const defaultEffort = exportDefaultReasoningEffort(model, canonicalizeListedReasoningLevels);
     // V2 requires tools whenever capabilities exists. A partial object discards the entire
     // native block, losing explicit variants. Unknown tools use the legacy modality migration
     // rather than inventing a tools flag to make the native schema accept the declaration.

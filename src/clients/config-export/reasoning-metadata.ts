@@ -1,4 +1,4 @@
-import { canonicalizeReasoningEfforts } from "../../reasoning-effort";
+import { canonicalizeListedReasoningLevels, canonicalizeReasoningEfforts } from "../../reasoning-effort";
 import { knownReasoningSupport, type OpencodeCatalogModel } from "./contracts";
 
 type ReasoningMetadata = Pick<OpencodeCatalogModel, "reasoningEfforts" | "defaultReasoningEffort"
@@ -73,11 +73,11 @@ export function legacyReasoningMetadata(model: OpencodeCatalogModel): {
   interleaved?: { field: "reasoning_content" };
   variants?: Record<string, LegacyEffortVariant>;
 } {
-  const efforts = exportReasoningEfforts(model);
+  const efforts = exportReasoningEfforts(model, canonicalizeListedReasoningLevels);
   const reasoning = model.supportsReasoning ?? knownReasoningSupport({
     ...model, reasoningEfforts: efforts,
   });
-  const defaultEffort = exportDefaultReasoningEffort(model);
+  const defaultEffort = exportDefaultReasoningEffort(model, canonicalizeListedReasoningLevels);
   // Both legacy runtimes merge generated variants with config, then filter disabled IDs.
   // An unrelated sentinel leaves their generated choices alive. Disable the actual IDs
   // instead (live-tested on Kilo 7.8.3, checked against stock OpenCode V1's merge).

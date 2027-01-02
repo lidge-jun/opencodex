@@ -335,11 +335,11 @@ describe("managed native Messages", () => {
       { name: "disabled thinking", controls: { thinking: { type: "disabled" } }, expected: "none" },
       { name: "enabled budget", controls: { thinking: { type: "enabled", budget_tokens: 1024 } }, expected: "budget:1024" },
       { name: "large enabled budget", controls: { thinking: { type: "enabled", budget_tokens: 32768 } }, expected: "budget:32768" },
-      { name: "invalid effort falls back to budget", controls: { output_config: { effort: "future-tier" }, thinking: { type: "enabled", budget_tokens: 2048 } }, expected: "budget:2048" },
-      { name: "invalid effort falls back to disabled", controls: { output_config: { effort: "future-tier" }, thinking: { type: "disabled" } }, expected: "none" },
+      { name: "invalid effort falls back to budget", controls: { output_config: { effort: "Bad Tier" }, thinking: { type: "enabled", budget_tokens: 2048 } }, expected: "budget:2048" },
+      { name: "invalid effort falls back to disabled", controls: { output_config: { effort: "Bad Tier" }, thinking: { type: "disabled" } }, expected: "none" },
       { name: "adaptive without effort", controls: { thinking: { type: "adaptive" } } },
       { name: "missing controls", controls: {} },
-      ...[null, [], "high", { effort: "" }, { effort: "future-tier" }, { effort: "HIGH" }, { effort: " high " }, { effort: 3 }, { effort: "none" }].map((output_config, index) => ({
+      ...[null, [], "high", { effort: "" }, { effort: "Bad Tier" }, { effort: "HIGH" }, { effort: " high " }, { effort: 3 }, { effort: "none" }].map((output_config, index) => ({
         name: `invalid output_config ${index}`, controls: { output_config },
       })),
       ...[null, [], "enabled", { type: "unknown", budget_tokens: 1024 }].map((thinking, index) => ({

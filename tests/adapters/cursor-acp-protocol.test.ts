@@ -540,4 +540,56 @@ describe("cursor-acp protocol framing, modes, extensions, mcp_identity, usage, a
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("cursor-acp emits default reasoningLog on physical send for a new reasoning level", async () => {
+    const { EventEmitter } = await import("node:events");
+    const { PassThrough } = await import("node:stream");
+    const { driveCursorTurn } = await import("../../src/adapters/cursor-acp/turn-driver");
+    const { createTranslatorBudget } = await import("../../src/lib/translator-budget");
+    const dir = mkdtempSync(join(tmpdir(), "cursor-acp-reason-"));
+    try {
+      const parsedReq = {
+        modelId: "auto", stream: true, options: { reasoning: "future" },
+        context: { messages: [{ role: "user" as const, content: "hi", timestamp: 0 }] },
+      };
+      const tools = await stageCursorClientTools(parsedReq, dir, { writeCatalog: false });
+      const logs: unknown[] = [];
+      let sends = 0;
+      await driveCursorTurn({
+        binary: "/bin/cursor", executableIdentity: "id", networkEnv: {},
+        workspace: { dir, tmp: dir, remove: async () => {} },
+        tools, parsed: parsedReq, requested: "auto", budgetBytes: 64_000,
+        systemKey: "s", toolsKey: "t", profileKey: "p", desiredMode: "agent",
+        clientVersion: "0.0.0", turnTimeoutMs: 5_000,
+        incoming: {
+          headers: new Headers(), translatorBudget: createTranslatorBudget(),
+          onPhysicalSend: () => { sends++; },
+          onReasoningLog: log => logs.push(log),
+        },
+        emit: () => {},
+        spawnChild: () => {
+          const child = new EventEmitter() as EventEmitter & { stdin: InstanceType<typeof PassThrough>; stdout: InstanceType<typeof PassThrough>; stderr: InstanceType<typeof PassThrough>; pid: number; exitCode: number | null; signalCode: null; kill: () => boolean };
+          child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
+          child.pid = 4141; child.exitCode = null; child.signalCode = null; child.kill = () => true;
+          let buf = "";
+          child.stdin.on("data", (chunk: Buffer) => {
+            buf += chunk.toString("utf8");
+            for (let idx = buf.indexOf("\n"); idx >= 0; idx = buf.indexOf("\n")) {
+              const f = JSON.parse(buf.slice(0, idx)) as { id: number; method: string };
+              buf = buf.slice(idx + 1);
+              if (f.method === "initialize") child.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: f.id, result: { protocolVersion: 1 } })}\n`);
+              else if (f.method === "session/new") child.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: f.id, result: { sessionId: "s1", configOptions: [] } })}\n`);
+              else if (f.method === "session/prompt") child.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: f.id, result: { stopReason: "end_turn" } })}\n`);
+            }
+          });
+          return child as never;
+        },
+        reap: async () => {}, cleanup: async () => {},
+      });
+      expect(sends).toBe(1);
+      expect(logs).toEqual([{ effectiveEffort: "default" }]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

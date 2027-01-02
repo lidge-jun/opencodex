@@ -440,4 +440,38 @@ describe("codebuddy tool bridge wire names and scaffold guard child termination"
       expect.objectContaining({ type: "error", code: "vendor_scaffold_detected", status: 502, retryable: false }),
     ]);
   });
+
+  test("codebuddy adapter emits mappedReasoningLogForNewLevel on physical send", async () => {
+    clearCodeBuddyBinaryCache();
+    const { createTranslatorBudget } = await import("../../src/lib/translator-budget");
+    const runCase = async (extra: Partial<ReturnType<typeof provider>>) => {
+      const logs: unknown[] = [];
+      let sends = 0;
+      const child = fakeChild([
+        `${JSON.stringify({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "ok" } } })}\n`,
+        `${JSON.stringify({ type: "stream_event", event: { type: "message_stop" } })}\n`,
+        `${JSON.stringify({ type: "result", subtype: "success", is_error: false })}\n`,
+      ]);
+      const adapter = createCodeBuddyAdapter({ ...provider(), ...extra }, {
+        which: () => "/usr/bin/codebuddy",
+        spawn: () => child as unknown as ChildProcess,
+        timeoutMs: 2_000,
+        killGraceMs: 20,
+      });
+      await adapter.runTurn!({
+        modelId: "glm-5.3", stream: true, options: { reasoning: "future" },
+        context: { messages: [{ role: "user", content: "hi", timestamp: 0 }] },
+      }, {
+        headers: new Headers(), translatorBudget: createTranslatorBudget(),
+        onPhysicalSend: () => { sends++; },
+        onReasoningLog: log => logs.push(log),
+      }, () => {});
+      return { logs, sends };
+    };
+    expect(await runCase({ modelReasoningEfforts: { "glm-5.3": ["low"] } })).toEqual({ logs: [{ effectiveEffort: "default" }], sends: 1 });
+    expect(await runCase({ modelReasoningEffortMap: { "glm-5.3": { future: "high" } } })).toEqual({
+      logs: [{ effectiveEffort: "high", wireField: "effort", wireValue: "high" }], sends: 1,
+    });
+    expect(await runCase({ modelReasoningEfforts: { "glm-5.3": ["low", "future"] } })).toEqual({ logs: [undefined], sends: 1 });
+  });
 });

@@ -2,6 +2,7 @@ import { lstatSync, readdirSync } from "node:fs";
 import { win32 } from "node:path";
 import { inspectWindowsInstallationFiles } from "./windows-installation-files";
 import { verifyWindowsEntriesAclAsync, type WindowsAclEntry } from "../lib/windows-owner-acl";
+import { measureWindowsUpdateStepAsync } from "./cli-update-windows-timing";
 import { installedWindowsMemberLimit, MAX_CODEX_UNPACKED_BYTES } from "./cli-update-artifacts";
 import { WINDOWS_CODEX_NATIVE_MEMBER, windowsArchivePathValidator } from "./cli-update-windows-paths";
 import type { WindowsCodexExpectedFile } from "./cli-update-windows-layout";
@@ -121,26 +122,28 @@ export function windowsInstallNamespaceSupported(prefix: string): boolean {
 export async function observeWindowsInstall(prefix: string,
   read: (files: Parameters<typeof inspectWindowsInstallationFiles>[0]) => ReturnType<typeof inspectWindowsInstallationFiles>
     = inspectWindowsInstallationFiles): Promise<WindowsInstallSnapshot> {
-  const { paths, directories, absent, acl } = inventory(prefix);
-  // Existing ancestors are guarded by the authority; each observed child must also
-  // refuse writes from principals outside that same trust boundary.
-  for (let i = 0; i < acl.length; i += 32) {
-    if (!await verifyWindowsEntriesAclAsync(acl.slice(i, i + 32), 5000)) throw new Error("installation_acl_unverified");
-  }
-  const files: (WindowsCodexExpectedFile & { identity: string })[] = [];
-  for (let i = 0; i < paths.length; i += 12) {
-    const batch = paths.slice(i, i + 12);
-    const observed = await read(batch.map(relative => ({
-      path: win32.join(prefix, relative), maxBytes: lstatSync(win32.join(prefix, relative)).size, hashOnly: true, installationDigest: true,
-    })));
-    if (observed.kind !== "observed") throw new Error("installation_file_unverified");
-    for (const file of observed.files) files.push({ relativePath: key(win32.relative(prefix, file.path)),
-      size: file.identity.size, digest: file.digest, identity: JSON.stringify(file.identity) });
-  }
-  const again = inventory(prefix);
-  if (JSON.stringify([...again.directories, ...again.paths].sort()) !== JSON.stringify([...directories, ...paths].sort())
-    || JSON.stringify(absent) !== JSON.stringify(again.absent)) throw new Error("installation_changed");
-  return { files: files.sort((a, b) => a.relativePath.localeCompare(b.relativePath)), directories: directories.sort(), absent: absent.sort() };
+  return measureWindowsUpdateStepAsync("observe_prefix", async () => {
+    const { paths, directories, absent, acl } = inventory(prefix);
+    // Existing ancestors are guarded by the authority; each observed child must also
+    // refuse writes from principals outside that same trust boundary.
+    for (let i = 0; i < acl.length; i += 32) {
+      if (!await verifyWindowsEntriesAclAsync(acl.slice(i, i + 32), 5000)) throw new Error("installation_acl_unverified");
+    }
+    const files: (WindowsCodexExpectedFile & { identity: string })[] = [];
+    for (let i = 0; i < paths.length; i += 12) {
+      const batch = paths.slice(i, i + 12);
+      const observed = await read(batch.map(relative => ({
+        path: win32.join(prefix, relative), maxBytes: lstatSync(win32.join(prefix, relative)).size, hashOnly: true, installationDigest: true,
+      })));
+      if (observed.kind !== "observed") throw new Error("installation_file_unverified");
+      for (const file of observed.files) files.push({ relativePath: key(win32.relative(prefix, file.path)),
+        size: file.identity.size, digest: file.digest, identity: JSON.stringify(file.identity) });
+    }
+    const again = inventory(prefix);
+    if (JSON.stringify([...again.directories, ...again.paths].sort()) !== JSON.stringify([...directories, ...paths].sort())
+      || JSON.stringify(absent) !== JSON.stringify(again.absent)) throw new Error("installation_changed");
+    return { files: files.sort((a, b) => a.relativePath.localeCompare(b.relativePath)), directories: directories.sort(), absent: absent.sort() };
+  });
 }
 export const sameWindowsInstall = (left: WindowsInstallSnapshot, right: WindowsInstallSnapshot): boolean =>
   JSON.stringify(left) === JSON.stringify(right);

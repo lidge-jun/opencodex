@@ -41,6 +41,7 @@ import {
 } from "./errors";
 import { retryAgyPrompt, runAcrossAccounts } from "./failover";
 import { createAcpImageWorkBudget, fitAcpImages } from "../acp-core/images";
+import { configuredReasoningEfforts, isNewReasoningLevel } from "../../reasoning-effort";
 import { effortLabels } from "./options";
 import { agyAcpPolicyRefusal } from "./policy";
 import {
@@ -344,7 +345,10 @@ function validateAgyTurnRequest(
     return undefined;
   }
   const effort = parsed.options.reasoning;
-  const thoughtWanted = effort && effort !== "none" ? effortLabels(effort) : undefined;
+  const allowNewLevel = effort !== undefined && isNewReasoningLevel(effort)
+    && (configuredReasoningEfforts(provider, parsed.modelId)?.includes(effort) === true
+      || configuredReasoningEfforts(provider, requested)?.includes(effort) === true);
+  const thoughtWanted = effort && effort !== "none" ? effortLabels(effort, allowNewLevel) : undefined;
   if (effort && effort !== "none" && !thoughtWanted) {
     emit(agyInvalidRequest("agy_acp_effort_not_offered", "This reasoning effort has no Antigravity CLI thinking level."));
     return undefined;

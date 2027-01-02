@@ -2,7 +2,7 @@
 import { getModelMetadata, resolveMetadataProvider } from "../../generated/model-metadata";
 import { SCHEMA_REQUIRED_OUTPUT_BUDGET } from "./constants";
 import { expandFastExportModels } from "./fast-models";
-import { sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
+import { keepReasoningLevels } from "../../reasoning-effort";
 import type { ExportContext, OpencodeCatalogModel, ExportModel, ExportClientId, ManagedContribution } from "./contracts";
 import { shouldInjectApiAuthHeader } from "../../codex/inject";
 
@@ -78,7 +78,7 @@ export function inputModalitiesForClient(
 
 /** Effort ladder a ZCode surface can offer as picker values, or undefined when the row has nothing selectable. */
 export function zcodeSelectableEfforts(efforts: readonly string[] | undefined): string[] | undefined {
-  const selectable = sanitizeCodexReasoningEfforts(efforts)?.filter(effort => effort !== "none");
+  const selectable = keepReasoningLevels(efforts)?.filter(effort => effort !== "none");
   return selectable && selectable.length > 0 ? selectable : undefined;
 }
 

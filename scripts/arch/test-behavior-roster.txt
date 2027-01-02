@@ -6459,6 +6459,7 @@
 1	combo revisions reject stale saves and allow matching and unconditional saves
 2	combo set refuses a concurrent $name without replacing the newer save
 1	combo statistics count the dropped attempts too
+1	command-code logs default when a new reasoning level is omitted or stripped on retry
 1	commands report the refusal once, without a stack trace, and leave the file alone
 1	commit after the pending TTL, with no other request in between: dropped as expired
 1	commit authority does not reach queued work and its exception releases through the async wrapper
@@ -7082,6 +7083,7 @@
 1	effort in effect follows the change point: a tool-only turn after an increase matches
 1	effort none or absent: off, never a change point
 1	effort safety valve: routes with a definitive no-effort ladder get reasoning stripped (devlog 136 B6)
+1	effort-row expansion and parsing accept listed new levels without splitting arbitrary double-dash IDs
 1	eight concurrent local HTTP JSON requests retain live fixture streams without an upstream
 1	eject --json is the same runner and gets the same teardown
 1	elapsed, ticking, stale, and future observations fail closed
@@ -8339,6 +8341,7 @@
 1	losing the account guard during a delayed interim save stops the remaining refresh
 1	lost enrollment reply retains transaction; repeating the exact command reconciles rather than replaces credentials
 1	lstat to open replacement and every descriptor identity field fail closed
+1	m365-copilot emits default reasoningLog on physical send for a new reasoning level
 1	macOS ACL inspection distinguishes plain metadata from access entries
 1	macOS ACL seam rejects entries and failed checks before JSON interpretation
 1	macOS Link stop sends only an orderly signal when the attested Child remains live
@@ -9160,6 +9163,7 @@
 2	opaque incoming executor refuses before socket or upload (image=%s)
 1	open and damaged records are named without tokens or hashes
 1	open immediately removes expired and excess rows
+1	openai-chat falls back to medium thinking_budget or logs default when a new level is dropped, and zed forwards reasoningLog
 1	opencodex's own admission key is not counted as user auth
 1	opened descriptor type and inode are checked before reading
 1	operations lists, reads and resolves; resolve needs --yes
@@ -10311,6 +10315,7 @@
 1	reports saved slots and refused disk-only deletion without a scoped removal backend
 3	representable client tool choice %j reaches Chat unchanged
 1	request construction and read-only policy checks do not capture before actual start
+1	request log model filter matches requestedModel and provider/requestedModel for rewritten requests
 1	request matcher accepts only GET bootstrap paths
 3	request preparation $name
 1	request replay preserves explicit foreign namespace identity
@@ -11091,6 +11096,7 @@
 1	structured terminal evidence on the FIRST 401 needs no refresh and is generation-scoped
 1	structured terminal evidence on the REPLAY is scoped to the refreshed credential
 1	subagent preview evaluates affinity separately for Reserve candidates
+1	subagentModelFallback preserves original requestedModel on logCtx.routeDecision
 1	submits frames and references in xAI shape with the new default
 1	submitted objects are copied so later caller mutation cannot alter a queued send
 1	subscription and Cursor limited moves an opted-in caller to the API key with x-api-key and cache_control
@@ -13324,6 +13330,7 @@
 1	Sonnet 5.5 keeps between_tools and Opus 5.5 keeps an omitted effort for reasoning none
 1	first-party Opus 5.6 gets progress updates with their beta; Sonnet 5.6 and gateways do not
 # 6. Stable replay & multimodal image edge cases
+1	buildArgs allows listed new reasoning levels and runTurn emits mappedReasoningLogForNewLevel once per physical send
 1	imagePart handles RFC 2397 data URL parameters, uppercase BASE64, and whitespace in payload
 1	stable replay retains originating assistant call for every paired result in a trailing parallel tool batch
 # A/B native wire features
@@ -14210,6 +14217,7 @@
 5	`disabled tools for ${version}`
 1	adapter disables agy's local built-ins on session/new without client tools
 1	merges metadata with either system prompt mode
+1	new reasoning levels are accepted by effortLabels/readThoughtLevels and log default when thought_level is absent
 # Antigravity static lineup (3.8 / 4 / 5.5 / 5.5)
 1	Claude 5.5 efforts ride their suffix wire ids on the IDE UA
 1	is exactly the four confirmed base models
@@ -19810,6 +19818,7 @@
 # F7 explicit reasoning disable survives the Chat boundary
 1	an unknown effort is still ignored rather than forwarded
 1	every other ladder value is unchanged
+1	new reasoning levels survive Chat inbound, Claude output_config, and configuration_update normalization
 1	omitting an effort entirely still produces no effort
 1	preserves a flat reasoning_effort of none
 1	preserves the nested reasoning.effort spelling
@@ -26685,6 +26694,11 @@
 1	job-store fixture allocation stays inside the OS temp directory
 1	private-store admission and status fence one production Worker completion
 1	private-store completion preserves an unknown live Worker without replaying its engine
+# Windows Codex CLI update step timing
+1	aggregates sync, async, explicit durations, call counts, counters, and unwinds on throw
+1	formatSummary sanitizes adversarial path or newline tokens to single-line path-free output
+1	nesting plan inside apply emits one apply summary and records nested plan step
+1	plan, apply, prefix check, isolation removal, and observation integrate with timing scope
 # Windows Installer execution
 1	a spawn failure is a failure, never an install
 1	an installer past its deadline is uncertain and is not killed
@@ -32738,6 +32752,7 @@
 1	custom-row capability survives an empty ladder and preserves explicit false
 1	explicit false axes and defaults survive projection and stale efforts cannot override them
 1	independent capability truth survives management and both CLI projections without a fake ladder
+1	new reasoning levels survive arbitrary-string exporters and knownReasoningSupport, while strict-enum exporters drop them
 1	rosterless custom rows inherit configured independent axes and noReasoningModels remains authoritative
 # capability facade and optional usage consumers
 1	absent usage preserves exact legacy JSON shape, help and alias output
@@ -34320,6 +34335,7 @@
 1	reassembles a JSON frame fragmented across chunk boundaries
 1	reassembles a multi-byte UTF-8 character split across chunks
 # codebuddy tool bridge wire names and scaffold guard child termination
+1	codebuddy adapter emits mappedReasoningLogForNewLevel on physical send
 1	projects tool history to MCP names, accepts declared wire names, and rejects undeclared or ambiguous tools
 1	scaffold guard invokes onRefuse once and kills a parked child immediately on refusal
 # codex WS failure classification
@@ -37954,6 +37970,7 @@
 1	parses cursor-agent status without guessing authentication
 # cursor-acp protocol framing, modes, extensions, mcp_identity, usage, and prefix hash
 1	canonicalHistoryPrefixHash distinguishes toolCall IDs, toolResult isError, and significant whitespace
+1	cursor-acp emits default reasoningLog on physical send for a new reasoning level
 1	folds cachedRead/cachedWrite cleanly into inclusive OcxUsage and mints 37-char call IDs
 1	handles cursor/update_todos (replace, merge, cancel, session binding), ask_question, and create_plan
 1	initializeFrame advertises parameterizedModelPicker + subagents _meta and no fs/terminal capabilities
@@ -42204,6 +42221,7 @@
 1	probeGrokAcpQuota reports ok, needs_login, not_eligible, and unavailable cleanly without leaking stderr
 # grok-acp, grok-legacy-oauth, and cursor-acp deprecation wiring
 1	deprecates cursor-acp cleanly with migration metadata without breaking saved configs
+1	grok-acp emits default reasoningLog on physical send for a new reasoning level
 1	handles /api/grok-acp/accounts and /api/grok-acp/quota with D18 optional labels
 1	handles /api/grok-legacy-oauth/login status and /api/grok-legacy-oauth/quota
 1	preserves 4-way Grok separation while keeping xai and cursor 100% intact
@@ -44687,6 +44705,7 @@
 1	K4b: all-terminal overflow DROPS oldest images (kiro has no downstream guard)
 # kiro native reasoning effort — probed Claude models
 9	`${modelId} sends its accepted rungs natively, with no thinking tags`
+1	emulated Kiro models record default reasoningLog when a new level emits no thinking tags
 1	models that rejected the native field stay emulated
 1	xhigh on the 4.6 pair stays emulated
 # kiro native reasoning effort — the GPT-5.6 family
@@ -47281,6 +47300,7 @@
 1	never an unattended target: subagent fallback, subagent default, auto compaction, memory or shadow calls
 # mistral-vibe-acp inside a routing profile
 1	a refused Vibe candidate ends the request instead of hopping to the Mistral API candidate
+1	vibe-acp emits default reasoningLog on physical send for a new reasoning level
 # mixed OpenCode export through the real proxy (opt-in)
 2	`${generation} uses the native upstream protocol for both models from one config`
 # mixed persisted Logs history
@@ -56182,6 +56202,7 @@
 1	live account roster is authoritative and static models are only fallback
 1	parses the documented plaintext table with validation and dedupe
 1	passes PAT only in scoped env and supports Windows cmd shims
+1	qoder adapter emits mappedReasoningLogForNewLevel on physical send
 1	sequential accounts receive only their own PAT and authentication failures are redacted
 # qoder prompt budget, empty required tools, and scaffold child termination
 1	bounds huge system prompts out of env into stdin and returns 400 when required tool catalog is empty

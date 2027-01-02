@@ -114,7 +114,7 @@ export async function run(agent: ReturnType<typeof script>, opts: {
   agyAcpUnattendedHttpTurn?: boolean;
   provider?: Partial<OcxProviderConfig>;
   deps?: Partial<AgyAcpDeps>; abort?: AbortController; beforeRun?: (child: FakeChild) => void;
-  sendAccounting?: Pick<IncomingMeta, "sendBudget" | "beforePhysicalSend" | "onPhysicalSend">;
+  sendAccounting?: Pick<IncomingMeta, "sendBudget" | "beforePhysicalSend" | "onPhysicalSend" | "onReasoningLog">;
 } = {}): Promise<Harness> {
   const h: Harness = { events: [], sent: [], spawned: 0, probed: 0, args: [], env: {}, cwd: "", removed: false };
   const adapter = createAgyAcpAdapter({ ...provider, ...opts.provider }, {

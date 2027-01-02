@@ -93,3 +93,30 @@ test("the first rejected send for a measured row retries without its effort", as
   expect(JSON.parse(sends[1]!.body).params).not.toHaveProperty("reasoning_effort");
   expect(commandCodeReasoningEfforts("moonshotai/Kimi-K3")).toEqual(["low", "medium", "high", "xhigh"]);
 });
+
+test("command-code logs default when a new reasoning level is omitted or stripped on retry", async () => {
+  const omitted = await adapter.buildRequest(request("moonshotai/Kimi-K3", "future"));
+  expect(JSON.parse(omitted.body).params).not.toHaveProperty("reasoning_effort");
+  expect(omitted.reasoningLog).toEqual({ effectiveEffort: "default" });
+
+  let calls = 0;
+  const fetch = (async () => ++calls === 1
+    ? new Response(JSON.stringify({ error: "unsupported reasoning_effort" }), { status: 400 })
+    : new Response("{}", { status: 200 })) as typeof globalThis.fetch;
+  const retryAdapter = createCommandCodeAdapter({
+    adapter: "command-code", baseUrl: "https://api.commandcode.ai", apiKey: "synthetic-command-key", fetch,
+  } as Parameters<typeof createCommandCodeAdapter>[0] & { fetch: typeof globalThis.fetch });
+  const baseReq = await retryAdapter.buildRequest(request("moonshotai/Kimi-K3", "max"));
+  const bodyWithNew = JSON.parse(baseReq.body) as { params: Record<string, unknown> };
+  bodyWithNew.params.reasoning_effort = "future";
+  const listed = {
+    ...baseReq,
+    body: JSON.stringify(bodyWithNew),
+    reasoningLog: { effectiveEffort: "future", wireField: "reasoning_effort" as const, wireValue: "future" },
+  };
+  const updates: unknown[] = [];
+  const res = await retryAdapter.fetchResponse!(listed, { onReasoningLog: log => updates.push(log) });
+  expect(res.status).toBe(200);
+  expect(calls).toBe(2);
+  expect(updates).toEqual([{ effectiveEffort: "default" }]);
+});
