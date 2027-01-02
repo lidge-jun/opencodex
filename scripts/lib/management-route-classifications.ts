@@ -74,6 +74,7 @@ const MODULE_CLASSIFICATIONS: Readonly<Record<string, RouteClassification>> = {
   "server/management/grok-coupon-routes": { phase: "15", engine: "ts" },
   "server/management/grok-legacy-oauth-routes": { phase: "15", engine: "ts" },
   "server/management/hermes-profile-routes": { phase: "13", engine: "ts" },
+  "server/management/hub-routes": { phase: "13", engine: "ts" },
   "server/management/integration-routes": { phase: "13", engine: "ts" },
   "server/management/lab-automation-routes": { phase: "blocked", engine: "blocked", blockerId: "lab-automation" },
   "server/management/lab-routes": { phase: "blocked", engine: "blocked", blockerId: "lab-automation" },

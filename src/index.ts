@@ -123,6 +123,56 @@ export {
   type HubApplyRequest,
 } from "./hub/reconcile";
 export {
+  defaultClientImportSources,
+  discoverClientHubCandidates,
+  type ClientImportSource,
+  type DiscoverClientCandidatesOptions,
+  type HubImportCandidate,
+} from "./hub/client-discovery";
+export {
+  importClientHubItems,
+  previewClientHubImport,
+  redactHubItemForDisplay,
+  redactHubSpecForDisplay,
+  type HubClientImportResult,
+  type HubImportCollisionPolicy,
+  type HubImportFieldDiff,
+  type HubImportPreviewEntry,
+  type HubImportPreviewResult,
+  type HubImportedItemSummary,
+  type ImportClientHubOptions,
+  type RedactedHubItemView,
+} from "./hub/import";
+export {
+  HUB_LINK_MAX_BYTES,
+  HUB_LINK_MAX_ITEMS,
+  HUB_LINK_PREFIX,
+  HUB_LINK_SCHEMA_VERSION,
+  HubLinkError,
+  assertSafeAbsoluteCwd,
+  assertSafeHttpUrl,
+  assertSafeLinkCommand,
+  parseHubImportLink,
+  validateLinkKeyNameList,
+  type HubLinkErrorCode,
+  type HubLinkItem,
+  type HubLinkItemSpec,
+  type ParsedHubImportLink,
+} from "./hub/link-parser";
+export {
+  HUB_LINK_DRAFT_TTL_MS,
+  HubLinkDraftStore,
+  type HubLinkConfirmOptions,
+  type HubLinkConfirmResult,
+  type HubLinkDiscardResult,
+  type HubLinkDraft,
+} from "./hub/link-draft";
+export {
+  exportHubItemsToLink,
+  type ExportHubLinkOptions,
+  type HubLinkExportResult,
+} from "./hub/link-export";
+export {
   createVerifiedOcxDbBackup,
   type OcxDbBackupOptions,
   type OcxDbBackupReceipt,

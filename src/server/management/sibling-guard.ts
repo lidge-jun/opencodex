@@ -5,6 +5,7 @@ import { CODEX_RESTART_PATH } from "../../lib/codex-restart-contract";
 export const SIBLING_REFUSED_MANAGEMENT_PATHS: readonly { readonly path: string; readonly children: boolean }[] = [
   { path: "/api/sync", children: false },
   { path: "/api/client-integrations", children: true },
+  { path: "/api/hub", children: true },
   { path: "/api/native-integrations", children: true },
   { path: "/api/gateway-clients", children: true },
   { path: "/api/claude-desktop", children: true },

@@ -542,4 +542,14 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "POST", path: "/api/vibe-acp/accounts", module: "server/management/vibe-acp-routes", mutates: true },
   { method: "GET", path: "/api/vibe-acp/settings", module: "server/management/vibe-acp-routes", mutates: false },
   { method: "PUT", path: "/api/vibe-acp/settings", module: "server/management/vibe-acp-routes", mutates: true },
+  // server/management/hub-routes
+  { method: "GET", path: "/api/hub/items", module: "server/management/hub-routes", mutates: false },
+  { method: "POST", path: "/api/hub/plan", module: "server/management/hub-routes", mutates: false },
+  { method: "POST", path: "/api/hub/apply", module: "server/management/hub-routes", mutates: true },
+  { method: "POST", path: "/api/hub/import", module: "server/management/hub-routes", mutates: true },
+  { method: "DELETE", path: "/api/hub/items/{id}", module: "server/management/hub-routes", mutates: true, mechanism: "regex" },
+  { method: "POST", path: "/api/hub/link/preview", module: "server/management/hub-routes", mutates: false },
+  { method: "POST", path: "/api/hub/link/confirm", module: "server/management/hub-routes", mutates: true },
+  { method: "DELETE", path: "/api/hub/link/draft", module: "server/management/hub-routes", mutates: true },
+  { method: "GET", path: "/api/hub/items/{id}/share", module: "server/management/hub-routes", mutates: false, mechanism: "regex" },
 ];

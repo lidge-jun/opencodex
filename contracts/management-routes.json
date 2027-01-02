@@ -420,7 +420,16 @@
     {"method":"GET","path":"/api/vibe-acp/accounts","module":"server/management/vibe-acp-routes","mutates":false,"phase":"15","auth":"management-local-operator","engine":"ts"},
     {"method":"POST","path":"/api/vibe-acp/accounts","module":"server/management/vibe-acp-routes","mutates":true,"phase":"15","auth":"management-local-operator","engine":"ts"},
     {"method":"GET","path":"/api/vibe-acp/settings","module":"server/management/vibe-acp-routes","mutates":false,"phase":"15","auth":"management-local-operator","engine":"ts"},
-    {"method":"PUT","path":"/api/vibe-acp/settings","module":"server/management/vibe-acp-routes","mutates":true,"phase":"15","auth":"management-local-operator","engine":"ts"}
+    {"method":"PUT","path":"/api/vibe-acp/settings","module":"server/management/vibe-acp-routes","mutates":true,"phase":"15","auth":"management-local-operator","engine":"ts"},
+    {"method":"GET","path":"/api/hub/items","module":"server/management/hub-routes","mutates":false,"phase":"13","auth":"management","engine":"ts"},
+    {"method":"POST","path":"/api/hub/plan","module":"server/management/hub-routes","mutates":false,"phase":"13","auth":"management","engine":"ts"},
+    {"method":"POST","path":"/api/hub/apply","module":"server/management/hub-routes","mutates":true,"phase":"13","auth":"management","engine":"ts"},
+    {"method":"POST","path":"/api/hub/import","module":"server/management/hub-routes","mutates":true,"phase":"13","auth":"management","engine":"ts"},
+    {"method":"DELETE","path":"/api/hub/items/{id}","module":"server/management/hub-routes","mutates":true,"mechanism":"regex","phase":"13","auth":"management","engine":"ts"},
+    {"method":"POST","path":"/api/hub/link/preview","module":"server/management/hub-routes","mutates":false,"phase":"13","auth":"management","engine":"ts"},
+    {"method":"POST","path":"/api/hub/link/confirm","module":"server/management/hub-routes","mutates":true,"phase":"13","auth":"management","engine":"ts"},
+    {"method":"DELETE","path":"/api/hub/link/draft","module":"server/management/hub-routes","mutates":true,"phase":"13","auth":"management","engine":"ts"},
+    {"method":"GET","path":"/api/hub/items/{id}/share","module":"server/management/hub-routes","mutates":false,"mechanism":"regex","phase":"13","auth":"management","engine":"ts"}
   ],
   "nonRegistryPaths": [
     {"method":"GET","path":"/healthz","module":"server/index/serve-options","mutates":false,"phase":"13","auth":"unauthenticated-optional-local-attestation","engine":"ts"},
