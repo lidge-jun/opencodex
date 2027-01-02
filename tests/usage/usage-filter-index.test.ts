@@ -378,7 +378,7 @@ describe("filtered usage candidate index", () => {
     // an unknown label to "unknown", so a roster change must bump the schema: a mismatch rebuilds
     // the projection in both directions, after an upgrade and after a downgrade.
     expect({ schemaVersion: filterIndexModule.USAGE_FILTER_INDEX_SCHEMA_VERSION, clients: [...USAGE_CLIENTS] }).toEqual({
-      schemaVersion: 7,
+      schemaVersion: 8,
       clients: [
         "codex_cli", "codex_desktop", "codex_ide", "orca", "claude_code", "claude_desktop", "grok", "opencode", "hermes", "aside",
         "antigravity", "agy", "t3code", "goat", "openviking-vlm", "openviking-planner", "vikingbot", "other", "unknown",

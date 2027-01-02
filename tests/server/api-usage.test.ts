@@ -131,12 +131,12 @@ describe("GET /api/usage", () => {
         else expect(report.filter).toBeUndefined();
       }
       const cached = getUsageSummaryCacheEntry("7d:all")!;
-      expect(cached.shapeVersion).toBe(3);
-      setUsageSummaryCacheEntry("7d:all", { ...cached, shapeVersion: 2,
+      expect(cached.shapeVersion).toBe(4);
+      setUsageSummaryCacheEntry("7d:all", { ...cached, shapeVersion: 3,
         summary: { ...cached.summary, summary: { ...cached.summary.summary, requests: 999 } } });
       const refreshed = await fetch(new URL("/api/usage?range=7d", server.url));
       expect((await refreshed.json()).summary).toMatchObject({ requests: 3, breakdownRequests: 3 });
-      expect(getUsageSummaryCacheEntry("7d:all")?.shapeVersion).toBe(3);
+      expect(getUsageSummaryCacheEntry("7d:all")?.shapeVersion).toBe(4);
       for (const query of ["classifierStage=bad", "classifierStage=", "classifierStage=all&classifierStage=all",
         "classifierStage=stage1&jev=1", "classifierStage=all&failures=1"]) {
         expect((await fetch(new URL(`/api/usage?${query}`, server.url))).status).toBe(400);
@@ -793,7 +793,7 @@ describe("GET /api/usage", () => {
       expect(body.summary.requests).toBe(3);
       expect(body.summary.measuredRequests).toBe(2);
       expect(body.summary.reportedRequests).toBe(2);
-      expect(body.summary.unreportedRequests).toBe(1);
+      expect(body).toMatchObject({ costEstimateComplete: false, summary: { unreportedRequests: 1 } });
       expect(body.summary.totalTokens).toBe(165);
     } finally {
       await server.stop(true);
@@ -844,7 +844,7 @@ describe("GET /api/usage", () => {
     const server = startServer(0);
     try {
       const body = await fetch(new URL("/api/usage?range=all&provider=openai", server.url)).then(res => res.json());
-      expect(body.filter).toMatchObject({ provider: "openai", model: null, matched: true });
+      expect(body).toMatchObject({ costEstimateComplete: true, filter: { provider: "openai", model: null, matched: true } });
       expect(body.models.every((row: { provider: string }) => row.provider === "openai")).toBe(true);
       expect(body.providers.every((row: { provider: string }) => row.provider === "openai")).toBe(true);
       const providerCost = body.providers.reduce((acc: number, row: { estimatedCostUsd?: number }) => acc + (row.estimatedCostUsd ?? 0), 0);
@@ -886,7 +886,7 @@ describe("GET /api/usage", () => {
     const server = startServer(0);
     try {
       const body = await fetch(new URL("/api/usage?range=all&provider=no-such-provider", server.url)).then(res => res.json());
-      expect(body.filter).toMatchObject({ provider: "no-such-provider", matched: false });
+      expect(body).toMatchObject({ costEstimateComplete: true, filter: { provider: "no-such-provider", matched: false } });
       expect(body.models).toEqual([]);
       expect(body.providers).toEqual([]);
       expect(body.summary.requests).toBe(0);
@@ -974,13 +974,13 @@ describe("GET /api/usage", () => {
     const server = startServer(0);
     try {
       const codex = await fetch(new URL("/api/usage?range=all&surface=codex", server.url)).then(res => res.json());
-      expect(codex.surface).toBe("codex");
+      expect(codex).toMatchObject({ surface: "codex", costEstimateComplete: true });
       expect(codex.summary).toMatchObject({ requests: 2, totalTokens: 165 });
       expect(codex.models.map((model: { model: string }) => model.model)).toEqual(["gpt-5.5"]);
       expect(codex.providers.map((provider: { provider: string }) => provider.provider)).toEqual(["openai"]);
 
       const claude = await fetch(new URL("/api/usage?range=all&surface=claude", server.url)).then(res => res.json());
-      expect(claude.surface).toBe("claude");
+      expect(claude).toMatchObject({ surface: "claude", costEstimateComplete: false });
       expect(claude.summary).toMatchObject({ requests: 1, totalTokens: 0 });
       expect(claude.models.map((model: { model: string }) => model.model)).toEqual(["claude-x"]);
       expect(claude.providers.map((provider: { provider: string }) => provider.provider)).toEqual(["anthropic"]);
@@ -1042,7 +1042,7 @@ describe("GET /api/usage", () => {
         expect(body.summary.requests).toBe(1);
         expect(body.summary.totalTokens).toBe(2);
         expect(body).toMatchObject({
-          historyTruncated: false, usageIncomplete: true, usageIncompleteReason: "oversized_rows",
+          costEstimateComplete: false, historyTruncated: false, usageIncomplete: true, usageIncompleteReason: "oversized_rows",
         });
       }
       expect(getUsageSummaryCacheEntry("all:all")?.summary).toMatchObject({ usageIncomplete: true });

@@ -3,7 +3,7 @@ import { tokensPerSecond } from "./cost";
 import { calculateCacheHitRate } from "./entry-cost";
 import type { UsageTimeWindow } from "./time-range";
 import {
-  customWindowDates, dayCountForAllRange, localDateKey, MAX_USAGE_MODEL_BREAKDOWN_ROWS, rangeWindow,
+  customWindowDates, dayCountForAllRange, HAS_UNPRICED_ATTEMPT, localDateKey, MAX_USAGE_MODEL_BREAKDOWN_ROWS, rangeWindow,
   startOfLocalDay, usageSurfaceMatches,
   type NormalizedUsageFilter, type UsageAccount, type UsageAccountAccumulator,
   type UsageAccumulatorMode, type UsageDay, type UsageDayAccumulator, type UsageDayModel,
@@ -197,6 +197,10 @@ function mergeVisiblePartitions(
     if (!hasWindow && since !== null && partition.dayStart < since) continue;
     legacyUnclassifiedRequests += partition.legacyUnclassifiedRequests;
     mergeTotals(totals, partition.totals);
+    if (partition.hasUnpricedAttempt && !totals[HAS_UNPRICED_ATTEMPT]) {
+      Object.defineProperty(totals, HAS_UNPRICED_ATTEMPT, { value: true });
+    }
+    if (partition.hasUnpricedAttempt && !partition.totals.requests) continue;
     for (const [client, app] of partition.apps) {
       const combined = apps.get(client) ?? blankTotals();
       mergeTotals(combined, app);

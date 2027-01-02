@@ -630,6 +630,16 @@ For streaming use the separate follow forms below.
 ocx usage --range 7d --search 'model-a' --json
 ```
 
+For local `ocx usage --json` and `GET /api/usage` reports, check the top-level
+`costEstimateComplete` before using `summary.estimatedCostUsd`. It is false
+when the scan skipped invalid or oversized records, history or entries were
+truncated, usage is missing, any chargeable attempt lacks a price, or sends
+remain unsettled. A partial estimate still includes known costs. Skipped
+rows can affect a filtered report because their provider may be unknown.
+An empty result can be complete. Check `filter.matched` separately. A missing
+flag means unknown coverage. Even a complete estimate covers only recorded
+activity at the configured prices and does not establish a provider balance.
+
 `--search` matches a trimmed case-insensitive substring in model, provider or
 resolved model after reading the report. It sorts model rows by descending total
 tokens with stable ties and keeps up to 100 by default. JSON adds

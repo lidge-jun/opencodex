@@ -297,6 +297,9 @@ export function foldEntryAttributions(
   const modelFacts = new Map<string, number>();
   const providerFacts = new Map<string, number>();
   const accountLabels = new Set<string>();
+  if (entry.attemptNormalizationDropped === true || entry.droppedAttempts?.some(group => group.missing)) {
+    partition.hasUnpricedAttempt = true;
+  }
   for (let index = 0; index < attributions.length; index++) {
     const attribution = attributions[index]!;
     const estimate = entry.attempts?.length ? costInfo.attemptEstimates?.[index] ?? null : costInfo.estimate;
@@ -307,6 +310,7 @@ export function foldEntryAttributions(
     const facts = (attempt ? attemptStatusFact(attempt) : requestStatusFact(attribution.usageStatus))
       | (measured ? REQUEST_MEASURED : 0)
       | (estimate ? REQUEST_PRICED : spentNothing(attempt) ? 0 : REQUEST_UNPRICED);
+    if (facts & REQUEST_UNPRICED) partition.hasUnpricedAttempt = true;
     const provider = baseProviderLabel(attribution.provider);
     const modelKey = usageModelKey(provider, attribution.model);
     bytes += upsertBreakdownAttribution(

@@ -22,12 +22,10 @@ import {
   upsertOAuthProvider,
 } from "../../oauth";
 import { removeCredential } from "../../oauth/store";
-import { isPassiveRead } from "../../lib/passive-read";
-import { projectUsageApps } from "../../usage/app-breakdown";
 import { getFailureProjection } from "../../usage/failure-projection-cache";
 import { parseClassifierStageFilter, type ClassifierStageFilter } from "../../usage/classifier-stage";
 import { MAX_USAGE_CONFIGURED_KEYS, parseUsageSource, snapshotConfiguredKeyIds } from "../../usage/source-filter";
-import { presentUnfilteredUsageSummary, selectsEverySource } from "./usage-source-presentation";
+import { presentUnfilteredUsageSummary, selectsEverySource, usageResponse } from "./usage-source-presentation";
 import { providerDestinationResolvedError } from "../../lib/destination-policy";
 import { enrichProviderFromCatalog, listKeyLoginProviders } from "../../oauth/key-providers";
 import { deriveProviderPresets } from "../../providers/derive";
@@ -88,6 +86,7 @@ import type { ManagementContext } from "./context";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge, readManagementJsonObject } from "./body";
 import {
   discardUsageSummaryCacheEntry,
+  type CachedUsageSummary,
   getUsageSummaryCacheEntry,
   setUsageSummaryCacheEntry,
 } from "./usage-summary-cache";
@@ -322,14 +321,12 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
     triggerPriceCatalogRefresh();
     const source = parseUsageSource(url.searchParams);
     if (source.kind === "invalid") return jsonResponse({ error: "invalid usage source filter" }, 400);
-    const usageReply = (body: UsageSummary): Response => {
-      // Preserve the legacy Link wire shape without mutating totals shared with the Home dashboard.
-      if (isPassiveRead() && source.kind === "legacy") {
-        const { nonReadInputTokens, nonReadInputRequests, breakdownRequests, durationMs, durationSamples, ...summary } = body.summary;
-        body = { ...body, summary };
-      }
-      return Response.json(projectUsageApps(body, usageAccept), { headers: { "cache-control": "no-store" } });
-    };
+    const usageReply = (body: CachedUsageSummary, invalidRows: boolean | undefined) => usageResponse(
+      body,
+      invalidRows,
+      source.kind === "legacy",
+      usageAccept,
+    );
     const unconfigured = source.kind === "filtered" && source.filter.device.kind === "unconfigured";
     const sessionGuard = unconfigured ? (await import("./link-route-state")).auth : null;
     if (sessionGuard) {
@@ -423,7 +420,7 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
         && now < cached.freshUntil
         && now < cached.expiresAt
         && observedSize >= cached.lastSeenSize) {
-        return usageReply(presentUnfilteredUsageSummary(refreshedUsageSummary(cached.summary, range, now), everySource));
+        return usageReply(presentUnfilteredUsageSummary(refreshedUsageSummary(cached.summary, range, now), everySource), cached.usageInvalidRows);
       }
       if (cached && !filterRequested) discardUsageSummaryCacheEntry(cacheKey);
       if (filterRequested) {
@@ -448,7 +445,7 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
           snapshotWindowStart: accumulator.snapshotWindow.start,
           snapshotWindowEnd: accumulator.snapshotWindow.end,
         };
-        return usageReply(body);
+        return usageReply(body, filteredAggregate.usageInvalidRows);
       }
 
       const configuredApiKeyIds = (config.apiKeys ?? []).map(key => key.id);
@@ -482,7 +479,7 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
         || currentTimeZone !== aggregate.timeZone) {
         // The aggregate is internally consistent, but an input changed after
         // its scan. Serve it uncached and let the next request rebuild.
-        return usageReply(presentUnfilteredUsageSummary(requestedSummary, everySource));
+        return usageReply(presentUnfilteredUsageSummary(requestedSummary, everySource), aggregate.usageInvalidRows);
       }
       // Derived from the canonical constants rather than re-listed: a subset
       // literal type-checks perfectly happily, so a range added to the union
@@ -510,10 +507,11 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
             lastSeenSize,
             revisionReadAt,
             summary: nextSummary,
+            usageInvalidRows: aggregate.usageInvalidRows,
           });
         }
       }
-      return usageReply(presentUnfilteredUsageSummary(requestedSummary, everySource));
+      return usageReply(presentUnfilteredUsageSummary(requestedSummary, everySource), aggregate.usageInvalidRows);
     } catch {
       if (sessionGuard && sessionGuard(ctx, "dashboard")) return expiredUsageSession();
       // A missing ledger is handled as an empty installation by the reader. Reaching this catch
