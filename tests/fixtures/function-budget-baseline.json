@@ -551,7 +551,7 @@
   "src/server/port-reclaim.ts::reclaimListenPort": {"lines":93,"branches":45},
   "src/server/proxy-liveness.ts::observeProxyLiveness": {"lines":68,"branches":41},
   "src/server/proxy-liveness.ts::proxyIdentityAtObserved": {"lines":65,"branches":51},
-  "src/server/relay-eager.ts::relaySseEagerBounded": {"lines":390,"branches":18},
+  "src/server/relay-eager.ts::relaySseEagerBounded": {"lines":387,"branches":18},
   "src/server/relay-eager.ts::relaySseEagerBounded/producer": {"lines":202,"branches":117},
   "src/server/relay.ts::createSseInspector": {"lines":344,"branches":13},
   "src/server/relay.ts::createSseInspector/scanPayload": {"lines":136,"branches":93},
