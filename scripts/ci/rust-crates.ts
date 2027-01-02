@@ -20,7 +20,7 @@ import { withoutGitRepositoryEnv } from "../git-repository-env";
 export const CHECKED_BY_CI_YML: readonly string[] = ["native/ocx-child", "native/remote-workspace-helper"];
 /** Discovery must find these. Moving one out of its place fails the job instead of dropping its check. */
 export const REQUIRED_CRATES: readonly string[] = [
-  "native/ocx-acp", "native/ocx-core-wasm", "native/ocx-host", "native/ocx-protocol", "native/ocx-wire",
+  "native/ocx-acp", "native/ocx-core-wasm", "native/ocx-host", "native/ocx-platform", "native/ocx-protocol", "native/ocx-store", "native/ocx-wire",
 ];
 export const FAMILY_ROOT = "native/goat2";
 /**
@@ -34,6 +34,11 @@ export const EXTRA_INPUTS: Readonly<Record<string, readonly string[]>> = {
   "native/ocx-acp": ["tests/fixtures/agy-acp/", ".github/actions/setup-project-bun/"],
   // native/ocx-core-wasm/tests/shared_vectors.rs reads the answers it shares with the Bun suite.
   "native/ocx-core-wasm": ["native/ocx-e2e/vectors/"],
+  // native/ocx-store/tests/store_foundation.rs invokes Bun against src/state/db/ for dual-language parity.
+  "native/ocx-store": [
+    "src/state/db/", "src/state/sqlite-version-probe.ts", "src/state/format-guard.ts",
+    "src/state/formats.ts", "src/lib/private-sqlite-path.ts", ".github/actions/setup-project-bun/",
+  ],
 };
 /** A change to the check itself selects every crate. */
 export const CHECK_INPUTS: readonly string[] = [
@@ -190,7 +195,7 @@ if (import.meta.main) {
   if (process.env.GITHUB_OUTPUT) {
     appendFileSync(process.env.GITHUB_OUTPUT, [
       "crates=" + selected.join(" "),
-      "bun=" + selected.includes("native/ocx-acp"),
+      "bun=" + (selected.includes("native/ocx-acp") || selected.includes("native/ocx-store")),
       "wasm=" + selected.includes("native/ocx-core-wasm"),
       "package=" + selectsPackageCheck(changed),
       "parity=" + selectsParity(crates, changed),

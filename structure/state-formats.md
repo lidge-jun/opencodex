@@ -206,3 +206,22 @@ tests/config/config-state-manifest.test.ts covers the manifest rules,
 tests/ci-workflows/update-contract-package.test.ts covers the contract in the package, and
 tests/cli/cli-start-state-manifest.test.ts starts the CLI with an unwritable manifest and with a
 home another process owns.
+
+## Unified SQLite store foundation (`ocx.db`)
+
+`src/state/db/` and `native/ocx-store/` share a single SQL source of truth under
+`native/ocx-store/migrations/ocx/0001_init.sql` (verified against LF-normalized SHA-256 digests in
+`native/ocx-store/migrations/ocx/manifest.json` and packaged in the npm tarball). Every table in
+schema 1 (`ocx_meta`, `schema_migration`, `store_state`, `store_file`, `outbox`, `store_conflict`,
+`cache_doc`, `state_doc`) is declared `STRICT`, tagged with `PRAGMA application_id = 1329813572`,
+and holds zero secrets.
+
+- Before any writable open or DDL, `open` probes `PRAGMA application_id`, `PRAGMA user_version`,
+  and `ocx_meta` through SQLite read-only URIs so newer or foreign databases (including
+  uncheckpointed WAL upgrades) are refused with zero byte changes to the database or WAL.
+- Upgrading an existing initialized database creates a verified atomic `VACUUM INTO` backup under
+  `backups/db/` checked by `PRAGMA quick_check` before executing any migration SQL; backup failure
+  aborts with zero migration statements run.
+- All write transactions use `BEGIN IMMEDIATE`. All live stores remain on the `legacy` phase until
+  per-store cutover work begins.
+- Covered by `tests/state/ocx-db-foundation.test.ts` and `native/ocx-store/tests/store_foundation.rs`.

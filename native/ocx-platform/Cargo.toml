@@ -1,0 +1,23 @@
+[package]
+name = "ocx-platform"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[package.metadata.ocx]
+layer = 1
+
+[lib]
+name = "ocx_platform"
+path = "src/lib.rs"
+
+[dependencies]
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
