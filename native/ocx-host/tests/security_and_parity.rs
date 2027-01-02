@@ -635,7 +635,7 @@ async fn retries_preserve_original_bytes_and_rewrite_only_the_model() {
     let p1 = start_raw_upstream(move |mut sock, req| {
         tx.send(req.body).unwrap();
         async move {
-            sock.write_all(b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n")
+            sock.write_all(b"HTTP/1.1 503 Busy\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
                 .await
                 .unwrap();
         }
