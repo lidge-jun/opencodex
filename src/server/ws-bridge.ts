@@ -1,6 +1,5 @@
 import {
-  CODEX_RESPONSES_LITE_HEADER,
-  CODEX_RESPONSES_LITE_METADATA_KEY,
+  CODEX_RESPONSES_LITE_HEADER, CODEX_RESPONSES_LITE_METADATA_KEY,
   CODEX_TURN_METADATA_HEADER,
   CODEX_TURN_STATE_HEADER,
   isolateCodexPoolAccountHeaders,
@@ -80,6 +79,7 @@ export interface WsData {
   remoteWorkspaceOpen?: (socket: ServerWebSocket<WsData>) => { receive(raw: string | Uint8Array): void };
   remoteWorkspaceClose?: () => void;
   liveUpstream?: WebSocket;
+  liveProvider?: string;
   liveUpstreamUrl?: string;
   liveUpstreamHeaders?: Record<string, string>;
   liveUpstreamProtocols?: string[];

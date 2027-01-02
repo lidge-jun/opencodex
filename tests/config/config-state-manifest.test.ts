@@ -71,6 +71,7 @@ describe("state store table", () => {
     expect(rowOf("config")).toEqual(["config.json", 2, 2, "authoritative", "keep"]);
     expect(rowOf("auth")).toEqual(["auth.json", 1, 1, "credential", "never"]);
     expect(rowOf("spend-ledger")).toEqual(["spend-ledger.jsonl", 1, 1, "authoritative", "keep"]);
+    expect(rowOf("provider-spend")).toEqual(["provider-spend.sqlite", 1, 1, "authoritative", "keep"]);
     expect(rowOf("usage-filter-index").slice(3)).toEqual(["derived", "rebuild"]);
     expect(rowOf("link-child-state")).toEqual(["child/state.json", 1, 1, "authoritative", "restore"]);
     expect(rowOf("client-link-state")).toEqual(["link/client-link.json", 1, 1, "authoritative", "restore"]);

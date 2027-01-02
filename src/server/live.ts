@@ -252,6 +252,7 @@ export type LiveSidebandTarget =
   | { style: "live-session"; callId: string };
 
 export type LiveRelayTarget = {
+  providerName: string;
   headers: Record<string, string>;
   authContext?: CodexAuthContext;
   providerBaseUrl: string;
@@ -649,11 +650,7 @@ export async function resolveLiveRelay(
           beginCodexAccountSelection: codexAccountSelectionForTurn(turnAdmissionLease),
         });
       if (forward) {
-        logCtx.provider = formatCodexProviderForLog(
-          forward.providerName,
-          codexLogAccountId(forward.authContext),
-          config,
-        );
+        logCtx.provider = formatCodexProviderForLog(forward.providerName, codexLogAccountId(forward.authContext), config);
       }
     } catch (err) {
       if (err instanceof CodexInstallationIdUnavailableError) {
@@ -707,7 +704,7 @@ export async function resolveLiveRelay(
     const selectedHeaders = mergeCodexSelectedHeaders({ ...headers, ...resolveProviderHeaders(provider.headers) }, forward.headers);
     logCtx.model = "gpt-live";
     return {
-      headers: Object.fromEntries(selectedHeaders),
+      providerName: forward.providerName, headers: Object.fromEntries(selectedHeaders),
       authContext: forward.authContext,
       releaseProbeLease: forward.releaseProbeLease,
       providerBaseUrl: provider.baseUrl,
@@ -730,7 +727,7 @@ export async function resolveLiveRelay(
     logCtx.provider = providerName;
     logCtx.model = "gpt-live";
     return {
-      headers,
+      providerName, headers,
       providerBaseUrl: provider.baseUrl,
       usesBackendShape: false,
       keyed: true,
@@ -877,7 +874,7 @@ export async function resolveLiveSidebandUpgrade(
   target: LiveSidebandTarget,
   turnAdmissionLease?: AdmissionLease,
   admission?: DataPlaneAdmission,
-): Promise<{ headers: Record<string, string>; upstreamWsUrl: string; authContext?: CodexAuthContext; recordOutcome?: LiveRelayTarget["recordOutcome"] } | Response> {
+): Promise<Pick<LiveRelayTarget, "providerName" | "headers" | "authContext" | "recordOutcome"> & { upstreamWsUrl: string } | Response> {
   const relay = await resolveLiveRelay(req, config, logCtx, turnAdmissionLease, {
     admission,
     model: liveSidebandModel(target),
@@ -886,7 +883,7 @@ export async function resolveLiveSidebandUpgrade(
   if (relay instanceof Response) return relay;
   return {
     authContext: relay.authContext,
-    headers: relay.headers,
+    providerName: relay.providerName, headers: relay.headers,
     upstreamWsUrl: buildLiveSidebandUpstreamWsUrl(target, config.experimentalRealtimeWsBaseUrl),
     recordOutcome: relay.recordOutcome,
   };

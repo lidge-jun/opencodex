@@ -61,6 +61,7 @@ export function createDictationFrameValidator(): (frame: string | Buffer) => boo
 }
 
 export interface AudioSocketTarget {
+  providerName: string;
   authContext?: CodexAuthContext;
   headers: Record<string, string>;
   upstreamWsUrl: string;
@@ -98,6 +99,7 @@ export async function resolveDictationSocket(
   }
   headers.delete("authorization");
   return {
+    providerName: relay.providerName,
     authContext: relay.authContext,
     upstreamWsUrl: "wss://chatgpt.com/backend-api/dictation/stream",
     headers: Object.fromEntries(headers),

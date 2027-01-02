@@ -218,6 +218,7 @@ export async function resolveExternalLiveSocket(
       return formatErrorResponse(409, "authentication_error", "Live call account is no longer available");
     }
     return {
+      providerName: relay.providerName,
       authContext: relay.authContext,
       headers: Object.fromEntries(liveSession ? liveSessionHeaders(client, relay) : protocolHeaders(client, relay, frameless)),
       // A session socket carries the API-key credential, so it goes where session creation posts:

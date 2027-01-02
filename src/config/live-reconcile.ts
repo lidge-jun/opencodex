@@ -829,7 +829,7 @@ export function saveConfigPreservingClaudeCode(
       const validation = validateConfigCandidate(candidate);
       if (!validation.ok) throw new Error(validation.error);
     }
-    const changed = persistConfigUnlocked(candidate, { deleted, held, removed, editsChecked: writerBaseline !== undefined, onPublished: bytes => { written = bytes; } });
+    const changed = persistConfigUnlocked(candidate, { deleted, held, removed, writerBaseline, onPublished: bytes => { written = bytes; } });
     published = true;
       if (changed) bumpGenerationForCooperatingConfigWrite();
   };
