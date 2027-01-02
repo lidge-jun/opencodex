@@ -431,7 +431,8 @@ pub fn cas_update_auth_account(
         let current_gen = credential_generation(&current_cred)?;
         let already_matches = current_cred.refresh == update.new_refresh
             && current_cred.access == update.new_access
-            && current_cred.expires == update.new_expires;
+            && current_cred.expires == update.new_expires
+            && !update.needs_login;
         if already_matches {
             return Ok(AuthCasOutcome::AlreadyApplied {
                 generation: current_gen,
@@ -472,6 +473,20 @@ pub fn cas_update_auth_account(
             CredentialError::InvalidInput("updated legacy auth credential is invalid".to_owned())
         })?;
         let new_generation = credential_generation(&updated_cred)?;
+        if update.needs_login {
+            let legacy_cred_val = provider_val.clone();
+            let mut account_obj = Map::new();
+            account_obj.insert("id".to_owned(), Value::String(derived_id.clone()));
+            account_obj.insert("credential".to_owned(), legacy_cred_val);
+            account_obj.insert("needsReauth".to_owned(), Value::Bool(true));
+            let mut set_obj = Map::new();
+            set_obj.insert("activeAccountId".to_owned(), Value::String(derived_id));
+            set_obj.insert(
+                "accounts".to_owned(),
+                Value::Array(vec![Value::Object(account_obj)]),
+            );
+            *provider_val = Value::Object(set_obj);
+        }
         let _ownership_guard = match update.ownership {
             Some(claim) => Some(hold_shared_ownership(home, claim)?),
             None => None,
@@ -583,7 +598,7 @@ pub fn cas_update_auth_account(
     let new_generation = credential_generation(&updated_cred)?;
 
     account_obj.remove("refreshAttentionGeneration");
-    clear_synthetic_used_token_pause(account_obj);
+    clear_synthetic_used_token_pause(account_obj, &current_cred.refresh);
     if update.needs_login {
         account_obj.insert("needsReauth".to_owned(), Value::Bool(true));
     } else if update.clear_mark
@@ -602,7 +617,7 @@ pub fn cas_update_auth_account(
     Ok(AuthCasOutcome::Applied { new_generation })
 }
 
-fn clear_synthetic_used_token_pause(account_obj: &mut Map<String, Value>) {
+fn clear_synthetic_used_token_pause(account_obj: &mut Map<String, Value>, old_refresh: &str) {
     account_obj.remove("usedTokenPause");
     let Some(rev) = account_obj
         .get("pauseRevision")
@@ -611,7 +626,7 @@ fn clear_synthetic_used_token_pause(account_obj: &mut Map<String, Value>) {
     else {
         return;
     };
-    let Some((_digest, _needs_login, by_user, orig_rev)) = parse_used_token_pause(&rev) else {
+    let Some((digest, real_needs_login, by_user, orig_rev)) = parse_used_token_pause(&rev) else {
         return;
     };
     if orig_rev.is_empty() {
@@ -626,6 +641,12 @@ fn clear_synthetic_used_token_pause(account_obj: &mut Map<String, Value>) {
         account_obj.remove("paused");
         account_obj.remove("pauseDetails");
         account_obj.remove("pauseEvidence");
+    }
+    if digest == used_token_digest(old_refresh)
+        && !real_needs_login
+        && account_obj.get("needsReauthReason").and_then(Value::as_str) != Some("verify_account")
+    {
+        account_obj.remove("needsReauth");
     }
 }
 

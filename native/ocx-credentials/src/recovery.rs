@@ -347,11 +347,14 @@ pub fn settle_wal_record(
                 reason: crate::wal::WalBlockReason::Unreadable,
             });
         };
+        let next_grant = credential_grant(&record.issuer, &next.refresh)?;
         if next.unverified == Some(true) {
+            if next_grant != record.base_grant {
+                retire_grant(home, &record.base_grant, None)?;
+            }
             return Ok(RecoveryAction::HeldUnverified);
         }
 
-        let next_grant = credential_grant(&record.issuer, &next.refresh)?;
         let next_already_retired =
             next_grant != record.base_grant && is_grant_retired(home, &next_grant)?;
         if next_already_retired {
@@ -387,6 +390,9 @@ pub fn settle_wal_record(
             }
         }
 
+        if next_grant != record.base_grant {
+            retire_grant(home, &record.base_grant, Some(&next_grant))?;
+        }
         if has_native {
             // Native CLI login lives outside Layer-2 scope; keep WAL until its owner settles it.
             return Ok(RecoveryAction::HeldNativeTarget);
@@ -395,9 +401,6 @@ pub fn settle_wal_record(
             && any_store_holds_grant(home, &record.issuer, &record.base_grant)?
         {
             return Ok(RecoveryAction::HeldUnsettled);
-        }
-        if next_grant != record.base_grant {
-            retire_grant(home, &record.base_grant, Some(&next_grant))?;
         }
         delete_wal_record(home, &record.base_grant)?;
 

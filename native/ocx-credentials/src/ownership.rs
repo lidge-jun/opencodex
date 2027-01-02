@@ -345,6 +345,32 @@ pub fn hold_shared_ownership(
         ));
     }
 
+    match conn.query_row("PRAGMA journal_mode;", [], |row| row.get::<_, String>(0)) {
+        Ok(mode) if mode.eq_ignore_ascii_case("wal") => {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(read_only_err(
+                expected,
+                None,
+                None,
+                "ownership lease database is in WAL mode; rollback-journal mode is required",
+            ));
+        }
+        Ok(_) => {}
+        Err(err) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(read_only_err(
+                expected,
+                None,
+                None,
+                if is_sqlite_busy(&err) {
+                    "ownership lease database is busy".to_owned()
+                } else {
+                    format!("failed to inspect ownership journal_mode: {err}")
+                },
+            ));
+        }
+    }
+
     let has_table = match conn
         .query_row(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'engine_ownership'",
@@ -501,6 +527,32 @@ fn hold_writer_epoch_fence(
                 format!("writer epoch fence begin failed: {err}")
             },
         ));
+    }
+
+    match conn.query_row("PRAGMA journal_mode;", [], |row| row.get::<_, String>(0)) {
+        Ok(mode) if mode.eq_ignore_ascii_case("wal") => {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(read_only_err(
+                expected,
+                Some(expected.engine.clone()),
+                Some(expected.generation),
+                "writer epoch fence is in WAL mode; rollback-journal mode is required",
+            ));
+        }
+        Ok(_) => {}
+        Err(err) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(read_only_err(
+                expected,
+                Some(expected.engine.clone()),
+                Some(expected.generation),
+                if is_sqlite_busy(&err) {
+                    "writer epoch fence is busy".to_owned()
+                } else {
+                    format!("writer epoch fence journal_mode check failed: {err}")
+                },
+            ));
+        }
     }
 
     let has_table = match conn

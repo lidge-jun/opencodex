@@ -485,4 +485,165 @@ fn cgate_r2_refused_request_partial_same_token_and_retained_wal_regressions() {
         read_wal_record(home, &g3).unwrap(),
         WalRead::Record(rec) if rec.state == WalState::Rotated
     ));
+
+    // 4) R3 P1 #1: Rotating an account with a pre-OCP1 synthetic usedTokenPause clears synthetic needsReauth.
+    let old_rt = "rt-used-pause-1";
+    let digest = ocx_credentials::used_token_digest(old_rt);
+    let mut paused_root = Map::new();
+    paused_root.insert(
+        "kimi".to_owned(),
+        json!({
+            "activeAccountId": "up-1",
+            "accounts": [{
+                "id": "up-1",
+                "loginId": "lup-1",
+                "needsReauth": true,
+                "paused": true,
+                "pauseDetails": { "reason": "account_permission_denied", "pausedAt": 1000 },
+                "pauseRevision": format!("ocx-used-token:{digest}::"),
+                "credential": { "refresh": old_rt, "access": "at-up-1", "expires": 1000 }
+            }]
+        }),
+    );
+    write_auth_store_atomic(home, &paused_root).unwrap();
+    let up_snap = read_auth_store(home).unwrap();
+    let up_acc = up_snap.find_account("kimi", "up-1").unwrap();
+    assert!(!up_acc.needs_reauth);
+    assert!(!up_acc.paused);
+    let up_grant = credential_grant("https://auth.kimi.com", old_rt).unwrap();
+    create_wal_record(
+        home,
+        &CredentialRecord {
+            v: 1,
+            state: WalState::Rotated,
+            attempt: "att-up-1".to_owned(),
+            engine: "ts".to_owned(),
+            epoch: 1,
+            issuer: "https://auth.kimi.com".to_owned(),
+            base_grant: up_grant.clone(),
+            started_at: 1_700_000_000_000,
+            targets: vec![CredentialRecordTarget {
+                store: CredentialStoreKind::Auth,
+                provider: "kimi".to_owned(),
+                account: "up-1".to_owned(),
+                login_id: Some("lup-1".to_owned()),
+                base_gen: BaseGeneration::String(up_acc.generation.clone()),
+                held_grant: None,
+                identity: None,
+                marked: None,
+            }],
+            origin: None,
+            next: Some(CredentialRecordNext {
+                refresh: "rt-used-pause-2".to_owned(),
+                access: "at-up-2".to_owned(),
+                expires: 50_000,
+                partial: false,
+                unverified: None,
+                needs_login: None,
+                extra: None,
+            }),
+        },
+    )
+    .unwrap();
+    let up_rec = recover_all_wal_records(home, &OwnershipClaim::new("rust", 1)).unwrap();
+    assert!(up_rec.settled >= 1);
+    assert_eq!(read_wal_record(home, &up_grant).unwrap(), WalRead::Absent);
+    let up_after = read_auth_store(home).unwrap();
+    assert_eq!(
+        up_after
+            .find_account("kimi", "up-1")
+            .unwrap()
+            .credential
+            .refresh,
+        "rt-used-pause-2"
+    );
+    assert!(!up_after.find_account("kimi", "up-1").unwrap().needs_reauth);
+    assert!(
+        up_after.raw["kimi"]["accounts"][0]
+            .get("needsReauth")
+            .is_none()
+    );
+
+    // 5) R3 P1 #2: Kiro TransportError::Uncertain(Some(400)) MUST fail closed (never delete WAL or retry).
+    let mut kiro_root = Map::new();
+    kiro_root.insert(
+        "kiro".to_owned(),
+        json!({
+            "activeAccountId": "kiro-1",
+            "accounts": [{
+                "id": "kiro-1",
+                "loginId": "lk-1",
+                "credential": { "refresh": "rt-kiro-uncertain", "access": "at-k", "expires": 1000 }
+            }]
+        }),
+    );
+    write_auth_store_atomic(home, &kiro_root).unwrap();
+    let RecoveryStepOutcome::Clean(c_k) = protocol
+        .check_ownership(RefreshTarget::auth("kiro", "kiro-1", "rt-kiro-uncertain"))
+        .unwrap()
+        .acquire_lock()
+        .unwrap()
+        .recover_wal()
+        .unwrap()
+    else {
+        panic!("clean");
+    };
+    let ReloadOutcome::Ready(r_k) = c_k.reload_from_disk().unwrap() else {
+        panic!("ready");
+    };
+    let p_k = r_k.persist_dispatched_wal().unwrap();
+    let k_grant = p_k.base_grant().to_owned();
+    let k_err = p_k
+        .send_once(|_| {
+            Err(TransportError::Uncertain {
+                status: Some(400),
+                message: "truncated body".to_owned(),
+            })
+        })
+        .expect_err("Uncertain 400 on kiro must fail closed");
+    assert!(matches!(k_err, CredentialError::UncertainOutcome { .. }));
+    assert!(is_grant_retired(home, &k_grant).unwrap());
+    assert!(matches!(
+        read_wal_record(home, &k_grant).unwrap(),
+        WalRead::Record(rec) if rec.state == WalState::Unknown
+    ));
+
+    // 6) R3 P1 #3: HeldNativeTarget & HeldUnverified retire base_grant before early return.
+    let unv_grant = credential_grant("https://auth.kimi.com", "rt-unv-retire-1").unwrap();
+    create_wal_record(
+        home,
+        &CredentialRecord {
+            v: 1,
+            state: WalState::Rotated,
+            attempt: "att-unv-retire".to_owned(),
+            engine: "ts".to_owned(),
+            epoch: 1,
+            issuer: "https://auth.kimi.com".to_owned(),
+            base_grant: unv_grant.clone(),
+            started_at: 1_700_000_000_000,
+            targets: vec![CredentialRecordTarget {
+                store: CredentialStoreKind::Auth,
+                provider: "kimi".to_owned(),
+                account: "up-1".to_owned(),
+                login_id: Some("lup-1".to_owned()),
+                base_gen: BaseGeneration::String("a".repeat(64)),
+                held_grant: None,
+                identity: None,
+                marked: None,
+            }],
+            origin: None,
+            next: Some(CredentialRecordNext {
+                refresh: "rt-unv-retire-2".to_owned(),
+                access: "at-unv-2".to_owned(),
+                expires: 50_000,
+                partial: false,
+                unverified: Some(true),
+                needs_login: None,
+                extra: None,
+            }),
+        },
+    )
+    .unwrap();
+    let _ = recover_all_wal_records(home, &OwnershipClaim::new("rust", 1)).unwrap();
+    assert!(is_grant_retired(home, &unv_grant).unwrap());
 }

@@ -650,14 +650,6 @@ impl SendOncePermit {
                 ..
             }) => self.handle_terminal_oauth(oauth_error, message),
             Err(TransportError::Uncertain { status, message }) => {
-                if status.is_some_and(|code| self.policy.is_refused_status(code)) {
-                    let _ = delete_wal_record(&self.home, &self.record.base_grant);
-                    drop(self.lock);
-                    return Err(CredentialError::Retryable {
-                        code: "CREDENTIAL_REQUEST_REFUSED",
-                        message: format!("HTTP {:?}: {message}", status),
-                    });
-                }
                 let detail = match status {
                     Some(code) => format!("HTTP {code}: {message}"),
                     None => message,
