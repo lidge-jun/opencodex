@@ -57,7 +57,7 @@ pub const SYSTEM_RESTART_EXPECTED_PID_HEADER: &str = "x-opencodex-restart-expect
 pub const SYSTEM_RESTART_NONCE_HEADER: &str = "x-opencodex-restart-nonce";
 pub const SYSTEM_RESTART_CAPABILITY_HEADER: &str = "x-opencodex-restart-capability";
 
-pub const LOCAL_MANAGEMENT_READ_PATHS: [&str; 14] = [
+pub const LOCAL_MANAGEMENT_READ_PATHS: [&str; 15] = [
     "/api/codex-auth/accounts",
     "/api/codex-auth/active",
     "/api/oauth/accounts",
@@ -65,6 +65,7 @@ pub const LOCAL_MANAGEMENT_READ_PATHS: [&str; 14] = [
     "/api/config",
     "/api/system/capabilities",
     "/api/system/memory",
+    "/api/system/runtime",
     "/api/companion/settings",
     "/api/usage",
     "/api/startup-health",

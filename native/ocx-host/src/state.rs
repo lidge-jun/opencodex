@@ -437,6 +437,7 @@ pub struct HostState {
     logs: Mutex<LogStore>,
     usage_writer: Arc<UsageLogWriter>,
     started_at: Instant,
+    started_at_iso: String,
     /// Exclusive `ocx-host.lock` in the home directory while this host serves.
     home_lock: Mutex<Option<fs::File>>,
     /// Generated at construction, published by `publish_attestation_secret` after bind.
@@ -564,6 +565,7 @@ impl HostState {
             logs: Mutex::new(logs),
             usage_writer,
             started_at: Instant::now(),
+            started_at_iso: now_iso8601_utc(),
             home_lock: Mutex::new(None),
             attestation_pending: Mutex::new(attestation_pending),
             attestation_secret: OnceLock::new(),
@@ -606,6 +608,17 @@ impl HostState {
 
     pub fn uptime_secs(&self) -> f64 {
         self.started_at.elapsed().as_secs_f64()
+    }
+
+    pub fn started_at_iso(&self) -> &str {
+        &self.started_at_iso
+    }
+
+    pub fn home_lock_held(&self) -> bool {
+        self.home_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
     }
 
     pub fn attestation_secret(&self) -> Option<&str> {
