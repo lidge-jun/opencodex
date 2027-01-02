@@ -996,6 +996,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ocx-contracts"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ocx-core-wasm"
 version = "0.1.0"
 dependencies = [
@@ -1017,6 +1025,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "idna",
+ "ocx-contracts",
  "ocx-protocol",
  "rcgen",
  "serde",

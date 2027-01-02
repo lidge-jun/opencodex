@@ -36,6 +36,8 @@ async fn r2_01_and_x4_build_rs_scoped_dirty_and_build_sha_source() {
     let build_src = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/build.rs"))
         .expect("read build.rs");
     assert!(build_src.contains("BUILD_INPUT_PATHS"));
+    assert!(build_src.contains("\"../ocx-contracts/src\""));
+    assert!(build_src.contains("\"../ocx-contracts/Cargo.toml\""));
     assert!(build_src.contains("\"../ocx-protocol/src\""));
     assert!(build_src.contains("\"../ocx-protocol/Cargo.toml\""));
     assert!(build_src.contains("OCX_BUILD_SHA_SOURCE"));

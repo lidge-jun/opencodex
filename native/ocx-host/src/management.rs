@@ -3,6 +3,10 @@ use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
 use hyper::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, HOST, HeaderValue, RETRY_AFTER};
 use hyper::{HeaderMap, Response, StatusCode, Uri};
+use ocx_contracts::{
+    ApiErrorEnvelope, HealthStatus, HealthzResponse, ManagementErrorEnvelope, ReadyzResponse,
+    ReadyzStatus,
+};
 use serde::Serialize;
 use serde_json::json;
 
@@ -29,33 +33,28 @@ pub fn json_response(status: StatusCode, value: &impl Serialize) -> Response<Res
         .expect("valid json response")
 }
 
+pub fn contract_json_response(status: StatusCode, value: &impl Serialize) -> Response<RespBody> {
+    let canonical = serde_json::to_value(value).unwrap_or_else(|_| json!({}));
+    json_response(status, &canonical)
+}
+
 pub fn error_json_response(
     status: StatusCode,
     err_type: &str,
     message: &str,
 ) -> Response<RespBody> {
-    json_response(
-        status,
-        &json!({
-            "error": {
-                "type": err_type,
-                "message": message,
-            }
-        }),
-    )
+    contract_json_response(status, &ApiErrorEnvelope::new(err_type, message))
 }
 
 pub fn not_found_response(method: &str, path: &str) -> Response<RespBody> {
     // The fallback route's body (`src/lib/messages-error-body.ts` messagesUnknownEndpointMessage).
-    json_response(
+    contract_json_response(
         StatusCode::NOT_FOUND,
-        &json!({
-            "error": {
-                "message": format!("Unknown endpoint: {method} {path}"),
-                "type": "not_found",
-                "code": "not_found",
-            }
-        }),
+        &ApiErrorEnvelope::with_code(
+            "not_found",
+            "not_found",
+            format!("Unknown endpoint: {method} {path}"),
+        ),
     )
 }
 
@@ -69,21 +68,22 @@ pub fn build_dirty() -> bool {
 /// `GET /healthz`. A valid `x-opencodex-attestation-challenge` adds
 /// `x-opencodex-attestation-proof`; an invalid one is ignored (`serve-options.ts:612-636`).
 pub fn handle_healthz(state: &HostState, headers: &HeaderMap) -> Response<RespBody> {
-    let mut resp = json_response(
-        StatusCode::OK,
-        &json!({
-            "status": "ok",
-            "service": "opencodex",
-            "version": VERSION,
-            "uptime": state.uptime_secs(),
-            "pid": std::process::id(),
-            "port": state.port(),
-            "engine": "rust-m1",
-            "buildSha": BUILD_SHA,
-            "buildShaSource": BUILD_SHA_SOURCE,
-            "buildDirty": build_dirty(),
-        }),
-    );
+    let payload = HealthzResponse {
+        status: HealthStatus::Ok,
+        service: "opencodex".to_owned(),
+        version: VERSION.to_owned(),
+        uptime: state.uptime_secs(),
+        pid: std::process::id(),
+        port: state.port(),
+        engine: Some("rust-m1".to_owned()),
+        build_sha: Some(BUILD_SHA.to_owned()),
+        build_sha_source: Some(BUILD_SHA_SOURCE.to_owned()),
+        build_dirty: Some(build_dirty()),
+        instance_id: None,
+        boot_id: None,
+        state_schema: None,
+    };
+    let mut resp = contract_json_response(StatusCode::OK, &payload);
     let challenge = headers
         .get(attestation::CHALLENGE_HEADER)
         .and_then(|v| v.to_str().ok());
@@ -137,24 +137,29 @@ pub fn handle_readyz(state: &HostState, headers: &HeaderMap) -> Response<RespBod
         .get(HOST)
         .and_then(|v| v.to_str().ok())
         .map(|host| format!("http://{host}"));
-    let mut resp = json_response(
+    let payload = ReadyzResponse {
+        service: "opencodex".to_owned(),
+        version: VERSION.to_owned(),
+        uptime: state.uptime_secs(),
+        pid: std::process::id(),
+        port: state.port(),
+        status: if draining {
+            ReadyzStatus::Pending
+        } else {
+            ReadyzStatus::Ready
+        },
+        protocol: 1,
+        minimum_client_protocol: 1,
+        management_url,
+        features: Vec::new(),
+    };
+    let mut resp = contract_json_response(
         if draining {
             StatusCode::SERVICE_UNAVAILABLE
         } else {
             StatusCode::OK
         },
-        &json!({
-            "service": "opencodex",
-            "version": VERSION,
-            "uptime": state.uptime_secs(),
-            "pid": std::process::id(),
-            "port": state.port(),
-            "status": if draining { "pending" } else { "ready" },
-            "protocol": 1,
-            "minimumClientProtocol": 1,
-            "managementUrl": management_url,
-            "features": [],
-        }),
+        &payload,
     );
     if draining {
         resp.headers_mut()
@@ -189,9 +194,9 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 pub fn unauthorized_response() -> Response<RespBody> {
     // `requireManagementAuth` (`src/server/management-auth.ts`): a bare string `error`.
-    json_response(
+    contract_json_response(
         StatusCode::UNAUTHORIZED,
-        &json!({ "error": "opencodex admin token required" }),
+        &ManagementErrorEnvelope::new("opencodex admin token required"),
     )
 }
 

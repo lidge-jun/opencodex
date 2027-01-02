@@ -28,6 +28,8 @@ const BUILD_INPUT_PATHS: &[&str] = &[
     "Cargo.toml",
     "../Cargo.toml",
     "../Cargo.lock",
+    "../ocx-contracts/src",
+    "../ocx-contracts/Cargo.toml",
     "../ocx-protocol/src",
     "../ocx-protocol/Cargo.toml",
 ];

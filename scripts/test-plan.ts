@@ -345,6 +345,8 @@ export const SERIAL_FULL_SUITE_FILES = [
   // The same cold build, for the conformance target; it is the only Cargo run of ocx-child on Windows (dev run
   // 43483630535 cut it at 90 s while it was still compiling inside a shared batch).
   "clients/link-ocx-child-conformance.test.ts",
+  // Compiles and invokes native/ocx-contracts against native/target/.
+  "lib/ocx-contracts.test.ts",
 ] as const;
 
 type SerialLaneBasename = (typeof SERIAL_FULL_SUITE_FILES)[number] extends infer P
