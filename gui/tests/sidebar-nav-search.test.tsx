@@ -83,6 +83,10 @@ describe("sidebar command search and legacy aliases (Trap T9)", () => {
     expect(filterSidebarSearchEntries(entries, "#codex-auth")[0]?.page).toBe("codex-set");
     expect(filterSidebarSearchEntries(entries, "#api")[0]?.page).toBe("integrations");
     expect(filterSidebarSearchEntries(entries, "#grok")[0]?.page).toBe("integrations");
+    expect(filterSidebarSearchEntries(entries, "İnce ayar").map(entry => entry.page)).toEqual(
+      expect.arrayContaining(["advisor", "engine", "dashboard", "advanced"]),
+    );
+    expect(filterSidebarSearchEntries(entries, "#integrations/claude/desktop")[0]?.page).toBe("claude");
     expect(filterSidebarSearchEntries(entries, "#engine")[0]?.page).toBe("engine");
     expect(normalizeSearchQuery("  ##Combos ")).toBe("combos");
   });
@@ -153,9 +157,19 @@ describe("sidebar command search and legacy aliases (Trap T9)", () => {
     expect(options[0]?.textContent).toContain("Clients & Sync");
 
     await act(async () => {
+      input!.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      input!.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
       input!.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });
     expect(navigated).toEqual(["integrations"]);
+    expect(container.querySelector(".nav-search-input")).toBeNull();
+
+    const reopenedBtn = container.querySelector<HTMLButtonElement>(".nav-search-open")!;
+    await act(async () => { reopenedBtn.click(); });
+    const searchInput2 = container.querySelector<HTMLInputElement>(".nav-search-input")!;
+    await act(async () => {
+      searchInput2.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
     expect(container.querySelector(".nav-search-input")).toBeNull();
   });
 });

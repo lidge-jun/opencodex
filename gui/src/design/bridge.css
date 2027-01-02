@@ -209,7 +209,6 @@
   letter-spacing: 0;
   text-transform: none;
 }
-.app--nav-collapsed .nav-section-label { display: none; }
 
 .nav-search-head { display: flex; align-items: center; margin-bottom: 6px; }
 .nav-search-open {

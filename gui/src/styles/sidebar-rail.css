@@ -45,6 +45,10 @@
     gap: 2px;
   }
 
+  .app--nav-collapsed .nav-section-label {
+    display: none;
+  }
+
   .app--nav-collapsed .nav-section + .nav-section {
     position: relative;
     margin-top: 0;

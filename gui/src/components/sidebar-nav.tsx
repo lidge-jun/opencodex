@@ -34,6 +34,7 @@ function SidebarSearchDialog({
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const listId = useId();
+  const hasQuery = trimmed.length > 0;
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => inputRef.current?.focus());
@@ -71,7 +72,7 @@ function SidebarSearchDialog({
       document.removeEventListener("mousedown", onOutsidePointerDown, true);
       changed.forEach(element => element.removeAttribute("inert"));
     };
-  }, [onClose, trimmed]);
+  }, [onClose, hasQuery]);
 
   useEffect(() => {
     const onEscape = (event: KeyboardEvent) => {
@@ -247,7 +248,7 @@ function SidebarNavRow({
         data-page={group.pages[0]}
         data-group={id}
         title={title}
-        aria-keyshortcuts={shortcut ? shortcut.replace("⌘", "Meta+").replace("⌥", "Alt+") : undefined}
+        aria-keyshortcuts={shortcut ? shortcut.replace("⌘", "Meta+").replace("⌥", "Alt+").replace("Ctrl+", "Control+") : undefined}
         onClick={() => onNavigate(group.pages[0])}
         onMouseEnter={e => onShowTip(e.currentTarget, label, shortcut)}
         onMouseLeave={onHideTip}

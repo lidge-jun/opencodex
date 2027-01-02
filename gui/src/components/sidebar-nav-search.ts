@@ -26,7 +26,7 @@ export const NAV_SEARCH_ALIASES: Readonly<Record<Page, readonly string[]>> = {
   advisor: ["advisor", "consult", ...LEGACY_ADVANCED_TIER_ALIASES],
   integrations: [...LEGACY_CONNECT_ALIASES, ...LEGACY_DAILY_TIER_ALIASES],
   setup: ["setup", "set up", "checklist", "getting started", "onboarding", "route", "connect"],
-  claude: ["claude", "claude code", "claude desktop", "claude/code", "claude/desktop", "integrations/claude", "route", "connect"],
+  claude: ["claude", "claude code", "claude desktop", "claude/code", "claude/desktop", "integrations/claude", "integrations/claude/desktop", "route", "connect"],
   usage: ["usage", "usage & logs", "companion", ...LEGACY_DAILY_TIER_ALIASES],
   logs: ["logs", "debug", "logs/debug", "logs/history", "history", "diagnostics"],
   sessions: ["sessions", "session inspector"],
@@ -51,7 +51,7 @@ export interface SidebarSearchEntry {
 }
 
 export function normalizeSearchQuery(rawQuery: string): string {
-  return rawQuery.trim().replace(/^#+/, "").toLowerCase();
+  return rawQuery.trim().replace(/^#+/, "").toLowerCase().replaceAll("\u0307", "");
 }
 
 export function buildSidebarSearchEntries(opts: {

@@ -8,14 +8,7 @@ import { uiShellFixesCopy, type UiShellFixesKey } from "./ui-shell-fixes-copy";
 import { modelsTopbarCopy, type ModelsTopbarKey } from "./models-topbar-copy";
 import { runtimeCompatibilityCopy, type RuntimeCompatibilityKey } from "./runtime-compatibility-copy";
 
-/*
- * Copy for the v2 shell: the three-tier sidebar, Home and the Set up hub. The Advanced hub
- * is in advanced-hub-copy.ts.
- * One row per key, columns in the order of `locales`. Kept apart from the per-locale files
- * the same way desktop-compatibility-copy.ts is, so the new surface lands as one reviewable
- * table instead of scattered locale edits. Plain words first; the original term, where one
- * exists, is shown beside it by the page so docs and CLI names still connect.
- */
+/* Copy for the v2 shell (three-axis sidebar, Home, Setup hub); columns follow `locales`. */
 type Locale = "en" | "ko" | "de" | "fr" | "zh" | "zh-TW" | "ru" | "ja" | "tr" | "vi" | "pt" | "es";
 const locales: readonly Locale[] = ["en", "ko", "de", "fr", "zh", "zh-TW", "ru", "ja", "tr", "vi", "pt", "es"];
 type Row = readonly [string, string, string, string, string, string, string, string, string, string, string, string];
