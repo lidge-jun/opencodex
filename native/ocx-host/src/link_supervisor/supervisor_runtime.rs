@@ -49,6 +49,13 @@ pub struct SupervisorConfig {
     pub log_level: SshLogLevel,
 }
 
+pub(crate) struct RunningChild {
+    pub child: Box<dyn super::ssh_runner::SshChild>,
+    pub route: String,
+    pub spawned_at: u64,
+    pub generation: u64,
+}
+
 pub(crate) struct ForwardRelease {
     pub generation: u64,
     pub deadline: u64,
@@ -122,6 +129,30 @@ pub(crate) fn defer_state_retry(state: &mut TunnelState, min_at: u64) {
     }
 }
 
+pub(crate) fn defer_cooling_link(
+    states: &mut BTreeMap<String, TunnelState>,
+    link_id: &str,
+    min_at: u64,
+    now: u64,
+) {
+    match states.get_mut(link_id) {
+        Some(st @ (TunnelState::Reconnecting { .. } | TunnelState::Failed { .. })) => {
+            defer_state_retry(st, min_at);
+        }
+        _ => {
+            states.insert(
+                link_id.to_owned(),
+                TunnelState::Reconnecting {
+                    since: now,
+                    attempt: 1,
+                    retry_at: min_at,
+                    in_flight: false,
+                },
+            );
+        }
+    }
+}
+
 pub(crate) fn promote_failed_retry_in_flight(state: &TunnelState) -> Option<TunnelState> {
     if let TunnelState::Failed {
         since,
@@ -191,6 +222,25 @@ pub(crate) fn event_timestamp(event: super::tunnel_state::TunnelEvent) -> u64 {
         | super::tunnel_state::TunnelEvent::Tick { now } => now,
         super::tunnel_state::TunnelEvent::Stop => 0,
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prune_supervisor_maps(
+    valid: &BTreeSet<String>,
+    changed: &BTreeSet<String>,
+    holds: &BTreeMap<String, usize>,
+    states: &mut BTreeMap<String, TunnelState>,
+    histories: &mut BTreeMap<String, TunnelHistory>,
+    route_books: &mut BTreeMap<String, Vec<RouteBookEntry>>,
+    forward_releases: &mut BTreeMap<String, ForwardRelease>,
+    generations: &mut BTreeMap<String, u64>,
+) {
+    let keep = |id: &String| valid.contains(id) && !changed.contains(id);
+    states.retain(|id, _| keep(id));
+    histories.retain(|id, _| keep(id));
+    route_books.retain(|id, _| keep(id));
+    forward_releases.retain(|id, _| keep(id));
+    generations.retain(|id, _| valid.contains(id) || holds.contains_key(id));
 }
 
 pub(crate) fn compute_reload_diff(
@@ -272,6 +322,17 @@ pub(crate) fn record_multi_route_exit(
             agg
         };
     (final_cls, next_eligible_at(entries))
+}
+
+pub(crate) fn reset_route_book_entries(
+    route_books: &mut BTreeMap<String, Vec<RouteBookEntry>>,
+    link_id: &str,
+) {
+    if let Some(entries) = route_books.get_mut(link_id) {
+        for book in entries.iter_mut() {
+            book.record_proven();
+        }
+    }
 }
 
 pub(crate) fn sync_route_book_entries(entries: &mut Vec<RouteBookEntry>, routes: Vec<String>) {
@@ -379,13 +440,11 @@ impl SupervisorRuntime {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .has_active_timer();
-        if needs_timer && self.ticker.is_none() {
+        if needs_timer && !self.has_background_timer() {
+            let _ = self.ticker.take();
             self.cancel = CancellationToken::new();
-            let fut = run_tick_loop(
-                Arc::clone(&self.supervisor),
-                self.cancel.clone(),
-                tick_interval,
-            );
+            let period = tick_interval.max(Duration::from_millis(1));
+            let fut = run_tick_loop(Arc::clone(&self.supervisor), self.cancel.clone(), period);
             self.ticker = Some(spawn_tracked_ticker(fut));
         } else if !needs_timer && let Some(handle) = self.ticker.take() {
             self.cancel.cancel();
@@ -426,6 +485,15 @@ where
     tokio::spawn(fut)
 }
 
+fn csprng_unit() -> f64 {
+    let mut bytes = [0u8; 8];
+    if getrandom::fill(&mut bytes).is_err() {
+        return 0.5;
+    }
+    let val = u64::from_le_bytes(bytes) >> 11;
+    (val as f64) / ((1u64 << 53) as f64)
+}
+
 async fn run_tick_loop(
     supervisor: Arc<Mutex<TunnelSupervisor>>,
     cancel: CancellationToken,
@@ -443,7 +511,7 @@ async fn run_tick_loop(
                 if !guard.has_active_timer() {
                     break;
                 }
-                guard.tick(now, 0.5);
+                guard.tick(now, csprng_unit());
             }
         }
     }

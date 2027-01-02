@@ -5,7 +5,8 @@ use std::process::Command;
 
 use ocx_host::link_supervisor::compensation::{
     CompensationHooks, ReplayDecision, append_effect_mark, compensation_path,
-    open_enroll_operation, read_compensation, replay_or_recover_enroll, replay_or_recover_revoke,
+    mark_compensation_failed, open_enroll_operation, read_compensation, replay_or_recover_enroll,
+    replay_or_recover_revoke,
 };
 use ocx_host::link_supervisor::operations::{
     EffectPhase, EnrollReservation, OperationEffect, OperationState, enroll_operation_digest,
@@ -359,5 +360,49 @@ fn cross_engine_rust_resumes_ts_written_journal_and_ts_validates_recovery() {
     );
     assert_eq!(verify_out.trim(), "ts-verified-rust-recovery");
 
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn concurrent_updates_across_distinct_aliases_never_lose_journal_or_compensation_entries() {
+    let home = temp_home("concurrent-rmw");
+    let journal_path = operations_journal_path(&home);
+    let comp_file = compensation_path(&home);
+    let base_ms = parse_iso8601_ms(AT).unwrap();
+    let threads = 8usize;
+
+    std::thread::scope(|scope| {
+        for idx in 0..threads {
+            let jp = journal_path.clone();
+            let cf = comp_file.clone();
+            scope.spawn(move || {
+                let alias = format!("pen-worker-{idx}");
+                let link_id = format!("lnk_{idx:016x}");
+                let op_id = format!("op-worker-{idx}");
+                let digest = enroll_operation_digest(&alias, None, None, None, false);
+                open_enroll_operation(
+                    &jp,
+                    &op_id,
+                    &alias,
+                    &digest,
+                    EnrollReservation {
+                        link_id: link_id.clone(),
+                        api_key_id: format!("key-{idx}"),
+                        tunnel_port: Some(20000 + idx as u16),
+                        explicit_route: None,
+                        exclusive: None,
+                    },
+                    base_ms + idx as i64,
+                )
+                .unwrap();
+                mark_compensation_failed(&link_id, AT, &cf).unwrap();
+            });
+        }
+    });
+
+    let journal = read_operations_journal(&journal_path).unwrap();
+    assert_eq!(journal.operations.len(), threads);
+    let comp = read_compensation(&comp_file);
+    assert_eq!(comp.entries.len(), threads);
     let _ = fs::remove_dir_all(&home);
 }

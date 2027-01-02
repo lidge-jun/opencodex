@@ -14,7 +14,9 @@ use super::operations::{
     read_operations_journal, update_operations_journal,
 };
 use super::supervisor::{LinkDirection, LinkRecord, LinkStore};
-use super::{atomic_write_private_file, format_iso8601_utc, parse_iso8601_ms};
+use super::{
+    atomic_write_private_file, format_iso8601_utc, parse_iso8601_ms, with_link_mutation_lock,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompensationEntry {
@@ -43,6 +45,12 @@ pub struct CompensationStoreError(pub String);
 impl fmt::Display for CompensationStoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+impl From<io::Error> for CompensationStoreError {
+    fn from(err: io::Error) -> Self {
+        Self(format!("compensation.json lock/io error: {err}"))
     }
 }
 
@@ -154,23 +162,27 @@ pub fn mark_compensation_failed(
     since: &str,
     path: &Path,
 ) -> Result<(), CompensationStoreError> {
-    let mut current = read_compensation(path);
-    current.entries.insert(
-        link_id.to_owned(),
-        CompensationEntry {
-            reason: "compensation_failed".to_owned(),
-            since: since.to_owned(),
-        },
-    );
-    write_compensation(path, &current)
+    with_link_mutation_lock(path, || {
+        let mut current = read_compensation(path);
+        current.entries.insert(
+            link_id.to_owned(),
+            CompensationEntry {
+                reason: "compensation_failed".to_owned(),
+                since: since.to_owned(),
+            },
+        );
+        write_compensation(path, &current)
+    })
 }
 
 pub fn clear_compensation_failed(link_id: &str, path: &Path) -> Result<(), CompensationStoreError> {
-    let mut current = read_compensation(path);
-    if current.entries.remove(link_id).is_none() {
-        return Ok(());
-    }
-    write_compensation(path, &current)
+    with_link_mutation_lock(path, || {
+        let mut current = read_compensation(path);
+        if current.entries.remove(link_id).is_none() {
+            return Ok(());
+        }
+        write_compensation(path, &current)
+    })
 }
 
 pub trait CompensationHooks {

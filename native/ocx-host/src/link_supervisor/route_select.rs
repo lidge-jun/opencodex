@@ -212,14 +212,17 @@ fn is_verbose_only_ssh_line(line: &str) -> bool {
         "Bytes per second: sent ",
         "Exit status ",
         "Killed by signal ",
-        "Connection closed by ",
-        "Connection reset by ",
         "Timeout, server ",
         "ssh_dispatch_run_fatal: Connection to ",
         "Disconnected from ",
         "Warning: Permanently added ",
     ];
     if verbose_prefixes.iter().any(|p| line.starts_with(p)) {
+        return true;
+    }
+    if (line.starts_with("Connection closed by ") || line.starts_with("Connection reset by "))
+        && has_port_suffix(line)
+    {
         return true;
     }
     if line == "kex_exchange_identification: Connection closed by remote host"
@@ -251,6 +254,11 @@ fn is_verbose_only_ssh_line(line: &str) -> bool {
         return true;
     }
     false
+}
+
+fn has_port_suffix(line: &str) -> bool {
+    line.rsplit_once(" port ")
+        .is_some_and(|(head, port)| !head.is_empty() && is_port_digits(port))
 }
 
 pub fn compose_grant_tap<O, C>(

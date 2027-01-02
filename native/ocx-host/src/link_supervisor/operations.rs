@@ -12,7 +12,9 @@ use sha2::{Digest, Sha256};
 
 use super::alias_lock::ALIAS_LOCK_WAIT_MS;
 use super::ssh_argv::ExplicitRoute;
-use super::{atomic_write_private_file, format_iso8601_utc, parse_iso8601_ms};
+use super::{
+    atomic_write_private_file, format_iso8601_utc, parse_iso8601_ms, with_link_mutation_lock,
+};
 
 pub use super::operations_parse::{
     is_api_key_id, is_digest, is_error_code, is_link_id, is_operation_id, parse_operations_journal,
@@ -189,6 +191,12 @@ pub struct OperationsJournalError(pub String);
 impl fmt::Display for OperationsJournalError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+impl From<io::Error> for OperationsJournalError {
+    fn from(err: io::Error) -> Self {
+        Self(format!("operations.json lock/io error: {err}"))
     }
 }
 
@@ -449,14 +457,16 @@ where
     C: FnOnce(&mut OperationsJournal) -> Result<T, OperationsJournalError>,
     K: Fn(&LinkOperation) -> bool,
 {
-    let mut journal = read_operations_journal(path)?;
-    let before = serde_json::to_string(&journal).unwrap_or_default();
-    let result = change(&mut journal)?;
-    let next = prune_operations(&journal, now_ms, keep);
-    if serde_json::to_string(&next).unwrap_or_default() != before {
-        write_operations_journal(path, &next)?;
-    }
-    Ok(result)
+    with_link_mutation_lock(path, || {
+        let mut journal = read_operations_journal(path)?;
+        let before = serde_json::to_string(&journal).unwrap_or_default();
+        let result = change(&mut journal)?;
+        let next = prune_operations(&journal, now_ms, keep);
+        if serde_json::to_string(&next).unwrap_or_default() != before {
+            write_operations_journal(path, &next)?;
+        }
+        Ok(result)
+    })
 }
 
 pub fn find_operation<'a>(

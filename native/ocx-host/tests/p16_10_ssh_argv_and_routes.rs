@@ -1,6 +1,6 @@
 use ocx_host::link_supervisor::route_select::{
     ForwardGrantVerdict, RouteOutcomeClass, aggregate_route_class, compose_grant_tap,
-    parse_forward_grant, route_cooldown_ms, route_outcome_of_stderr,
+    parse_forward_grant, route_cooldown_ms, route_outcome_of_stderr, ssh_line_classifies,
 };
 use ocx_host::link_supervisor::ssh_argv::{
     ExecArgvOptions, ExplicitRoute, ExplicitRouteRefusal, ProbeArgvOptions, RouteProbeArgvOptions,
@@ -197,6 +197,11 @@ fn ssh_argv_rejects_injection_and_invalid_routes() {
         "/tmp/bad\nline/known_hosts",
     ] {
         assert!(build_fingerprint_argv(bad_kh).is_err());
+    }
+    #[cfg(unix)]
+    {
+        assert!(build_fingerprint_argv("C:/tmp/known_hosts").is_err());
+        assert!(build_fingerprint_argv(r"C:\tmp\known_hosts").is_err());
     }
     for bad_cmd in [
         "pen pipe 22",
@@ -426,4 +431,16 @@ fn route_selection_and_tunnel_state_match_ts_policies() {
     assert!(tap("Host key verification failed."));
     drop(tap);
     assert_eq!(seen, vec![ForwardGrantVerdict::Granted]);
+
+    // P1-5: Connection closed by remote host is ERROR-level (classifies), while address+port lines are verbose.
+    assert!(ssh_line_classifies("Connection closed by remote host."));
+    assert!(ssh_line_classifies(
+        "Connection to 10.0.0.1 closed by remote host."
+    ));
+    assert!(!ssh_line_classifies(
+        "Connection closed by 10.0.0.1 port 22"
+    ));
+    assert!(!ssh_line_classifies(
+        "Connection reset by 10.0.0.1 port 2222"
+    ));
 }

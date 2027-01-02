@@ -2,11 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::operations::link_suspended_by_revoke;
-use super::route_select::{RouteBookEntry, select_eligible_routes};
+use super::route_select::{RouteBookEntry, next_eligible_at, select_eligible_routes};
 use super::supervisor_runtime::{
-    ForwardRelease, build_supervisor_tunnel_argv, bump_link_generation, commit_state_transition,
-    compute_reload_diff, defer_state_retry, event_timestamp, poll_forward_release_map,
-    project_link_status, promote_failed_retry_in_flight, record_multi_route_exit,
+    ForwardRelease, RunningChild, build_supervisor_tunnel_argv, bump_link_generation,
+    commit_state_transition, compute_reload_diff, defer_cooling_link, defer_state_retry,
+    event_timestamp, poll_forward_release_map, project_link_status, promote_failed_retry_in_flight,
+    prune_supervisor_maps, record_multi_route_exit, reset_route_book_entries,
     sync_route_book_entries,
 };
 use super::tunnel_state::{
@@ -23,13 +24,6 @@ pub use super::supervisor_runtime::{
     FORWARD_RELEASE_DELAYS_MS, FORWARD_RELEASE_WINDOW_MS, LinkTunnelStatus, RETRY_GRACE_MS,
     ReconnectResult, SPAWN_GRACE_MS, SUPERVISOR_TIMER_MS, SupervisorConfig, SupervisorRuntime,
 };
-
-struct RunningChild {
-    child: Box<dyn SshChild>,
-    route: String,
-    spawned_at: u64,
-    generation: u64,
-}
 
 pub struct TunnelSupervisor {
     config: SupervisorConfig,
@@ -131,22 +125,20 @@ impl TunnelSupervisor {
             .collect();
         for id in to_stop {
             self.stop_child_internal(&id);
-            self.states.remove(&id);
-            self.histories.remove(&id);
-        }
-        for id in &changed {
-            self.states.remove(id);
-            self.histories.remove(id);
-            self.forward_releases.remove(id);
-            self.route_books.remove(id);
         }
         self.store = next_store;
         self.instances = next_instances;
         let valid: BTreeSet<String> = self.instances.keys().cloned().collect();
-        self.states.retain(|id, _| valid.contains(id));
-        self.histories.retain(|id, _| valid.contains(id));
-        self.route_books.retain(|id, _| valid.contains(id));
-        self.forward_releases.retain(|id, _| valid.contains(id));
+        prune_supervisor_maps(
+            &valid,
+            &changed,
+            &self.holds,
+            &mut self.states,
+            &mut self.histories,
+            &mut self.route_books,
+            &mut self.forward_releases,
+            &mut self.generations,
+        );
         for record in self.store.links.clone() {
             self.sync_route_book(&record);
             if record.direction == LinkDirection::HubInitiated
@@ -197,17 +189,13 @@ impl TunnelSupervisor {
             .get(&record.id)
             .cloned()
             .unwrap_or(TunnelState::Idle);
-        if let Some(running) = self.children.get(&record.id) {
+        if !record.is_multi_route()
+            && let Some(running) = self.children.get(&record.id)
+        {
             let first = matches!(before, TunnelState::Connecting { since } if now.saturating_sub(since) >= SPAWN_GRACE_MS);
             let retry = before.is_retry_in_flight()
                 && now.saturating_sub(running.spawned_at) >= RETRY_GRACE_MS;
             if first || retry {
-                let route_name = running.route.clone();
-                if let Some(entries) = self.route_books.get_mut(&record.id)
-                    && let Some(book) = entries.iter_mut().find(|b| b.name == route_name)
-                {
-                    book.record_proven();
-                }
                 self.set_event(&record.id, TunnelEvent::Ready { now }, None, random_unit);
                 return;
             }
@@ -377,6 +365,7 @@ impl TunnelSupervisor {
         }
         let had_child = self.children.contains_key(link_id);
         self.stop_child_internal(link_id);
+        reset_route_book_entries(&mut self.route_books, link_id);
         self.put_state(link_id, TunnelState::Idle, None, now);
         let generation = self.bump_generation(link_id);
         if had_child {
@@ -496,6 +485,13 @@ impl TunnelSupervisor {
             return;
         };
         let Some(destination) = self.pick_route(record, now) else {
+            if let Some(min_at) = self
+                .route_books
+                .get(&record.id)
+                .and_then(|entries| next_eligible_at(entries))
+            {
+                defer_cooling_link(&mut self.states, &record.id, min_at, now);
+            }
             return;
         };
         let argv = build_supervisor_tunnel_argv(

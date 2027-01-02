@@ -99,26 +99,11 @@ fn assert_port(port: u16, label: &str) -> Result<u16, LinkSshArgumentError> {
     Ok(port)
 }
 
-fn is_absolute_known_hosts_path(path: &str) -> bool {
-    if Path::new(path).is_absolute() {
-        return true;
-    }
-    let bytes = path.as_bytes();
-    bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && (bytes[2] == b'\\' || bytes[2] == b'/')
-}
-
 pub fn assert_known_hosts_path(path: &str) -> Result<&str, LinkSshArgumentError> {
     let has_forbidden = path
         .bytes()
         .any(|b| matches!(b, b'"' | b'%' | b'$' | 0x00..=0x1f));
-    if path.is_empty()
-        || !is_absolute_known_hosts_path(path)
-        || has_forbidden
-        || path.starts_with('~')
-    {
+    if path.is_empty() || !Path::new(path).is_absolute() || has_forbidden || path.starts_with('~') {
         return Err(LinkSshArgumentError(
             "known_hosts path is not usable in an ssh option".to_owned(),
         ));

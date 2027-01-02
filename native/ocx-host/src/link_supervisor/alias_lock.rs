@@ -1,9 +1,8 @@
 use std::collections::HashSet;
 use std::fmt;
 use std::fmt::Write as _;
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, File, TryLockError};
 use std::future::Future;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -11,7 +10,7 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
-use super::ensure_private_dir;
+use super::open_private_regular_file;
 
 pub const ALIAS_LOCK_WAIT_MS: u64 = 120_000;
 pub const ALIAS_LOCK_POLL_MS: u64 = 250;
@@ -83,73 +82,10 @@ fn normalize_lock_key(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn open_private_lock_file(path: &Path, lock_dir: &Path) -> io::Result<File> {
-    ensure_private_dir(lock_dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .mode(0o600)
-            .custom_flags(super::O_NOFOLLOW)
-            .open(path)?;
-        let lstat = fs::symlink_metadata(path)?;
-        let fstat = file.metadata()?;
-        if lstat.file_type().is_symlink()
-            || !lstat.file_type().is_file()
-            || !fstat.file_type().is_file()
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "alias lock file must be a regular file",
-            ));
-        }
-        if fstat.dev() != lstat.dev() || fstat.ino() != lstat.ino() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "alias lock file changed during open",
-            ));
-        }
-        if fstat.nlink() != 1 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "alias lock file must not be hard-linked",
-            ));
-        }
-        if fstat.uid() != super::current_euid()? {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "alias lock file is owned by another user",
-            ));
-        }
-        file.set_permissions(fs::Permissions::from_mode(0o600))?;
-        Ok(file)
-    }
-    #[cfg(not(unix))]
-    {
-        match fs::symlink_metadata(path) {
-            Ok(meta) if meta.file_type().is_symlink() || !meta.file_type().is_file() => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "alias lock file must be a regular file",
-                ));
-            }
-            Ok(_) => {}
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            Err(err) => return Err(err),
-        }
-        OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .open(path)
-    }
-}
-
-/// Exclusive per-alias lock guard. Releases both the OS lock and in-process guard on drop
-/// or explicit `release()`. Deliberately never unlinks the `.lock` inode to avoid lock-inode races.
+/// Exclusive per-alias lock guard backed by OS `File::try_lock` (`flock` on Unix, `LockFileEx`
+/// on Windows) plus an in-process set. Single-engine-per-home ownership ensures TS (SQLite
+/// `fcntl`) and Rust (`flock`) do not concurrently serve the same `$OPENCODEX_HOME`.
+/// Releases both guards on drop or `release()`; never unlinks the `.lock` inode.
 pub struct AliasLockGuard {
     file: Option<File>,
     key: PathBuf,
@@ -185,7 +121,7 @@ pub fn try_acquire_alias_lock(
     lock_dir: &Path,
 ) -> Result<Option<AliasLockGuard>, AliasLockError> {
     let path = alias_lock_path(alias, lock_dir);
-    let file = open_private_lock_file(&path, lock_dir).map_err(|err| {
+    let file = open_private_regular_file(&path, lock_dir).map_err(|err| {
         AliasLockError::with_detail(AliasLockErrorCode::LinkAliasLockFailed, err.to_string())
     })?;
     let key = normalize_lock_key(&path);
@@ -242,7 +178,7 @@ pub async fn acquire_alias_lock(
 ) -> Result<AliasLockGuard, AliasLockError> {
     let path = alias_lock_path(alias, &options.lock_dir);
     // Validate directory & lock path up front, failing immediately on symlink/permission errors.
-    open_private_lock_file(&path, &options.lock_dir).map_err(|err| {
+    open_private_regular_file(&path, &options.lock_dir).map_err(|err| {
         AliasLockError::with_detail(AliasLockErrorCode::LinkAliasLockFailed, err.to_string())
     })?;
     let start = tokio::time::Instant::now();
@@ -293,7 +229,7 @@ where
     A: FnMut() -> bool,
 {
     let path = alias_lock_path(alias, lock_dir);
-    open_private_lock_file(&path, lock_dir).map_err(|err| {
+    open_private_regular_file(&path, lock_dir).map_err(|err| {
         AliasLockError::with_detail(AliasLockErrorCode::LinkAliasLockFailed, err.to_string())
     })?;
     let deadline = now().saturating_add(wait_ms);

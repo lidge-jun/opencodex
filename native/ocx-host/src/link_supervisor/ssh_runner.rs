@@ -2,13 +2,18 @@ use std::fmt;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 use super::explicit_route::ExplicitRoute;
+use super::route_select::ssh_line_classifies;
 
 pub const SSH_OUTPUT_CAP_BYTES: usize = 64 * 1024;
+const TUNNEL_OUTPUT_EXIT_GRACE_MS: u64 = 250;
+const TAP_LINE_MAX_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LinkDirection {
@@ -128,7 +133,47 @@ pub struct SystemSshChild {
     pid: u32,
     argv: Vec<String>,
     child: Child,
+    exited: bool,
     stderr_buf: Arc<Mutex<Vec<u8>>>,
+    stderr_done: Arc<(Mutex<bool>, Condvar)>,
+    stderr_reader: Option<JoinHandle<()>>,
+}
+
+impl SystemSshChild {
+    fn drain_stderr_bounded(&mut self) {
+        let (lock, cvar) = &*self.stderr_done;
+        let deadline = Instant::now() + Duration::from_millis(TUNNEL_OUTPUT_EXIT_GRACE_MS);
+        let mut done = lock.lock().unwrap_or_else(|e| e.into_inner());
+        while !*done {
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let (guard, timeout) = cvar
+                .wait_timeout(done, deadline.saturating_duration_since(now))
+                .unwrap_or_else(|e| e.into_inner());
+            done = guard;
+            if timeout.timed_out() {
+                break;
+            }
+        }
+        let finished = *done;
+        drop(done);
+        if finished && let Some(handle) = self.stderr_reader.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for SystemSshChild {
+    fn drop(&mut self) {
+        if !self.exited {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            self.exited = true;
+        }
+        self.drain_stderr_bounded();
+    }
 }
 
 impl SshChild for SystemSshChild {
@@ -142,6 +187,8 @@ impl SshChild for SystemSshChild {
 
     fn try_exit(&mut self) -> Option<ChildExit> {
         let status = self.child.try_wait().ok().flatten()?;
+        self.exited = true;
+        self.drain_stderr_bounded();
         let raw = self
             .stderr_buf
             .lock()
@@ -154,8 +201,12 @@ impl SshChild for SystemSshChild {
     }
 
     fn kill(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if !self.exited {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            self.exited = true;
+        }
+        self.drain_stderr_bounded();
     }
 }
 
@@ -171,11 +222,72 @@ impl SystemSshRunner {
     }
 }
 
+fn argv_requests_debug1(argv: &[String]) -> bool {
+    argv.windows(2)
+        .any(|w| w[0] == "-o" && w[1] == "LogLevel=DEBUG1")
+}
+
+fn append_capped(buf: &Arc<Mutex<Vec<u8>>>, data: &[u8]) {
+    let mut guard = buf.lock().unwrap_or_else(|e| e.into_inner());
+    let remaining = SSH_OUTPUT_CAP_BYTES.saturating_sub(guard.len());
+    if remaining > 0 {
+        guard.extend_from_slice(&data[..data.len().min(remaining)]);
+    }
+}
+
+fn drain_filtered_stderr<R: Read>(mut reader: R, buf: &Arc<Mutex<Vec<u8>>>) {
+    let mut pending = Vec::new();
+    let mut inherited: Option<bool> = None;
+    let mut chunk = [0u8; 4096];
+    let mut offer = |piece: &[u8], complete: bool| {
+        let trimmed = piece.strip_suffix(b"\r").unwrap_or(piece);
+        let text = String::from_utf8_lossy(trimmed);
+        let keep = inherited.unwrap_or_else(|| ssh_line_classifies(&text));
+        inherited = if complete { None } else { Some(keep) };
+        if keep {
+            let mut out = Vec::with_capacity(trimmed.len() + 1);
+            out.extend_from_slice(trimmed);
+            out.push(b'\n');
+            append_capped(buf, &out);
+        }
+    };
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                pending.extend_from_slice(&chunk[..n]);
+                while let Some(pos) = pending.iter().position(|&b| b == b'\n') {
+                    let line: Vec<u8> = pending.drain(..=pos).collect();
+                    offer(&line[..line.len() - 1], true);
+                }
+                while pending.len() > TAP_LINE_MAX_BYTES {
+                    let piece: Vec<u8> = pending.drain(..TAP_LINE_MAX_BYTES).collect();
+                    offer(&piece, false);
+                }
+            }
+        }
+    }
+    if !pending.is_empty() {
+        offer(&pending, true);
+    }
+}
+
+fn drain_raw_stderr<R: Read>(mut reader: R, buf: &Arc<Mutex<Vec<u8>>>) {
+    let mut chunk = [0u8; 4096];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => append_capped(buf, &chunk[..n]),
+        }
+    }
+}
+
 impl SshRunner for SystemSshRunner {
     fn spawn_tunnel(&self, argv: Vec<String>) -> Result<Box<dyn SshChild>, SshRunnerError> {
         let Some(program) = argv.first() else {
             return Err(SshRunnerError("ssh argv must not be empty".to_owned()));
         };
+        let filter_debug1 = argv_requests_debug1(&argv);
         let mut cmd = Self::command_for(program);
         cmd.args(&argv[1..])
             .stdin(Stdio::null())
@@ -186,31 +298,38 @@ impl SshRunner for SystemSshRunner {
             .map_err(|err| SshRunnerError(format!("could not spawn {program}: {err}")))?;
         let pid = child.id();
         let stderr_buf = Arc::new(Mutex::new(Vec::new()));
-        if let Some(mut stderr) = child.stderr.take() {
+        let stderr_done = Arc::new((Mutex::new(false), Condvar::new()));
+        let stderr_reader = if let Some(stderr) = child.stderr.take() {
             let buf = Arc::clone(&stderr_buf);
-            let _ = std::thread::Builder::new()
+            let done = Arc::clone(&stderr_done);
+            std::thread::Builder::new()
                 .name("ocx-ssh-stderr".to_owned())
                 .spawn(move || {
-                    let mut chunk = [0u8; 4096];
-                    loop {
-                        match stderr.read(&mut chunk) {
-                            Ok(0) | Err(_) => break,
-                            Ok(n) => {
-                                let mut guard = buf.lock().unwrap_or_else(|e| e.into_inner());
-                                let remaining = SSH_OUTPUT_CAP_BYTES.saturating_sub(guard.len());
-                                if remaining > 0 {
-                                    guard.extend_from_slice(&chunk[..n.min(remaining)]);
-                                }
-                            }
-                        }
+                    if filter_debug1 {
+                        drain_filtered_stderr(stderr, &buf);
+                    } else {
+                        drain_raw_stderr(stderr, &buf);
                     }
-                });
-        }
+                    let (lock, cvar) = &*done;
+                    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    *guard = true;
+                    cvar.notify_all();
+                })
+                .ok()
+        } else {
+            let (lock, cvar) = &*stderr_done;
+            *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            cvar.notify_all();
+            None
+        };
         Ok(Box::new(SystemSshChild {
             pid,
             argv,
             child,
+            exited: false,
             stderr_buf,
+            stderr_done,
+            stderr_reader,
         }))
     }
 }

@@ -10,9 +10,11 @@ use ocx_host::link_supervisor::ssh_argv::SshLogLevel;
 use ocx_host::link_supervisor::supervisor::{
     ChildExit, LinkDirection, LinkRecord, LinkStore, LinkTunnelStatus, RETRY_GRACE_MS,
     ReconnectResult, SPAWN_GRACE_MS, SshChild, SshRunner, SshRunnerError, SupervisorConfig,
-    SupervisorRuntime, TunnelSupervisor,
+    SupervisorRuntime, SystemSshRunner, TunnelSupervisor,
 };
-use ocx_host::link_supervisor::tunnel_state::{TunnelFailure, TunnelState};
+use ocx_host::link_supervisor::tunnel_state::{
+    StderrClass, TunnelFailure, TunnelState, classify_ssh_stderr,
+};
 
 const KNOWN_HOSTS: &str = "/tmp/ocx-explicit-route/known_hosts";
 
@@ -297,17 +299,35 @@ fn multi_route_failover_and_revoke_suspension_without_turn_replay() {
     assert_eq!(runner.spawned_argvs().len(), 2);
     assert_eq!(runner.spawned_argvs()[1].last().unwrap(), "pen-relay");
 
-    // Re-routing changes connection generation for future requests and never replays in-flight turns.
+    // P2-2: Multi-route link is NOT self-promoted by elapsed grace; only prove_multi_route promotes it.
     let gen_before = sup.connection_generation("lnk_0123456789abcdef").unwrap();
     sup.tick(1_100 + RETRY_GRACE_MS, 0.5);
     assert_eq!(
         sup.connection_generation("lnk_0123456789abcdef"),
         Some(gen_before)
     );
+    match &sup.status(1_100 + RETRY_GRACE_MS)[0] {
+        LinkTunnelStatus::HubInitiated { state, .. } => {
+            assert!(!matches!(state, TunnelState::Connected { .. }));
+        }
+        _ => panic!("expected hub-initiated"),
+    }
+    assert!(sup.prove_multi_route("lnk_0123456789abcdef", 17_000, 0.5));
+    match &sup.status(17_000)[0] {
+        LinkTunnelStatus::HubInitiated { state, .. } => {
+            assert_eq!(*state, TunnelState::Connected { since: 17_000 });
+        }
+        _ => panic!("expected hub-initiated"),
+    }
+
+    // P1-4: When all routes are cooling, manual reconnect resets cooldowns and spawns immediately.
+    runner.exit_child(1, 255, "alice@pen-relay: Permission denied (publickey).");
+    sup.tick(18_000, 0.5);
     assert_eq!(
         sup.reconnect("lnk_0123456789abcdef", 20_000, 0.5),
         ReconnectResult::Restarted
     );
+    assert_eq!(runner.spawned_argvs().len(), 3);
     assert_ne!(
         sup.connection_generation("lnk_0123456789abcdef"),
         Some(gen_before)
@@ -344,4 +364,82 @@ fn multi_route_failover_and_revoke_suspension_without_turn_replay() {
         ReconnectResult::Suspended
     );
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn runtime_ticker_rearms_after_self_exit_on_1_to_0_to_1_reload() {
+    let runner = Arc::new(FakeRunner::default());
+    let sup = TunnelSupervisor::new(
+        SupervisorConfig {
+            known_hosts_path: PathBuf::from(KNOWN_HOSTS),
+            operations_journal_path: None,
+            log_level: SshLogLevel::Error,
+        },
+        runner,
+    );
+    let mut runtime = SupervisorRuntime::new(sup);
+    let one_hub = LinkStore {
+        version: 1,
+        listener_port: Some(19001),
+        links: vec![hub_record("lnk_00000000000000cc", "pen-c", None)],
+    };
+    runtime
+        .supervisor()
+        .lock()
+        .unwrap()
+        .start(one_hub.clone(), 0, 0.5);
+    runtime.sync_background_timer(Duration::from_millis(5));
+    assert!(runtime.has_background_timer());
+
+    // Reload to 0 links and let the tick loop observe !has_active_timer() and exit itself.
+    runtime
+        .supervisor()
+        .lock()
+        .unwrap()
+        .reload(LinkStore::default(), 10, 0.5);
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    assert!(!runtime.has_background_timer());
+
+    // Reload back to 1 link and re-sync: ticker must re-arm cleanly (even with Duration::ZERO).
+    runtime
+        .supervisor()
+        .lock()
+        .unwrap()
+        .reload(one_hub, 50, 0.5);
+    runtime.sync_background_timer(Duration::ZERO);
+    assert!(runtime.has_background_timer());
+    runtime.shutdown(100).await;
+}
+
+#[cfg(unix)]
+#[test]
+fn system_ssh_runner_filters_debug1_flood_and_drains_stderr_before_exit_returns() {
+    let runner = SystemSshRunner;
+    let script = concat!(
+        "i=0; while [ $i -lt 1200 ]; do ",
+        "printf 'debug1: connect_next: connect to 127.0.0.1 port 19001: Connection refused\\n' >&2; ",
+        "i=$((i+1)); done; ",
+        "printf 'Host key verification failed.\\n' >&2; exit 255"
+    );
+    let mut child = runner
+        .spawn_tunnel(vec![
+            "/bin/sh".to_owned(),
+            "-c".to_owned(),
+            script.to_owned(),
+            "ocx".to_owned(),
+            "-o".to_owned(),
+            "LogLevel=DEBUG1".to_owned(),
+        ])
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let exit = loop {
+        if let Some(ex) = child.try_exit() {
+            break ex;
+        }
+        assert!(std::time::Instant::now() < deadline, "child did not exit");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(exit.code, 255);
+    assert!(!exit.stderr.contains("debug1:"));
+    assert_eq!(classify_ssh_stderr(&exit.stderr), StderrClass::Hostkey);
 }

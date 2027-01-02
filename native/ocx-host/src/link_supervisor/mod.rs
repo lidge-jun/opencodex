@@ -10,9 +10,10 @@ pub mod supervisor;
 pub mod supervisor_runtime;
 pub mod tunnel_state;
 
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 
 use crate::combo_cooldown::days_from_civil;
 use crate::security::write_secret_file_atomic;
@@ -126,6 +127,95 @@ pub(crate) fn ensure_private_dir(dir: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+pub(crate) fn open_private_regular_file(path: &Path, parent_dir: &Path) -> io::Result<File> {
+    ensure_private_dir(parent_dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .mode(0o600)
+            .custom_flags(O_NOFOLLOW)
+            .open(path)?;
+        let lstat = fs::symlink_metadata(path)?;
+        let fstat = file.metadata()?;
+        if lstat.file_type().is_symlink()
+            || !lstat.file_type().is_file()
+            || !fstat.file_type().is_file()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "private file must be a regular file",
+            ));
+        }
+        if fstat.dev() != lstat.dev() || fstat.ino() != lstat.ino() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "private file changed during open",
+            ));
+        }
+        if fstat.nlink() != 1 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "private file must not be hard-linked",
+            ));
+        }
+        if fstat.uid() != current_euid()? {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "private file is owned by another user",
+            ));
+        }
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        Ok(file)
+    }
+    #[cfg(not(unix))]
+    {
+        match fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_symlink() || !meta.file_type().is_file() => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "private file must be a regular file",
+                ));
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .open(path)
+    }
+}
+
+/// Serializes read-modify-write sections on shared link state files (`operations.json`,
+/// `compensation.json`) across threads and processes using a process mutex plus an OS
+/// advisory file lock on a private `.link-mutation.lock` file (never unlinked).
+pub(crate) fn with_link_mutation_lock<T, E, F>(target_path: &Path, action: F) -> Result<T, E>
+where
+    F: FnOnce() -> Result<T, E>,
+    E: From<io::Error>,
+{
+    static PROCESS_MUTATION_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    let _in_proc = PROCESS_MUTATION_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let parent = target_path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "target path has no parent"))?;
+    let lock_path = parent.join(".link-mutation.lock");
+    let file = open_private_regular_file(&lock_path, parent)?;
+    file.lock()?;
+    let result = action();
+    let _ = file.unlock();
+    result
 }
 
 pub(crate) fn atomic_write_private_file(path: &Path, content: &str) -> io::Result<()> {
