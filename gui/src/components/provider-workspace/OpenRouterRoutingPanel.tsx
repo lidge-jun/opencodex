@@ -492,19 +492,18 @@ function RuleEditor({
     setExtraSlug("");
   };
 
+  useEffect(() => {
+    const node = rootRef.current;
+    if (!node) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault(); onCancel();
+    };
+    node.addEventListener("keydown", onKeyDown);
+    return () => node.removeEventListener("keydown", onKeyDown);
+  }, [onCancel, rootRef]);
   return (
-    <div
-      ref={rootRef}
-      className="pwi-openrouter-editor"
-      role="group"
-      aria-labelledby={headingId}
-      aria-busy={saving || undefined}
-      onKeyDown={event => {
-        if (event.key !== "Escape" || event.defaultPrevented) return;
-        event.preventDefault();
-        onCancel();
-      }}
-    >
+    <div ref={rootRef} className="pwi-openrouter-editor" role="group" aria-labelledby={headingId} aria-busy={saving || undefined}>
       <h4 id={headingId} tabIndex={-1}>{heading}</h4>
 
       {showModelField && (
@@ -531,7 +530,7 @@ function RuleEditor({
               }}
               onBlur={() => { if (state.model.trim() && state.model.trim() !== loadedModel) onLoad(state.model); }}
             />
-            <datalist id={modelListId}>{availableModels.map(model => <option key={model} value={model} />)}</datalist>
+            <datalist id={modelListId}>{availableModels.map(model => <option key={model} value={model}>{model}</option>)}</datalist>
           </label>
           {state.model.trim() && state.model.trim() !== loadedModel && (
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => onLoad(state.model)}>

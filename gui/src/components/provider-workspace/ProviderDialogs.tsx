@@ -29,8 +29,9 @@ export function RemoveConfirmDialog({
   const layer = useRef<HTMLDivElement>(null);
   useEscapeToCancel(layer, onCancel);
   return (
-    <div ref={layer} className="dialog-backdrop" onClick={onCancel}>
-      <div className="dialog" role="alertdialog" aria-label={t("pws.removeConfirmTitle")} onClick={e => e.stopPropagation()}>
+    <div ref={layer} className="dialog-backdrop">
+      <button type="button" className="modal-backdrop-dismiss" aria-label={t("common.close")} tabIndex={-1} onClick={onCancel} />
+      <div className="dialog" role="alertdialog" aria-label={t("pws.removeConfirmTitle")}>
         <h3>{t("pws.removeConfirmTitle")}</h3>
         <p>{defaultProviderName
           ? t("pws.removeDefaultConfirmBody", { name: providerName, defaultProvider: defaultProviderName })
@@ -57,8 +58,9 @@ export function UnsavedLeaveDialog({
   // A save in flight cannot be abandoned from the keyboard, as the Save button is disabled too.
   useEscapeToCancel(layer, onCancel, !saving);
   return (
-    <div ref={layer} className="dialog-backdrop" onClick={onCancel}>
-      <div className="dialog" role="alertdialog" aria-label={t("pws.unsavedLeaveTitle")} onClick={e => e.stopPropagation()}>
+    <div ref={layer} className="dialog-backdrop">
+      <button type="button" className="modal-backdrop-dismiss" aria-label={t("common.close")} tabIndex={-1} disabled={saving} onClick={onCancel} />
+      <div className="dialog" role="alertdialog" aria-label={t("pws.unsavedLeaveTitle")}>
         <h3>{t("pws.unsavedLeaveTitle")}</h3>
         <p>{t("pws.unsavedLeaveBody")}</p>
         <div className="dialog-actions">

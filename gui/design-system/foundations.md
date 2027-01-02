@@ -11,11 +11,11 @@
 | 기본 표면 | `--surface` | `#ffffff` | `#262626` |
 | 올라온 표면 | `--raised` | `#f4f4f4` | `#303030` |
 | 기본 텍스트 | `--text` | `#0d0d0d` | `#ececec` |
-| 보조 텍스트 | `--muted` | `#6e6e6e` | `#a6a6a6` |
-| 약한 텍스트 | `--faint` | `#707070` | `#9a9a9a` |
-| 성공/활성 | `--green` | `#0a7d5c` | `#4ecb9d` |
+| 보조 텍스트 | `--muted` | `#595959` | `#a6a6a6` |
+| 약한 텍스트 | `--faint` | `#5e5e5e` | `#a3a3a3` |
+| 성공/활성 | `--green` | `#056b4e` | `#4ecb9d` |
 | 경고 | `--amber` | `#9a4a08` | `#fbbf24` |
-| 위험 | `--red` | `#b91c1c` | `#f87171` |
+| 위험 | `--red` | `#b91c1c` | `#fca5a5` |
 
 `--accent`는 기본 액션과 포커스에 사용한다. 활성 토글은 다크 모드에서 트랙과 핸들이
 겹쳐 보이지 않도록 `--toggle-on-bg`와 `--toggle-dot-color`를 사용한다.
@@ -28,8 +28,12 @@ v2는 위 v1 토큰을 `src/design/bridge.css`에서 아래 `--ocx-*` 토큰으�
 |---|---|---|---:|---:|
 | 메인(기본 버튼, 선택 상태, 켜진 토글) | `--ocx-accent` | `bg-accent` | `#18181b` | `#fafafa` |
 | 메인 위 글자 | `--ocx-on-accent` | `text-on-accent` | `#ffffff` | `#09090b` |
-| 하이라이트(포커스 링, 링크) | `--ocx-highlight` | `text-highlight` | `#0369a1` | `#38bdf8` |
+| 하이라이트(포커스 링, 링크) | `--ocx-highlight` | `text-highlight` | `#075985` | `#38bdf8` |
 | 하이라이트 바탕 | `--ocx-highlight-soft` | `bg-highlight-soft` | sky 12% | sky 16% |
+| 약한 텍스트 | `--ocx-fg-subtle` | `text-fg-subtle` | `#5e5e67` | `#94949e` |
+| 성공/활성 | `--ocx-success` | `text-success` | `#056b4e` | `#34d399` |
+| 경고 | `--ocx-warning` | `text-warning` | `#9a3412` | `#fbbf24` |
+| 위험 | `--ocx-danger` | `text-danger` | `#b91c1c` | `#f87171` |
 
 메인은 화면의 반전색이다. 다크에서는 흰색, 라이트에서는 흰 배경에 묻히지 않게 거의 검정이다.
 파랑을 메인으로 쓰지 않는다. 링크와 키보드 포커스만 스카이블루로 칠한다. 선택된 메뉴, 호버는
@@ -209,3 +213,29 @@ v1 토큰 `--radius-xs`, `--radius-sm`, `--radius-lg`는 Tailwind의 `rounded-xs
 ### 레이아웃
 
 본문 열은 최대 1120px, 좌우 40px 여백. 페이지 머리는 제목(20px) + 한 줄 설명 + 오른쪽 동작.
+
+## Accessibility (WCAG 2.2 AA)
+
+대시보드는 WCAG 2.2 AA 기준을 정적 린트 규칙과 회귀 테스트로 강제한다.
+
+### 정적 린트 규칙 (`gui/.oxlintrc.json`)
+
+`gui/.oxlintrc.json`은 `jsx-a11y` 플러그인을 활성화하고 일괄 비활성화 없이 아래 규칙을 `error`로 강제한다.
+
+- **접근 가능한 이름과 폼 라벨**: `jsx-a11y/control-has-associated-label`, `jsx-a11y/label-has-associated-control`, `jsx-a11y/alt-text`, `jsx-a11y/anchor-has-content`, `jsx-a11y/heading-has-content`, `jsx-a11y/iframe-has-title`. 모든 버튼·아이콘 버튼·입력·옵션·테이블 헤더는 접근 가능한 이름을 가져야 한다.
+- **ARIA 유효성**: `jsx-a11y/aria-props`, `jsx-a11y/aria-proptypes`, `jsx-a11y/aria-role`, `jsx-a11y/aria-unsupported-elements`, `jsx-a11y/role-has-required-aria-props`, `jsx-a11y/role-supports-aria-props`, `jsx-a11y/no-aria-hidden-on-focusable`.
+- **키보드 및 포커스 안전성**: `jsx-a11y/click-events-have-key-events`, `jsx-a11y/interactive-supports-focus`, `jsx-a11y/no-static-element-interactions`, `jsx-a11y/no-noninteractive-element-interactions`, `jsx-a11y/no-noninteractive-tabindex`, `jsx-a11y/no-autofocus`, `jsx-a11y/tabindex-no-positive`. 모달 배경 닫기는 클릭 가능한 `<div onClick>` 대신 `<button type="button" className="modal-backdrop-dismiss" tabIndex={-1} aria-label={t("common.close")} />`를 사용한다.
+
+### 런타임 불변 조건 (`gui/tests/a11y/**`)
+
+- **대비와 모션 축소 (`gui/tests/a11y/contrast-and-motion.test.ts`)**: 라이트·다크 테마 모두 일반 텍스트 및 soft 상태 배지는 **4.5:1 이상**, 대형 텍스트·포커스 링(`--ocx-highlight`, `--accent-ring`)·컨트롤 경계(`--toggle-off-bg` 등)는 **3:1 이상**을 유지한다. `prefers-reduced-motion: reduce`에서는 전환과 애니메이션을 끈다.
+- **라벨링·상태 표시·라이브 리전 (`gui/tests/a11y/controls-and-live-regions.test.tsx`)**: 모든 인터랙티브 컨트롤은 접근 가능한 이름을 제공하고, 상태 배지/알림은 색상에만 의존하지 않으며(텍스트 + 아이콘), 저장·오류·쿼터 알림은 `role="status"` / `role="alert"` / `aria-live="polite"` 단일 라이브 리전으로 안내한다.
+- **대화상자 포커스·파괴적 동작 안전성·키보드 조작 (`gui/tests/a11y/dialogs-focus-and-keyboard.test.tsx`)**: 모달은 열릴 때 포커스를 내부로 이동하고 Tab 순환과 Escape 닫기를 지원하며 닫힐 때 트리거로 포커스를 복원한다. 삭제·해제 등 파괴적 버튼에는 `autoFocus`나 초기 포커스를 두지 않는다. `Select`, `SegmentedControl`, `SectionTabs`, `ColumnsMenu`, `ProxyLever`는 키보드만으로 완전히 조작할 수 있어야 한다.
+
+### 검증 명령
+
+```bash
+bun run lint:gui
+(cd gui && bun test tests/a11y)
+(cd gui && bun test tests)
+```

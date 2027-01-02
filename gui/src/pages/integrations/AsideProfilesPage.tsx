@@ -24,6 +24,12 @@ import {
 } from "./integration-api";
 import { loadAsideProfiles, syncAsideProfiles, type AsideProfileStatus } from "./aside-profile-api";
 
+function AsideProfileBackButton({ onBack, label }: { onBack: () => void; label: string }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => { ref.current?.focus(); }, []);
+  return <button ref={ref} type="button" className="btn btn-ghost" onClick={onBack}>{label}</button>;
+}
+
 const PROFILE_APPLY_COPY: ConsequenceCopy = {
   titleKey: "integrations.dialog.apply.title", changesKey: "integrations.dialog.apply.changes",
   breakageKey: "integrations.dialog.apply.breakage", undoKey: "integrations.dialog.apply.undo",
@@ -197,9 +203,7 @@ export default function AsideProfilesPage({ apiBase, active = true }: { apiBase:
 
   if (selected) return (
     <section className="integration-client-page">
-      <button type="button" className="btn btn-ghost" autoFocus onClick={() => { setSelected(null); resource.refresh(); }}>
-        {t("integrations.aside.back")}
-      </button>
+      <AsideProfileBackButton onBack={() => { setSelected(null); resource.refresh(); }} label={t("integrations.aside.back")} />
       {profileFailures.has(selected.profileId) && <Notice tone="err"><span className="aside-profile-failure">{profileFailures.get(selected.profileId)}</span></Notice>}
       <FileIntegrationPage key={selected.profileId} apiBase={apiBase} client="aside" active={active}
         profileId={selected.profileId} profileLabel={label(selected)} />

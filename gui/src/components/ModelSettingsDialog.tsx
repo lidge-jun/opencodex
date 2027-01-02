@@ -270,7 +270,6 @@ export default function ModelSettingsDialog({ row, apiBase, onRefresh, onFeedbac
         role="document"
         noValidate
         aria-busy={busy}
-        onClick={event => event.stopPropagation()}
         onSubmit={event => { event.preventDefault(); submit(); }}
       >
         <div className="modal-head">

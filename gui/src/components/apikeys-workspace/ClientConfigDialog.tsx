@@ -48,7 +48,7 @@ export default function ClientConfigDialog({
   return (
     <dialog ref={dialogRef} className="modal-overlay" aria-labelledby={titleId} aria-describedby={referenceOnly ? warningId : undefined} onCancel={handleCancel}>
       <button type="button" className="modal-backdrop-dismiss" aria-label={t("common.close")} tabIndex={-1} onClick={onClose} />
-      <div className="modal-card awi-clientconfig-dialog" onClick={event => event.stopPropagation()} role="document">
+      <div className="modal-card awi-clientconfig-dialog" role="document">
         <div className="modal-head">
           <h3 id={titleId}>{t(CLIENT_LABEL_KEYS[client])}</h3>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>{t("common.close")}</button>
@@ -57,7 +57,7 @@ export default function ClientConfigDialog({
         <pre
           className="api-code api-example-pre awi-clientconfig-json"
           tabIndex={0}
-          role="group"
+          role="region"
           aria-label={t("api.clientConfig.jsonLabel", { client: t(CLIENT_LABEL_KEYS[client]) })}
         >{json}</pre>
 

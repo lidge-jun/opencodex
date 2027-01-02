@@ -32,7 +32,7 @@ export function RemoveComboDialog({
       onCancel={handleCancel}
     >
       <button type="button" className="modal-backdrop-dismiss" aria-label={t("common.close")} tabIndex={-1} onClick={onCancel} />
-      <div className="modal-card pwi-remove-confirm-card" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card pwi-remove-confirm-card">
         <h3 id="cwi-remove-title" className="pwi-remove-confirm-title">
           {t("cws.removeConfirmTitle", { model })}
         </h3>
@@ -72,7 +72,7 @@ export function UnsavedLeaveDialog({
       onCancel={handleCancel}
     >
       <button type="button" className="modal-backdrop-dismiss" aria-label={t("common.close")} tabIndex={-1} onClick={onKeep} />
-      <div className="modal-card pwi-json-unsaved-card" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card pwi-json-unsaved-card">
         <h3 id="cwi-unsaved-title" className="pwi-json-unsaved-title">{t("cws.unsavedTitle")}</h3>
         <p className="muted pwi-json-unsaved-desc">{t("cws.unsavedDesc")}</p>
         <div className="pwi-json-unsaved-actions">

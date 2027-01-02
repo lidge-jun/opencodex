@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useT } from "../../i18n/translation-context";
 import { formatProviderDisplayName } from "../../provider-icons";
 import { ProviderBadge } from "../shared/ProviderBadge";
@@ -18,7 +18,23 @@ export function SuggestionExcludeProviders({
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const panelId = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const node = rootRef.current;
+    if (!node) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.isComposing) {
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false);
+        toggleRef.current?.focus();
+      }
+    };
+    node.addEventListener("keydown", onKeyDown);
+    return () => node.removeEventListener("keydown", onKeyDown);
+  }, [open]);
   // An excluded provider that was since removed still lists, so it can be restored.
   const known = new Set(providers);
   const excludedNames = new Set(excluded);
@@ -34,17 +50,7 @@ export function SuggestionExcludeProviders({
   };
 
   return (
-    <div
-      className="rb-suggest-exclude"
-      onKeyDown={event => {
-        if (open && event.key === "Escape" && !event.nativeEvent.isComposing) {
-          event.preventDefault();
-          event.stopPropagation();
-          setOpen(false);
-          toggleRef.current?.focus();
-        }
-      }}
-    >
+    <div ref={rootRef} className="rb-suggest-exclude">
       <button
         ref={toggleRef}
         type="button"

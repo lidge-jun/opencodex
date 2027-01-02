@@ -134,7 +134,7 @@ export default function ClaudeFirstPartyBindings({
           onChange={event => setPickerId(event.target.value)}
         />
         <datalist id="claude-bindings-suggestions">
-          {unboundSuggestions.map(id => <option key={id} value={id} />)}
+          {unboundSuggestions.map(id => <option key={id} value={id}>{id}</option>)}
         </datalist>
         <Select
           fullWidth

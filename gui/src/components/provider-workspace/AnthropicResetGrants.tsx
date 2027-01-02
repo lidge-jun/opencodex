@@ -368,7 +368,7 @@ export function AnthropicResetGrantModal({ accountId, accountLabel, entry, contr
   return (
     <dialog ref={dialogRef} className="modal-overlay" aria-labelledby="anthropic-grant-title" onCancel={handleCancel}>
       <button type="button" className="modal-backdrop-dismiss" aria-label={t("common.close")} tabIndex={-1} onClick={onClose} />
-      <div className="modal-card" onClick={event => event.stopPropagation()} role="document">
+      <div className="modal-card" role="document">
         {unresolved ? (
           <>
             <div style={{ textAlign: "center", padding: "12px 0" }}>

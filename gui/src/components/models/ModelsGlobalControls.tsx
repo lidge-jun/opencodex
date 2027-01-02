@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { TFn } from "../../i18n/translation-context";
+import { useOverlayEscape } from "../shared/use-element-keydown";
 import { IconPencil } from "../../icons";
 import {
   CAP_OPTION_SET,
@@ -211,16 +212,18 @@ export function ModelsAliasesCard({ modelAliases, t, onEditModelAlias }: ModelsA
 }
 
 export function ModelsV2HelpModal({ t, onClose }: { t: TFn; onClose: () => void }) {
+  const overlayRef = useOverlayEscape(onClose);
+
   return (
     <div
+      ref={overlayRef}
       className="modal-overlay"
       role="dialog"
       aria-modal="true"
       aria-label={t("models.v2Label")}
-      onClick={onClose}
-      onKeyDown={event => { if (event.key === "Escape") onClose(); }}
     >
-      <div className="modal-card" onClick={event => event.stopPropagation()}>
+      <button type="button" className="modal-backdrop-dismiss" aria-label={t("common.close")} tabIndex={-1} onClick={onClose} />
+      <div className="modal-card">
         <div className="modal-head">
           <h3>{t("models.v2Label")}</h3>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label={t("common.close")}>

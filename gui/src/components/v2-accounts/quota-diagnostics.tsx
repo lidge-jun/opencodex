@@ -121,15 +121,17 @@ function Readings({ capture, account, accounts }: Props) {
         {value.estimates.map(estimate => <div key={estimate.label}>{t(estimate.label)} · {t("accountsV2.tokens", {
           tokens: estimate.tokens.toLocaleString(locale), samples: estimate.samples,
         })}</div>)}
-        {value.samples.length > 0 && <ol className="m-0 max-h-64 list-none divide-y divide-line overflow-y-auto p-0 tabular-nums"
+        {value.samples.length > 0 && <div className="max-h-64 overflow-y-auto" role="region"
           tabIndex={0} aria-label={t("accountsV2.history")}>
-          {value.samples.map(sample => <li className="py-2" key={sample.key}>
-            <div className="font-medium text-fg">{format.format(sample.at)} · <code>{sample.source}</code></div>
-            {sample.windows.map(window => <div key={`${window.spark}:${window.label}`} className="flex flex-wrap justify-between gap-x-3">
-              <span>{window.spark && <><code>spark</code> · </>}{t(window.label)}</span>{usage(window)}
-            </div>)}
-          </li>)}
-        </ol>}
+          <ol className="m-0 list-none divide-y divide-line p-0 tabular-nums">
+            {value.samples.map(sample => <li className="py-2" key={sample.key}>
+              <div className="font-medium text-fg">{format.format(sample.at)} · <code>{sample.source}</code></div>
+              {sample.windows.map(window => <div key={`${window.spark}:${window.label}`} className="flex flex-wrap justify-between gap-x-3">
+                <span>{window.spark && <><code>spark</code> · </>}{t(window.label)}</span>{usage(window)}
+              </div>)}
+            </li>)}
+          </ol>
+        </div>}
       </> : <>
         {value.rows.map(row => {
           const entry = accounts?.find(a => a.id === row.id);

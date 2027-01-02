@@ -234,7 +234,7 @@ export function ComboJevDecisionSection({
             onChange={(e) => onChange({ decisionModel: e.target.value, decisionProvider: null })}
           />
           <datalist id={modelListId}>
-            {modelRoutes.map(route => <option key={route} value={route} />)}
+            {modelRoutes.map(route => <option key={route} value={route}>{route}</option>)}
           </datalist>
           <p id={`${idPrefix}-decision-model-hint`} className="muted" style={{ fontSize: 12, margin: "8px 0 0", overflowWrap: "anywhere" }}>
             {t("cws.jev.decisionModelHint")}

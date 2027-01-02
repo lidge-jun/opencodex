@@ -51,7 +51,7 @@ export function CodexAccountSwitchModal({
      
     >
       <button type="button" className="modal-backdrop-dismiss" aria-label={t("common.close")} tabIndex={-1} onClick={onCancel} />
-      <div className="modal-card" onClick={e => e.stopPropagation()} role="document">
+      <div className="modal-card" role="document">
         <h3 id="codex-switch-title">{unpin
           ? t("codexAuth.unpinTitle")
           : accountModeState === "direct"

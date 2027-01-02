@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { useT } from "../../i18n/translation-context";
 import { utf8Length } from "./custom-layer-state";
 import type { CustomLayerDto } from "../../pages/codex-set-prompt";
@@ -22,23 +23,29 @@ export default function CustomLayerRow({
   onMove: (id: string, delta: -1 | 1) => void;
 }) {
   const t = useT();
+  const rowRef = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    const node = rowRef.current;
+    if (!node) return;
+    // Alt+Arrow reorders from anywhere in the row, per the W3C rearrangeable listbox pattern.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.altKey || busy) return;
+      if (event.key === "ArrowUp" && index > 0) {
+        event.preventDefault();
+        onMove(layer.id, -1);
+      } else if (event.key === "ArrowDown" && index < total - 1) {
+        event.preventDefault();
+        onMove(layer.id, 1);
+      }
+    };
+    node.addEventListener("keydown", onKeyDown);
+    return () => node.removeEventListener("keydown", onKeyDown);
+  }, [busy, index, layer.id, onMove, total]);
   return (
     <li
+      ref={rowRef}
       className="codex-set-prompt__row codex-set-custom__row"
       data-custom-id={layer.id}
-      // Alt+Arrow reorders from anywhere in the row, per the W3C rearrangeable
-      // listbox pattern. The up/down buttons stay: a shortcut nobody discovers is
-      // not an affordance, and a button is what makes the capability visible.
-      onKeyDown={event => {
-        if (!event.altKey || busy) return;
-        if (event.key === "ArrowUp" && index > 0) {
-          event.preventDefault();
-          onMove(layer.id, -1);
-        } else if (event.key === "ArrowDown" && index < total - 1) {
-          event.preventDefault();
-          onMove(layer.id, 1);
-        }
-      }}
     >
       {/*
         Numbered among themselves, not continuing the built-in sequence. Custom

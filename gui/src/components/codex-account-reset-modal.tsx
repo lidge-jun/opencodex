@@ -209,7 +209,7 @@ export function CodexAccountResetModal({
       onCancel={handleCancel}
     >
       <button type="button" className="modal-backdrop-dismiss" aria-label={t("common.close")} tabIndex={-1} onClick={onClose} />
-      <div className="modal-card" onClick={e => e.stopPropagation()} role="document">
+      <div className="modal-card" role="document">
         {hold ? (
           <>
             <div style={{ textAlign: "center", padding: "12px 0" }}>

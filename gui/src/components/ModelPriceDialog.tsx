@@ -246,7 +246,6 @@ export default function ModelPriceDialog({ model, apiBase, onRefresh, onClose }:
         aria-label={t("pricing.override.close")} disabled={mutating} onClick={requestClose} />
       <form className="modal-card model-display-name-dialog model-price-dialog" role="document" noValidate
         aria-busy={phase === "loading" || mutating}
-        onClick={event => event.stopPropagation()}
         onSubmit={event => {
           event.preventDefault();
           if (requestRef.current) return;

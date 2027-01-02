@@ -3,6 +3,7 @@ import type { TFn } from "../../i18n/translation-context";
 import { Notice, Select } from "../../ui";
 import { formatProviderDisplayName } from "../../provider-icons";
 import { ownRecordValue } from "../../own-record-value";
+import { useOverlayEscape } from "../shared/use-element-keydown";
 
 export function ModelsContextSettingsModal({
   provider,
@@ -21,16 +22,18 @@ export function ModelsContextSettingsModal({
   onSave: () => void;
   children: ReactNode;
 }) {
+  const overlayRef = useOverlayEscape(onClose, !saving);
+
   return (
     <div
+      ref={overlayRef}
       className="modal-overlay"
       role="dialog"
       aria-modal="true"
       aria-label={t("models.contextSettings")}
-      onClick={() => { if (!saving) onClose(); }}
-      onKeyDown={event => { if (event.key === "Escape" && !saving) onClose(); }}
     >
-      <div className="modal-card" onClick={event => event.stopPropagation()}>
+      <button type="button" className="modal-backdrop-dismiss" aria-label={t("common.close")} tabIndex={-1} disabled={saving} onClick={() => { if (!saving) onClose(); }} />
+      <div className="modal-card">
         <div className="modal-head">
           <h3>{t("models.contextSettingsTitle", { provider: formatProviderDisplayName(provider, t) })}</h3>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} disabled={saving} aria-label={t("common.close")}>

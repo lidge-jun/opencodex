@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../../i18n/translation-context";
+import { useElementKeyDown } from "../shared/use-element-keydown";
 import { lintPromptLayer } from "./prompt-lint";
 import {
   findInvalidCharacter,
@@ -198,14 +199,13 @@ export default function BaseVariantDialog({
     step(dx < 0 ? 1 : -1);
   };
 
-  const onKeyDown = (event: React.KeyboardEvent) => {
+  useElementKeyDown(dialogRef, event => {
     if (busy || discardAction !== null) return;
-    // Only when focus is NOT in a text field, or typing in the body would navigate.
     const tag = (event.target as HTMLElement).tagName;
     if (tag === "TEXTAREA" || tag === "INPUT") return;
     if (event.key === "ArrowLeft") { event.preventDefault(); step(-1); }
     if (event.key === "ArrowRight") { event.preventDefault(); step(1); }
-  };
+  });
 
   const requestClose = useCallback(() => {
     if (dirty) { setDiscardAction({ kind: "close" }); return; }
@@ -289,7 +289,6 @@ export default function BaseVariantDialog({
       aria-label={t("codexSet.base.title")}
       onCancel={handleCancel}
       onClose={onClose}
-      onKeyDown={onKeyDown}
       onPointerDown={onPointerDown}
       onPointerUp={onPointerUp}
     >

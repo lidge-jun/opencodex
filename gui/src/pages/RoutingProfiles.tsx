@@ -661,7 +661,7 @@ export default function RoutingProfiles({
                           onChange={event => updateCandidate(index, "model", event.target.value)}
                         />
                         <datalist id={listId}>
-                          {selectedModelOptions[index]?.map(model => <option key={model.id} value={model.id} />)}
+                          {selectedModelOptions[index]?.map(model => <option key={model.id} value={model.id}>{model.id}</option>)}
                         </datalist>
                       </label>
                     </div>

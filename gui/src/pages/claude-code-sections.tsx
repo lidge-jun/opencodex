@@ -225,7 +225,7 @@ export function ClaudeCodeSettingsCard({
               {override && (
                 <datalist id={listId}>
                   {availableModels.map(m => (
-                    <option key={m} value={m} />
+                    <option key={m} value={m}>{m}</option>
                   ))}
                 </datalist>
               )}

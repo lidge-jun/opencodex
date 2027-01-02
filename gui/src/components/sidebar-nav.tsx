@@ -6,6 +6,7 @@ import { IconChevron, IconSearch, IconSliders, IconX } from "../icons";
 import { NAV_GROUPS, NAV_TIERS, type NavGroup, type NavGroupId, type NavTier } from "../nav-groups";
 import { isEditableTarget, numberModifierHeld, searchShortcutLabel, settingsShortcutLabel, shortcutLabel, shortcutStyle } from "../lib/nav-shortcuts";
 import { InlineEmptyState } from "./shared/FeedbackBanner";
+import { useElementKeyDown } from "./shared/use-element-keydown";
 import { RailTooltip, type RailTooltipState } from "./sidebar-rail-foot";
 
 const ADVANCED_OPEN_KEY = "ocx-nav-advanced-open";
@@ -213,19 +214,16 @@ export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate
     return () => window.removeEventListener("keydown", onKey);
   }, [daily, desktopShell, onNavigate, openSearch, searching, style]);
 
-  const onDialogKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      closeSearch(true);
-    } else if (event.key === "Tab") {
+  useElementKeyDown(searchDialogRef, event => {
+    if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeSearch(true); }
+    else if (event.key === "Tab") {
       event.preventDefault();
       const close = searchDialogRef.current?.querySelector<HTMLButtonElement>(".nav-search-close");
       if (event.shiftKey ? document.activeElement === inputRef.current : document.activeElement !== close) close?.focus();
       else inputRef.current?.focus();
     }
-  };
+  }, searching);
 
   const onSearchKey = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
@@ -372,7 +370,7 @@ export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate
           return (
             <div key={tier} className="nav-tier" data-tier={tier}>
               {searching ? (
-                <div ref={searchDialogRef} role="dialog" aria-modal="true" aria-label={searchLabel} onKeyDown={onDialogKey}>
+                <div ref={searchDialogRef} role="dialog" aria-modal="true" aria-label={searchLabel}>
                   <div className="nav-search">
                     <IconSearch aria-hidden="true" />
                     <input ref={inputRef} type="search" className="nav-search-input" value={query}

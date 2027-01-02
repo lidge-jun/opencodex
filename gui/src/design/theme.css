@@ -62,7 +62,7 @@
   --ocx-line-strong: light-dark(rgb(9 9 11 / 0.14), rgb(255 255 255 / 0.14));
   --ocx-fg: light-dark(#09090b, #fafafa);
   --ocx-fg-muted: light-dark(#52525b, #a1a1aa);
-  --ocx-fg-subtle: light-dark(#6e6e78, #8b8b94);
+  --ocx-fg-subtle: light-dark(#5e5e67, #94949e);
 
   --ocx-accent: light-dark(#18181b, #fafafa);
   --ocx-accent-top: light-dark(#3f3f46, #ffffff);
@@ -71,15 +71,15 @@
   --ocx-on-accent: light-dark(#ffffff, #09090b);
 
   /* highlight: sky blue for focus rings and links */
-  --ocx-highlight: light-dark(#0369a1, #38bdf8);
+  --ocx-highlight: light-dark(#075985, #38bdf8);
   --ocx-highlight-soft: light-dark(rgb(2 132 199 / 0.12), rgb(56 189 248 / 0.16));
 
-  --ocx-success: light-dark(#0e9f6e, #34d399);
-  --ocx-success-soft: light-dark(rgb(14 159 110 / 0.1), rgb(52 211 153 / 0.14));
-  --ocx-warning: light-dark(#c2410c, #fbbf24);
-  --ocx-warning-soft: light-dark(rgb(194 65 12 / 0.1), rgb(251 191 36 / 0.14));
-  --ocx-danger: light-dark(#dc2626, #f87171);
-  --ocx-danger-soft: light-dark(rgb(220 38 38 / 0.1), rgb(248 113 113 / 0.14));
+  --ocx-success: light-dark(#056b4e, #34d399);
+  --ocx-success-soft: light-dark(rgb(5 107 78 / 0.1), rgb(52 211 153 / 0.14));
+  --ocx-warning: light-dark(#9a3412, #fbbf24);
+  --ocx-warning-soft: light-dark(rgb(154 52 18 / 0.1), rgb(251 191 36 / 0.14));
+  --ocx-danger: light-dark(#b91c1c, #f87171);
+  --ocx-danger-soft: light-dark(rgb(185 28 28 / 0.1), rgb(248 113 113 / 0.14));
 
   --rb-accent: var(--ocx-fg);
   --rb-accent-fg: var(--ocx-bg);

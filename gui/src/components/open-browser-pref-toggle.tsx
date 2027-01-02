@@ -17,6 +17,7 @@ export function OpenBrowserPrefToggle({ serverDefault = true }: { serverDefault?
           id={id}
           type="checkbox"
           role="switch"
+          aria-checked={!open}
           aria-labelledby={labelId}
           aria-describedby={hintId}
           checked={!open}

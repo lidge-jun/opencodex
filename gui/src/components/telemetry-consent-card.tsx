@@ -166,15 +166,18 @@ function TelemetryConsentDialog({
     [handleDismiss],
   );
 
-  const handleKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLDialogElement>) => {
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
         handleDismiss();
       }
-    },
-    [handleDismiss],
-  );
+    };
+    dialog.addEventListener("keydown", onKeyDown);
+    return () => dialog.removeEventListener("keydown", onKeyDown);
+  }, [handleDismiss]);
 
   return (
     <dialog
@@ -183,7 +186,6 @@ function TelemetryConsentDialog({
       aria-describedby={bodyId}
       className="modal-overlay telemetry-consent-overlay"
       onCancel={handleCancel}
-      onKeyDown={handleKeyDown}
     >
       <button
         type="button"
@@ -192,7 +194,7 @@ function TelemetryConsentDialog({
         tabIndex={-1}
         onClick={handleDismiss}
       />
-      <div className="modal-card telemetry-consent-card flex flex-col gap-3" onClick={e => e.stopPropagation()}>
+      <div className="modal-card telemetry-consent-card flex flex-col gap-3">
         <div className="modal-head">
           <h3 ref={headingRef} id={titleId} className="m-0" tabIndex={-1}>
             {t("proxyV2.telemetryConsentTitle")}

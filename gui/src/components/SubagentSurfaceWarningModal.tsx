@@ -54,7 +54,7 @@ export default function SubagentSurfaceWarningModal({
       onCancel={handleCancel}
     >
       <button type="button" className="modal-backdrop-dismiss" aria-label={t("common.close")} tabIndex={-1} disabled={busy} onClick={() => { if (!busy) onDismiss(); }} />
-      <div className="modal-card" onClick={e => e.stopPropagation()} style={{ maxWidth: 480 }}>
+      <div className="modal-card" style={{ maxWidth: 480 }}>
         <h3 id={titleId}>{t(advisory ? "subagentSurface.advisoryTitle" : "subagentSurface.selectionTitle", { mode: label })}</h3>
         <div
           id={bodyId}
