@@ -373,8 +373,14 @@ fn crate_manifest_declares_layer_2_and_zero_forbidden_dependencies() {
     let manifest = std::fs::read_to_string(manifest_path).expect("read Cargo.toml");
     assert!(manifest.contains("[package.metadata.ocx]"));
     assert!(manifest.contains("layer = 2"));
-    assert!(manifest.contains("unsafe_code = \"forbid\""));
-    assert!(manifest.contains("disallowed_methods = \"deny\""));
+    assert!(manifest.contains("[lints]"));
+    assert!(manifest.contains("workspace = true"));
+    let workspace_manifest = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml"),
+    )
+    .expect("read native/Cargo.toml");
+    assert!(workspace_manifest.contains("unsafe_code = \"forbid\""));
+    assert!(workspace_manifest.contains("disallowed_methods = \"deny\""));
     for forbidden in [
         "ocx-store",
         "reqwest",

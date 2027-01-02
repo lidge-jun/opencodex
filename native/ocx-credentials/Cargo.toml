@@ -9,11 +9,8 @@ publish = false
 [package.metadata.ocx]
 layer = 2
 
-[lints.rust]
-unsafe_code = "forbid"
-
-[lints.clippy]
-disallowed_methods = "deny"
+[lints]
+workspace = true
 
 [dependencies]
 getrandom = "0.3"
