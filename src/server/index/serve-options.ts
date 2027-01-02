@@ -75,10 +75,10 @@ import {
   updateCodexWebSocketAuthContext,
 } from "../../codex/websocket-registry";
 import {
-  rootFallbackPayload,
-  serveGuiFile,
+  handleGuiOrRecoveryRequest,
   serveSessionBootstrap,
 } from "../gui-static";
+import { isRecoveryPath, recoveryPreflightRefusal } from "../recovery-page";
 import {
   formatErrorResponse,
   type ResponsesTerminalStatus,
@@ -110,7 +110,6 @@ import {
   managementCorsHeaders,
   isAllowedRequestOrigin,
   isAllowedManagementOrigin,
-  isApiAuthRequired,
   isLoopbackHostname,
   markDashboardProxyPeer,
   markTrustedHubManagementRequest,
@@ -427,6 +426,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         if (readyzPath !== undefined) {
           return withCors(formatErrorResponse(404, "not_found", messagesUnknownEndpointMessage(req)), req, policy);
         }
+        if (isRecoveryPath(url.pathname)) return recoveryPreflightRefusal();
         // The exact Ollama-compatible paths are data-plane routes and take data-plane CORS.
         const managementPreflight = url.pathname.startsWith("/api/") && !isOllamaNativePath(url.pathname);
         // Gemini routes are data-plane paths too (never under /api/), so they take the data-plane branch.
@@ -1634,22 +1634,16 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         }
         return withCors(formatErrorResponse(404, "not_found", messagesUnknownEndpointMessage(req)), req, policy);
       }
-      const guiSessionCandidate = req.method === "GET" && (url.pathname === "/" || !url.pathname.includes("."))
-        ? issueGuiSession(req, config, managementAuth, {
-          trustedTailscaleIngress: ingress === "hub-management",
-        })
-        : null;
-      const guiFile = serveGuiFile(
-        url.pathname,
-        undefined,
-        guiSessionCandidate ?? undefined,
-        config.runtimeRole ?? "standalone",
-        isApiAuthRequired(policy),
-      );
-      if (guiFile) return guiFile;
-      if (url.pathname === "/" && req.method === "GET") {
-        return jsonResponse(rootFallbackPayload());
-      }
+      const pageResponse = await handleGuiOrRecoveryRequest({
+        req,
+        url,
+        ingress,
+        config,
+        policy,
+        managementAuth,
+        peerAddress: requestServer.requestIP(req)?.address ?? null,
+      });
+      if (pageResponse) return pageResponse;
 
       return withCors(formatErrorResponse(404, "not_found", messagesUnknownEndpointMessage(req)), req, config);
     },
