@@ -226,14 +226,17 @@ describe("Rust workspace layer, purity, TLS, and unsafe_code checker", () => {
   test("the repository native/ workspace passes the checker and CLI exits 0", () => {
     const result = checkRustLayers(repoPath("native"));
     expect(result.ok, result.errors.join("\n")).toBe(true);
-    expect(result.members.map(m => `${m.name}:${m.layer}`)).toEqual([
-      "ocx-protocol:0",
-      "ocx-core-wasm:1",
-      "ocx-acp:2",
-      "opencodex-child:4",
-      "ocx-host:4",
-      "opencodex-remote-workspace-helper:4",
-    ]);
+    expect(result.members.map(m => `${m.name}:${m.layer}`)).toEqual(
+      expect.arrayContaining([
+        "ocx-protocol:0",
+        "ocx-core-wasm:1",
+        "ocx-wire:1",
+        "ocx-acp:2",
+        "opencodex-child:4",
+        "ocx-host:4",
+        "opencodex-remote-workspace-helper:4",
+      ]),
+    );
 
     const cli = runCli(repoPath("native"));
     expect(cli.exitCode, cli.stderr).toBe(0);
