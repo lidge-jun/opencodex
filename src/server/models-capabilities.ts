@@ -109,6 +109,7 @@ interface ModelCapabilityInput {
   reasoningEfforts?: readonly string[];
   contextWindow?: number;
   longContextWindow?: number;
+  maxInputTokens?: number;
   maxOutputTokens?: number;
   inputModalities?: readonly string[];
 }
@@ -117,6 +118,7 @@ interface ModelCapabilityFields {
   api_types: readonly string[];
   capabilities: {
     context_length?: number;
+    max_input_tokens?: number;
     max_output_tokens?: number;
     /** Cursor's extended-row filter REQUIRES this to contain "text"; every route emits text. */
     output_modalities: string[];
@@ -139,6 +141,7 @@ interface ModelCapabilityFields {
    * Top-level context length alias matching capabilities.context_length for clients expecting context_length.
    */
   context_length?: number;
+  max_input_tokens?: number;
   /**
    * Mirrored top-level max output token limit for external/legacy client discovery.
    */
@@ -165,7 +168,12 @@ export function modelCapabilityFields(input: ModelCapabilityInput): ModelCapabil
       ? true : legacyEmptyLadder ? false : undefined);
   const contextLength = positiveInt(input.contextWindow);
   const longContextLength = positiveInt(input.longContextWindow);
+  const maxInputTokens = positiveInt(input.maxInputTokens);
   const maxOutputTokens = positiveInt(input.maxOutputTokens);
+  const limits = {
+    ...(maxInputTokens !== undefined ? { max_input_tokens: maxInputTokens } : {}),
+    ...(maxOutputTokens !== undefined ? { max_output_tokens: maxOutputTokens } : {}),
+  };
   const hasLongTier = contextLength !== undefined && longContextLength !== undefined && longContextLength > contextLength;
   const effectiveContextLength = hasLongTier ? longContextLength : contextLength;
   const modalities = Array.isArray(input.inputModalities)
@@ -176,7 +184,7 @@ export function modelCapabilityFields(input: ModelCapabilityInput): ModelCapabil
     api_types: [...OPENCODEX_MODEL_API_TYPES],
     capabilities: {
       ...(effectiveContextLength !== undefined ? { context_length: effectiveContextLength } : {}),
-      ...(maxOutputTokens !== undefined ? { max_output_tokens: maxOutputTokens } : {}),
+      ...limits,
       // Once a gateway advertises api_types, Cursor keeps only rows whose output_modalities
       // include "text"; omitting the key drops the row from the extended catalog.
       output_modalities: ["text"],
@@ -193,7 +201,7 @@ export function modelCapabilityFields(input: ModelCapabilityInput): ModelCapabil
     ...(effectiveContextLength !== undefined
       ? { context_window: effectiveContextLength, context_length: effectiveContextLength }
       : {}),
-    ...(maxOutputTokens !== undefined ? { max_output_tokens: maxOutputTokens } : {}),
+    ...limits,
     ...(hasLongTier ? { pricing: { overrides: [{ min_prompt_tokens: contextLength }] } } : {}),
   };
 }

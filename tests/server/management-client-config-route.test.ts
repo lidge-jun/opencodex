@@ -10,7 +10,6 @@ import {
 import { handleManagementAPI } from "../../src/server/management-api";
 import { listManagementModelRows, loadExportModels, toExportModel, type ManagementModelRow } from "../../src/server/management/model-rows";
 import {
-  OPENCODE_API_KEY_ENV,
   OPENCODE_CONFIG_SCHEMA,
   OPENCODE_PROVIDER_ID,
   LOOPBACK_API_KEY_PLACEHOLDER,
@@ -358,8 +357,8 @@ describe("GET /api/client-config", () => {
     expect(body.client).toBe("opencode");
     expect(body.filename).toBe("opencode.json");
     expect(body.destination).toBe(opencodeGlobalConfigPath(process.env));
-    expect(body.apiKeyEnv).toBe(OPENCODE_API_KEY_ENV);
-    expect(body.exportHint).toBe(`export ${OPENCODE_API_KEY_ENV}=<your key>`);
+    expect(body.apiKeyEnv).toBe("");
+    expect(body.exportHint).toContain("no API key");
 
     // Accept criterion 1: the route's `config` must equal what the shared builder produces
     // for the same input, so the GUI download and `ocx export` can never disagree.

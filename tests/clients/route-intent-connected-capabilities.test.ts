@@ -32,7 +32,7 @@ const visionReasoningRow = {
   context_length: 1_000_000,
   max_output_tokens: 65_536,
   capabilities: {
-    context_length: 1_000_000,
+    context_length: 1_000_000, max_input_tokens: 900_000, supports_tool_use: true,
     max_output_tokens: 65_536,
     input_modalities: ["text", "image"],
     output_modalities: ["text"],
@@ -64,8 +64,14 @@ test("a served vision/reasoning row keeps its capabilities through Pi and OpenCo
   expect(piModel).toMatchObject({ input: ["text", "image"], reasoning: true, contextWindow: 1_000_000, maxTokens: 65_536 });
   expect(piModel!.thinkingLevelMap).toMatchObject({ low: "low", high: "high", xhigh: null });
   const opencode = buildClientConfig("opencode", { config, models, baseUrl: "http://127.0.0.1:18274" }) as {
+    providers: Record<string, { models: Record<string, unknown> }>;
     provider: Record<string, { models: Record<string, Record<string, unknown>> }>;
   };
+  expect(opencode.providers.opencodex!.models["gemini/gemini-3-pro"]).toMatchObject({
+    limit: { input: 900_000 }, capabilities: { tools: true, input: ["text", "image"] },
+  });
+  expect(await served([{ id: "a/b", max_input_tokens: 512, capabilities: { tools: false } }]))
+    .toMatchObject([{ maxInputTokens: 512, supportsTools: false }]);
   const block = opencode.provider.opencodex!.models["gemini/gemini-3-pro"]!;
   expect(block).toMatchObject({ attachment: true, modalities: { input: ["text", "image"], output: ["text"] }, limit: { context: 1_000_000, output: 65_536 } });
 });
@@ -80,7 +86,7 @@ test("malformed served capability values are dropped rather than passed through"
     reasoning_efforts: [{ value: "low" }, { value: 7 }, "high"],
     capabilities: {
       context_length: 1.5e300,
-      max_output_tokens: Number.NaN,
+      max_output_tokens: Number.NaN, max_input_tokens: 1.5, supports_tool_use: "false",
       input_modalities: ["image", 42, "text\u0000", "x".repeat(64)],
       supports_reasoning: "true",
       supports_thinking_toggle: 1,
@@ -90,6 +96,8 @@ test("malformed served capability values are dropped rather than passed through"
   const model = models[0]!;
   expect(model.contextWindow).toBeUndefined();
   expect(model.maxTokens).toBeUndefined();
+  expect(model.maxInputTokens).toBeUndefined();
+  expect(model.supportsTools).toBeUndefined();
   expect(model.supportsReasoningEffort).toBeUndefined();
   expect(model.supportsReasoning).toBeUndefined();
   expect(model.supportsThinkingToggle).toBeUndefined();

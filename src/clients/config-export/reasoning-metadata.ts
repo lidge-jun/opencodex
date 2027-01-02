@@ -56,6 +56,14 @@ export function exportDefaultReasoningEffort(model: ReasoningMetadata, readable:
   return efforts === undefined || efforts.includes(effort) ? effort : undefined;
 }
 
+export function thinkingLevelMap(efforts: readonly string[]): Record<string, string | null> {
+  const level = (key: string) => efforts.includes(key) ? key : null;
+  return {
+    off: level("none"), minimal: level("minimal"), low: level("low"), medium: level("medium"),
+    high: level("high"), xhigh: level("xhigh"), max: level("max") ?? level("ultra"),
+  };
+}
+
 export type LegacyEffortVariant = { reasoningEffort: string } | { disabled: true };
 
 /** Shared V1-family controls. A disabled-only map suppresses client-invented effort ladders. */

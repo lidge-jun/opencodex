@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { isLoopbackHostname, shouldInjectApiAuthHeader } from "../../codex/loopback-target";
 import type { ExportContext } from "./contracts";
-import { authoritativeContextWindow, exportModelLabel, exportModelRecord } from "./model-metadata";
+import { copilotTokenLimits, exportModelLabel, exportModelRecord } from "./model-metadata";
 import { providerExport } from "./provider-exports";
 
 export const COPILOT_APP_PROVIDER_ID = "176bd663-b67e-4015-9d0f-c7d5037ee381";
@@ -54,10 +54,7 @@ function githubCopilotAppDocument(ctx: ExportContext, preserveActive = false): C
   const current = preserveActive && ctx.document && typeof ctx.document === "object"
     ? ctx.document as CopilotAppDocument : undefined;
   const rows = exportModelRecord<CopilotAppModel>(eligibleModels(ctx), (model, context) => {
-    const input = authoritativeContextWindow(model.maxInputTokens);
-    const output = authoritativeContextWindow(model.maxTokens);
-    const remaining = context !== undefined && output !== undefined && context > output ? context - output : undefined;
-    const prompt = input === undefined || remaining === undefined ? input ?? remaining : Math.min(input, remaining);
+    const { prompt, output } = copilotTokenLimits(model, context);
     const efforts = model.reasoningEfforts?.filter(effort => EFFORTS.has(effort));
     return {
       id: modelRowId(model.namespaced),

@@ -1,7 +1,8 @@
 /** OpenCode config export. */
+import { proxyAdmissionHeaders } from "./model-metadata";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { shouldInjectApiAuthHeader, standaloneCodexRoutingTarget } from "../../codex/inject";
+import { standaloneCodexRoutingTarget } from "../../codex/inject";
 import { providerCodexAccountMode } from "../../providers/registry";
 import { probeHostname } from "../../server/proxy-liveness";
 import type { OcxConfig } from "../../types";
@@ -147,7 +148,7 @@ export function opencodeProxyBaseUrl(
 function opencodeProviderConnection(
   baseURL: string,
   config: OcxConfig,
-  keylessInference: boolean,
+  keylessInference?: boolean,
 ): OpencodeProviderConnection {
   const options: OpencodeProviderConnection = { baseURL };
   // Opt-in opencode-side timeout overrides.
@@ -159,8 +160,9 @@ function opencodeProviderConnection(
   }
   // Non-loopback binds accept proxy admission only via x-opencodex-api-key so Authorization
   // stays free for Codex Direct upstream credentials when applicable.
-  if (shouldInjectApiAuthHeader(config)) {
-    options.headers = { "x-opencodex-api-key": OPENCODE_API_KEY_ENV_REF };
+  const headers = proxyAdmissionHeaders({ config, keylessInference }, OPENCODE_API_KEY_ENV_REF);
+  if (headers) {
+    options.headers = headers;
     // The OpenAI SDK requires a key even when the proxy's admission uses its own header.
     options.apiKey = LOOPBACK_API_KEY_PLACEHOLDER;
     return options;
@@ -182,7 +184,7 @@ export function opencodeProviderBlocks(
   baseURL: string,
   catalogModels: readonly OpencodeCatalogModel[],
   config: OcxConfig,
-  { keylessInference = false }: { keylessInference?: boolean } = {},
+  { keylessInference }: { keylessInference?: boolean } = {},
 ): OpencodeProviderBlocks {
   const v1Models: Record<string, OpencodeModelEntry> = {};
   const v2Models: Record<string, OpencodeV2ModelEntry> = {};
@@ -277,7 +279,7 @@ export function buildOpencodeClientConfig(ctx: ExportContext): OpencodeGenerated
   // apply would list models that fail when selected.
   const models = normalizeExportModels(ctx.models).filter(model =>
     !(isBareNativeRow(model, config) && providerCodexAccountMode("openai", config.providers?.openai) === "direct"));
-  const blocks = opencodeProviderBlocks(ctx.baseUrl, models, config, { keylessInference: ctx.keylessInference === true });
+  const blocks = opencodeProviderBlocks(ctx.baseUrl, models, config, ctx);
   return {
     $schema: OPENCODE_CONFIG_SCHEMA,
     provider: { [OPENCODE_PROVIDER_ID]: blocks.v1 },

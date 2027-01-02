@@ -1,3 +1,6 @@
+import type { LiveProxy } from "../server/proxy-liveness";
+import type { OcxConfig } from "../types";
+import { localInferenceDestination } from "../lib/local-destinations";
 import type { CliDispatchDeps } from "./dispatch";
 import type { OwnedIntegrationRefreshOutcome } from "../integrations/owned-refresh";
 import { syncModelsToCodex } from "../codex/sync";
@@ -15,6 +18,35 @@ import type { ChildRestart } from "../link/child-ops-types";
 import { FanoutProcessError, fanoutSshRunner, runFanoutProcess } from "./sync-fanout-process";
 import { readHomeLinkStatus } from "./sync-link-status";
 import { classifySyncResult, fanoutExitCode, renderFanoutHuman, renderFanoutJson, restartNote, runHomeFanout, REMOTE_LINK_SYNC_MESSAGE, STALE_REMOTE_CATALOG_MESSAGE, type ChildResult, type HomeResult } from "./sync-fanout";
+
+function fileSyncCatalog(live: LiveProxy | null, readConfig: () => OcxConfig) {
+  if (!live) return null;
+  const readLiveConfig = () => ({ ...readConfig(), port: live.port, hostname: live.hostname });
+  const config = readLiveConfig();
+  const load = async () => {
+    const { loadLiveExportCatalog } = await import("./opencode");
+    const { rows, target } = await loadLiveExportCatalog(live, config);
+    // Discovery can complete initial selection. The lazy writer already holds this private config object.
+    const current = readLiveConfig();
+    const expected = localInferenceDestination(current, live.port);
+    if (target.keylessInference !== !expected.requiresAdmissionToken
+      || (target.keylessInference && new URL(target.baseUrl).origin !== new URL(expected.origin).origin)) {
+      throw new Error("The running proxy's inference listener does not match the saved settings. Restart the proxy before syncing clients.");
+    }
+    const { exportModelsFromProxyRows } = await import("./export-command");
+    for (const key of Object.keys(config)) if (!Object.hasOwn(current, key)) Reflect.deleteProperty(config, key);
+    Object.assign(config, current);
+    return exportModelsFromProxyRows(rows, config);
+  };
+  let loaded: ReturnType<typeof load> | undefined;
+  return { config, models: () => loaded ??= load() };
+}
+
+async function homeSyncConfig(catalog: ReturnType<typeof fileSyncCatalog>, readConfig: () => OcxConfig) {
+  if (!catalog) return readConfig();
+  await catalog.models();
+  return catalog.config;
+}
 
 export async function runSyncCommand(deps: CliDispatchDeps): Promise<number> {
     const flags = parseSyncFanoutFlags(deps.args.slice(1));
@@ -204,19 +236,17 @@ export async function runSyncCommand(deps: CliDispatchDeps): Promise<number> {
     // `ocx sync` is a direct CLI path; it does not call the management
     // `/api/sync` route. Refresh already-connected file integrations here too,
     // after Codex has published the catalog that supplies its capabilities.
+    const catalog = synced.status === "refused" ? null : fileSyncCatalog(live, deps.loadConfig);
     if (synced.status !== "refused") {
       const results: OwnedIntegrationRefreshOutcome[] = [];
-      if (live) {
+      if (catalog) {
         try {
-          const config = deps.loadConfig();
+          const { config, models } = catalog;
           const { catalogRefreshClientIds, refreshOwnedCatalogIntegrations } = await import("../integrations/catalog-refresh");
           results.push(...await refreshOwnedCatalogIntegrations({
-            models: async () => {
-              const { loadExportModels } = await import("../server/management/model-rows");
-              return loadExportModels(config);
-            },
+            models,
             config,
-            port: live.port,
+            port: config.port,
           }, catalogRefreshClientIds("cliSync")));
         } catch (error) {
           console.warn(`Client integrations were not refreshed: ${error instanceof Error ? error.message : String(error)}`);
@@ -244,7 +274,9 @@ export async function runSyncCommand(deps: CliDispatchDeps): Promise<number> {
       if (homeRouteIntentInUse(readRouteIntentState())) {
         const { syncHomeRouteTo } = await import("../routing/route-to-local");
         const { packageVersion } = await import("../lib/package-version");
-        const outcomes = await syncHomeRouteTo({ ...deps.loadConfig(), ...(live ? { port: live.port } : {}) }, packageVersion("0.0.0"), syncArgs.includes("--overwrite-conflict"), flags.overwriteClient,
+        const config = await homeSyncConfig(catalog, deps.loadConfig);
+        const outcomes = await syncHomeRouteTo(
+          config, packageVersion("0.0.0"), syncArgs.includes("--overwrite-conflict"), flags.overwriteClient,
           undefined, { onAsideUnresolved: message => console.warn(message) });
         for (const row of outcomes) {
           if (row.outcome !== "current" && row.outcome !== "not_installed") { console.error(`${row.client}: ${row.outcome}`); code = 1; }

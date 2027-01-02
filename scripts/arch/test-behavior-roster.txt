@@ -357,6 +357,7 @@
 1	Antigravity refuses to create settings through a redirected directory
 3	Antigravity refuses to restore a changed %s and keeps the settings and record
 2	Antigravity restores a single-file v1 record with modern settings present = %s
+1	Antigravity restores lists edited between connects without replacing the original gateway
 1	Antigravity restores reordered gateway keys and preserves unrelated edits
 1	Antigravity retries a partial restore without revisiting the restored modern file
 1	Antigravity retries after a restored file could not be removed from the journal
@@ -8452,6 +8453,7 @@
 1	manual OpenAI visibility preserves the pending-selection error contract
 1	manual account continues at 95 with a cooler alternative, but not while paused or cooled
 1	manual active switch while A is pending keeps A's measurement off B
+1	manual client exports reject every loopback-only writer on a wildcard bind before discovery
 1	manual idempotent resume on an enabled key fences in-flight account auto-pause attempts
 1	manual models replace management rows with the same provider/id and deletion restores natives
 1	manual override revokes pooled affinity while unbound bindings retain the global fence

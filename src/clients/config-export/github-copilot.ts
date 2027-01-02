@@ -5,7 +5,7 @@ import { parseSegment } from "../../integrations/merge";
 import { absoluteClientPath } from "../client-path";
 import type { ExportContext, ExportModel, ManagedContribution, OpencodeLaunchEnv } from "./contracts";
 import { LOOPBACK_API_KEY_PLACEHOLDER, OPENCODE_PROVIDER_ID } from "./constants";
-import { authoritativeContextWindow, normalizeExportModels } from "./model-metadata";
+import { authoritativeContextWindow, copilotTokenLimits, normalizeExportModels } from "./model-metadata";
 
 /**
  * GitHub Copilot CLI reads custom providers from `providers.json` under `COPILOT_HOME` (default
@@ -36,7 +36,10 @@ export interface GithubCopilotModel {
   id: string;
   provider: typeof OPENCODE_PROVIDER_ID;
   wireModel: string;
+  maxContextWindowTokens?: number;
   maxPromptTokens?: number;
+  maxOutputTokens?: number;
+  capabilities?: { supports: { vision: boolean } };
 }
 
 /** The two arrays opencodex owns inside Copilot's `providers.json`. */
@@ -65,12 +68,16 @@ function githubCopilotDocument(ctx: ExportContext): GithubCopilotGeneratedConfig
 }
 
 function githubCopilotModel(model: ExportModel): GithubCopilotModel {
-  const maxPromptTokens = authoritativeContextWindow(model.contextWindow);
+  const context = authoritativeContextWindow(model.contextWindow);
+  const { prompt: maxPromptTokens, output } = copilotTokenLimits(model, context);
   return {
     id: model.namespaced,
     provider: OPENCODE_PROVIDER_ID,
     wireModel: model.namespaced,
+    ...(context ? { maxContextWindowTokens: context } : {}),
     ...(maxPromptTokens ? { maxPromptTokens } : {}),
+    ...(output ? { maxOutputTokens: output } : {}),
+    ...(model.inputModalities?.length ? { capabilities: { supports: { vision: model.inputModalities.includes("image") } } } : {}),
   };
 }
 
@@ -96,7 +103,7 @@ export function buildGithubCopilotClientConfig(ctx: ExportContext): GithubCopilo
 export function summarizeGithubCopilot(document: unknown): { modelCount: number; modelsWithoutLimits: number } {
   const models = (document as GithubCopilotGeneratedConfig | undefined)?.models ?? [];
   const owned = models.filter(model => model?.provider === OPENCODE_PROVIDER_ID);
-  return { modelCount: owned.length, modelsWithoutLimits: owned.filter(model => !model.maxPromptTokens).length };
+  return { modelCount: owned.length, modelsWithoutLimits: owned.filter(model => !model.maxPromptTokens && !model.maxContextWindowTokens).length };
 }
 
 /** Refuse apply and refresh while a model id cannot be named by exactly one selector. */
