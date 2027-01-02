@@ -63,6 +63,9 @@ pub fn parse_calendar_utc_day_ms(day: &str) -> Option<i64> {
 
 pub fn parse_iso_timestamp_ms(raw: &str) -> Option<i64> {
     let trimmed = raw.trim();
+    if !trimmed.is_ascii() {
+        return None;
+    }
     if trimmed.len() == 10 {
         return parse_calendar_utc_day_ms(trimmed);
     }
@@ -109,7 +112,7 @@ fn split_timezone(time_part: &str) -> Option<(&str, i64)> {
         let offset_ms = sign * ((hours as i64) * 3_600_000 + (minutes as i64) * 60_000);
         return Some((&time_part[..pos], offset_ms));
     }
-    Some((time_part, 0))
+    None
 }
 
 fn parse_clock_ms(clock: &str) -> Option<i64> {
@@ -365,5 +368,13 @@ mod tests {
 
         let with_offset = parse_iso_timestamp_ms("2026-06-15T23:30:45.123+09:00").unwrap();
         assert_eq!(with_offset, ts);
+        let neg_offset = parse_iso_timestamp_ms("2026-06-14T20:00:00-05:00").unwrap();
+        assert_eq!(format_utc_day(neg_offset), "2026-06-15");
+
+        // Multi-byte UTF-8 crossing byte indices 10/11 must return None, never panic.
+        assert!(parse_iso_timestamp_ms("2026-06-1éT00:00:00Z").is_none());
+        assert!(parse_iso_timestamp_ms(&"é".repeat(12)).is_none());
+        // Timezone-less datetime strings are ambiguous local time in JS and must be rejected.
+        assert!(parse_iso_timestamp_ms("2026-06-15T12:00:00").is_none());
     }
 }

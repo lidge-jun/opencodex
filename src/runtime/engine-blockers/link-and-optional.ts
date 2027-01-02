@@ -17,7 +17,6 @@ export interface EngineBlockerContext {
 
 const MAX_PASSIVE_JSON_BYTES = 256 * 1024;
 const MAX_PASSIVE_CONFIG_BYTES = 2 * 1024 * 1024;
-const TRUTHY_ENV_VALUES = new Set(["1", "true", "on", "yes"]);
 
 function readBoundedJsonNoFollow(path: string, maxBytes = MAX_PASSIVE_JSON_BYTES): unknown {
   try {
@@ -34,8 +33,7 @@ function isObjectRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function hasActiveSessionInspectorOnDisk(configDir: string | undefined, env: Record<string, string | undefined>): boolean {
-  const rawEnv = env.OPENCODEX_SESSION_INSPECTOR?.trim().toLowerCase();
-  if (rawEnv !== undefined && TRUTHY_ENV_VALUES.has(rawEnv)) return true;
+  if (env.OPENCODEX_SESSION_INSPECTOR === "1") return true;
   if (!configDir) return false;
   const parsed = readBoundedJsonNoFollow(join(configDir, "session-inspector", "settings.json"));
   return isObjectRecord(parsed) && parsed.enabled === true;
@@ -46,8 +44,8 @@ function hasLabAutomationOnDisk(configDir: string | undefined): boolean {
   if (!configDir) return false;
   const labDir = join(configDir, "lab");
   const combined = readBoundedJsonNoFollow(join(labDir, "automation-config.json"));
-  if (isObjectRecord(combined) && isObjectRecord(combined.policy) && combined.policy.enabled === true) {
-    return true;
+  if (isObjectRecord(combined) && isObjectRecord(combined.policy)) {
+    return combined.policy.enabled === true;
   }
   const legacy = readBoundedJsonNoFollow(join(labDir, "automation-policy.json"));
   return isObjectRecord(legacy) && legacy.enabled === true;
@@ -70,7 +68,10 @@ function hasJevCombo(config: Partial<OcxConfig>): boolean {
 function hasClaudeIntercept(config: Partial<OcxConfig>): boolean {
   const claude = config.claudeCode;
   if (!isObjectRecord(claude)) return false;
-  if (isObjectRecord(claude.intercept) && claude.intercept.enabled === true) return true;
+  if (claude.enabled !== false && isObjectRecord(claude.intercept)
+    && claude.intercept.enabled !== false && Object.keys(claude.intercept).length > 0) {
+    return true;
+  }
   return claude.cliFirstParty === true
     || claude.desktopMode === "first-party"
     || claude.systemEnv === true;
@@ -78,7 +79,8 @@ function hasClaudeIntercept(config: Partial<OcxConfig>): boolean {
 
 function hasClaudeRemote(config: Partial<OcxConfig>): boolean {
   const claude = config.claudeCode;
-  return isObjectRecord(claude) && Array.isArray(claude.remoteHosts) && claude.remoteHosts.length > 0;
+  if (!isObjectRecord(claude) || !Array.isArray(claude.remoteHosts)) return false;
+  return claude.remoteHosts.some(host => isObjectRecord(host) && host.enabled !== false);
 }
 
 function hasAdvisor(config: Partial<OcxConfig>): boolean {
@@ -176,7 +178,7 @@ export function evaluateConfigOptionalEngineBlockers(
       message: "Antigravity task delegation is not supported by the Rust engine.",
     });
   }
-  if (isObjectRecord(config.openaiBatch) && config.openaiBatch.enabled === true) {
+  if ((isObjectRecord(config.openaiBatch) && config.openaiBatch.enabled === true) || config.openaiBatchAccess === "read-only") {
     blockers.push({
       kind: "feature",
       id: "openai-batch",

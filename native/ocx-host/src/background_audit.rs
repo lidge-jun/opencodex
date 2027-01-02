@@ -1,17 +1,37 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::Deserialize;
 
 use crate::config::HostConfig;
-use crate::telemetry::scheduler::should_spawn_telemetry_timer;
+use crate::errors::HostError;
+use crate::telemetry::scheduler::{
+    should_spawn_env_opt_out_refresh_timer, should_spawn_telemetry_timer,
+};
 use crate::telemetry::state::{TelemetryEnv, read_telemetry_config_from_disk};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundTaskActivation {
+    AlwaysOn,
+    OptIn,
+    Conditional,
+}
+
+impl BackgroundTaskActivation {
+    pub const fn expected_trigger(self) -> &'static str {
+        match self {
+            Self::AlwaysOn => "always-on",
+            Self::OptIn => "opt-in",
+            Self::Conditional => "conditional",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackgroundJobDisposition {
     RustTask {
         task_name: &'static str,
-        opt_in: bool,
+        activation: BackgroundTaskActivation,
     },
     UnportedBlocker {
         blocker_id: &'static str,
@@ -126,8 +146,8 @@ pub const BACKGROUND_JOB_AUDIT: &[BackgroundJobAuditEntry] = &[
         owner_task: "P16-23",
         trigger: "opt-in",
         disposition: BackgroundJobDisposition::RustTask {
-            task_name: "ocx_host::telemetry::scheduler",
-            opt_in: true,
+            task_name: "ocx_host::telemetry::scheduler::run_telemetry_tick",
+            activation: BackgroundTaskActivation::OptIn,
         },
     },
     BackgroundJobAuditEntry {
@@ -136,8 +156,8 @@ pub const BACKGROUND_JOB_AUDIT: &[BackgroundJobAuditEntry] = &[
         owner_task: "P16-23",
         trigger: "conditional",
         disposition: BackgroundJobDisposition::RustTask {
-            task_name: "ocx_host::telemetry::env_opt_out_refresh",
-            opt_in: true,
+            task_name: "ocx_host::telemetry::scheduler::refresh_telemetry_env_opt_out",
+            activation: BackgroundTaskActivation::Conditional,
         },
     },
     BackgroundJobAuditEntry {
@@ -208,6 +228,7 @@ pub struct BackgroundAuditReport {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MinimalHostZeroWorkAudit {
     pub optional_timers_spawned: usize,
+    pub conditional_timers_spawned: usize,
     pub child_processes_spawned: usize,
     pub active_rust_tasks: Vec<&'static str>,
 }
@@ -218,6 +239,12 @@ impl MinimalHostZeroWorkAudit {
             return Err(format!(
                 "minimal host spawned {} optional timer(s): {:?}",
                 self.optional_timers_spawned, self.active_rust_tasks
+            ));
+        }
+        if self.conditional_timers_spawned != 0 {
+            return Err(format!(
+                "minimal host spawned {} conditional timer(s): {:?}",
+                self.conditional_timers_spawned, self.active_rust_tasks
             ));
         }
         if self.child_processes_spawned != 0 {
@@ -256,7 +283,7 @@ pub fn validate_background_jobs_ledger_json(
         errors.push("background-jobs.json must declare at least one job".to_owned());
     }
 
-    let mut audit_by_name = std::collections::BTreeMap::new();
+    let mut audit_by_name = BTreeMap::new();
     for entry in BACKGROUND_JOB_AUDIT {
         if audit_by_name.insert(entry.name, entry).is_some() {
             errors.push(format!(
@@ -265,11 +292,20 @@ pub fn validate_background_jobs_ledger_json(
             ));
         }
         match entry.disposition {
-            BackgroundJobDisposition::RustTask { task_name, .. } => {
+            BackgroundJobDisposition::RustTask {
+                task_name,
+                activation,
+            } => {
                 if task_name.trim().is_empty() {
                     errors.push(format!(
                         "job '{}' RustTask disposition has empty task_name",
                         entry.name
+                    ));
+                }
+                if activation.expected_trigger() != entry.trigger {
+                    errors.push(format!(
+                        "job '{}' activation {:?} mismatches trigger '{}'",
+                        entry.name, activation, entry.trigger
                     ));
                 }
             }
@@ -352,23 +388,32 @@ pub fn validate_background_jobs_ledger_json(
     })
 }
 
-/// Evaluate which optional timers and child processes an opt-in minimal `ocx-host` startup spawns.
+/// Evaluate which optional/conditional timers and child processes an `ocx-host` startup activates.
 pub fn audit_minimal_host_zero_work(
-    _config: &HostConfig,
+    config: &HostConfig,
     env: &TelemetryEnv,
     home: &Path,
-) -> MinimalHostZeroWorkAudit {
+) -> Result<MinimalHostZeroWorkAudit, HostError> {
+    config.validate_typed()?;
+    let mut optional_timers_spawned = 0usize;
+    let mut conditional_timers_spawned = 0usize;
     let mut active_rust_tasks = Vec::new();
     let telemetry_cfg = read_telemetry_config_from_disk(home);
     if should_spawn_telemetry_timer(telemetry_cfg.as_ref(), env, home) {
-        active_rust_tasks.push("ocx_host::telemetry::scheduler");
+        optional_timers_spawned += 1;
+        active_rust_tasks.push("ocx_host::telemetry::scheduler::run_telemetry_tick");
+    }
+    if should_spawn_env_opt_out_refresh_timer(env) {
+        conditional_timers_spawned += 1;
+        active_rust_tasks.push("ocx_host::telemetry::scheduler::refresh_telemetry_env_opt_out");
     }
     // `ocx-host` spawns zero child processes (std::process::Command::new is denied crate-wide).
-    MinimalHostZeroWorkAudit {
-        optional_timers_spawned: active_rust_tasks.len(),
+    Ok(MinimalHostZeroWorkAudit {
+        optional_timers_spawned,
+        conditional_timers_spawned,
         child_processes_spawned: 0,
         active_rust_tasks,
-    }
+    })
 }
 
 #[cfg(test)]
@@ -427,11 +472,30 @@ mod tests {
 
         let config = HostConfig::default();
         let env = TelemetryEnv::default();
-        let audit = audit_minimal_host_zero_work(&config, &env, &tmp);
+        let audit = audit_minimal_host_zero_work(&config, &env, &tmp).unwrap();
         audit
             .assert_zero_work()
             .expect("minimal host with no opt-in features must spawn 0 optional timers and 0 child processes");
 
+        // Non-vacuous check: env opt-out activates conditional refresh, and accepted telemetry activates scheduler.
+        let env_opt_out = TelemetryEnv::new(Some("0"), None);
+        let opt_out_audit = audit_minimal_host_zero_work(&config, &env_opt_out, &tmp).unwrap();
+        assert_eq!(opt_out_audit.optional_timers_spawned, 0);
+        assert_eq!(opt_out_audit.conditional_timers_spawned, 1);
+        assert!(opt_out_audit.assert_zero_work().is_err());
+
+        fs::write(
+            tmp.join("config.json"),
+            r#"{"telemetry":{"decision":"accepted","decidedAt":"2026-06-01T00:00:00.000Z"}}"#,
+        )
+        .unwrap();
+        let opted_in_audit = audit_minimal_host_zero_work(&config, &env, &tmp).unwrap();
+        assert_eq!(opted_in_audit.optional_timers_spawned, 1);
+        assert_eq!(opted_in_audit.conditional_timers_spawned, 0);
+        assert!(opted_in_audit.assert_zero_work().is_err());
+
+        // Clear config.json back to minimal home and start a real minimal ocx-host server.
+        fs::remove_file(tmp.join("config.json")).unwrap();
         let state = HostState::new(
             config,
             tmp.clone(),
@@ -442,6 +506,8 @@ mod tests {
             .await
             .expect("minimal ocx-host must bind loopback");
         assert_eq!(server.state.active_turn_count(), 0);
+        assert!(!server.state.is_draining());
+        assert_eq!(server.state.usage_write_failures(), 0);
         server.shutdown().await;
 
         let _ = fs::remove_dir_all(&tmp);

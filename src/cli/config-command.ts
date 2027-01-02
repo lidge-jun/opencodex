@@ -383,8 +383,8 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       if (!path || (action === "set" && raw === undefined)) throw new CliUsageError(action === "unset" ? "config path is required" : "config path and value are required", USAGE);
       rejectArgs(args, USAGE);
       const [block, ...rest] = pathSegments(path);
-      const blocksEngineEdit = () => block === "engine" && !rest.length
-        && refuseEngineChange(raw === undefined ? "ts" : parseValue(raw), "switch");
+      const blocksEngineEdit = (validatedConfig?: Partial<OcxConfig>) => block === "engine" && !rest.length
+        && refuseEngineChange(raw === undefined ? "ts" : parseValue(raw), "switch", validatedConfig ?? readConfigDiagnostics({ passive: true }).config);
       if (blocksEngineEdit()) return;
       if (block === "telemetry") {
         throw new CliUsageError("telemetry cannot be modified via ocx config; use `ocx telemetry enable` or `ocx telemetry disable`", USAGE);
@@ -410,7 +410,7 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
         return { status: "committed" as const, value: undefined };
       }) : mutatePersistedConfig(fresh => {
         // Taking the CLI writer lease can be the first observation of unsupported locks.
-        if (blocksEngineEdit()) return { changed: false, value: undefined };
+        if (blocksEngineEdit(fresh)) return { changed: false, value: undefined };
         // Snapshot BEFORE mutating: comparing after the write compares a value with
         // itself and would report every no-op as a change, bumping the generation.
         const before = JSON.stringify(fresh);

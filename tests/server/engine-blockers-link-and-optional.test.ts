@@ -75,8 +75,9 @@ describe("engine blockers registry (link and optional features)", () => {
     ["client-role via runtimeRole", { runtimeRole: "client" }, "client-role"],
     ["hub-role via runtimeRole", { runtimeRole: "hub" }, "hub-role"],
     ["remote-link-home via linkResponsesWebsocket", { linkResponsesWebsocket: true }, "remote-link-home"],
-    ["claude-remote via remoteHosts", { claudeCode: { remoteHosts: [{ alias: "box", port: 19999 }] } as OcxConfig["claudeCode"] }, "claude-remote"],
+    ["claude-remote via enabled remoteHosts", { claudeCode: { remoteHosts: [{ host: "box", remotePort: 19999 }] } as OcxConfig["claudeCode"] }, "claude-remote"],
     ["claude-intercept via intercept.enabled", { claudeCode: { intercept: { enabled: true } } }, "claude-intercept"],
+    ["claude-intercept via intercept.port default-on", { claudeCode: { intercept: { port: 10200 } } }, "claude-intercept"],
     ["claude-intercept via cliFirstParty", { claudeCode: { cliFirstParty: true } }, "claude-intercept"],
     ["advisor via enabled", { advisor: { enabled: true } }, "advisor"],
     ["advisor via autoMountMcp", { advisor: { autoMountMcp: true } }, "advisor"],
@@ -86,6 +87,7 @@ describe("engine blockers registry (link and optional features)", () => {
     ["token-guardian via enabled", { tokenGuardian: { enabled: true } }, "token-guardian"],
     ["agy-delegation via enabled", { agyDelegation: { enabled: true } as OcxConfig["agyDelegation"] }, "agy-delegation"],
     ["openai-batch via enabled", { openaiBatch: { enabled: true } }, "openai-batch"],
+    ["openai-batch via read-only access", { openaiBatchAccess: "read-only" }, "openai-batch"],
     ["quota-reset-notify via enabled", { quotaResetNotify: { enabled: true } }, "quota-reset-notify"],
   ])("reports feature blocker when %s is enabled and clears when disabled", (_label, enabledConfig, expectedId) => {
     const active = evaluateLinkAndOptionalEngineBlockers({
@@ -113,13 +115,29 @@ describe("engine blockers registry (link and optional features)", () => {
     expect(tsSelection.blockers).toEqual([]);
   });
 
-  test("detects disk-backed session-inspector, lab automation, and remote link store without following symlinks", () => {
+  test("ignores disabled remoteHosts entries and disabled claude intercept", () => {
+    const disabled = evaluateLinkAndOptionalEngineBlockers({
+      config: {
+        ...getDefaultConfig(),
+        claudeCode: {
+          enabled: true,
+          intercept: { enabled: false },
+          remoteHosts: [{ host: "box", remotePort: 19999, enabled: false }] as OcxConfig["claudeCode"]["remoteHosts"],
+        },
+      },
+      configDir: home.root,
+      env: {},
+    });
+    expect(disabled).toEqual([]);
+  });
+
+  test("detects disk-backed session-inspector, lab automation, and remote link store strictly without following symlinks", () => {
     mkdirSync(join(home.root, "session-inspector"), { recursive: true });
     writeFileSync(join(home.root, "session-inspector", "settings.json"), JSON.stringify({ enabled: true }));
     mkdirSync(join(home.root, "lab"), { recursive: true });
     writeFileSync(join(home.root, "lab", "automation-config.json"), JSON.stringify({ policy: { enabled: true } }));
     mkdirSync(join(home.root, "link"), { recursive: true });
-    writeFileSync(join(home.root, "link", "links.json"), JSON.stringify({ links: [{ id: "lnk-1" }] }));
+    writeFileSync(join(home.root, "link", "links.json"), JSON.stringify({ version: 1, links: [{ id: "lnk-1" }] }));
 
     const enabled = evaluateLinkAndOptionalEngineBlockers({
       config: getDefaultConfig(),
@@ -128,11 +146,21 @@ describe("engine blockers registry (link and optional features)", () => {
     });
     expect(enabled.map(b => b.id)).toEqual(["remote-link-home", "session-inspector", "lab-routing-profile"]);
 
-    // Disable on disk and verify blockers clear; env toggle still triggers session-inspector.
-    writeFileSync(join(home.root, "session-inspector", "settings.json"), JSON.stringify({ enabled: false }));
+    // automation-config.json with policy.enabled=false must NOT fall through to legacy automation-policy.json.
     writeFileSync(join(home.root, "lab", "automation-config.json"), JSON.stringify({ policy: { enabled: false } }));
-    writeFileSync(join(home.root, "link", "links.json"), JSON.stringify({ links: [] }));
+    writeFileSync(join(home.root, "lab", "automation-policy.json"), JSON.stringify({ enabled: true }));
+    writeFileSync(join(home.root, "session-inspector", "settings.json"), JSON.stringify({ enabled: false }));
+    writeFileSync(join(home.root, "link", "links.json"), JSON.stringify({ version: 1, links: [] }));
     expect(evaluateLinkAndOptionalEngineBlockers({ config: getDefaultConfig(), configDir: home.root, env: {} })).toEqual([]);
+
+    // OPENCODEX_SESSION_INSPECTOR activates strictly on === "1" (matches isSessionInspectorEnvForced).
+    expect(
+      evaluateLinkAndOptionalEngineBlockers({
+        config: getDefaultConfig(),
+        configDir: home.root,
+        env: { OPENCODEX_SESSION_INSPECTOR: "true" },
+      }),
+    ).toEqual([]);
     expect(
       evaluateLinkAndOptionalEngineBlockers({
         config: getDefaultConfig(),
@@ -149,7 +177,7 @@ describe("engine blockers registry (link and optional features)", () => {
     expect(evaluateLinkAndOptionalEngineBlockers({ config: getDefaultConfig(), configDir: home.root, env: {} })).toEqual([]);
   });
 
-  test("ocx status, management runtime, health, capabilities, and engine report report identical blockers", async () => {
+  test("ocx status, management runtime, health, capabilities, config set, and engine report report identical blockers", async () => {
     writeConfig({
       engine: "rust",
       advisor: { enabled: true },
@@ -169,14 +197,29 @@ describe("engine blockers registry (link and optional features)", () => {
     mkdirSync(join(home.root, "session-inspector"), { recursive: true });
     writeFileSync(join(home.root, "session-inspector", "settings.json"), JSON.stringify({ enabled: true }));
     mkdirSync(join(home.root, "link"), { recursive: true });
-    writeFileSync(join(home.root, "link", "links.json"), JSON.stringify({ links: [{ id: "lnk-1" }] }));
+    writeFileSync(
+      join(home.root, "link", "links.json"),
+      JSON.stringify({
+        version: 1,
+        links: [{
+          id: "lnk-1",
+          alias: "dev-box",
+          direction: "hub-initiated",
+          hostKeyFingerprint: "SHA256:test",
+          tunnelPort: 19999,
+          apiKeyId: "key-1",
+          createdAt: "2026-06-01T00:00:00.000Z",
+        }],
+      }),
+    );
 
     server = startServer(0);
 
-    const [statusCli, runtimeCli, engineReportCli, runtimeRes, healthRes, capRes] = await Promise.all([
+    const [statusCli, runtimeCli, engineReportCli, configSetCli, runtimeRes, healthRes, capRes] = await Promise.all([
       runCli("status", "--json"),
       runCli("status", "--runtime", "--json"),
       runCli("engine", "report", "--json"),
+      runCli("config", "set", "engine", "rust", "--json"),
       authedFetch("/api/system/runtime"),
       authedFetch("/api/system/health"),
       authedFetch("/api/system/capabilities"),
@@ -185,6 +228,7 @@ describe("engine blockers registry (link and optional features)", () => {
     expect(statusCli.code).toBe(0);
     expect(runtimeCli.code).toBe(0);
     expect(engineReportCli.code).toBe(0);
+    expect(configSetCli.code).toBe(5);
     expect(runtimeRes.status).toBe(200);
     expect(healthRes.status).toBe(200);
     expect(capRes.status).toBe(200);
@@ -192,6 +236,7 @@ describe("engine blockers registry (link and optional features)", () => {
     const statusBlockers = JSON.parse(statusCli.stdout).engineSelection.blockers;
     const runtimeCliBlockers = JSON.parse(runtimeCli.stdout).engine.selection.blockers;
     const reportBlockers = JSON.parse(engineReportCli.stdout).engineSelection.blockers;
+    const configSetBlockers = JSON.parse(configSetCli.stdout).engineSelection.blockers;
     const runtimeApiBlockers = (await runtimeRes.json()).engine.selection.blockers;
     const healthBlockers = (await healthRes.json()).engineSelection.blockers;
     const capBlockers = (await capRes.json()).engineSelection.blockers;
@@ -211,6 +256,7 @@ describe("engine blockers registry (link and optional features)", () => {
     expect(healthBlockers).toEqual(statusBlockers);
     expect(capBlockers).toEqual(statusBlockers);
     expect(reportBlockers).toEqual(statusBlockers);
+    expect(configSetBlockers).toEqual(statusBlockers);
 
     // PUT /api/settings { engine: "rust" } refuses with the exact same blockers, while { engine: "ts" } succeeds!
     const refused = await authedFetch("/api/settings", { engine: "rust" });
@@ -219,7 +265,7 @@ describe("engine blockers registry (link and optional features)", () => {
 
     // Removing disk-backed blockers reflects immediately across status and management runtime without restart.
     writeFileSync(join(home.root, "session-inspector", "settings.json"), JSON.stringify({ enabled: false }));
-    writeFileSync(join(home.root, "link", "links.json"), JSON.stringify({ links: [] }));
+    writeFileSync(join(home.root, "link", "links.json"), JSON.stringify({ version: 1, links: [] }));
     const [statusAfter, runtimeAfter] = await Promise.all([
       runCli("status", "--json"),
       authedFetch("/api/system/runtime").then(r => r.json()),

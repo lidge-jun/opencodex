@@ -10,12 +10,14 @@ use ocx_host::telemetry::install_id::{
     is_valid_uuid_v4, read_telemetry_install_id, telemetry_id_path,
 };
 use ocx_host::telemetry::scheduler::{
-    TelemetrySendOutcome, latest_completed_utc_day, resolve_next_eligible_telemetry_day,
-    run_telemetry_tick, run_telemetry_tick_with, should_spawn_telemetry_timer,
+    MAX_RETRY_AFTER_MS, TelemetrySendOutcome, latest_completed_utc_day,
+    refresh_telemetry_env_opt_out, resolve_next_eligible_telemetry_day, run_telemetry_tick,
+    run_telemetry_tick_with, should_spawn_env_opt_out_refresh_timer, should_spawn_telemetry_timer,
 };
 use ocx_host::telemetry::state::{
-    TelemetryConfig, TelemetryDecision, TelemetryEnv, TelemetryEnvOverride, TelemetryState,
-    TelemetryStatusReason, clear_pending_telemetry_decision, end_telemetry_env_opt_out_with,
+    TELEMETRY_ENV_OPT_OUT_OWNER_STALE_MS, TelemetryConfig, TelemetryDecision, TelemetryEnv,
+    TelemetryEnvOptOutOwner, TelemetryEnvOverride, TelemetryState, TelemetryStatusReason,
+    clear_pending_telemetry_decision, end_telemetry_env_opt_out_with, is_owner_alive_by_lease,
     is_telemetry_env_opt_out, read_telemetry_state_file, record_pending_telemetry_decision,
     record_telemetry_env_opt_out_with, resolve_telemetry_status, telemetry_state_path,
     with_pending_telemetry_decision, write_telemetry_state,
@@ -87,6 +89,7 @@ fn env_opt_out_precedence_and_zero_outbound_sends() {
             &env,
             &home.dir
         ));
+        assert!(should_spawn_env_opt_out_refresh_timer(&env));
         let res = run_telemetry_tick(&home.dir, Some(&accepted), &env, now_ms, |_| {
             sends.fetch_add(1, Ordering::SeqCst);
             TelemetrySendOutcome::Sent { status: 202 }
@@ -104,10 +107,20 @@ fn env_opt_out_precedence_and_zero_outbound_sends() {
         Some("2026-06-10")
     );
     assert!(read.state.env_opt_out_active_since.is_some());
+
+    // Conditional env opt-out refresh records current process owner and keeps id deleted.
+    refresh_telemetry_env_opt_out(&home.dir, now_ms, std::process::id()).unwrap();
+    let refreshed = read_telemetry_state_file(&home.dir);
+    assert!(!refreshed.unreadable);
+    assert_eq!(refreshed.state.env_opt_out_owners.len(), 1);
+    assert_eq!(
+        refreshed.state.env_opt_out_owners[0].pid,
+        std::process::id()
+    );
 }
 
 #[test]
-fn config_declined_and_awaiting_notice_send_zero_requests() {
+fn config_declined_awaiting_notice_and_default_on_consent() {
     let home = TempHome::new("ocx-telemetry-config-optout");
     let now_ms = parse_iso_timestamp_ms("2026-06-10T12:00:00.000Z").unwrap();
     let env = TelemetryEnv::default();
@@ -138,10 +151,26 @@ fn config_declined_and_awaiting_notice_send_zero_requests() {
     assert_eq!(r2.reason, "awaiting-notice");
     assert!(!should_spawn_telemetry_timer(None, &env, &home.dir));
     assert_eq!(sends.load(Ordering::SeqCst), 0);
+
+    // Notice-only (default-on) becomes effective for days strictly after noticeShownAt day.
+    let notice_only = TelemetryConfig {
+        decision: None,
+        decided_at: None,
+        notice_shown_at: Some("2026-06-08T01:00:00.000Z".to_owned()),
+    };
+    let status = resolve_telemetry_status(Some(&notice_only), &env);
+    assert!(status.effective);
+    assert_eq!(status.reason, TelemetryStatusReason::DefaultOn);
+    let r3 = run_telemetry_tick(&home.dir, Some(&notice_only), &env, now_ms, |req| {
+        assert_eq!(req.day, "2026-06-09");
+        assert!(req.new_install);
+        TelemetrySendOutcome::Sent { status: 202 }
+    });
+    assert!(r3.sent);
 }
 
 #[test]
-fn unreadable_and_symlink_state_files_fail_closed() {
+fn unreadable_multibyte_utf8_and_symlink_files_fail_closed() {
     let home = TempHome::new("ocx-telemetry-unreadable");
     let now_ms = parse_iso_timestamp_ms("2026-06-10T12:00:00.000Z").unwrap();
     let env = TelemetryEnv::default();
@@ -152,12 +181,22 @@ fn unreadable_and_symlink_state_files_fail_closed() {
     };
     let state_path = telemetry_state_path(&home.dir);
 
+    let too_many_owners = (1..=65)
+        .map(|pid| format!(r#"{{"pid":{pid},"since":"2026-06-01T00:00:00.000Z"}}"#))
+        .collect::<Vec<_>>()
+        .join(",");
     for bad in [
         "{not-json".to_owned(),
         r#"{"version":2,"sentDays":{}}"#.to_owned(),
         r#"{"version":1,"sentDays":{},"ineligibleThroughDay":"2026-02-30"}"#.to_owned(),
         r#"{"version":1,"sentDays":{},"envOptOutActiveSince":"not-a-date"}"#.to_owned(),
+        r#"{"version":1,"sentDays":{},"envOptOutActiveSince":"2026-06-1éT00:00:00Z"}"#.to_owned(),
+        format!(
+            r#"{{"version":1,"sentDays":{{}},"envOptOutActiveSince":"{}"}}"#,
+            "é".repeat(12)
+        ),
         r#"{"version":1,"sentDays":{},"envOptOutOwners":[{"pid":0,"since":"2026-06-01T00:00:00.000Z"}]}"#.to_owned(),
+        format!(r#"{{"version":1,"sentDays":{{}},"envOptOutOwners":[{too_many_owners}]}}"#),
         r#"{"version":1,"sentDays":{},"pendingDecision":{"decision":"accepted"}}"#.to_owned(),
         " ".repeat(65 * 1024),
     ] {
@@ -172,6 +211,44 @@ fn unreadable_and_symlink_state_files_fail_closed() {
         assert!(!res.sent);
         assert_eq!(res.reason, "state-unreadable");
         assert_eq!(sends.load(Ordering::SeqCst), 0);
+    }
+
+    // Multi-byte UTF-8 timestamps in telemetry-id.json must return None, never panic.
+    fs::write(
+        telemetry_id_path(&home.dir),
+        r#"{"version":1,"installId":"11111111-2222-4333-8444-555555555555","createdAt":"2026-06-1éT00:00:00Z"}"#,
+    )
+    .unwrap();
+    assert!(read_telemetry_install_id(&home.dir).is_none());
+    let _ = fs::remove_file(telemetry_id_path(&home.dir));
+
+    // Unix symlink guards for both telemetry-state.json and telemetry-id.json.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, symlink};
+
+        let real_target = home.dir.join("outside-target.json");
+        fs::write(&real_target, r#"{"version":1,"sentDays":{}}"#).unwrap();
+        let _ = fs::remove_file(&state_path);
+        symlink(&real_target, &state_path).unwrap();
+        assert!(read_telemetry_state_file(&home.dir).unreadable);
+        assert!(write_telemetry_state(&TelemetryState::empty(), &home.dir, now_ms).is_err());
+        let _ = fs::remove_file(&state_path);
+
+        let id_path = telemetry_id_path(&home.dir);
+        symlink(&real_target, &id_path).unwrap();
+        assert!(read_telemetry_install_id(&home.dir).is_none());
+        assert!(ensure_telemetry_install_id_at(&home.dir, now_ms).is_err());
+        assert!(!delete_telemetry_install_id(&home.dir));
+        assert!(fs::symlink_metadata(&id_path).is_ok());
+        let _ = fs::remove_file(&id_path);
+
+        // Freshly written telemetry-id.json and telemetry-state.json must be 0600 on Unix.
+        ensure_telemetry_install_id_at(&home.dir, now_ms).unwrap();
+        write_telemetry_state(&TelemetryState::empty(), &home.dir, now_ms).unwrap();
+        assert_eq!(fs::metadata(&id_path).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(fs::metadata(&state_path).unwrap().mode() & 0o777, 0o600);
+        let _ = fs::remove_file(&id_path);
     }
 
     // Declined pendingDecision without decidedAt stays readable and blocks sending!
@@ -208,7 +285,7 @@ fn unreadable_and_symlink_state_files_fail_closed() {
 }
 
 #[test]
-fn env_opt_out_owners_and_mid_send_corruption_guard() {
+fn env_opt_out_owners_lease_recovery_cap_and_mid_send_corruption_guard() {
     let home = TempHome::new("ocx-telemetry-owners");
     let day10_ms = parse_iso_timestamp_ms("2026-06-10T10:00:00.000Z").unwrap();
     let day12_ms = parse_iso_timestamp_ms("2026-06-12T10:00:00.000Z").unwrap();
@@ -219,14 +296,36 @@ fn env_opt_out_owners_and_mid_send_corruption_guard() {
     };
     let env = TelemetryEnv::default();
 
+    // Non-Linux lease liveness: fresh owner stays alive, stale owner (> 2*6h) recovers instead of wedging!
+    let fresh_owner = TelemetryEnvOptOutOwner {
+        pid: 99_999,
+        since: "2026-06-10T10:00:00.000Z".to_owned(),
+    };
+    assert!(is_owner_alive_by_lease(&fresh_owner, day10_ms + 3_600_000));
+    assert!(!is_owner_alive_by_lease(
+        &fresh_owner,
+        day10_ms + TELEMETRY_ENV_OPT_OUT_OWNER_STALE_MS + 1
+    ));
+
+    // Recording > 64 owners evicts oldest and keeps total <= 64.
+    for pid in 1..=70u32 {
+        record_telemetry_env_opt_out_with(&home.dir, day10_ms, Some(pid), |_| true).unwrap();
+    }
+    let capped = read_telemetry_state_file(&home.dir);
+    assert!(!capped.unreadable);
+    assert_eq!(capped.state.env_opt_out_owners.len(), 64);
+    assert_eq!(capped.state.env_opt_out_owners[0].pid, 7);
+    assert_eq!(capped.state.env_opt_out_owners[63].pid, 70);
+
+    // Clear and test single active owner blocking tick until exited.
+    end_telemetry_env_opt_out_with(&home.dir, day10_ms, None, |_| false).unwrap();
     record_telemetry_env_opt_out_with(&home.dir, day10_ms, Some(4242), |_| true).unwrap();
-    // While owner 4242 is alive, a tick cannot end the opt-out or send.
     let res = run_telemetry_tick_with(
         &home.dir,
         Some(&accepted),
         &env,
         day12_ms,
-        |pid| pid == 4242,
+        |owner| owner.pid == 4242,
         |_| panic!("must not send while opted-out owner is alive"),
     );
     assert!(!res.sent);
@@ -234,10 +333,22 @@ fn env_opt_out_owners_and_mid_send_corruption_guard() {
     let st = read_telemetry_state_file(&home.dir).state;
     assert_eq!(st.ineligible_through_day.as_deref(), Some("2026-06-12"));
 
-    // Once owner 4242 exits, ending the opt-out closes the period through day 12.
+    // Once owner 4242 exits, ending the opt-out closes the period through day 12 (D2 strict inequality).
     let still_running =
         end_telemetry_env_opt_out_with(&home.dir, day12_ms, None, |_| false).unwrap();
     assert!(!still_running);
+    let day13_ms = parse_iso_timestamp_ms("2026-06-13T10:00:00.000Z").unwrap();
+    let d2_blocked = run_telemetry_tick_with(
+        &home.dir,
+        Some(&accepted),
+        &env,
+        day13_ms,
+        |_| false,
+        |_| panic!("day 12 is <= ineligibleThroughDay and must not send"),
+    );
+    assert!(!d2_blocked.sent);
+    assert_eq!(d2_blocked.reason, "up-to-date");
+
     let day14_ms = parse_iso_timestamp_ms("2026-06-14T10:00:00.000Z").unwrap();
     assert_eq!(latest_completed_utc_day(day14_ms), "2026-06-13");
 
@@ -257,6 +368,56 @@ fn env_opt_out_owners_and_mid_send_corruption_guard() {
     );
     assert!(res.sent);
     assert!(read_telemetry_state_file(&home.dir).unreadable);
+}
+
+#[test]
+fn seven_day_oldest_first_backlog_and_retry_after_clamp() {
+    let home = TempHome::new("ocx-telemetry-backlog");
+    let accepted = TelemetryConfig {
+        decision: Some(TelemetryDecision::Accepted),
+        decided_at: Some("2026-05-01T00:00:00.000Z".to_owned()),
+        notice_shown_at: Some("2026-05-01T00:00:00.000Z".to_owned()),
+    };
+    let env = TelemetryEnv::default();
+    let now_ms = parse_iso_timestamp_ms("2026-06-20T12:00:00.000Z").unwrap();
+
+    // 7-day backlog sends oldest first: 2026-06-13 ..= 2026-06-19, 1 day per tick.
+    let mut sent_order = Vec::new();
+    for _ in 0..8 {
+        let tick = run_telemetry_tick(&home.dir, Some(&accepted), &env, now_ms, |req| {
+            sent_order.push(req.day.clone());
+            TelemetrySendOutcome::Sent { status: 202 }
+        });
+        if !tick.sent {
+            assert_eq!(tick.reason, "up-to-date");
+        }
+    }
+    assert_eq!(
+        sent_order,
+        vec![
+            "2026-06-13",
+            "2026-06-14",
+            "2026-06-15",
+            "2026-06-16",
+            "2026-06-17",
+            "2026-06-18",
+            "2026-06-19",
+        ]
+    );
+
+    // Extreme retry_after_ms is clamped to MAX_RETRY_AFTER_MS (7 days) and stays parseable.
+    let next_day_ms = now_ms + DAY_MS;
+    let r = run_telemetry_tick(&home.dir, Some(&accepted), &env, next_day_ms, |_| {
+        TelemetrySendOutcome::RetryAfter {
+            status: 429,
+            retry_after_ms: i64::MAX / 2,
+        }
+    });
+    assert!(!r.sent);
+    assert_eq!(r.reason, "retry-after-backoff");
+    let st = read_telemetry_state_file(&home.dir).state;
+    let retry_until_ms = parse_iso_timestamp_ms(st.retry_after_until.as_deref().unwrap()).unwrap();
+    assert_eq!(retry_until_ms, next_day_ms + MAX_RETRY_AFTER_MS);
 }
 
 #[test]

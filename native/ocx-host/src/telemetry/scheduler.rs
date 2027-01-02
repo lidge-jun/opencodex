@@ -1,13 +1,15 @@
+use std::io;
 use std::path::Path;
 
 use crate::telemetry::install_id::{
     compute_install_day_hash, ensure_telemetry_install_id_at, mark_telemetry_first_report_sent,
 };
 use crate::telemetry::state::{
-    TelemetryConfig, TelemetryConsentStatus, TelemetryEnv, TelemetryState, default_is_pid_alive,
-    end_telemetry_env_opt_out_with, is_telemetry_env_opt_out, read_telemetry_config_from_disk,
-    read_telemetry_state_file, record_telemetry_env_opt_out_with, resolve_telemetry_status,
-    with_pending_telemetry_decision, write_telemetry_state,
+    TelemetryConfig, TelemetryConsentStatus, TelemetryEnv, TelemetryEnvOptOutOwner, TelemetryState,
+    default_is_owner_alive, end_telemetry_env_opt_out_with, is_telemetry_env_opt_out,
+    read_telemetry_config_from_disk, read_telemetry_state_file, record_telemetry_env_opt_out,
+    record_telemetry_env_opt_out_with, resolve_telemetry_status, with_pending_telemetry_decision,
+    write_telemetry_state,
 };
 use crate::telemetry::{
     DAY_MS, format_iso_utc_ms, format_utc_day, parse_iso_timestamp_ms, utc_midnight_ms,
@@ -18,6 +20,7 @@ pub const TELEMETRY_STARTUP_BASE_DELAY_MS: u64 = 30_000;
 pub const TELEMETRY_STARTUP_JITTER_MS: u64 = 60_000;
 pub const TELEMETRY_INTERVAL_JITTER_MS: u64 = 15 * 60 * 1000;
 pub const MAX_BACKLOG_DAYS: i64 = 7;
+pub const MAX_RETRY_AFTER_MS: i64 = 7 * DAY_MS;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TelemetryEligibility {
@@ -125,6 +128,18 @@ pub fn should_spawn_telemetry_timer(
     status.effective
 }
 
+pub fn should_spawn_env_opt_out_refresh_timer(env: &TelemetryEnv) -> bool {
+    is_telemetry_env_opt_out(env).is_some()
+}
+
+pub fn refresh_telemetry_env_opt_out(
+    config_dir: &Path,
+    now_ms: i64,
+    owner_pid: u32,
+) -> io::Result<()> {
+    record_telemetry_env_opt_out(config_dir, now_ms, Some(owner_pid))
+}
+
 fn resolve_effective_config(
     explicit: Option<&TelemetryConfig>,
     config_dir: &Path,
@@ -176,7 +191,7 @@ where
         config,
         env,
         now_ms,
-        default_is_pid_alive,
+        |owner| default_is_owner_alive(owner, now_ms),
         sender,
     )
 }
@@ -186,15 +201,15 @@ pub fn run_telemetry_tick_with<P, S>(
     config: Option<&TelemetryConfig>,
     env: &TelemetryEnv,
     now_ms: i64,
-    mut is_pid_alive: P,
+    mut is_owner_alive: P,
     mut sender: S,
 ) -> TelemetryTickResult
 where
-    P: FnMut(u32) -> bool,
+    P: FnMut(&TelemetryEnvOptOutOwner) -> bool,
     S: FnMut(&TelemetrySendRequest) -> TelemetrySendOutcome,
 {
     if is_telemetry_env_opt_out(env).is_some() {
-        let _ = record_telemetry_env_opt_out_with(config_dir, now_ms, None, &mut is_pid_alive);
+        let _ = record_telemetry_env_opt_out_with(config_dir, now_ms, None, &mut is_owner_alive);
         let current_cfg = resolve_effective_config(config, config_dir, env);
         let status = resolve_telemetry_status(current_cfg.as_ref(), env);
         return TelemetryTickResult {
@@ -231,7 +246,7 @@ where
     if initial_read.state.env_opt_out_active_since.is_some()
         || !initial_read.state.env_opt_out_owners.is_empty()
     {
-        let _ = end_telemetry_env_opt_out_with(config_dir, now_ms, None, &mut is_pid_alive);
+        let _ = end_telemetry_env_opt_out_with(config_dir, now_ms, None, &mut is_owner_alive);
     }
 
     let current_read = read_telemetry_state_file(config_dir);
@@ -271,7 +286,7 @@ where
 
     // Re-check consent, env, state readability, and eligibility immediately before minting/sending.
     if is_telemetry_env_opt_out(env).is_some() {
-        let _ = record_telemetry_env_opt_out_with(config_dir, now_ms, None, &mut is_pid_alive);
+        let _ = record_telemetry_env_opt_out_with(config_dir, now_ms, None, &mut is_owner_alive);
         let latest_cfg = resolve_effective_config(config, config_dir, env);
         let latest_status = resolve_telemetry_status(latest_cfg.as_ref(), env);
         return TelemetryTickResult {
@@ -353,7 +368,8 @@ where
             }
         }
         TelemetrySendOutcome::RetryAfter { retry_after_ms, .. } if retry_after_ms > 0 => {
-            let retry_iso = format_iso_utc_ms(now_ms.saturating_add(retry_after_ms));
+            let clamped_ms = retry_after_ms.min(MAX_RETRY_AFTER_MS);
+            let retry_iso = format_iso_utc_ms(now_ms.saturating_add(clamped_ms));
             update_readable_telemetry_state(config_dir, now_ms, |st| {
                 st.retry_after_until = Some(retry_iso);
             });

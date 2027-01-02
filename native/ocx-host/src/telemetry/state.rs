@@ -16,6 +16,8 @@ pub const MAX_TELEMETRY_STATE_BYTES: u64 = 64 * 1024;
 const MAX_CONFIG_JSON_BYTES: u64 = 2 * 1024 * 1024;
 pub const STATE_RETENTION_DAYS: i64 = 30;
 pub const TELEMETRY_ENV_OPT_OUT_REFRESH_MS: i64 = 6 * 60 * 60 * 1000;
+/// Two missed 6-hour refreshes mark an owner lease stale on platforms without procfs.
+pub const TELEMETRY_ENV_OPT_OUT_OWNER_STALE_MS: i64 = 2 * TELEMETRY_ENV_OPT_OUT_REFRESH_MS;
 const MAX_ENV_OPT_OUT_OWNERS: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -606,21 +608,37 @@ pub fn with_pending_telemetry_decision(
     config.cloned()
 }
 
-// Safe without unsafe_code: Linux uses /proc/<pid>, other platforms fail closed for foreign PIDs.
-pub fn default_is_pid_alive(pid: u32) -> bool {
-    if pid == 0 {
+/// Fallback lease check for platforms without procfs: active while refreshed within 2 refresh intervals.
+pub fn is_owner_alive_by_lease(owner: &TelemetryEnvOptOutOwner, now_ms: i64) -> bool {
+    if owner.pid == 0 {
         return false;
     }
-    if pid == std::process::id() {
+    if owner.pid == std::process::id() {
+        return true;
+    }
+    let Some(since_ms) = parse_iso_timestamp_ms(&owner.since) else {
+        return false;
+    };
+    now_ms.saturating_sub(since_ms) <= TELEMETRY_ENV_OPT_OUT_OWNER_STALE_MS
+}
+
+// Safe without unsafe_code: Linux probes /proc/<pid>; other platforms use bounded refresh leases
+// so a crashed opted-out proxy recovers automatically without permanently wedging telemetry.
+pub fn default_is_owner_alive(owner: &TelemetryEnvOptOutOwner, now_ms: i64) -> bool {
+    if owner.pid == 0 {
+        return false;
+    }
+    if owner.pid == std::process::id() {
         return true;
     }
     #[cfg(target_os = "linux")]
     {
-        Path::new("/proc").join(pid.to_string()).exists()
+        let _ = now_ms;
+        Path::new("/proc").join(owner.pid.to_string()).exists()
     }
     #[cfg(not(target_os = "linux"))]
     {
-        true
+        is_owner_alive_by_lease(owner, now_ms)
     }
 }
 
@@ -629,17 +647,19 @@ pub fn record_telemetry_env_opt_out(
     now_ms: i64,
     owner: Option<u32>,
 ) -> io::Result<()> {
-    record_telemetry_env_opt_out_with(config_dir, now_ms, owner, default_is_pid_alive)
+    record_telemetry_env_opt_out_with(config_dir, now_ms, owner, |entry| {
+        default_is_owner_alive(entry, now_ms)
+    })
 }
 
 pub fn record_telemetry_env_opt_out_with<F>(
     config_dir: &Path,
     now_ms: i64,
     owner: Option<u32>,
-    mut is_pid_alive: F,
+    mut is_owner_alive: F,
 ) -> io::Result<()>
 where
-    F: FnMut(u32) -> bool,
+    F: FnMut(&TelemetryEnvOptOutOwner) -> bool,
 {
     let mut state = read_telemetry_state_for_write(config_dir, now_ms);
     extend_ineligible_through_today(&mut state, now_ms);
@@ -654,7 +674,7 @@ where
             let mut filtered: Vec<TelemetryEnvOptOutOwner> = state
                 .env_opt_out_owners
                 .into_iter()
-                .filter(|entry| entry.pid != pid && is_pid_alive(entry.pid))
+                .filter(|entry| entry.pid != pid && is_owner_alive(entry))
                 .collect();
             if filtered.len() > MAX_ENV_OPT_OUT_OWNERS - 1 {
                 let drop_count = filtered.len() - (MAX_ENV_OPT_OUT_OWNERS - 1);
@@ -677,17 +697,19 @@ pub fn end_telemetry_env_opt_out(
     now_ms: i64,
     owner: Option<u32>,
 ) -> io::Result<bool> {
-    end_telemetry_env_opt_out_with(config_dir, now_ms, owner, default_is_pid_alive)
+    end_telemetry_env_opt_out_with(config_dir, now_ms, owner, |entry| {
+        default_is_owner_alive(entry, now_ms)
+    })
 }
 
 pub fn end_telemetry_env_opt_out_with<F>(
     config_dir: &Path,
     now_ms: i64,
     owner: Option<u32>,
-    mut is_pid_alive: F,
+    mut is_owner_alive: F,
 ) -> io::Result<bool>
 where
-    F: FnMut(u32) -> bool,
+    F: FnMut(&TelemetryEnvOptOutOwner) -> bool,
 {
     let mut state = read_telemetry_state_for_write(config_dir, now_ms);
     let recorded_empty = state.env_opt_out_owners.is_empty();
@@ -696,7 +718,7 @@ where
     }
     let running: Vec<TelemetryEnvOptOutOwner> = std::mem::take(&mut state.env_opt_out_owners)
         .into_iter()
-        .filter(|entry| owner.is_none_or(|o| entry.pid != o) && is_pid_alive(entry.pid))
+        .filter(|entry| owner.is_none_or(|o| entry.pid != o) && is_owner_alive(entry))
         .collect();
     extend_ineligible_through_today(&mut state, now_ms);
     let still_running = !running.is_empty();

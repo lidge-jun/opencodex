@@ -65,7 +65,7 @@ export function checkEngineSetting(body: Record<string, unknown>) {
     body.engine,
     !!homeLeaseSnapshot().engineSwitchBlocked,
     body.engine === "rust"
-      ? { precomputedConfigBlockers: snapshot?.configBlockers, configDir: getConfigDir() }
+      ? { precomputedConfigBlockers: snapshot?.configBlockers ?? [], configDir: getConfigDir() }
       : undefined,
   );
   const refusal = engineRefusal(selection);
