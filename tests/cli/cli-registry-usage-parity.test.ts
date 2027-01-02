@@ -35,6 +35,7 @@ const LISTED_BY_ROOT_ONLY: Readonly<Record<string, readonly string[]>> = {
   cmd: ["status", "show", "list", "enable", "disable", "history", "journal", "restore"],
   client: ["list", "status", "on", "off", "doctor", "recover", "profiles", "history", "restore", "preview", "sync"],
   "api-key": ["list", "get", "create", "set", "rename", "rotate", "remove"],
+  db: ["status", "verify", "backup", "restore", "phase", "export"],
 };
 
 const OPEN = "<[(";

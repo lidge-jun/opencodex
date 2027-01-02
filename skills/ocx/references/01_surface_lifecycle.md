@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 25.
+Declared capabilities: 26.
 
 ### `ocx skills list`
 
@@ -167,6 +167,28 @@ State-changing: yes. JSON mode: `payload`.
 - A current Home catalog fans out to linked Children; --child <linkId> (repeatable) limits it to those links. Fan-out requests no Codex restart on a Child unless --restart-children[=app-server|codex] is given (codex also needs --yes); the Home then skips the restart, never the sync, for a Child with a model request in flight (restart-skipped:link-active), on Windows Children, and on ocx-child, and exits 6. A Child whose only route problems are optional clients (any client except Codex) is reported synced with reason optional-client-warnings and also exits 6. Applying changed Home settings may restart the Child's own OpenCodex client runtime.
 - After a successful Home sync, a connected Child skipped during fan-out, a failed or timed-out Child, a synced Child whose requested restart did not certainly happen (restart-skipped:*, restart-unsupported:ocx-child, restart-not-run, restart-result-unknown), or an unreadable link store yields partial exit 6. Skipped connected Children and withheld restarts include an actionable hint; update an outdated ocx through its owning installer, with the Desktop tray as an option for Desktop installs. Intentional skips, including client-initiated links, --local-only, not-selected (outside --child) and child-busy (a Child operation holds the Child), keep their existing exit behavior.
 - --expect-link/--expect-hub-key are checked under the lock that selects the sync path. A mismatch writes nothing, never falls back to local providers, exits 5, and ends stderr with {"phase":"child_link_mismatch"|"hub_client_mismatch","reason":...}; reasons are disconnected, invalid_state, disconnect_pending, pending_operation, hub_client, link_client, other_link and other_key. Usage errors exit 2.
+
+### `ocx db`
+
+Usage: `ocx db <status|verify|backup [--reason <name>]|restore <backup>|phase <store> <legacy|shadow|db|db_only> [--force]|export --for <version> [--contract <path>] [--dry-run]> [--json]`
+
+Inspect, verify, back up, restore, phase-manage, and export the unified ocx.db state store.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--reason` | string | Backup reason slug for `db backup`. |
+| `--for` | string | Target OpenCodex version for `db export`. |
+| `--contract` | string | Optional path to target update-contract.json for `db export`. |
+| `--dry-run` | boolean | Validate compatibility and render export checksums without writing files or changing phases. |
+| `--force` | boolean | Bypass adjacent-step phase transition guard in `db phase`. |
+| `--json` | boolean | Emit the result as JSON. |
+
+- Local operations against OPENCODEX_HOME without requiring a running proxy; status and verify are read-only.
+- Credential stores are refused so secrets never enter ocx.db, WAL, or backups; restore saves a pre-restore snapshot and marks outbox dirty.
 
 ### `ocx stop`
 

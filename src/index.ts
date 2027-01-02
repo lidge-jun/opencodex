@@ -30,6 +30,78 @@ export {
   type OcxDbBackupReceipt,
 } from "./state/db/backup";
 export {
+  restoreBackup,
+  type OcxDbRestoreOptions,
+  type OcxDbRestoreReceipt,
+} from "./state/db/restore";
+export {
+  exportLegacyForVersion,
+  type ExportLegacyForVersionOptions,
+  type ExportLegacyResult,
+  type ExportStoreMaterializer,
+  type ExportedStoreReceipt,
+} from "./state/db/export";
+export {
+  OCX_LEGACY_MIRROR_TOPIC,
+  claimMirrorOutboxOnDb,
+  countPendingOutboxOnDb,
+  enqueueMirrorWrite,
+  enqueueMirrorWriteOnDb,
+  getActiveMirrorOutboxOnDb,
+  listActiveMirrorOutboxOnDb,
+  markOutboxDirtyForRestoreOnDb,
+  markOutboxDoneOnDb,
+  markOutboxFailureOnDb,
+  mirrorOutboxDedupeKey,
+  parseMirrorOutboxPayload,
+  type EnqueueMirrorWriteOptions,
+  type OcxMirrorOutboxPayload,
+  type OcxOutboxRow,
+  type OcxOutboxStatus,
+} from "./state/db/outbox";
+export {
+  flushMirrorOutbox,
+  reconcileStore,
+  type OcxReconcileAction,
+  type OcxReconcileConflictPolicy,
+  type OcxReconcileResult,
+  type OcxReconcileStoreOptions,
+} from "./state/db/reconcile";
+export {
+  OcxStorePathError,
+  ocxDbConflictsDirForHome,
+} from "./state/db/store-fs";
+export {
+  OCX_LOGICAL_STORE_PHASES,
+  OcxStorePhaseError,
+  OcxStoreSecretRefusalError,
+  assertStoreAllowedInOcxDb,
+  fromDbStorePhase,
+  getStateDocOnDb,
+  getStoreFileOnDb,
+  getStoreState,
+  getStoreStateOnDb,
+  isAllowedPhaseTransition,
+  isCredentialStoreId,
+  listOpenConflictsOnDb,
+  listStoreStates,
+  listStoreStatesOnDb,
+  parseLogicalStorePhase,
+  recordStoreConflictOnDb,
+  setStorePhase,
+  setStorePhaseOnDb,
+  toDbStorePhase,
+  upsertStateDocOnDb,
+  upsertStoreFileOnDb,
+  type OcxLogicalStorePhase,
+  type OcxStateDocRow,
+  type OcxStoreConflictRow,
+  type OcxStoreFileRow,
+  type OcxStoreStateRow,
+  type SetStorePhaseOptions,
+  type SetStorePhaseResult,
+} from "./state/db/stores";
+export {
   defaultOcxMigrationsDir,
   loadOcxMigrationManifest,
   loadOcxMigrations,

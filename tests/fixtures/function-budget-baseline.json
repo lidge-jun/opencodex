@@ -259,7 +259,6 @@
   "src/cli/observe.ts::usage": {"lines":80,"branches":51},
   "src/cli/openai-batch.ts::handleOpenAiBatchCommand/runCliAction[0]": {"lines":84,"branches":85},
   "src/cli/opencode.ts::opencodeCatalogFromProxyRows": {"lines":50,"branches":43},
-  "src/cli/preflight-exemptions.ts::skipsCodexShimAutoRestore": {"lines":27,"branches":49},
   "src/cli/provider-cc-switch-import.ts::cmdProviderCcSwitchImport": {"lines":147,"branches":51},
   "src/cli/provider-runtime.ts::edit": {"lines":103,"branches":44},
   "src/cli/provider.ts::handleAdd": {"lines":264,"branches":43},

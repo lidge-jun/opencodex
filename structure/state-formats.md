@@ -222,4 +222,20 @@ and holds zero secrets.
   aborts with zero migration statements run.
 - All write transactions use `BEGIN IMMEDIATE`. All live stores remain on the `legacy` phase until
   per-store cutover work begins.
-- Covered by `tests/state/ocx-db-foundation.test.ts` and `native/ocx-store/tests/store_foundation.rs`.
+- `src/state/db/stores.ts`, `src/state/db/outbox.ts`, and `src/state/db/reconcile.ts` (mirrored in
+  `native/ocx-store/src/stores.rs`, `outbox.rs`, and `reconcile.rs`) implement the logical store
+  phase machine (`legacy | shadow | db | db_only` mapped onto schema-1 `store_state.phase`),
+  credential-store refusal, coalescing `legacy_mirror` outbox entries (`pending_sha256` /
+  `pending_body`), crash-safe reconciliation that distinguishes self-interrupted mirror writes from
+  external edits without self-merge loops, and `0600` conflict backups under `backups/conflicts/`.
+- `src/state/db/restore.ts` (`restoreBackup`) verifies backups before replacing `ocx.db`, preserves
+  a pre-restore snapshot under `backups/db/`, and marks DB-mirrored outbox entries `dirty` so newer
+  legacy mirrors cannot overwrite restored database state.
+- `src/state/db/export.ts` (`exportLegacyForVersion`) checks `update-contract.json` compatibility,
+  stages and verifies legacy files before atomic swap, and hands exported stores back to `legacy`.
+- `src/cli/db.ts` exposes `ocx db <status|verify|backup|restore|phase|export>` locally against
+  `OPENCODEX_HOME`.
+- Covered by `tests/state/ocx-db-foundation.test.ts`,
+  `tests/state/ocx-db-outbox-reconcile-export.test.ts`, `tests/cli/cli-db.test.ts`,
+  `native/ocx-store/tests/store_foundation.rs`, and
+  `native/ocx-store/tests/store_outbox_reconcile.rs`.
