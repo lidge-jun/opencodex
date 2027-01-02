@@ -1,199 +1,330 @@
-//! HTTP request validation, authorization, and route dispatch.
+//! Contract-driven management route table (`contracts/management-routes.json`)
+//! and sibling mutation conflict guard (`src/server/management/sibling-guard.ts`).
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 
 use bytes::Bytes;
-use http_body::Body;
-use http_body_util::BodyExt;
 use hyper::body::Incoming;
-use hyper::header::{CONTENT_TYPE, HOST, ORIGIN};
-use hyper::{Method, Request, Response, StatusCode};
+use hyper::{Method, Request, Response};
+use serde::Deserialize;
 use tokio::sync::Semaphore;
 
-use crate::config::MAX_REQUEST_BODY_BYTES;
-use crate::dashboard::{
-    handle_combos, handle_config, handle_models, handle_providers, handle_settings,
-    handle_system_health,
-};
-use crate::errors::{AuthError, HostError, RequestBodyError, RouteError};
-use crate::management::{
-    RespBody, full_bytes_body, handle_healthz, handle_logs, handle_readyz, handle_system_memory,
-    handle_usage, is_authorized, readyz_path,
-};
-use crate::peer_scope::RequestPeerSnapshot;
-use crate::security::{is_json_content_type, is_loopback_host_header, is_loopback_origin_header};
-use crate::state::{HostState, USAGE_READ_FLUSH_TIMEOUT};
-use crate::turn::handle_post_responses;
-use crate::turn_guard::apply_data_plane_cors_headers;
+use crate::errors::RequestBodyError;
+use crate::management::RespBody;
+use crate::state::HostState;
 
-pub const REQUEST_BODY_READ_TIMEOUT: Duration = Duration::from_secs(30);
+pub use crate::http::{REQUEST_BODY_READ_TIMEOUT, read_request_body};
 
-pub async fn route_request(state: Arc<HostState>, req: Request<Incoming>) -> Response<RespBody> {
-    let host_values: Vec<_> = req.headers().get_all(HOST).iter().collect();
-    if host_values.len() != 1
-        || !host_values[0]
-            .to_str()
-            .ok()
-            .is_some_and(is_loopback_host_header)
-    {
-        return HostError::from(AuthError::ForbiddenHost).to_http_response(None);
-    }
-    let origin_values: Vec<_> = req.headers().get_all(ORIGIN).iter().collect();
-    if origin_values.len() > 1
-        || origin_values
-            .iter()
-            .any(|v| !v.to_str().ok().is_some_and(is_loopback_origin_header))
-    {
-        return HostError::from(AuthError::ForbiddenOrigin).to_http_response(None);
-    }
+const CONTRACT_JSON: &str = include_str!("../../../contracts/management-routes.json");
 
-    let method = req.method().clone();
-    let uri = req.uri().clone();
-    let path = uri.path();
+#[derive(Debug, Clone, Deserialize)]
+struct ContractDocument {
+    #[serde(rename = "schemaVersion")]
+    pub schema_version: u32,
+    pub routes: Vec<ContractRouteRaw>,
+}
 
-    if path == "/api" || path.starts_with("/api/") {
-        if !is_authorized(req.headers(), state.admin_token.expose_secret()) {
-            return HostError::from(AuthError::Unauthorized).to_http_response(None);
-        }
-        let dashboard_read = matches!(
-            path,
-            "/api/system/health"
-                | "/api/config"
-                | "/api/providers"
-                | "/api/models"
-                | "/api/combos"
-                | "/api/settings"
-        );
-        let local = req
-            .extensions()
-            .get::<RequestPeerSnapshot>()
-            .is_some_and(|snapshot| snapshot.local);
-        if dashboard_read && !local {
-            return HostError::from(AuthError::ForbiddenPeer).to_http_response(None);
-        }
-        return match (method.clone(), path) {
-            (Method::GET, "/api/system/health") => handle_system_health(&state),
-            (Method::GET, "/api/system/memory") => handle_system_memory(&state),
-            (Method::GET, "/api/config") => handle_config(&state),
-            (Method::GET, "/api/providers") => handle_providers(&state),
-            (Method::GET, "/api/models") => handle_models(&state),
-            (Method::GET, "/api/combos") => handle_combos(&state),
-            (Method::GET, "/api/settings") => handle_settings(&state),
-            (Method::GET, "/api/logs") => {
-                let _ = state
-                    .flush_usage_log_bounded(USAGE_READ_FLUSH_TIMEOUT)
-                    .await;
-                handle_logs(&state)
-            }
-            (Method::GET, "/api/usage") => {
-                let _ = state
-                    .flush_usage_log_bounded(USAGE_READ_FLUSH_TIMEOUT)
-                    .await;
-                handle_usage(&state, &uri)
-            }
-            _ => HostError::from(RouteError::NotFound {
-                method: method.as_str().to_owned(),
-                path: path.to_owned(),
-            })
-            .to_http_response(None),
-        };
-    }
+#[derive(Debug, Clone, Deserialize)]
+struct ContractRouteRaw {
+    pub method: String,
+    pub path: String,
+    pub module: String,
+    pub mutates: bool,
+    pub auth: String,
+    #[serde(default)]
+    pub phase: String,
+    #[serde(default)]
+    pub engine: String,
+}
 
-    if let Some(ready_path) = readyz_path(path) {
-        if ready_path != "/readyz" || method != Method::GET {
-            return HostError::from(RouteError::NotFound {
-                method: method.as_str().to_owned(),
-                path: path.to_owned(),
-            })
-            .to_http_response(None);
-        }
-        return handle_readyz(&state, req.headers());
-    }
+#[derive(Debug, Clone)]
+pub struct ContractRoute {
+    pub method: String,
+    pub path: String,
+    pub module: String,
+    pub mutates: bool,
+    pub auth: String,
+    pub phase: String,
+    pub engine: String,
+}
 
-    match (method.clone(), path) {
-        (Method::GET, "/healthz") => handle_healthz(&state, req.headers()),
-        (Method::POST, "/v1/responses") => handle_data_plane_responses(state, req).await,
-        (Method::OPTIONS, "/v1/responses") => handle_data_plane_preflight(&state),
-        _ => HostError::from(RouteError::NotFound {
-            method: method.as_str().to_owned(),
-            path: path.to_owned(),
+#[derive(Debug, Clone)]
+enum Segment {
+    Literal(String),
+    Param,
+}
+
+#[derive(Debug, Clone)]
+struct ParameterizedRoute {
+    route: ContractRoute,
+    segments: Vec<Segment>,
+}
+
+pub struct ManagementRouteTable {
+    schema_version: u32,
+    total_routes: usize,
+    exact: HashMap<(String, String), ContractRoute>,
+    parameterized: Vec<ParameterizedRoute>,
+}
+
+impl ManagementRouteTable {
+    pub fn global() -> &'static Self {
+        static TABLE: OnceLock<ManagementRouteTable> = OnceLock::new();
+        TABLE.get_or_init(|| {
+            Self::from_json(CONTRACT_JSON).expect("embedded contracts/management-routes.json valid")
         })
-        .to_http_response(None),
+    }
+
+    pub fn from_json(raw: &str) -> Result<Self, String> {
+        let doc: ContractDocument =
+            serde_json::from_str(raw).map_err(|e| format!("invalid route contract JSON: {e}"))?;
+        if doc.schema_version != 1 {
+            return Err(format!(
+                "unsupported route contract schemaVersion {}",
+                doc.schema_version
+            ));
+        }
+        let mut exact = HashMap::new();
+        let mut parameterized = Vec::new();
+        let total_routes = doc.routes.len();
+        for item in doc.routes {
+            let method = item.method.to_ascii_uppercase();
+            let route = ContractRoute {
+                method: method.clone(),
+                path: item.path.clone(),
+                module: item.module,
+                mutates: item.mutates,
+                auth: item.auth,
+                phase: item.phase,
+                engine: item.engine,
+            };
+            if route.path.contains('{') {
+                let segments = parse_template_segments(&route.path)?;
+                parameterized.push(ParameterizedRoute { route, segments });
+            } else {
+                exact.insert((method, route.path.clone()), route);
+            }
+        }
+        Ok(Self {
+            schema_version: doc.schema_version,
+            total_routes,
+            exact,
+            parameterized,
+        })
+    }
+
+    pub fn schema_version(&self) -> u32 {
+        self.schema_version
+    }
+
+    pub fn len(&self) -> usize {
+        self.total_routes
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.total_routes == 0
+    }
+
+    /// Look up `(method, path)` against the contract table.
+    /// Exact literal routes take precedence over `{param}` segment templates.
+    pub fn match_route(&self, method: &Method, path: &str) -> Option<&ContractRoute> {
+        let m = method.as_str();
+        if let Some(hit) = self.exact.get(&(m.to_owned(), path.to_owned())) {
+            return Some(hit);
+        }
+        let req_segments: Vec<&str> = split_path_segments(path);
+        for candidate in &self.parameterized {
+            if candidate.route.method != m || candidate.segments.len() != req_segments.len() {
+                continue;
+            }
+            let matched =
+                candidate
+                    .segments
+                    .iter()
+                    .zip(req_segments.iter())
+                    .all(|(pat, actual)| match pat {
+                        Segment::Literal(lit) => lit == actual,
+                        Segment::Param => !actual.is_empty(),
+                    });
+            if matched {
+                return Some(&candidate.route);
+            }
+        }
+        None
+    }
+
+    pub fn all_routes(&self) -> Vec<&ContractRoute> {
+        let mut out: Vec<&ContractRoute> = self.exact.values().collect();
+        out.extend(self.parameterized.iter().map(|p| &p.route));
+        out
     }
 }
 
-fn handle_data_plane_preflight(state: &HostState) -> Response<RespBody> {
-    let mut resp = Response::builder()
-        .status(StatusCode::NO_CONTENT)
-        .body(full_bytes_body(Bytes::new()))
-        .expect("valid preflight response");
-    apply_data_plane_cors_headers(&mut resp, state.port());
-    resp
+fn split_path_segments(path: &str) -> Vec<&str> {
+    path.trim_start_matches('/').split('/').collect()
 }
 
-pub async fn read_request_body(
-    mut body: Incoming,
+fn parse_template_segments(path: &str) -> Result<Vec<Segment>, String> {
+    let mut out = Vec::new();
+    for seg in split_path_segments(path) {
+        if seg.starts_with('{') && seg.ends_with('}') && seg.len() > 2 {
+            out.push(Segment::Param);
+        } else if seg.contains('{') || seg.contains('}') {
+            return Err(format!(
+                "malformed route template segment '{seg}' in {path}"
+            ));
+        } else {
+            out.push(Segment::Literal(seg.to_owned()));
+        }
+    }
+    Ok(out)
+}
+
+/// Management mutations refused when running as a sibling instance
+/// (`src/server/management/sibling-guard.ts`).
+const SIBLING_REFUSED_MANAGEMENT_PATHS: [(&str, bool); 24] = [
+    ("/api/sync", false),
+    ("/api/client-integrations", true),
+    ("/api/native-integrations", true),
+    ("/api/gateway-clients", true),
+    ("/api/claude-desktop", true),
+    ("/api/codex/desktop-compatibility", true),
+    ("/api/claude-code", true),
+    ("/api/grok/apply", false),
+    ("/api/grok/selection", false),
+    ("/api/codex-prompt", true),
+    ("/api/codex-agent-roles", true),
+    ("/api/system/codex-restart", false),
+    ("/api/link/join", false),
+    ("/api/native-main-profiles", true),
+    ("/api/codex-auth/main", true),
+    ("/api/startup-action", false),
+    ("/api/windows-tray", false),
+    ("/api/update/run", false),
+    ("/api/v2", false),
+    ("/api/codex-auth/features", true),
+    ("/api/storage/codex-logs", true),
+    ("/api/storage/cleanup", false),
+    ("/api/storage/cleanup-policy/run", false),
+    ("/api/storage/trash/restore", false),
+];
+
+pub const SIBLING_SKIP_MESSAGE: &str =
+    "This proxy is running as a sibling instance and refuses mutations to shared client state.";
+
+pub fn sibling_refuses_management_request(
+    is_sibling: bool,
+    method: &Method,
+    pathname: &str,
+) -> bool {
+    if !is_sibling || *method == Method::GET || *method == Method::HEAD {
+        return false;
+    }
+    SIBLING_REFUSED_MANAGEMENT_PATHS
+        .iter()
+        .any(|(path, children)| {
+            pathname == *path
+                || (*children
+                    && pathname.starts_with(path)
+                    && pathname.as_bytes().get(path.len()) == Some(&b'/'))
+        })
+}
+
+/// Entry point kept in `router` for callers and tests; dispatches through `crate::http`.
+pub async fn route_request(state: Arc<HostState>, req: Request<Incoming>) -> Response<RespBody> {
+    crate::http::handle_http_request(state, req).await
+}
+
+#[allow(dead_code)]
+async fn _read_body_typecheck(
+    body: Incoming,
     budget: &Semaphore,
 ) -> Result<(Bytes, tokio::sync::SemaphorePermit<'_>), RequestBodyError> {
-    let declared = body.size_hint().exact().unwrap_or(0);
-    if declared > MAX_REQUEST_BODY_BYTES as u64 {
-        return Err(RequestBodyError::TooLarge);
-    }
-    let reserve = |bytes| {
-        budget
-            .try_acquire_many(bytes)
-            .map_err(|_| RequestBodyError::CapacityExhausted)
-    };
-    let mut permit = reserve(declared as u32)?;
-    let mut bytes = Vec::new();
-    while let Some(frame) = body.frame().await {
-        let frame = frame.map_err(|_| RequestBodyError::ReadFailed)?;
-        let Some(data) = frame.data_ref() else {
-            continue;
-        };
-        if data.len() > MAX_REQUEST_BODY_BYTES - bytes.len() {
-            return Err(RequestBodyError::TooLarge);
-        }
-        let size = bytes.len() + data.len();
-        if size > permit.num_permits() {
-            permit.merge(reserve((size - permit.num_permits()) as u32)?);
-        }
-        bytes.extend_from_slice(data);
-    }
-    Ok((Bytes::from(bytes), permit))
+    read_request_body(body, budget).await
 }
 
-async fn handle_data_plane_responses(
-    state: Arc<HostState>,
-    req: Request<Incoming>,
-) -> Response<RespBody> {
-    let port = state.port();
-    let mut resp = if state.is_draining() {
-        let req_id = state.next_request_id();
-        HostError::from(RequestBodyError::Draining).to_http_response(Some(&req_id))
-    } else if !has_single_json_content_type(req.headers()) {
-        let req_id = state.next_request_id();
-        HostError::from(RequestBodyError::UnsupportedMediaType).to_http_response(Some(&req_id))
-    } else {
-        let read = read_request_body(req.into_body(), &state.request_bytes);
-        match tokio::time::timeout(REQUEST_BODY_READ_TIMEOUT, read).await {
-            Ok(Ok((body, _permit))) => handle_post_responses(Arc::clone(&state), body).await,
-            Ok(Err(err)) => {
-                let req_id = state.next_request_id();
-                HostError::from(err).to_http_response(Some(&req_id))
-            }
-            Err(_) => {
-                let req_id = state.next_request_id();
-                HostError::from(RequestBodyError::ReadTimeout).to_http_response(Some(&req_id))
-            }
-        }
-    };
-    apply_data_plane_cors_headers(&mut resp, port);
-    resp
-}
+#[cfg(test)]
+mod tests {
+    use hyper::Method;
 
-fn has_single_json_content_type(headers: &hyper::HeaderMap) -> bool {
-    let values: Vec<_> = headers.get_all(CONTENT_TYPE).iter().collect();
-    values.len() == 1 && is_json_content_type(values[0].to_str().ok())
+    use super::{ManagementRouteTable, sibling_refuses_management_request};
+
+    #[test]
+    fn loads_all_embedded_contract_routes_and_matches_exact_and_param_templates() {
+        let table = ManagementRouteTable::global();
+        assert_eq!(table.schema_version(), 1);
+        assert!(
+            table.len() >= 400,
+            "expected >=400 routes, got {}",
+            table.len()
+        );
+
+        let exact = table
+            .match_route(&Method::GET, "/api/config")
+            .expect("GET /api/config");
+        assert_eq!(exact.auth, "management-or-local-read");
+
+        let consent = table
+            .match_route(&Method::POST, "/api/codex-auth/reset-credits/consume")
+            .expect("consent route");
+        assert_eq!(consent.auth, "human-gui-session");
+
+        let param = table
+            .match_route(&Method::PUT, "/api/providers/openai/price-multiplier")
+            .expect("param route");
+        assert_eq!(param.path, "/api/providers/{provider}/price-multiplier");
+
+        let nested = table
+            .match_route(
+                &Method::GET,
+                "/api/session-inspector/sessions/s123/turns/t456",
+            )
+            .expect("nested param route");
+        assert_eq!(
+            nested.path,
+            "/api/session-inspector/sessions/{id}/turns/{turnId}"
+        );
+
+        assert!(
+            table
+                .match_route(&Method::GET, "/api/__unregistered__")
+                .is_none()
+        );
+        assert!(table.match_route(&Method::DELETE, "/api/config").is_none());
+    }
+
+    #[test]
+    fn sibling_guard_blocks_only_mutating_shared_state_paths() {
+        assert!(!sibling_refuses_management_request(
+            false,
+            &Method::POST,
+            "/api/sync"
+        ));
+        assert!(!sibling_refuses_management_request(
+            true,
+            &Method::GET,
+            "/api/sync"
+        ));
+        assert!(sibling_refuses_management_request(
+            true,
+            &Method::POST,
+            "/api/sync"
+        ));
+        assert!(sibling_refuses_management_request(
+            true,
+            &Method::PUT,
+            "/api/client-integrations/cursor"
+        ));
+        assert!(!sibling_refuses_management_request(
+            true,
+            &Method::POST,
+            "/api/client-integrations-other"
+        ));
+        assert!(!sibling_refuses_management_request(
+            true,
+            &Method::POST,
+            "/api/config"
+        ));
+    }
 }

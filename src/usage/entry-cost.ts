@@ -1,5 +1,6 @@
 /** Price one persisted usage row. */
 import type { PersistedUsageEntry } from "./log";
+import { calculateCacheHitRateWithBrain } from "../lib/ocx-core-brain";
 import { usageModelPriceOptions } from "./model-identity";
 import { usageDisplayTotalTokens } from "./totals";
 import {
@@ -29,6 +30,8 @@ export function calculateCacheHitRate(
   observedInputTokens: number,
   cacheReadTokens: number,
 ): number | null {
+  const bridged = calculateCacheHitRateWithBrain(cacheObserved, observedInputTokens, cacheReadTokens);
+  if (bridged !== undefined) return bridged;
   if (!cacheObserved || observedInputTokens <= 0) return null;
   return Math.max(0, Math.min(1, cacheReadTokens / observedInputTokens));
 }

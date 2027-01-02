@@ -29,7 +29,7 @@ describe("the update contract of this checkout", () => {
   test("lists every store of the table with the formats it reads and writes", () => {
     const contract = buildUpdateContract({ version, buildSha: SHA });
     expect(Object.keys(contract)).toEqual(["schema", "version", "buildSha", "engines", "reads", "writes", "rollbackFloor"]);
-    expect(contract).toMatchObject({ schema: 1, version, buildSha: SHA, engines: ["ts"], rollbackFloor: null });
+    expect(contract).toMatchObject({ schema: 1, version, buildSha: SHA, engines: ["ts"], rollbackFloor: "2.97.0" });
     expect(contract.reads).toEqual(Object.fromEntries(STATE_STORE_FORMATS.map(store => [store.id, [store.oldestReadable, store.format]])));
     expect(contract.writes).toEqual(Object.fromEntries(STATE_STORE_FORMATS.map(store => [store.id, store.format])));
     expect(contract.reads).toMatchObject({ config: [1, 2], auth: [1, 1], "link-child-state": [1, 1] });

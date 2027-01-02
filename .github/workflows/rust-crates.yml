@@ -146,6 +146,10 @@ jobs:
             bun scripts/ci/rust-crates.ts --all
           fi
 
+      - name: Check Rust workspace layers and TLS policy
+        shell: bash
+        run: bun scripts/check-rust-layers.ts
+
       - name: Read the opt-in labels
         id: labels
         shell: bash

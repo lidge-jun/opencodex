@@ -43,6 +43,11 @@ multi-account pool selection, and a sans-IO circuit breaker.
   Each patcher preserves comments, sibling key order, indentation, quoting, BOM, and line endings,
   guarantees 0-byte round-trip restoration when removing owned entries (with SHA-256 absent-EOF-newline
   provenance), and fails closed without corruption on duplicate keys, comment conflicts, or malformed syntax.
+- `native/ocx-core-wasm/src/cost.rs` implements pure token-to-cost math (base/cache read/5m & 1h
+  cache write, optional reasoning/audio/image modalities, long-context tier thresholds, custom user
+  overlays, missing-price handling, credit billing, provider-reported cost summation, and
+  `> 2^32` integer-safe token counts with `<= 1e-6` USD parity against `src/usage/{cost,entry-cost,provider-cost}.ts`),
+  exposed via `calculate_usage_cost` and `sum_provider_costs` in `abi.rs`.
 - `native/ocx-core-wasm/src/catalog/` provides pure, zero-I/O, deterministic model-catalog calculation
   (`mod.rs`, `types.rs`, `metadata.rs`, `effort.rs`, `visibility.rs`, `priority.rs`, `derive.rs`,
   `build.rs`, `merge.rs`, and focused internal submodules) embedding the built-in pinned snapshots from
@@ -115,8 +120,9 @@ multi-account pool selection, and a sans-IO circuit breaker.
   `ts-fallback` when `.wasm` is absent): server background lifecycle warmup
   (`src/server/background-lifecycle.ts`), scalar-only `coreBrain` health diagnostics on
   `GET /api/system/health` (`src/server/management/system-routes.ts`), account circuit-breaker
-  evaluation (`src/providers/account-pool/circuit-state.ts`), and hinted upstream error
-  body replay-veto inspection (`src/lib/turn-replay-receipt.ts`).
+  evaluation (`src/providers/account-pool/circuit-state.ts`), hinted upstream error
+  body replay-veto inspection (`src/lib/turn-replay-receipt.ts`), and pure usage cost helpers
+  (`src/usage/cost.ts`, `src/usage/entry-cost.ts`, `src/usage/provider-cost.ts`).
 
 ## Shared file and wire formats
 

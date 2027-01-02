@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { gracefulStopHost, lastStopRefusalCode, lastStopRefusalMessage, ProxyOwnershipRefusedError, refusalNextStep, stopProxy, stopProxyGracefully } from "../../src/lib/process-control";
+import { PROXY_STOP_EXIT_GRACE_MS } from "../../src/lib/shutdown-budget";
+import * as stopContract from "../../src/update/stop-contract.mjs";
+import { DESKTOP_RESTART_EXIT_CODE } from "../../src/lib/system-restart-contract";
+import { WINDOWS_WRAPPER_STAY_OUT_EXIT_CODE } from "../../src/service/windows-wrapper-exit";
 
 function okResponse(): Response {
   return new Response(JSON.stringify({ success: true, sharedTeardown: "performed" }), { status: 200 });
@@ -529,5 +533,39 @@ describe("409 refusal reporting", () => {
       expect(respawnable).toContain("respawn");
       expect(selfUnload).toContain("installed service itself");
     }
+  });
+
+  test("derives wait timeout from the shutdownBudgetMs reported by POST /api/stop", async () => {
+    const observedTimeouts: number[] = [];
+    const result = await stopProxyGracefully(4242, {
+      readRuntime: () => ({ port: 10100 }),
+      fetchFn: (async () => new Response(JSON.stringify({
+        success: true,
+        sharedTeardown: "performed",
+        shutdownBudgetMs: 12_500,
+      }), { status: 200 })) as unknown as typeof fetch,
+      waitExit: (_pid, timeoutMs) => {
+        observedTimeouts.push(timeoutMs);
+        return true;
+      },
+      env: {},
+    });
+    expect(result).toBe(true);
+    expect(observedTimeouts).toEqual([12_500 + PROXY_STOP_EXIT_GRACE_MS]);
+  });
+
+  test("canonical exit codes are exported from the single stop-contract source of truth", () => {
+    const contract = stopContract as Record<string, unknown>;
+    expect(contract.NORMAL_EXIT_CODE).toBe(0);
+    expect(contract.RESTART_EXIT_CODE).toBe(1);
+    expect(contract.SERVICE_STAY_OUT_EXIT_CODE).toBe(0);
+    expect(contract.WINDOWS_WRAPPER_STAY_OUT_EXIT_CODE).toBe(42);
+    expect(contract.DESKTOP_RESTART_EXIT_CODE).toBe(75);
+    expect(contract.STATE_REFUSED_EXIT_CODE).toBe(78);
+    expect(contract.STOP_HISTORY_INCOMPLETE_EXIT_CODE).toBe(79);
+    expect(contract.STOP_HISTORY_DEFERRED_EXIT_CODE).toBe(80);
+    expect(contract.STOP_TEARDOWN_HANDED_OVER_EXIT_CODE).toBe(81);
+    expect(DESKTOP_RESTART_EXIT_CODE).toBe(contract.DESKTOP_RESTART_EXIT_CODE);
+    expect(WINDOWS_WRAPPER_STAY_OUT_EXIT_CODE).toBe(contract.WINDOWS_WRAPPER_STAY_OUT_EXIT_CODE);
   });
 });

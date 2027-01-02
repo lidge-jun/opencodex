@@ -21,6 +21,10 @@ use crate::client_patch::{
     DotenvPatchRequest, JsonPatchRequest, TomlPatchRequest, patch_dotenv_request,
     patch_jsonc_request, patch_toml_request,
 };
+use crate::cost::{
+    SumProviderCostsRequest, SumProviderCostsResponse, UsageCostRequest, evaluate_usage_cost,
+    provider_cost_total, sum_provider_costs,
+};
 use crate::input::{from_exact_json_value, from_javascript_value};
 use crate::pool::{PoolSelectionRequest, fail_over_after_429, select_account};
 use crate::protocol::{
@@ -192,6 +196,8 @@ pub fn dispatch_json(input: &str) -> String {
         "client_patch_jsonc" => client_patch_jsonc_json(&payload_str),
         "client_patch_toml" => client_patch_toml_json(&payload_str),
         "client_patch_dotenv" => client_patch_dotenv_json(&payload_str),
+        "calculate_usage_cost" => calculate_usage_cost_json(&payload_str),
+        "sum_provider_costs" => sum_provider_costs_json(&payload_str),
         "catalog_derive_entry" => catalog_derive_entry_json(&payload_str),
         "catalog_build_entries" => catalog_build_entries_json(&payload_str),
         "catalog_merge_entries" => catalog_merge_entries_json(&payload_str),
@@ -387,6 +393,24 @@ pub fn client_patch_dotenv_json(input: &str) -> String {
         Ok(result) => AbiResponse::success(result),
         Err(err) => error_json(err.code_str(), err.message),
     }
+}
+
+pub fn calculate_usage_cost_json(input: &str) -> String {
+    let req: UsageCostRequest = match parse_input(input) {
+        Ok(req) => req,
+        Err(message) => return error_json("invalid_json", message),
+    };
+    AbiResponse::success(evaluate_usage_cost(&req))
+}
+
+pub fn sum_provider_costs_json(input: &str) -> String {
+    let req: SumProviderCostsRequest = match parse_input(input) {
+        Ok(req) => req,
+        Err(message) => return error_json("invalid_json", message),
+    };
+    let cost = sum_provider_costs(&req.readings);
+    let total = cost.as_ref().map(provider_cost_total);
+    AbiResponse::success(SumProviderCostsResponse { cost, total })
 }
 
 pub fn catalog_derive_entry_json(input: &str) -> String {

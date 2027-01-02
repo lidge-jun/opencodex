@@ -114,6 +114,7 @@ const MODULE_CLASSIFICATIONS: Readonly<Record<string, RouteClassification>> = {
   "server/management/route-to-routes": { phase: "16", engine: "ts" },
   "server/management/routing-analytics-routes": { phase: "13", engine: "ts" },
   "server/management/routing-profile-routes": { phase: "13", engine: "ts" },
+  "server/management/runtime-routes": { phase: "13", engine: "ts" },
   "server/management/session-inspector-routes": { phase: "16", engine: "ts" },
   "server/management/session-routes": { phase: "13", engine: "ts" },
   "server/management/sidebar-routes": { phase: "13", engine: "ts" },

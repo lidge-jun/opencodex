@@ -24,6 +24,7 @@ import { decodePoolRequest, failOverPoolAfter429, selectNormalizedPoolAccount } 
 import {
   decodeEvaluateTurnRequest, decodeSseChunksFallback, evaluateTurnSequenceImpl, inspectBodyReplayVetoFallback,
 } from "./ocx-wasm-protocol";
+import { dispatchCalculateUsageCostFallback, dispatchSumProviderCostsFallback } from "./ocx-wasm-cost";
 import { dispatchCatalogOpFallback } from "./ocx-wasm-catalog";
 
 export {
@@ -132,6 +133,10 @@ function dispatchCoreOp(op: string, payload: unknown): AbiResponse<unknown> {
       const dec = decodeEvaluateTurnRequest(payload);
       return dec.ok ? okEnvelope(evaluateTurnSequenceImpl(dec.value)) : errFrom(dec.error);
     }
+    case "calculate_usage_cost":
+      return dispatchCalculateUsageCostFallback(payload);
+    case "sum_provider_costs":
+      return dispatchSumProviderCostsFallback(payload);
     default: {
       const catalogResult = dispatchCatalogOpFallback(op, payload);
       return catalogResult ?? errEnvelope("unknown_op", "unsupported ABI operation");
@@ -363,6 +368,8 @@ function buildBridge(backend: OcxCoreBackend, rawDispatch: (rawJson: string) => 
     decodeSse: request => callOp("protocol_decode_sse", request),
     inspectBodyReplayVeto: payload => callOp("protocol_inspect_body_veto", { payload }),
     evaluateTurn: request => callOp("protocol_evaluate_turn", request),
+    calculateUsageCost: request => callOp("calculate_usage_cost", request),
+    sumProviderCosts: request => callOp("sum_provider_costs", request),
     catalogDeriveEntry: request => callOp("catalog_derive_entry", request),
     catalogBuildEntries: request => callOp("catalog_build_entries", request),
     catalogMergeEntries: request => callOp("catalog_merge_entries", request),

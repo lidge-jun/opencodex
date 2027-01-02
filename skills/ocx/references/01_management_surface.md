@@ -25,7 +25,7 @@ These answer in the CLI head and never reach the proxy, so they work with nothin
 
 | Chapter | Declared capabilities |
 |---|---|
-| [lifecycle](01_surface_lifecycle.md) | 25 |
+| [lifecycle](01_surface_lifecycle.md) | 26 |
 | [providers-models](01_surface_providers-models.md) | 62 |
 | [accounts](01_surface_accounts.md) | 80 |
 | [agents-routing](01_surface_agents-routing.md) | 80 |
@@ -1539,6 +1539,10 @@ Original invocation order. These headings preserve links to the previous single-
 
 [Read-oriented task](01_surface_observe-system.md#ocx-system-diagnostics-windows-replace-retries)
 
+### `ocx engine report`
+
+[Read-oriented task](01_surface_lifecycle.md#ocx-engine-report)
+
 ### `ocx system sync`
 
 [State-changing task](01_surface_observe-system.md#ocx-system-sync)
@@ -1985,6 +1989,6 @@ Original invocation order. These headings preserve links to the previous single-
 
 ## Counts
 
-- declared capabilities: 484
+- declared capabilities: 485
 - of those, state-changing: 299
 - head-resolved invocations: 2
