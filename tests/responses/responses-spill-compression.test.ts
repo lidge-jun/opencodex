@@ -14,7 +14,7 @@ import { prospectiveResponseSpillBytes, readResponseSpill, responseSpillDirector
 import { clearResponseStateForTests, clearResponseStateMemoryForTests, expandPreviousResponseInput,
   flushResponseState, rememberResponseState, setResponseStateByteCapForTests } from "../../src/responses/state";
 import { createPassthroughToolInspection } from "../../src/server/responses/passthrough-tool-inspection";
-import * as passthroughCompletion from "../../src/server/responses/passthrough-completion";
+import * as outboundRequestBody from "../../src/server/responses/outbound-request-body";
 import { bindUpstreamRequestCompressionConfig, compressUpstreamRequestBody, prepareUpstreamRequestBody,
   setUpstreamRequestCompressionForTests } from "../../src/server/responses/request-compression";
 import type { AdapterRequest } from "../../src/adapters/base";
@@ -281,7 +281,7 @@ test("refreshToolGuardState skips outbound JSON.parse on canonical forward route
       input: [],
     }),
   } as unknown as AdapterRequest;
-  const parseSpy = spyOn(passthroughCompletion, "parseOutboundRequestBody");
+  const parseSpy = spyOn(outboundRequestBody, "parseOutboundRequestBody");
   try {
     const forwardTools = makeTools({ adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex" } as OcxProviderConfig);
     forwardTools.bindInitialBuiltRequest(built);
@@ -299,12 +299,12 @@ test("refreshToolGuardState skips outbound JSON.parse on canonical forward route
       responsesSnapshotRepair: true,
     } as OcxProviderConfig);
     repairTools.bindInitialBuiltRequest(built);
-    expect(parseSpy).toHaveBeenCalledTimes(2);
+    expect(parseSpy).toHaveBeenCalledTimes(1);
     expect(repairTools.getOutboundRequestScope()?.tool_choice).toBe("auto");
 
     const xaiTools = makeTools({ adapter: "openai-responses", authMode: "forward", baseUrl: "https://api.x.ai/v1" } as OcxProviderConfig);
     xaiTools.bindInitialBuiltRequest(built);
-    expect(parseSpy).toHaveBeenCalledTimes(3);
+    expect(parseSpy).toHaveBeenCalledTimes(1);
     expect(xaiTools.providerExecutedCallTypes.size).toBeGreaterThan(0);
   } finally {
     parseSpy.mockRestore();

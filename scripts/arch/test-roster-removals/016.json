@@ -1,0 +1,14 @@
+{
+  "removals": [
+    {
+      "name": "request copies under a stalled reader (#8601) > readers get the outbound body's tool scope, never its input, from one parse per build",
+      "replacedBy": "request copies under a stalled reader (#8601) > readers get the outbound body's tool scope, never its input, without parsing it",
+      "reason": "The adapter now describes the body it serialized, so the tool scope needs no parse at all. The same scope assertion remains."
+    },
+    {
+      "name": "request copies under a stalled reader (#8601) > a non-streaming answer is repaired from the same single parse",
+      "replacedBy": "request copies under a stalled reader (#8601) > a non-streaming answer is repaired without parsing the outbound body",
+      "reason": "The adapter now describes the body it serialized, so the repair needs no parse at all. The same repair assertions remain."
+    }
+  ]
+}

@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import * as passthroughCompletion from "../../src/server/responses/passthrough-completion";
 import * as snapshotRepair from "../../src/server/responses-snapshot-repair";
 import * as outboundRequestBody from "../../src/server/responses/outbound-request-body";
 import { requiredToolFulfillments } from "../../src/server/responses/combo-required-tool-fulfillments";
@@ -175,8 +174,8 @@ describe("request copies under a stalled reader (#8601)", () => {
   const toolsItem = { type: "additional_tools", tools: [{ type: "function", name: "later", parameters: { type: "object", properties: {} } }] };
   const body = (stream: boolean) => JSON.stringify({ model: "fixture/m", stream, tool_choice: "auto", tools, input: [{ role: "user", content: "ping" }, toolsItem] });
 
-  test("readers get the outbound body's tool scope, never its input, from one parse per build", async () => {
-    const parse = spyOn(passthroughCompletion, "parseOutboundRequestBody");
+  test("readers get the outbound body's tool scope, never its input, without parsing it", async () => {
+    const parse = spyOn(outboundRequestBody, "parseOutboundRequestBody");
     const rewrite = spyOn(snapshotRepair, "createResponsesSnapshotBlockRewrite");
     releaseSpendHome = acquireOwnedSpendHome();
     upstream();
@@ -188,20 +187,20 @@ describe("request copies under a stalled reader (#8601)", () => {
       await settle();
       expect(rewrite).toHaveBeenCalledTimes(1);
       expect(rewrite.mock.calls[0]![0]).toEqual({ tool_choice: "auto", tools, input: [toolsItem] });
-      expect(parse).toHaveBeenCalledTimes(1);
+      expect(parse).toHaveBeenCalledTimes(0);
       await reader.cancel();
     } finally { parse.mockRestore(); rewrite.mockRestore(); }
   });
 
-  test("a non-streaming answer is repaired from the same single parse", async () => {
-    const parse = spyOn(passthroughCompletion, "parseOutboundRequestBody");
+  test("a non-streaming answer is repaired without parsing the outbound body", async () => {
+    const parse = spyOn(outboundRequestBody, "parseOutboundRequestBody");
     releaseSpendHome = acquireOwnedSpendHome();
     globalThis.fetch = (async () => Response.json({ id: "r", object: "response", status: "completed", output: [] })) as unknown as typeof fetch;
     try {
       const response = await handleResponses(new Request("http://127.0.0.1/v1/responses", { method: "POST", headers: { "content-type": "application/json" }, body: body(false) }),
         repairing, { model: "", provider: "" });
       expect(await response.json()).toMatchObject({ status: "completed", tool_choice: "auto", tools });
-      expect(parse).toHaveBeenCalledTimes(1);
+      expect(parse).toHaveBeenCalledTimes(0);
     } finally { parse.mockRestore(); }
   });
 });

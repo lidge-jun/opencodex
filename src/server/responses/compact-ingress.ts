@@ -28,7 +28,8 @@ import { ForwardAdmissionCredentialError, hasForwardableCodexBearer, resolveCont
 import { captureAdmissionPolicy } from "../capture-admission-policy";
 import { parseFastOnlyRowId } from "../fast-row";
 import { providerCapabilityRefusal } from "../provider-capability-refusal";
-import { readJsonRequestBody, resolveInboundBodyLimitBytes } from "../request-decompress";
+import { readIngressJsonBody } from "../internal-json-request";
+import { resolveInboundBodyLimitBytes } from "../request-decompress";
 import type { RequestLogContext } from "../request-log";
 import { reasoningReplayConversationIdFromResponsesRequest, sessionIdHeaderFromRequest, sessionLaneIdFromRequest } from "../request-log-conversation";
 import { redactHostedImageDisplayPaths } from "../responses-hosted-image-display";
@@ -145,7 +146,7 @@ export async function parseAndRouteCompactRequest(
   };
   let body: unknown;
   try {
-    body = await readJsonRequestBody(req, undefined, resolveInboundBodyLimitBytes(config.maxInboundBodyBytes));
+    body = await readIngressJsonBody(req, undefined, resolveInboundBodyLimitBytes(config.maxInboundBodyBytes));
   } catch (err) {
     return decodeRequestErrorResponse(err, "responses-compact");
   }

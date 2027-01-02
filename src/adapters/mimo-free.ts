@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getConfigDir } from "../config";
+import { readBoundedResponseBytes } from "../lib/bounded-body";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import type { OcxProviderConfig, OcxParsedRequest } from "../types";
 import { createOpenAIChatAdapter } from "./openai-chat";
@@ -118,29 +119,9 @@ async function fetchJwt(): Promise<string> {
     await response.body?.cancel().catch(() => {});
     throw new Error("MiMo bootstrap response too large");
   }
-  const reader = response.body?.getReader();
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  if (reader) {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      bytes += value.byteLength;
-      if (bytes > MIMO_BOOTSTRAP_MAX_BYTES) {
-        await reader.cancel().catch(() => {});
-        throw new Error("MiMo bootstrap response too large");
-      }
-      chunks.push(value);
-    }
-  }
-  const body = new Uint8Array(bytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body)) as { jwt?: string };
+  const { bytes, oversized } = await readBoundedResponseBytes(response, { maxBytes: MIMO_BOOTSTRAP_MAX_BYTES });
+  if (oversized) throw new Error("MiMo bootstrap response too large");
+  const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as { jwt?: string };
   if (!data.jwt) throw new Error("MiMo bootstrap returned no JWT");
   if (new TextEncoder().encode(data.jwt).byteLength > MIMO_JWT_MAX_BYTES) {
     throw new Error("MiMo bootstrap response too large");

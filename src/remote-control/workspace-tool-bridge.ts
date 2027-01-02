@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { readBoundedResponseBytes } from "../lib/bounded-body";
 import type { RemoteWorkspaceCoordinator } from "./workspace-coordinator";
 import {
   REMOTE_WORKSPACE_DYNAMIC_TOOLS,
@@ -27,30 +28,9 @@ function record(value: unknown): Record<string, unknown> | null {
 
 async function readBoundedJson(req: Request): Promise<unknown> {
   if (!req.body) throw new Error("invalid JSON");
-  const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const next = await reader.read();
-      if (next.done) break;
-      total += next.value.byteLength;
-      if (total > MAX_BRIDGE_BODY_BYTES) {
-        await reader.cancel("request too large").catch(() => {});
-        throw new Error("request too large");
-      }
-      chunks.push(next.value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const body = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+  const { bytes, oversized } = await readBoundedResponseBytes(req, { maxBytes: MAX_BRIDGE_BODY_BYTES });
+  if (oversized) throw new Error("request too large");
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 }
 
 export interface RemoteWorkspaceToolBridge {

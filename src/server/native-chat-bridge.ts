@@ -1,7 +1,8 @@
-import { markInternalRequestBody } from "./request-decompress";
+import { createInternalJsonRequest } from "./internal-json-request";
 import { isUnattendedAgyAcpHttpTurn } from "../adapters/agy-acp/policy";
 import { parseRetryAfterMs } from "../combos";
 import type { AdmissionLease } from "../lib/admission";
+import { detachJson } from "../lib/detached-json";
 import { WORKFLOW_LOCAL_REFUSAL_HEADER } from "../lib/workflow-budget";
 import type { OcxConfig } from "../types";
 import type { CapturedAdmissionPolicy } from "../types/admission-policy";
@@ -19,7 +20,7 @@ const IDENTITY_HEADERS = ["session_id", "session-id", "thread-id", "x-session-id
 export function handleNativeChat(
   req: Request,
   originalBody: unknown,
-  chatJson: string,
+  chat: Record<string, unknown>,
   config: OcxConfig,
   logCtx: RequestLogContext,
   ids: NativeLogIds,
@@ -30,8 +31,8 @@ export function handleNativeChat(
     const value = req.headers.get(name);
     if (value !== null) headers.set(name, value);
   }
-  const internal = new Request(new URL("/v1/chat/completions", req.url), { method: "POST", headers, body: chatJson, signal: req.signal });
-  linkRequestSessionLane(req, markInternalRequestBody(internal));
+  const internal = createInternalJsonRequest(new URL("/v1/chat/completions", req.url), { headers, signal: req.signal }, detachJson(chat));
+  linkRequestSessionLane(req, internal);
   return handleChatCompletions(internal, config, logCtx, {
     ...ids, suppressProtocolTrace: true, agyAcpUnattendedHttpTurn,
   });

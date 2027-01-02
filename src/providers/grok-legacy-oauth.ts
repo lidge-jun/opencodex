@@ -1,7 +1,8 @@
 /** `xAI Grok (Legacy OAuth)` (`grok-legacy-oauth`) — standalone legacy subscriber provider module. */
 import { CredentialNotSentError, provenNotSent, reportRotatedToken, type ReportRotatedToken } from "../oauth/credential-protocol/exchange";
-import { abortError, sleepWithAbort } from "../lib/upstream-retry";
-import { XAI_OAUTH_CLIENT_ID, XAI_OAUTH_SCOPE } from "../oauth/xai";
+import { readBoundedResponseBytes } from "../lib/bounded-body";
+import { sleepWithAbort } from "../lib/upstream-retry";
+import { sleepAbortable, XAI_OAUTH_CLIENT_ID, XAI_OAUTH_SCOPE } from "../oauth/xai";
 import type { OAuthController, OAuthCredentials } from "../oauth/types";
 import type { ProviderQuota, QuotaFailureCode } from "./quota-types";
 import { readXaiLegacyPrivacyError, XAI_LEGACY_PRIVACY_MESSAGE } from "./xai-privacy-mode";
@@ -405,27 +406,6 @@ export async function startGrokLegacyDeviceAuth(
   };
 }
 
-async function sleepAbortable(
-  ms: number,
-  sleep: (ms: number) => Promise<void>,
-  signal: AbortSignal | undefined,
-): Promise<void> {
-  if (!signal) return sleep(ms);
-  if (signal.aborted) throw abortError(signal);
-  let onAbort!: () => void;
-  try {
-    await Promise.race([
-      sleep(ms),
-      new Promise<never>((_, reject) => {
-        onAbort = () => reject(abortError(signal));
-        signal.addEventListener("abort", onAbort, { once: true });
-      }),
-    ]);
-  } finally {
-    signal.removeEventListener("abort", onAbort);
-  }
-}
-
 /** Step 2 of RFC 8628 Device Flow: poll token endpoint until approved, denied, or expired. */
 export async function pollGrokLegacyDeviceToken(
   grant: GrokLegacyDeviceGrant,
@@ -670,25 +650,10 @@ async function readBoundedJson(response: Response, maxBytes = MAX_QUOTA_BODY_BYT
       return undefined;
     }
   }
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
+  const { bytes, oversized } = await readBoundedResponseBytes(response, { maxBytes });
+  if (oversized) return undefined;
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => {});
-        return undefined;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return JSON.parse(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("utf8"));
   } catch {
     return undefined;
   }

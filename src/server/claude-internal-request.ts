@@ -1,7 +1,7 @@
 import { detachJson } from "../lib/detached-json";
 import { jsonUtf8BytesWithoutStringValues } from "../lib/json-byte-size";
 import type { TranslatorBudget } from "../lib/translator-budget";
-import { attachParsedRequestBody } from "./request-decompress";
+import { createInternalJsonRequest } from "./internal-json-request";
 
 export function createTranslatedMessagesRequest(
   headers: Headers,
@@ -10,9 +10,9 @@ export function createTranslatedMessagesRequest(
 ): Request {
   const copiedBytes = jsonUtf8BytesWithoutStringValues(body);
   const reservation = budget.reserveTransient(3 * copiedBytes, { kind: "request_copies" });
-  const request = new Request("http://localhost/v1/responses", { method: "POST", headers });
+  let request: Request;
   try {
-    attachParsedRequestBody(request, detachJson(body));
+    request = createInternalJsonRequest("http://localhost/v1/responses", { headers }, detachJson(body));
   } finally {
     reservation.release();
   }
