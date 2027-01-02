@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod advisor;
 pub mod attestation;
 pub mod combo_cooldown;
 pub mod config;
@@ -7,6 +8,7 @@ pub mod dashboard;
 pub mod diagnostics;
 pub mod drain;
 pub mod errors;
+pub mod inspector;
 pub mod listener;
 pub mod management;
 pub mod peer_scope;
