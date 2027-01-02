@@ -1,0 +1,17 @@
+[package]
+name = "ocx-wire"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+publish = false
+
+[package.metadata.ocx]
+layer = 1
+
+[lints]
+workspace = true
+
+[dependencies]
+itoa = "1"
+ryu = "1"

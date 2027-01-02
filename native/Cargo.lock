@@ -1046,6 +1046,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ocx-wire"
+version = "0.0.0"
+dependencies = [
+ "itoa",
+ "ryu",
+]
+
+[[package]]
 name = "oid-registry"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

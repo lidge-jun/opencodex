@@ -1,0 +1,145 @@
+{
+  "v": 1,
+  "id": "management.passive_reads",
+  "summary": "Passive management and health endpoints return deterministic responses with zero outbound requests and zero filesystem mutations.",
+  "origin": {
+    "kind": "contract",
+    "refs": ["contracts/management-routes.json"],
+    "behaviours": ["passive-management-reads", "zero-outbound-requests", "zero-fs-diff"]
+  },
+  "covers": {
+    "endpoint": "/api/*",
+    "client": "http",
+    "adapter": "management",
+    "scenario": "management.passive_reads",
+    "phase": "13"
+  },
+  "home": {
+    "config": {
+      "json": {
+        "defaultProvider": "p1",
+        "catalogAutoRefresh": {
+          "enabled": false
+        },
+        "modelDiscovery": {
+          "knownModels": {
+            "p1": {
+              "ids": ["m1"],
+              "removed": [],
+              "updatedAt": "2026-12-01T00:00:00.000Z",
+              "separateLimits": true
+            }
+          }
+        },
+        "providers": {
+          "p1": {
+            "adapter": "openai-responses",
+            "baseUrl": "http://loopback.invalid/p1/v1",
+            "apiKey": "synthetic-key-mgmt-p1",
+            "allowPrivateNetwork": true,
+            "models": ["m1"],
+            "initialModelSelection": {
+              "version": 1,
+              "registrationId": "11111111-1111-4111-8111-111111111111",
+              "status": "ready",
+              "modelCount": 1
+            }
+          }
+        },
+        "clientIntegrations": {
+          "codex": false
+        }
+      }
+    },
+    "files": {}
+  },
+  "time": {
+    "mode": "real",
+    "timeZone": "UTC"
+  },
+  "upstreams": {
+    "p1": {
+      "origin": "http://loopback.invalid",
+      "script": []
+    }
+  },
+  "steps": [
+    {
+      "do": "http",
+      "id": "healthz",
+      "request": { "method": "GET", "path": "/healthz", "auth": "none" }
+    },
+    {
+      "do": "http",
+      "id": "readyz",
+      "request": { "method": "GET", "path": "/readyz", "auth": "none" }
+    },
+    {
+      "do": "admin",
+      "id": "config",
+      "request": { "method": "GET", "path": "/api/config" }
+    },
+    {
+      "do": "admin",
+      "id": "providers",
+      "request": { "method": "GET", "path": "/api/providers" }
+    },
+    {
+      "do": "admin",
+      "id": "combos",
+      "request": { "method": "GET", "path": "/api/combos" }
+    },
+    {
+      "do": "admin",
+      "id": "capabilities",
+      "request": { "method": "GET", "path": "/api/system/capabilities" }
+    },
+    {
+      "do": "admin",
+      "id": "sys_health",
+      "request": { "method": "GET", "path": "/api/system/health" }
+    },
+    {
+      "do": "admin",
+      "id": "aliases",
+      "request": { "method": "GET", "path": "/api/aliases" }
+    },
+    {
+      "do": "admin",
+      "id": "fallback",
+      "request": { "method": "GET", "path": "/api/fallback" }
+    },
+    {
+      "do": "admin",
+      "id": "workflow_budget",
+      "request": { "method": "GET", "path": "/api/workflow-budget/settings" }
+    }
+  ],
+  "expect": {
+    "dispatches": [],
+    "client": {
+      "healthz": { "status": 200 },
+      "readyz": { "status": 200 },
+      "config": { "status": 200 },
+      "providers": { "status": 200 },
+      "combos": { "status": 200 },
+      "capabilities": { "status": 200 },
+      "sys_health": { "status": 200 },
+      "aliases": { "status": 200 },
+      "fallback": { "status": 200 },
+      "workflow_budget": { "status": 200 }
+    },
+    "happensBefore": [],
+    "state": [],
+    "after": {
+      "activeTurns": 0,
+      "openUpstreamSockets": 0,
+      "engineChildren": 0,
+      "stopSignal": "SIGTERM"
+    }
+  },
+  "targets": {
+    "ts": "supported",
+    "rust": "pending"
+  }
+}

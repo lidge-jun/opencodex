@@ -5,6 +5,9 @@ edition = "2024"
 license = "MIT"
 publish = false
 
+[package.metadata.ocx]
+layer = 4
+
 [dependencies]
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
@@ -23,5 +26,5 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_Threading",
 ] }
 
-[lints.clippy]
-disallowed_methods = "deny"
+[lints]
+workspace = true

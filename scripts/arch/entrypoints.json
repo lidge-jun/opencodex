@@ -4,6 +4,7 @@
     { "path": "bin/package-main.mjs", "kind": "package", "declaredIn": "package.json" },
     { "path": "src/index.ts", "kind": "package", "declaredIn": "package.json", "reference": "./src/index.ts" },
     { "path": "src/cli/index.ts", "kind": "cli", "declaredIn": "package.json", "reference": "src/cli/index.ts" },
+    { "path": "src/workers/file-editor-worker.ts", "kind": "worker", "declaredIn": "src/workers/file-editor-worker.ts", "reference": "import.meta.main", "note": "On-demand NDJSON stdio worker spawned via bun run src/workers/file-editor-worker.ts for client and Codex file edits." },
     { "path": "src/cli.ts", "kind": "cli", "declaredIn": "src/config/process-state.ts", "reference": "src/cli.ts", "note": "Launchers installed before the src/ restructure still start this path. process-state.ts recognizes such a process." },
     { "path": "src/cli/standalone-entry.ts", "kind": "desktop", "declaredIn": "scripts/build-standalone.ts" },
     { "path": "desktop/scripts/prepare-sidecar.ts", "kind": "desktop", "declaredIn": "desktop/package.json" },

@@ -1,0 +1,60 @@
+{
+  "engine": "ts",
+  "port": 10115,
+  "defaultProvider": "synthetic-openai",
+  "runtimeRole": "client",
+  "hub": {
+    "managementIngress": {
+      "enabled": false
+    }
+  },
+  "unauthenticatedLoopbackListener": {
+    "enabled": false
+  },
+  "client": {
+    "serverUrl": "http://127.0.0.1:18443",
+    "managementUrl": "http://127.0.0.1:18443",
+    "managementTransport": "direct",
+    "transport": "link",
+    "link": {
+      "linkId": "lnk_0123456789abcdef",
+      "tunnelPort": 18443
+    },
+    "selectedClients": ["codex", "claude"],
+    "tokenEnv": "OPENCODEX_API_AUTH_TOKEN",
+    "apiKeyId": "key-synthetic-1",
+    "tokenFingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "protocolVersion": 1,
+    "connectedAt": "2026-12-01T00:00:00.000Z",
+    "catalogFingerprint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "priorCatalog": "",
+    "catalogSyncedAt": "2026-12-02T00:00:00.000Z",
+    "pendingOperation": {
+      "kind": "rotate",
+      "rotationId": "rot-client-1",
+      "newKeyIssuedAt": "2026-12-03T00:00:00.000Z",
+      "oldKeyBackupPath": "$OPENCODEX_HOME/service-api-token.prev"
+    }
+  },
+  "accountAutoPausePolicyRevisions": null,
+  "asideProfileSync": {
+    "allProfiles": true,
+    "legacyProfileId": null
+  },
+  "googleAntigravityStaticCatalogVersion": 1,
+  "openaiProviderTierVersion": 1,
+  "opencodeClientExport": {
+    "headerTimeoutMs": false,
+    "chunkTimeoutMs": false,
+    "timeoutMs": false
+  },
+  "providers": {
+    "synthetic-openai": {
+      "adapter": "openai-responses",
+      "baseUrl": "http://127.0.0.1:19002/v1",
+      "allowPrivateNetwork": true,
+      "fastWire": null,
+      "upstreamHttpVersion": null
+    }
+  }
+}
