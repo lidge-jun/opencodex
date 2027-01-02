@@ -1,0 +1,147 @@
+{
+  "v": 1,
+  "id": "switch.ts_rust_ts_handoff",
+  "summary": "Small engine switch drill across TS -> Rust -> TS on one isolated home and ephemeral loopback port.",
+  "origin": {
+    "kind": "contract",
+    "refs": ["contracts/management-routes.json", "structure/home-lease.md"],
+    "behaviours": [
+      "clean-writer-lease-handoff",
+      "config-token-usage-continuity",
+      "unported-management-501",
+      "dual-engine-refusal",
+      "emergency-rollback-rust-to-ts"
+    ]
+  },
+  "covers": {
+    "endpoint": "/v1/responses + /api/*",
+    "client": "http",
+    "adapter": "openai-responses",
+    "scenario": "switch.ts_rust_ts_handoff",
+    "phase": "13"
+  },
+  "home": {
+    "config": {
+      "json": {
+        "hostname": "127.0.0.1",
+        "defaultProvider": "p1",
+        "allowPrivateNetwork": true,
+        "providers": {
+          "p1": {
+            "adapter": "openai-responses",
+            "baseUrl": "http://loopback.invalid/p1/v1",
+            "apiKey": "synthetic-key-switch-p1",
+            "allowPrivateNetwork": true,
+            "models": ["m1"]
+          }
+        }
+      }
+    },
+    "files": {}
+  },
+  "time": {
+    "mode": "real",
+    "timeZone": "UTC"
+  },
+  "upstreams": {
+    "p1": {
+      "origin": "http://loopback.invalid",
+      "script": [
+        {
+          "match": { "method": "POST", "path": "/p1/v1/responses" },
+          "times": 4,
+          "reply": {
+            "status": 200,
+            "headers": [["content-type", "text/event-stream"]],
+            "body": [
+              { "text": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\n" },
+              { "text": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_switch\",\"status\":\"completed\",\"usage\":{\"input_tokens\":4,\"output_tokens\":2,\"total_tokens\":6}}}\n\n" }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    { "do": "http", "id": "ts_healthz_initial", "request": { "method": "GET", "path": "/healthz", "auth": "none" } },
+    { "do": "admin", "id": "ts_config_initial", "request": { "method": "GET", "path": "/api/config" } },
+    {
+      "do": "http",
+      "id": "ts_turn_1",
+      "request": {
+        "method": "POST",
+        "path": "/v1/responses",
+        "auth": "data-plane",
+        "body": { "json": { "model": "p1/m1", "stream": true, "input": "ts turn before switch" } }
+      }
+    },
+    { "do": "await", "event": "client.closed", "of": "ts_turn_1" },
+    { "do": "snapshotState", "id": "after_ts_initial" },
+    { "do": "swapEngine", "to": "rust" },
+    { "do": "http", "id": "rust_healthz", "request": { "method": "GET", "path": "/healthz", "auth": "none" } },
+    { "do": "admin", "id": "rust_config", "request": { "method": "GET", "path": "/api/config" } },
+    { "do": "admin", "id": "rust_usage_before", "request": { "method": "GET", "path": "/api/usage?range=all&surface=all" } },
+    { "do": "admin", "id": "rust_unported_stop", "request": { "method": "GET", "path": "/api/stop" } },
+    {
+      "do": "http",
+      "id": "rust_turn_2",
+      "request": {
+        "method": "POST",
+        "path": "/v1/responses",
+        "auth": "data-plane",
+        "body": { "json": { "model": "p1/m1", "stream": true, "input": "rust turn during switch" } }
+      }
+    },
+    { "do": "await", "event": "client.closed", "of": "rust_turn_2" },
+    { "do": "snapshotState", "id": "after_rust" },
+    { "do": "swapEngine", "to": "ts" },
+    { "do": "http", "id": "ts_healthz_return", "request": { "method": "GET", "path": "/healthz", "auth": "none" } },
+    { "do": "admin", "id": "ts_usage_after", "request": { "method": "GET", "path": "/api/usage?range=all&surface=all" } },
+    {
+      "do": "http",
+      "id": "ts_turn_3",
+      "request": {
+        "method": "POST",
+        "path": "/v1/responses",
+        "auth": "data-plane",
+        "body": { "json": { "model": "p1/m1", "stream": true, "input": "ts turn after return" } }
+      }
+    },
+    { "do": "await", "event": "client.closed", "of": "ts_turn_3" },
+    { "do": "snapshotState", "id": "after_ts_return" }
+  ],
+  "expect": {
+    "dispatches": [
+      { "id": "d1", "upstream": "p1" },
+      { "id": "d2", "upstream": "p1" },
+      { "id": "d3", "upstream": "p1" }
+    ],
+    "client": {
+      "ts_healthz_initial": { "status": 200 },
+      "ts_config_initial": { "status": 200 },
+      "ts_turn_1": { "status": 200, "terminal": "response.completed", "terminalCount": 1, "text": "ok" },
+      "rust_healthz": { "status": 200 },
+      "rust_config": { "status": 200 },
+      "rust_usage_before": { "status": 200 },
+      "rust_unported_stop": { "status": 501 },
+      "rust_turn_2": { "status": 200, "terminal": "response.completed", "terminalCount": 1, "text": "ok" },
+      "ts_healthz_return": { "status": 200 },
+      "ts_usage_after": { "status": 200 },
+      "ts_turn_3": { "status": 200, "terminal": "response.completed", "terminalCount": 1, "text": "ok" }
+    },
+    "happensBefore": [],
+    "state": [
+      { "read": "file:usage.jsonl", "newRows": 3 }
+    ],
+    "after": {
+      "activeTurns": 0,
+      "openUpstreamSockets": 0,
+      "engineChildren": 0,
+      "stopSignal": "SIGTERM"
+    }
+  },
+  "targets": {
+    "ts": "supported",
+    "rust": "supported"
+  }
+}

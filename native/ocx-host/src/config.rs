@@ -276,6 +276,28 @@ pub struct HostConfig {
     pub api_keys: Vec<SecretString>,
     #[serde(default)]
     pub websockets: Option<bool>,
+    #[serde(default)]
+    pub management_usage_max_read_bytes: Option<u64>,
+    #[serde(default)]
+    pub app_owned_memory_budget_mb: Option<u64>,
+    #[serde(default)]
+    pub fast_rows: Option<bool>,
+    #[serde(default)]
+    pub openai_provider_tier_version: Option<u32>,
+    #[serde(default)]
+    pub provider_default_models_version: Option<u32>,
+    #[serde(default)]
+    pub helper_model_defaults_version: Option<u32>,
+    #[serde(default)]
+    pub subagent_models_version: Option<u32>,
+    #[serde(default)]
+    pub subagent_models: Option<Vec<String>>,
+    #[serde(default)]
+    pub codex_reserve_enabled: Option<bool>,
+    #[serde(default)]
+    pub codex_reserve_migration: Option<u32>,
+    #[serde(default)]
+    pub model_discovery: Option<serde_json::Value>,
 }
 
 impl fmt::Debug for HostConfig {
@@ -326,6 +348,17 @@ impl Default for HostConfig {
             remote_gui: None,
             api_keys: Vec::new(),
             websockets: None,
+            management_usage_max_read_bytes: None,
+            app_owned_memory_budget_mb: None,
+            fast_rows: None,
+            openai_provider_tier_version: None,
+            provider_default_models_version: None,
+            helper_model_defaults_version: None,
+            subagent_models_version: None,
+            subagent_models: None,
+            codex_reserve_enabled: None,
+            codex_reserve_migration: None,
+            model_discovery: None,
         }
     }
 }
@@ -715,5 +748,42 @@ mod tests {
         assert_eq!(cfg.resolve_model("my-fast").unwrap().log_provider, "combo");
         assert_eq!(cfg.resolve_model("p2/m2").unwrap().log_provider, "p2");
         assert_eq!(cfg.resolve_model("m-bare").unwrap().log_provider, "p1");
+    }
+
+    #[test]
+    fn parses_ts_migrated_startup_fields_while_rejecting_unknown_keys_and_redacting_debug() {
+        let migrated = r#"{
+            "hostname": "127.0.0.1",
+            "port": 41234,
+            "defaultProvider": "p1",
+            "allowPrivateNetwork": true,
+            "managementUsageMaxReadBytes": 67108864,
+            "appOwnedMemoryBudgetMb": 256,
+            "fastRows": true,
+            "openaiProviderTierVersion": 2,
+            "providerDefaultModelsVersion": 1,
+            "helperModelDefaultsVersion": 1,
+            "subagentModelsVersion": 5,
+            "subagentModels": ["gpt-6.3-astra"],
+            "codexReserveEnabled": false,
+            "codexReserveMigration": 1,
+            "modelDiscovery": { "knownModels": { "p1": { "ids": ["secret-marker-model"] } } },
+            "providers": {
+                "p1": { "adapter": "openai-responses", "baseUrl": "http://127.0.0.1:9001/v1", "apiKey": "k1", "allowPrivateNetwork": true }
+            }
+        }"#;
+        let cfg = HostConfig::parse_and_validate(migrated).expect("TS-migrated config valid");
+        assert_eq!(cfg.openai_provider_tier_version, Some(2));
+        assert_eq!(cfg.subagent_models.as_deref(), Some(&["gpt-6.3-astra".to_owned()][..]));
+        let dbg = format!("{cfg:?}");
+        assert!(!dbg.contains("secret-marker-model"));
+
+        let null_subagents = migrated.replace(r#"["gpt-6.3-astra"]"#, "null");
+        let cfg_null = HostConfig::parse_and_validate(&null_subagents).expect("null subagentModels accepted");
+        assert!(cfg_null.subagent_models.is_none());
+
+        let with_bogus = migrated.replace(r#""fastRows": true,"#, r#""fastRows": true, "bogusMigrationField": 1,"#);
+        let err = HostConfig::parse_and_validate(&with_bogus).expect_err("bogus sibling key must fail closed");
+        assert!(err.to_string().contains("unknown field"));
     }
 }
