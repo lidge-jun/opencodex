@@ -11,6 +11,7 @@ import {
 } from "../src/app-routing";
 import { en } from "../src/i18n/en";
 import { ko } from "../src/i18n/ko";
+import { tr } from "../src/i18n/tr";
 import type { TFn, TKey } from "../src/i18n/translation-context";
 import { SidebarNav } from "../src/components/sidebar-nav";
 import {
@@ -31,6 +32,7 @@ afterEach(async () => {
 
 const enT: TFn = (key: TKey) => en[key];
 const koT: TFn = (key: TKey) => ko[key];
+const trT: TFn = (key: TKey) => tr[key];
 
 describe("sidebar command search and legacy aliases (Trap T9)", () => {
   test("ranks legacy 'Route' and localized legacy route terms directly to Clients & Sync first", () => {
@@ -53,6 +55,17 @@ describe("sidebar command search and legacy aliases (Trap T9)", () => {
     const koRouteMatches = filterSidebarSearchEntries(koEntries, "라우트");
     expect(koRouteMatches[0]?.page).toBe("integrations");
     expect(koRouteMatches[0]?.label).toBe("클라이언트 및 동기화");
+
+    const trEntries = buildSidebarSearchEntries({
+      pageLabel: page => trT(PAGE_TKEY[page]),
+      pageAvailable: () => true,
+      t: trT,
+    });
+    expect(filterSidebarSearchEntries(trEntries, "İstemciler")[0]?.page).toBe("integrations");
+    expect(filterSidebarSearchEntries(trEntries, "istemciler")[0]?.page).toBe("integrations");
+    expect(filterSidebarSearchEntries(trEntries, "İstemciler ve kullanım").map(entry => entry.page)).toEqual(
+      expect.arrayContaining(["integrations", "setup", "claude", "usage", "logs", "sessions", "storage", "remote", "remote-workspace"]),
+    );
   });
 
   test("resolves legacy tier labels, legacy route hashes, and axis names to their exact targets", () => {

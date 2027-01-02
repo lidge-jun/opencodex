@@ -50,8 +50,12 @@ export interface SidebarSearchEntry {
   aliases: readonly string[];
 }
 
+function foldSearchText(value: string): string {
+  return value.toLowerCase().replaceAll("\u0307", "");
+}
+
 export function normalizeSearchQuery(rawQuery: string): string {
-  return rawQuery.trim().replace(/^#+/, "").toLowerCase().replaceAll("\u0307", "");
+  return foldSearchText(rawQuery.trim().replace(/^#+/, ""));
 }
 
 export function buildSidebarSearchEntries(opts: {
@@ -71,17 +75,17 @@ export function buildSidebarSearchEntries(opts: {
       .map((page, index) => {
         const label = index === 0 ? groupLabel : pageLabel(page);
         const context = index === 0 || label === groupLabel ? null : groupLabel;
-        const pageName = pageLabel(page).toLowerCase();
+        const pageName = foldSearchText(pageLabel(page));
         const rawAliases = [page, pageName, ...NAV_SEARCH_ALIASES[page]];
-        const aliases = [...new Set(rawAliases.map(term => term.toLowerCase()))];
+        const aliases = [...new Set(rawAliases.map(foldSearchText))];
         return {
           group,
           page,
           label,
           context,
-          labelLower: label.toLowerCase(),
-          groupLower: groupLabel.toLowerCase(),
-          sectionLower: sectionLabel.toLowerCase(),
+          labelLower: foldSearchText(label),
+          groupLower: foldSearchText(groupLabel),
+          sectionLower: foldSearchText(sectionLabel),
           aliases,
         };
       });
