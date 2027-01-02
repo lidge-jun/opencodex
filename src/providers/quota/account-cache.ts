@@ -278,7 +278,7 @@ export function supportsPerAccountQuota(provider: string): boolean {
 
 export function explicitAccountReader(provider: string): boolean {
   return provider === "xai" || provider === "cursor" || provider === "kimi" || provider === "command-code"
-    || provider === "devin" || provider === "workbuddy-ai" || provider === "dsh-account";
+    || provider === "devin" || provider === "workbuddy-ai" || provider === "dsh-account" || provider === "opendesign";
 }
 
 export function providerOAuthAccountQuotaMode(provider: string): AccountQuotaMode {

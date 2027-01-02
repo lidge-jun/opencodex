@@ -24,6 +24,7 @@ import { loginMetaMuse, refreshMetaMuseToken } from "./meta-muse";
 import { loginWorkBuddy, refreshWorkBuddyToken } from "./workbuddy";
 import { DSH_ACCOUNT_AUTH } from "./dsh";
 import { loginOrcaRouter, orcaRouterInferenceBaseUrl, refreshOrcaRouterKey } from "./orcarouter";
+import { loginOpenDesign } from "./opendesign";
 import { deriveOAuthDefaultModel, deriveOAuthProviderConfig } from "../providers/derive";
 
 export interface OAuthProviderDef {
@@ -81,6 +82,13 @@ const definitions: Record<string, () => OAuthProviderDef> = {
     refresh: refreshCommandCodeToken,
     providerConfig: oauthConfig("command-code"),
     defaultModel: oauthDefaultModel("command-code"),
+    defaultRefreshPolicy: "disabled",
+  }),
+  "opendesign": () => ({
+    login: (ctrl, _opts, _providerConfig) => loginOpenDesign(ctrl),
+    refresh: async () => { throw new Error("Open Design control key does not refresh; log in again"); },
+    providerConfig: oauthConfig("opendesign"),
+    defaultModel: oauthDefaultModel("opendesign"),
     defaultRefreshPolicy: "disabled",
   }),
   "orcarouter-oauth": () => ({

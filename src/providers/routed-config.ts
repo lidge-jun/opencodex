@@ -90,6 +90,14 @@ function usableResolvedApiKey(apiKey: string | undefined): string | undefined {
   return typeof resolved === "string" && resolved.trim().length > 0 ? resolved : undefined;
 }
 
+function openDesignKeyPlaneRest(providerName: string, rest: OcxProviderConfig): OcxProviderConfig {
+  return providerName === "opendesign" && rest.authMode === "oauth" ? { ...rest, authMode: "key" } : rest;
+}
+
+function keyPlaneAuthRequired(providerName: string, explicitKeyOverride: boolean): boolean {
+  return providerName === "opendesign" || explicitKeyOverride;
+}
+
 /** Bind the environment values used by Vertex to the routed request for send-time checks. */
 function snapshotVertexEnvironment(provider: OcxProviderConfig): OcxProviderConfig {
   if (provider.adapter !== "google" || provider.googleMode !== "vertex") return provider;
@@ -130,7 +138,7 @@ export function routedProviderConfig(providerName: string, provider: OcxProvider
     const headers = withoutRegistryStaticHeaderCopies(registryEntry, provider);
     const { headers: _savedHeaders, ...rest } = provider;
     return withAnthropicModelOutputCaps(snapshotVertexEnvironment({
-      ...rest,
+      ...openDesignKeyPlaneRest(providerName, rest),
       ...(headers ? { headers } : {}),
       ...destinationVisionDefaults(providerName, provider),
       apiKey: usableResolvedApiKey(provider.apiKey),
@@ -157,7 +165,7 @@ export function routedProviderConfig(providerName: string, provider: OcxProvider
     && staticModelCatalog
     && (provider.authMode === undefined || provider.authMode === "local");
   const explicitKeyOverride = providerUsesKeyAuthOverride(registryEntry, provider);
-  const canonicalAuthMode = explicitKeyOverride
+  const canonicalAuthMode = keyPlaneAuthRequired(providerName, explicitKeyOverride)
     ? "key"
     : repairLegacyMimoFreeAuth
       ? "key"

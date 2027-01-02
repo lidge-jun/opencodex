@@ -637,6 +637,16 @@
         "Catalog access is workspace-scoped; do not seed models absent from the supplied key. No provider-wide reasoning effort contract is assumed from model names alone."]
     },
     {
+      "id": "opendesign", "label": "Open Design", "adapter": "openai-chat", "baseUrl": "https://amr-link.open-design.ai/v1",
+      "authKind": "oauth", "oauthId": "opendesign", "allowKeyAuthOverride": true, "featured": false, "dashboardPreset": true,
+      "dashboardUrl": "https://open-design.ai", "liveModels": false, "defaultModel": "openai/gpt-5.2",
+      "models": ["openai/gpt-5.2", "anthropic/claude-sonnet-4-7"],
+      "note": "Open Design Cloud: device-auth login stores the control-plane key for billing quota only; model inference requires a configured inference key in provider config and never falls back to the control key. Account quota returns one report containing workspace-labeled windows from the control plane.",
+      "requires": ["provider.id", "provider.label", "provider.adapter", "provider.baseUrl", "provider.authKind", "provider.oauthId", "provider.allowKeyAuthOverride", "provider.featured", "provider.dashboardPreset", "provider.dashboardUrl", "provider.liveModels", "provider.defaultModel", "provider.models", "provider.note"],
+      "evidence": ["PR #9184: src/providers/registry/entries-core.ts (moved to the data registry in the 2026-12-28 dev resync)",
+        "Open Design Cloud provider with device login and account quota. Endpoint contract: https://github.com/nexu-io/open-design (apps/daemon/src/integrations/vela.ts, vela-console-origin.ts) and docs-site reference/configuration/opendesign."]
+    },
+    {
       "id": "jev", "label": "TypeSafe JEV", "baseUrl": "https://api.typesafe.ai/v1/systemone", "adapter": "jev-decision", "authKind": "key",
       "credentialOnly": true, "dashboardUrl": "https://console.typesafe.ai", "liveModels": false, "apiKeyValidation": "unknown", "preserveCustomDestination": true,
       "note": "TypeSafe JEV decision service for the optional JEV Combo strategy. This credential-only preset does not publish a directly routable model.",

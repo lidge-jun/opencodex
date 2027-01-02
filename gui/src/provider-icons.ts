@@ -19,6 +19,7 @@ const PROVIDER_ICON_ALIASES: Record<string, string> = {
   deepseek: "deepseek-color.svg",
   "dsh-account": "deepseek-color.svg",
   "workbuddy-ai": "workbuddy-color.svg",
+  opendesign: "opendesign.svg",
   devin: "devin.svg",
   firepass: "firepass-color.svg",
   fireworks: "fireworks-color.svg",

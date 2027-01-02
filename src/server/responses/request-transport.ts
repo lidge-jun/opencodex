@@ -346,7 +346,7 @@ export async function prepareResponsesTransport(
   if (route.providerName === "anthropic2" && route.provider.authMode === "oauth" && !anthropicInstance) {
     return markProxyError(formatErrorResponse(401, "authentication_error", "Anthropic Pool 2 requires an enabled builtin OAuth provider"));
   }
-  const isOAuth401ReplayProvider = OAUTH_401_REPLAY_PROVIDERS.has(route.providerName) && route.provider.authMode === "oauth";
+  const isOAuth401ReplayProvider = route.providerName !== "opendesign" && OAUTH_401_REPLAY_PROVIDERS.has(route.providerName) && route.provider.authMode === "oauth";
   const oauthSessionKey = route.provider.authMode === "oauth"
     ? oauthSessionKeyFromParts({
       sessionIdHeader: sessionIdHeaderFromRequest(req.headers), threadIdHeader: req.headers.get("thread-id"),
@@ -360,7 +360,7 @@ export async function prepareResponsesTransport(
   const state: TransportMutableState = {
     oauth401ReplayAttempted: false, anthropicPoolAccountId: null, anthropicPoolFailovers: 0, anthropicRouteDecision: null,
     genericFailoverAccountId: null, genericFailovers: 0,
-    oauthSelection: route.provider.authMode === "oauth" ? captureOAuthAccountSelection(route.providerName) : null,
+    oauthSelection: route.provider.authMode === "oauth" && route.providerName !== "opendesign" ? captureOAuthAccountSelection(route.providerName) : null,
     hostedAdvisorCredentialWithheld: false, sameTargetToken: 0, transportToken: 0, imageTierBias: 0,
     passiveQuotaWriterGeneration: 0, copilotSessionExpiresAt: Infinity, copilotNegotiationRefreshed: false,
   };
@@ -403,7 +403,10 @@ export async function prepareResponsesTransport(
     copilotRefusalResponse: selection.copilotRefusalResponse,
   });
 
-  if (route.provider.authMode === "oauth") {
+  if (route.providerName === "opendesign" && !route.provider.apiKey?.trim()) {
+    return markProxyError(formatErrorResponse(401, "authentication_error", "Open Design inference API key missing — configure an inference key in provider config"));
+  }
+  if (route.provider.authMode === "oauth" && route.providerName !== "opendesign") {
     try {
       const oauthRes = anthropicInstance !== undefined && selection.anthropicRouting!.isAnthropicAccountPoolEnabled(config)
         ? await resolveAnthropicPoolInitialOAuth({ config, logCtx, options, route, state, anthropicInstance, selection })
