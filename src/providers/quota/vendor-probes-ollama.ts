@@ -1,3 +1,4 @@
+import { parsedVendorQuotaToProviderQuota, parseVendorQuotaWithBrain } from "../../lib/ocx-wasm-quota-bridge";
 import { asRecord, normalizePercent, normalizeResetAt, toFiniteNumber } from "../quota-wire";
 import type { ProviderQuota } from "../quota-types";
 
@@ -12,6 +13,8 @@ function parseOllamaUsedPercent(row: Record<string, unknown>): number | undefine
 
 export function parseOllamaCloudBalance(body: Record<string, unknown> | null): ProviderQuota | null {
   if (!body) return null;
+  const brain = parseVendorQuotaWithBrain({ vendor: "ollama_cloud_balance", payload: body, nowMs: Date.now() });
+  if (brain !== undefined) return brain?.outcome === "ok" && brain.quota ? parsedVendorQuotaToProviderQuota(brain.quota) : null;
   const included = asRecord(body.included);
   if (!included) return null;
 
@@ -73,6 +76,8 @@ function parseOllamaPercent(usageValue: unknown): number | undefined {
 
 export function parseOllamaCloudQuota(body: Record<string, unknown> | null): ProviderQuota | null {
   if (!body) return null;
+  const brain = parseVendorQuotaWithBrain({ vendor: "ollama_cloud_usage", payload: body, nowMs: Date.now() });
+  if (brain !== undefined) return brain?.outcome === "ok" && brain.quota ? parsedVendorQuotaToProviderQuota(brain.quota) : null;
   const limits = asRecord(body.limits);
   if (!limits) return null;
 

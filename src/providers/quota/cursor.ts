@@ -1,3 +1,4 @@
+import { parsedVendorQuotaToProviderQuota, parseVendorQuotaWithBrain } from "../../lib/ocx-wasm-quota-bridge";
 import { asRecord, normalizePercent, normalizeResetAt, readQuotaJson, REQUEST_TIMEOUT_MS, toFiniteNumber } from "../quota-wire";
 import type { CursorPlanMetadata, ProviderQuota, ProviderQuotaWindow } from "../quota-types";
 import { report, type ProviderQuotaReport } from "./report-cache";
@@ -173,6 +174,17 @@ async function fetchCursorPeriodUsage(
     postCursorDashboardRpc(CURSOR_PLAN_INFO_URL, authHeaders),
     postCursorDashboardRpc(CURSOR_LEGACY_SUPERGROK_URL, authHeaders),
   ]);
+  const brainRes = parseVendorQuotaWithBrain({
+    vendor: "cursor_period_usage",
+    payload: body,
+    ...(planInfoBody ? { secondaryPayload: planInfoBody } : {}),
+    ...(legacySuperGrokBody ? { tertiaryPayload: legacySuperGrokBody } : {}),
+    nowMs: Date.now(),
+  });
+  if (brainRes && brainRes.outcome === "ok" && brainRes.quota) {
+    const built = report(provider, "cursor:period-usage", parsedVendorQuotaToProviderQuota(brainRes.quota));
+    return built ? { ...built, reverseEngineered: true } : null;
+  }
   const planInfo = parseCursorPlanInfo(planInfoBody);
   const legacySuperGrok = parseCursorLegacySuperGrokPlan(legacySuperGrokBody);
   const mergedPlan: CursorPlanMetadata | undefined = planInfo || legacySuperGrok

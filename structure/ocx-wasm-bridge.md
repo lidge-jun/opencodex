@@ -12,11 +12,18 @@ multi-account pool selection, and a sans-IO circuit breaker.
   `TurnReplaySeal`, `is_body_replay_veto`) and `native/goat2/crates/goat2-usage/`, which depends on
   `serde` and `serde_json` only. The library target performs no filesystem,
   network, environment, randomness, or wall-clock I/O.
-- `native/ocx-core-wasm/src/quota.rs` parses official `agy` usage JSON payloads with strict
-  UTC ISO-8601 timestamps, finite-float clamping (`-0.0 -> 0.0`), and privacy-safe failure
-  classification (`not_eligible`, `needs_login`, `error`). `goat2-usage` reads each bucket and its reset
-  time. `quota.rs` keeps the groups, the first of equal ids, the exact fraction and the error codes, and it
-  passes on only the UTC times that the TypeScript copy accepts, because `goat2-usage` accepts more.
+- `native/ocx-core-wasm/src/quota/mod.rs` (with `agy.rs`, `wire.rs`, `cursor.rs`, `pooled.rs`,
+  `anthropic.rs`, `vendors_oauth.rs`, `vendors_sub.rs`, `vendors_coding.rs`, and `vendors_balance.rs`)
+  parses official `agy` usage JSON payloads with strict UTC ISO-8601 timestamps, finite-float
+  clamping (`-0.0 -> 0.0`), and privacy-safe failure classification (`not_eligible`, `needs_login`,
+  `error`), plus unified pure vendor quota response parsers (Cursor, Anthropic, Antigravity, xAI,
+  Volcengine, Ollama Cloud, Z.AI, Kimi, Command Code, OpenCode Go, Cline, MiniMax, Synthetic,
+  OpenRouter, DeepSeek, Moonshot, Venice, DeepInfra, Neuralwatt, Abliteration, bf16, Vercel AI
+  Gateway, Mistral, and A6API) and pooled quota window normalization (`normalize_pooled_quota`).
+  Every parsed window enforces `[0.0, 1.0]` utilization ratios, epoch-millisecond reset timestamps,
+  and explicit parse error variants for malformed or unrecognized upstream payloads. `goat2-usage`
+  reads each `agy` bucket and its reset time while `agy.rs` keeps the groups, first-id retention,
+  exact fraction, error codes, and strict UTC filtering.
 - `native/ocx-core-wasm/src/circuit_breaker.rs` implements a deterministic `Closed -> Open -> Half-Open`
   circuit breaker with `failureThreshold`, `successThreshold`, `openTimeoutMs`,
   `halfOpenMaxProbes` concurrency caps, monotonic `generation` fencing, double-settlement
@@ -112,7 +119,9 @@ multi-account pool selection, and a sans-IO circuit breaker.
   `GET /api/system/health` (`src/server/management/system-routes.ts`), account circuit-breaker
   evaluation (`src/providers/account-pool/circuit-state.ts`), hinted upstream error
   body replay-veto inspection (`src/lib/turn-replay-receipt.ts`), and pure usage cost helpers
-  (`src/usage/cost.ts`, `src/usage/entry-cost.ts`, `src/usage/provider-cost.ts`).
+  (`src/usage/cost.ts`, `src/usage/entry-cost.ts`, `src/usage/provider-cost.ts`), while
+  `src/lib/ocx-wasm-quota-bridge.ts` exposes opt-in `parseVendorQuotaWithBrain` and
+  `normalizePooledQuotaWithBrain` helpers over `parse_vendor_quota` and `normalize_pooled_quota`.
 
 ## Shared file and wire formats
 
