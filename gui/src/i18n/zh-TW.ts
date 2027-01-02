@@ -32,6 +32,7 @@ import { startupV2Copy } from "./v2-pages/startup-copy";
 import { proxyV2Copy } from "./v2-pages/proxy-copy";
 import { proxyTelemetryCopy } from "./v2-pages/proxy-telemetry-copy";
 import { telemetryProfileCopy } from "./v2-pages/telemetry-profile-copy";
+import { engineV2Copy } from "./v2-pages/engine-copy";
 import { shell } from "./locales/zh-TW/shell";
 import { dashboard } from "./locales/zh-TW/dashboard";
 import { providers } from "./locales/zh-TW/providers";
@@ -93,6 +94,7 @@ export const zhTW: Record<TKey, string> = {
   ...proxyV2Copy("zh-TW"),
   ...proxyTelemetryCopy("zh-TW"),
   ...telemetryProfileCopy("zh-TW"),
+  ...engineV2Copy("zh-TW"),
   ...shell,
   ...dashboard,
   ...providers,

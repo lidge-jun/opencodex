@@ -1,6 +1,7 @@
 /** Pure hash → page resolution used by App route state. */
 
 import { normalizeHashPath, splitHashQuery } from "./hash-routing";
+import type { TKey } from "./i18n/translation-context";
 
 export type Page =
   | "home"
@@ -16,6 +17,7 @@ export type Page =
   | "sessions"
   | "usage"
   | "storage"
+  | "engine"
   | "remote"
   | "remote-workspace"
   | "codex-set"
@@ -36,12 +38,35 @@ export const VALID_PAGES = new Set<Page>([
   "sessions",
   "usage",
   "storage",
+  "engine",
   "remote",
   "remote-workspace",
   "codex-set",
   "integrations",
   "claude",
 ]);
+
+export const PAGE_TKEY: Record<Page, TKey> = {
+  home: "shellV2.navHome",
+  setup: "shellV2.pageChecklist",
+  advanced: "shellV2.pageAllSettings",
+  dashboard: "shellV2.pageProxyDetails",
+  startup: "nav.startup",
+  providers: "nav.providers",
+  models: "nav.models",
+  subagents: "nav.subagents",
+  advisor: "nav.advisor",
+  logs: "nav.logs",
+  sessions: "nav.sessions",
+  usage: "nav.usage",
+  storage: "nav.storage",
+  engine: "engineV2.nav",
+  remote: "nav.remote",
+  "remote-workspace": "nav.remoteWorkspace",
+  "codex-set": "nav.codexSet",
+  integrations: "nav.connect",
+  claude: "nav.claude",
+};
 
 export function readPageFromHash(hash?: string): Page {
   const raw = splitHashQuery(normalizeHashPath(

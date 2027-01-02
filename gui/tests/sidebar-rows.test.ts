@@ -18,7 +18,7 @@ const raw = await Bun.file(new URL("../src/App.tsx", import.meta.url)).text();
  */
 const src = raw.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
 
-test("the sidebar is eleven group rows in two tiers, owning every sidebar page once", async () => {
+test("the sidebar is twelve group rows in two tiers, owning every sidebar page once", async () => {
   const { NAV_GROUPS, NAV_TIERS, groupForPage } = await import("../src/nav-groups");
   const { VALID_PAGES } = await import("../src/app-routing");
 
@@ -28,7 +28,7 @@ test("the sidebar is eleven group rows in two tiers, owning every sidebar page o
   // The exact rows, in order. A count alone would pass if a row were swapped for another.
   expect(NAV_GROUPS.map(group => [group.id, group.tier])).toEqual([
     ["home", "daily"], ["connect", "daily"], ["providers", "daily"], ["models", "daily"], ["accounts", "daily"], ["subagents", "daily"], ["usage-logs", "daily"], ["remote", "daily"],
-    ["proxy", "advanced"], ["advisor", "advanced"], ["advanced", "advanced"],
+    ["proxy", "advanced"], ["engine", "advanced"], ["advisor", "advanced"], ["advanced", "advanced"],
   ]);
   expect(Object.fromEntries(NAV_GROUPS.map(group => [group.id, [...group.pages]]))).toEqual({
     // Startup is a Home tab.
@@ -45,6 +45,7 @@ test("the sidebar is eleven group rows in two tiers, owning every sidebar page o
     remote: ["remote", "remote-workspace"],
     // Fine-tuning surfaces stay one click away instead of hiding behind the hub.
     proxy: ["dashboard"],
+    engine: ["engine"],
     advisor: ["advisor"],
     advanced: ["advanced"],
   });
@@ -58,6 +59,7 @@ test("the sidebar is eleven group rows in two tiers, owning every sidebar page o
   expect(groupForPage("sessions")?.id).toBe("usage-logs");
   expect(groupForPage("storage")?.id).toBe("usage-logs");
   expect(groupForPage("dashboard")?.id).toBe("proxy");
+  expect(groupForPage("engine")?.id).toBe("engine");
   expect(groupForPage("claude")?.id).toBe("connect");
   expect(groupForPage("remote-workspace")?.id).toBe("remote");
 
