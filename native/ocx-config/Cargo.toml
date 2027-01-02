@@ -1,0 +1,24 @@
+[package]
+name = "ocx-config"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+publish = false
+
+[package.metadata.ocx]
+layer = 2
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+disallowed_methods = "deny"
+
+[dependencies]
+ocx-wire = { path = "../ocx-wire" }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"
