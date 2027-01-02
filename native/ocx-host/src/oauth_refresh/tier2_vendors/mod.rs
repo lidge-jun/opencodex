@@ -29,8 +29,13 @@ use super::{
 pub const XAI_CLIENT_ID: &str = "b1a00492-073a-47ea-816f-4c329264a828";
 pub const XAI_DISCOVERY_URL: &str = "https://auth.x.ai/.well-known/openid-configuration";
 pub const XAI_ALLOWED_HOSTS: &[&str] = &["auth.x.ai", "accounts.x.ai"];
-const GROK_LEGACY_TERMINAL_CODES: &[&str] =
-    &["invalid_grant", "refresh_token_reused", "revoked_token"];
+const GROK_LEGACY_TERMINAL_CODES: &[&str] = &[
+    "invalid_grant",
+    "refresh_token_reused",
+    "revoked_token",
+    "access_denied",
+    "expired_token",
+];
 
 pub const CURSOR_REFRESH_URL: &str = "https://api2.cursor.sh/auth/exchange_user_api_key";
 pub const CURSOR_ALLOWED_HOSTS: &[&str] = &["api2.cursor.sh"];
@@ -44,13 +49,28 @@ const TWO_MIN_MS: u64 = 2 * 60 * 1000;
 const FIVE_MIN_MS: u64 = 5 * 60 * 1000;
 const ONE_HOUR_MS: u64 = 60 * 60 * 1000;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct XaiRefreshConfig {
     pub provider: OAuthProviderId,
     pub discovery_url: String,
     pub host_pin: HostPinPolicy,
     pub client_id: String,
     pub timeout_ms: u64,
+}
+
+impl std::fmt::Debug for XaiRefreshConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("XaiRefreshConfig")
+            .field("provider", &self.provider)
+            .field(
+                "discovery_url",
+                &crate::secret::redact_url_userinfo(&self.discovery_url),
+            )
+            .field("host_pin", &self.host_pin)
+            .field("client_id", &self.client_id)
+            .field("timeout_ms", &self.timeout_ms)
+            .finish()
+    }
 }
 
 impl XaiRefreshConfig {
@@ -107,9 +127,10 @@ pub async fn refresh_xai_or_grok_legacy_token(
         .timeout_ms(config.timeout_ms);
     let disc_resp = transport.send(disc_req).await.map_err(|err| match err {
         TransportError::HostRejected(reason) => RefreshError::HostRejected { provider, reason },
-        TransportError::RedirectRefused { status } => {
-            RefreshError::RedirectRefused { provider, status }
-        }
+        TransportError::RedirectRefused { .. } => RefreshError::NotSent {
+            provider,
+            reason: "OIDC discovery redirected before token send",
+        },
         _ => RefreshError::NotSent {
             provider,
             reason: "OIDC discovery failed before token send",
@@ -173,7 +194,7 @@ pub async fn refresh_xai_or_grok_legacy_token(
         };
         return Err(RefreshError::EndpointRejected {
             provider,
-            status: resp.status,
+            status: Some(resp.status),
             oauth_error,
             terminal,
             refresh_attention: false,
@@ -224,11 +245,24 @@ pub async fn refresh_xai_or_grok_legacy_token(
     Ok(creds)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CursorRefreshConfig {
     pub refresh_url: String,
     pub host_pin: HostPinPolicy,
     pub timeout_ms: u64,
+}
+
+impl std::fmt::Debug for CursorRefreshConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CursorRefreshConfig")
+            .field(
+                "refresh_url",
+                &crate::secret::redact_url_userinfo(&self.refresh_url),
+            )
+            .field("host_pin", &self.host_pin)
+            .field("timeout_ms", &self.timeout_ms)
+            .finish()
+    }
 }
 
 impl Default for CursorRefreshConfig {
@@ -290,7 +324,7 @@ pub async fn refresh_cursor_token(
         let terminal = matches!(resp.status, 400 | 401 | 403);
         return Err(RefreshError::EndpointRejected {
             provider,
-            status: resp.status,
+            status: Some(resp.status),
             oauth_error: terminal.then(|| "invalid_grant".to_owned()),
             terminal,
             refresh_attention: false,
@@ -317,7 +351,7 @@ pub async fn refresh_cursor_token(
         }
         return Err(RefreshError::EndpointRejected {
             provider,
-            status: 401,
+            status: Some(401),
             oauth_error: Some("invalid_grant".to_owned()),
             terminal: true,
             refresh_attention: false,
@@ -367,12 +401,26 @@ pub async fn refresh_cursor_token(
     Ok(creds)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct KimiRefreshConfig {
     pub token_url: String,
     pub host_pin: HostPinPolicy,
     pub device_id: String,
     pub timeout_ms: u64,
+}
+
+impl std::fmt::Debug for KimiRefreshConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KimiRefreshConfig")
+            .field(
+                "token_url",
+                &crate::secret::redact_url_userinfo(&self.token_url),
+            )
+            .field("host_pin", &self.host_pin)
+            .field("device_id", &self.device_id)
+            .field("timeout_ms", &self.timeout_ms)
+            .finish()
+    }
 }
 
 impl KimiRefreshConfig {
@@ -434,7 +482,7 @@ pub async fn refresh_kimi_token(
             .is_some_and(|c| STANDARD_TERMINAL_CODES.contains(&c));
         return Err(RefreshError::EndpointRejected {
             provider,
-            status: resp.status,
+            status: Some(resp.status),
             oauth_error,
             terminal,
             refresh_attention: false,

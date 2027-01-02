@@ -33,15 +33,17 @@ pub const STANDARD_REQUEST_CODES: &[&str] = &[
 ];
 
 pub fn classify_http_rejection(
-    status: u16,
+    status: Option<u16>,
     oauth_error: Option<&str>,
     explicit_terminal: bool,
     policy: ProviderRefreshPolicy,
 ) -> ExchangeFailureKind {
-    if !(400..500).contains(&status) {
+    if let Some(code_status) = status
+        && !(400..500).contains(&code_status)
+    {
         return ExchangeFailureKind::Uncertain;
     }
-    if status == 429 {
+    if status == Some(429) {
         return match policy.rate_limited {
             RateLimitPolicy::Refused => ExchangeFailureKind::Refused { terminal: false },
             RateLimitPolicy::Uncertain => ExchangeFailureKind::Uncertain,
@@ -60,7 +62,9 @@ pub fn classify_http_rejection(
     } else if explicit_terminal {
         return ExchangeFailureKind::Refused { terminal: true };
     }
-    if policy.refused_statuses.contains(&status) {
+    if let Some(code_status) = status
+        && policy.refused_statuses.contains(&code_status)
+    {
         return ExchangeFailureKind::Refused { terminal: false };
     }
     ExchangeFailureKind::Uncertain

@@ -11,8 +11,7 @@ use ocx_host::oauth_refresh::anthropic::{
 };
 use ocx_host::oauth_refresh::chatgpt::{ChatGptRefreshConfig, refresh_chatgpt_token};
 use ocx_host::oauth_refresh::coordinator::{
-    AccountPoolStore, AccountSlotKey, GrantWalRecord, GrantWalStore, RefreshCoordinator,
-    RefreshOutcome,
+    AccountPoolStore, AccountSlotKey, GrantWalStore, RefreshCoordinator, RefreshOutcome,
 };
 use ocx_host::oauth_refresh::google_and_other::{
     GenericOAuth2RefreshConfig, GoogleAntigravityRefreshConfig, KiroRefreshConfig,
@@ -294,12 +293,16 @@ async fn zero_retransmissions_on_503_and_disconnect_across_every_vendor() {
 }
 
 #[tokio::test]
-async fn rotate_then_downstream_503_preserves_rotated_token_and_blocks_old_replay() {
+async fn rotate_then_downstream_503_promotes_rotated_token_and_blocks_old_replay() {
     let store = Arc::new(AccountPoolStore::new());
     let wal = Arc::new(GrantWalStore::in_memory());
     let transport = Arc::new(ScriptedTransport::new(vec![
         ok_json(r#"{"access_token":"ghu_fresh","refresh_token":"ghr_new_rotated"}"#),
         err_status(503, r#"{"message":"unavailable"}"#),
+        // Subsequent refresh uses ghr_new_rotated cleanly and succeeds!
+        ok_json(r#"{"access_token":"ghu_step2","refresh_token":"ghr_final"}"#),
+        ok_json(r#"{"token":"cop-final","expires_at":1850000000}"#),
+        ok_json(r#"{"id":7,"login":"bob"}"#),
     ]));
     let coord = RefreshCoordinator::new(
         Arc::clone(&store),
@@ -333,65 +336,42 @@ async fn rotate_then_downstream_503_preserves_rotated_token_and_blocks_old_repla
 
     let old_grant = credential_grant_hash(OAuthProviderId::GitHubCopilot.policy().issuer, &old_rt);
     assert!(wal.is_retired(&old_grant));
-    match wal.record_of(&old_grant) {
-        Some(GrantWalRecord::Rotated { next_refresh, .. }) => {
-            assert_eq!(next_refresh.expose_secret(), "ghr_new_rotated");
-        }
-        other => panic!("expected rotated WAL preserving new token, got {other:?}"),
-    }
+    // Old grant cannot be replayed directly.
+    assert!(
+        wal.begin_dispatch(
+            OAuthProviderId::GitHubCopilot.policy().issuer,
+            &old_grant,
+            "replay-attempt".to_owned(),
+            1_750_000_015_000,
+        )
+        .is_err()
+    );
 
-    let second = run_vendor_refresh(
+    // Account slot was promoted to ghr_new_rotated via CAS so recovery succeeds without stranding.
+    let promoted = store
+        .get(&AccountSlotKey::new(
+            OAuthProviderId::GitHubCopilot,
+            "cop-1",
+        ))
+        .unwrap();
+    assert_eq!(
+        promoted.credential.refresh.expose_secret(),
+        "ghr_new_rotated"
+    );
+    assert!(!promoted.needs_reauth);
+
+    let recovered = run_vendor_refresh(
         &coord,
         OAuthProviderId::GitHubCopilot,
         "cop-1",
         1_750_000_020_000,
     )
-    .await;
-    assert!(matches!(second, Err(RefreshError::GrantHeld { .. })));
-    assert_eq!(transport.call_count(), 2);
-}
-
-#[tokio::test]
-async fn pre_wire_not_sent_clears_wal_and_allows_subsequent_retry() {
-    let store = Arc::new(AccountPoolStore::new());
-    let wal = Arc::new(GrantWalStore::in_memory());
-    let transport = Arc::new(ScriptedTransport::new(vec![
-        Err(TransportError::NotSent("DNS lookup failed")),
-        ok_json(r#"{"access_token":"acc-ok","refresh_token":"rt-ok","expires_in":3600}"#),
-    ]));
-    let coord = RefreshCoordinator::new(
-        Arc::clone(&store),
-        Arc::clone(&wal),
-        Arc::clone(&transport) as Arc<dyn OAuthHttpTransport>,
-    );
-    store.upsert_login(
-        OAuthProviderId::ChatGpt,
-        "acct-dns",
-        "login-1",
-        1_750_000_000_000,
-        sample_creds("rt-unused"),
-    );
-
-    let first = run_vendor_refresh(
-        &coord,
-        OAuthProviderId::ChatGpt,
-        "acct-dns",
-        1_750_000_010_000,
-    )
-    .await
-    .unwrap_err();
-    assert!(matches!(first, RefreshError::NotSent { .. }));
-
-    let second = run_vendor_refresh(
-        &coord,
-        OAuthProviderId::ChatGpt,
-        "acct-dns",
-        1_750_000_020_000,
-    )
     .await
     .unwrap();
-    assert!(matches!(second, RefreshOutcome::Refreshed(_)));
-    assert_eq!(transport.call_count(), 2);
+    assert!(matches!(
+        recovered,
+        RefreshOutcome::Refreshed(ref rec) if rec.credential.refresh.expose_secret() == "ghr_final"
+    ));
 }
 
 #[tokio::test]

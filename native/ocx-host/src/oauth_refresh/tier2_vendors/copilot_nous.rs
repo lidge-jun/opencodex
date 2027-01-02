@@ -28,11 +28,24 @@ pub const GITHUB_COPILOT_DEFAULT_API_BASE: &str = "https://api.githubcopilot.com
 const GITHUB_COPILOT_TERMINAL_CODES: &[&str] = &["invalid_grant", "access_denied", "expired_token"];
 const TWO_MIN_MS: u64 = 2 * 60 * 1000;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct NousRefreshConfig {
     pub token_url: String,
     pub host_pin: HostPinPolicy,
     pub timeout_ms: u64,
+}
+
+impl std::fmt::Debug for NousRefreshConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NousRefreshConfig")
+            .field(
+                "token_url",
+                &crate::secret::redact_url_userinfo(&self.token_url),
+            )
+            .field("host_pin", &self.host_pin)
+            .field("timeout_ms", &self.timeout_ms)
+            .finish()
+    }
 }
 
 impl Default for NousRefreshConfig {
@@ -94,7 +107,7 @@ pub async fn refresh_nous_token(
         });
         return Err(RefreshError::EndpointRejected {
             provider,
-            status: resp.status,
+            status: Some(resp.status),
             oauth_error,
             terminal,
             refresh_attention: false,
@@ -114,7 +127,7 @@ pub async fn refresh_nous_token(
         .filter(|s| !s.is_empty())
         .ok_or(RefreshError::EndpointRejected {
             provider,
-            status: 200,
+            status: None,
             oauth_error: Some("refresh_token_reused".to_owned()),
             terminal: true,
             refresh_attention: false,
@@ -122,7 +135,7 @@ pub async fn refresh_nous_token(
     if rotated_raw == refresh_token.expose_secret() {
         return Err(RefreshError::EndpointRejected {
             provider,
-            status: 200,
+            status: None,
             oauth_error: Some("refresh_token_reused".to_owned()),
             terminal: true,
             refresh_attention: false,
@@ -141,7 +154,7 @@ pub async fn refresh_nous_token(
         .filter(|s| !s.is_empty())
         .ok_or(RefreshError::EndpointRejected {
             provider,
-            status: 200,
+            status: None,
             oauth_error: Some("invalid_token".to_owned()),
             terminal: true,
             refresh_attention: false,
@@ -154,7 +167,7 @@ pub async fn refresh_nous_token(
     if !has_scope {
         return Err(RefreshError::EndpointRejected {
             provider,
-            status: 200,
+            status: None,
             oauth_error: Some("insufficient_scope".to_owned()),
             terminal: true,
             refresh_attention: false,
@@ -221,7 +234,7 @@ fn is_valid_single_label(label: &str) -> bool {
             .all(|&b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct GitHubCopilotRefreshConfig {
     pub host: String,
     pub access_token_url_override: Option<String>,
@@ -229,6 +242,36 @@ pub struct GitHubCopilotRefreshConfig {
     pub user_url_override: Option<String>,
     pub host_pin_override: Option<HostPinPolicy>,
     pub timeout_ms: u64,
+}
+
+impl std::fmt::Debug for GitHubCopilotRefreshConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitHubCopilotRefreshConfig")
+            .field("host", &self.host)
+            .field(
+                "access_token_url_override",
+                &self
+                    .access_token_url_override
+                    .as_deref()
+                    .map(crate::secret::redact_url_userinfo),
+            )
+            .field(
+                "copilot_token_url_override",
+                &self
+                    .copilot_token_url_override
+                    .as_deref()
+                    .map(crate::secret::redact_url_userinfo),
+            )
+            .field(
+                "user_url_override",
+                &self
+                    .user_url_override
+                    .as_deref()
+                    .map(crate::secret::redact_url_userinfo),
+            )
+            .field("timeout_ms", &self.timeout_ms)
+            .finish()
+    }
 }
 
 impl GitHubCopilotRefreshConfig {
@@ -408,13 +451,15 @@ pub async fn refresh_github_copilot_token(
     let raw_id = user
         .id
         .map(|n| n.to_string())
-        .or_else(|| user.login.filter(|s| !s.is_empty()));
-    let account_id = raw_id.map(|id| {
-        if host == GITHUB_COPILOT_DEFAULT_HOST {
-            id
-        } else {
-            format!("{host}:{id}")
-        }
+        .or_else(|| user.login.filter(|s| !s.is_empty()))
+        .ok_or(RefreshError::InvalidResponse {
+            provider,
+            reason: "missing GitHub account identity",
+        })?;
+    let account_id = Some(if host == GITHUB_COPILOT_DEFAULT_HOST {
+        raw_id
+    } else {
+        format!("{host}:{raw_id}")
     });
 
     let mut creds = OAuthCredentials::new(
@@ -470,7 +515,7 @@ async fn refresh_github_oauth_step(
         let terminal = code.is_some();
         return Err(RefreshError::EndpointRejected {
             provider,
-            status: resp.status,
+            status: Some(resp.status),
             oauth_error: code,
             terminal,
             refresh_attention: false,

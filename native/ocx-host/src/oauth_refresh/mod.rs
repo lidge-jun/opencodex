@@ -13,6 +13,7 @@ pub mod host_pin;
 pub mod store;
 pub mod tier2_vendors;
 pub mod transport;
+pub mod wal;
 
 use std::fmt;
 
@@ -325,7 +326,7 @@ pub enum RefreshError {
     },
     EndpointRejected {
         provider: OAuthProviderId,
-        status: u16,
+        status: Option<u16>,
         oauth_error: Option<String>,
         terminal: bool,
         refresh_attention: bool,
@@ -431,7 +432,10 @@ impl fmt::Display for RefreshError {
                 ..
             } => {
                 let code = oauth_error.as_deref().unwrap_or("none");
-                write!(f, "{provider} refresh failed: HTTP {status} code={code}")
+                match status {
+                    Some(s) => write!(f, "{provider} refresh failed: HTTP {s} code={code}"),
+                    None => write!(f, "{provider} refresh failed: code={code}"),
+                }
             }
             Self::Ambiguous {
                 provider,

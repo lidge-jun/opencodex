@@ -55,7 +55,7 @@ impl AnthropicInstance {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AnthropicRefreshConfig {
     pub instance: AnthropicInstance,
     pub token_url: String,
@@ -63,6 +63,28 @@ pub struct AnthropicRefreshConfig {
     pub host_pin: HostPinPolicy,
     pub timeout_ms: u64,
     pub profile_timeout_ms: u64,
+}
+
+impl std::fmt::Debug for AnthropicRefreshConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AnthropicRefreshConfig")
+            .field("instance", &self.instance)
+            .field(
+                "token_url",
+                &crate::secret::redact_url_userinfo(&self.token_url),
+            )
+            .field(
+                "profile_url",
+                &self
+                    .profile_url
+                    .as_deref()
+                    .map(crate::secret::redact_url_userinfo),
+            )
+            .field("host_pin", &self.host_pin)
+            .field("timeout_ms", &self.timeout_ms)
+            .field("profile_timeout_ms", &self.profile_timeout_ms)
+            .finish()
+    }
 }
 
 impl AnthropicRefreshConfig {
@@ -213,32 +235,58 @@ pub fn merge_anthropic_identity(
 }
 
 /// Ensure an account registered in `anthropic` is never silently duplicated into
-/// `anthropic2` (and vice versa) when both prove the same `(account_uuid, org)`.
+/// `anthropic2` (and vice versa), and forbid local CLI credentials in `anthropic2`.
 pub fn assert_no_cross_anthropic_registration(
     store: &AccountPoolStore,
     instance: AnthropicInstance,
     candidate: &OAuthCredentials,
 ) -> Result<(), RefreshError> {
-    let Some(cand_id) =
-        verify_anthropic_identity(candidate.anthropic_identity.as_ref(), &candidate.access)
-    else {
-        return Ok(());
-    };
+    if !instance.allows_local_cli_adoption() && candidate.source == CredentialSource::LocalCli {
+        return Err(RefreshError::AccountUnavailable {
+            provider: instance.provider_id(),
+            reason: "anthropic2 forbids local CLI credential import",
+        });
+    }
+    let cand_access_fp = (!candidate.access.is_empty())
+        .then(|| sha256_hex(candidate.access.expose_secret().as_bytes()));
+    let cand_refresh_fp = (!candidate.refresh.is_empty())
+        .then(|| sha256_hex(candidate.refresh.expose_secret().as_bytes()));
+    let cand_id =
+        verify_anthropic_identity(candidate.anthropic_identity.as_ref(), &candidate.access);
+
     let sibling_accounts = store.list_provider(instance.sibling().provider_id());
     for row in sibling_accounts {
-        let Some(row_id) = verify_anthropic_identity(
-            row.credential.anthropic_identity.as_ref(),
-            &row.credential.access,
-        ) else {
-            continue;
-        };
-        if row_id.account_uuid == cand_id.account_uuid
-            && row_id.organization_uuid == cand_id.organization_uuid
-        {
+        let row_access_fp = (!row.credential.access.is_empty())
+            .then(|| sha256_hex(row.credential.access.expose_secret().as_bytes()));
+        let row_refresh_fp = (!row.credential.refresh.is_empty())
+            .then(|| sha256_hex(row.credential.refresh.expose_secret().as_bytes()));
+        let token_collision = (cand_access_fp.is_some()
+            && (cand_access_fp == row_access_fp || cand_access_fp == row_refresh_fp))
+            || (cand_refresh_fp.is_some()
+                && (cand_refresh_fp == row_refresh_fp || cand_refresh_fp == row_access_fp));
+        if token_collision {
             return Err(RefreshError::AccountUnavailable {
                 provider: instance.provider_id(),
-                reason: "account already registered in sibling anthropic instance",
+                reason: "credential token already registered in sibling anthropic instance",
             });
+        }
+        let row_id = verify_anthropic_identity(
+            row.credential.anthropic_identity.as_ref(),
+            &row.credential.access,
+        );
+        if let (Some(c_id), Some(r_id)) = (&cand_id, &row_id)
+            && c_id.account_uuid == r_id.account_uuid
+        {
+            let distinct_known_orgs = matches!(
+                (&c_id.organization_uuid, &r_id.organization_uuid),
+                (Some(co), Some(ro)) if co != ro
+            );
+            if !distinct_known_orgs {
+                return Err(RefreshError::AccountUnavailable {
+                    provider: instance.provider_id(),
+                    reason: "account already registered in sibling anthropic instance",
+                });
+            }
         }
     }
     Ok(())
@@ -440,7 +488,7 @@ pub async fn refresh_anthropic_token(
             .is_some_and(|c| super::STANDARD_TERMINAL_CODES.contains(&c));
         return Err(RefreshError::EndpointRejected {
             provider,
-            status: resp.status,
+            status: Some(resp.status),
             oauth_error,
             terminal,
             refresh_attention: false,
@@ -529,12 +577,19 @@ pub async fn refresh_anthropic_token(
                 .organization
                 .as_ref()
                 .and_then(|o| o.uuid.as_deref());
-            if let Some(profile_id) = bind_anthropic_identity(&access, p_uuid, p_org) {
+            if let Some(mut profile_id) = bind_anthropic_identity(&access, p_uuid, p_org) {
+                let exchange_account_conflict = creds
+                    .anthropic_identity
+                    .as_ref()
+                    .is_some_and(|ex| ex.account_uuid != profile_id.account_uuid);
                 let exchange_norm_org = normalize_organization_uuid(exchange_org);
                 let org_conflict = exchange_norm_org.is_some()
                     && profile_id.organization_uuid.is_some()
                     && exchange_norm_org != profile_id.organization_uuid;
-                if !org_conflict {
+                if !exchange_account_conflict && !org_conflict {
+                    if profile_id.organization_uuid.is_none() {
+                        profile_id.organization_uuid = exchange_norm_org;
+                    }
                     creds.account_id = Some(profile_id.account_uuid.clone());
                     creds.anthropic_identity = Some(profile_id);
                     creds.anthropic_org_scope = None;

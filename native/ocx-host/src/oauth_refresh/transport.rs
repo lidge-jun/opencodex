@@ -17,7 +17,7 @@ use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpStream, lookup_host};
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::{Instant, timeout_at};
 use tokio_rustls::{TlsConnector, rustls};
 
 use crate::secret::{REDACTED, SecretString};
@@ -299,9 +299,11 @@ impl HyperOAuthTransport {
         &self,
         endpoint: &ValidatedEndpoint,
         allow_loopback: bool,
+        deadline: Instant,
     ) -> Result<Vec<SocketAddr>, TransportError> {
-        let addrs: Vec<SocketAddr> = match timeout(
-            CONNECT_TIMEOUT,
+        let dns_deadline = deadline.min(Instant::now() + CONNECT_TIMEOUT);
+        let addrs: Vec<SocketAddr> = match timeout_at(
+            dns_deadline,
             lookup_host((endpoint.host.as_str(), endpoint.port)),
         )
         .await
@@ -326,15 +328,19 @@ impl HyperOAuthTransport {
         Ok(addrs)
     }
 
-    async fn connect_tcp(&self, peers: &[SocketAddr]) -> Result<TcpStream, TransportError> {
-        let deadline = Instant::now() + CONNECT_TIMEOUT;
+    async fn connect_tcp(
+        &self,
+        peers: &[SocketAddr],
+        deadline: Instant,
+    ) -> Result<TcpStream, TransportError> {
+        let connect_deadline = deadline.min(Instant::now() + CONNECT_TIMEOUT);
         let mut last_err = TransportError::NotSent("connection timed out");
         for (idx, &peer) in peers.iter().enumerate() {
             let now = Instant::now();
-            if now >= deadline {
+            if now >= connect_deadline {
                 break;
             }
-            let slice = (deadline - now) / (peers.len() - idx) as u32;
+            let slice = (connect_deadline - now) / (peers.len() - idx) as u32;
             match timeout_at(now + slice, TcpStream::connect(peer)).await {
                 Ok(Ok(stream)) => {
                     let _ = stream.set_nodelay(true);
@@ -436,9 +442,12 @@ impl OAuthHttpTransport for HyperOAuthTransport {
         request: OAuthHttpRequest,
     ) -> BoxFuture<'_, Result<OAuthHttpResponse, TransportError>> {
         Box::pin(async move {
+            let deadline = Instant::now() + Duration::from_millis(request.timeout_ms.max(1));
             let allow_loopback = matches!(request.host_pin, HostPinPolicy::LoopbackTestOnly);
             let endpoint = validate_pinned_url(&request.url, &request.host_pin)?;
-            let peers = self.resolve_peers(&endpoint, allow_loopback).await?;
+            let peers = self
+                .resolve_peers(&endpoint, allow_loopback, deadline)
+                .await?;
 
             let method = match request.method {
                 OAuthHttpMethod::Get => Method::GET,
@@ -469,8 +478,7 @@ impl OAuthHttpTransport for HyperOAuthTransport {
                 .body(Full::new(body_bytes))
                 .map_err(|_| TransportError::NotSent("failed to build HTTP request"))?;
 
-            let deadline = Instant::now() + Duration::from_millis(request.timeout_ms.max(1));
-            let tcp = self.connect_tcp(&peers).await?;
+            let tcp = self.connect_tcp(&peers, deadline).await?;
 
             if endpoint.https {
                 let server_name = ServerName::try_from(endpoint.host.clone())

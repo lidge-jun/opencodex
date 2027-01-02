@@ -87,13 +87,28 @@ pub enum ChatGptCallerMode {
     NativeMain,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ChatGptRefreshConfig {
     pub token_url: String,
     pub host_pin: HostPinPolicy,
     pub timeout_ms: u64,
     pub caller_mode: ChatGptCallerMode,
     pub expected_workspace: Option<String>,
+}
+
+impl std::fmt::Debug for ChatGptRefreshConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChatGptRefreshConfig")
+            .field(
+                "token_url",
+                &crate::secret::redact_url_userinfo(&self.token_url),
+            )
+            .field("host_pin", &self.host_pin)
+            .field("timeout_ms", &self.timeout_ms)
+            .field("caller_mode", &self.caller_mode)
+            .field("expected_workspace", &self.expected_workspace)
+            .finish()
+    }
 }
 
 impl Default for ChatGptRefreshConfig {
@@ -401,7 +416,7 @@ pub async fn refresh_chatgpt_token(
         }
         return Err(RefreshError::EndpointRejected {
             provider,
-            status: resp.status,
+            status: Some(resp.status),
             oauth_error: failure.code.map(str::to_owned),
             terminal,
             refresh_attention: false,

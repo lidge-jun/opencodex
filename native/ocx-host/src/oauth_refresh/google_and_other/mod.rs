@@ -53,7 +53,17 @@ pub struct GoogleAntigravityRefreshConfig {
 impl fmt::Debug for GoogleAntigravityRefreshConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("GoogleAntigravityRefreshConfig")
-            .field("token_url", &self.token_url)
+            .field(
+                "token_url",
+                &crate::secret::redact_url_userinfo(&self.token_url),
+            )
+            .field(
+                "cca_url",
+                &self
+                    .cca_url
+                    .as_deref()
+                    .map(crate::secret::redact_url_userinfo),
+            )
             .field("client_id", &self.client_id)
             .field("client_secret", &REDACTED)
             .field("timeout_ms", &self.timeout_ms)
@@ -130,7 +140,7 @@ pub async fn refresh_google_antigravity_token(
             .is_some_and(|c| STANDARD_TERMINAL_CODES.contains(&c));
         return Err(RefreshError::EndpointRejected {
             provider,
-            status: resp.status,
+            status: Some(resp.status),
             oauth_error,
             terminal,
             refresh_attention: false,
@@ -233,7 +243,7 @@ fn extract_cca_project_id(map: &serde_json::Map<String, serde_json::Value>) -> O
     None
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct GenericOAuth2RefreshConfig {
     pub provider: OAuthProviderId,
     pub token_url: String,
@@ -243,6 +253,27 @@ pub struct GenericOAuth2RefreshConfig {
     pub scope: Option<String>,
     pub expiry_skew_ms: u64,
     pub timeout_ms: u64,
+}
+
+impl fmt::Debug for GenericOAuth2RefreshConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GenericOAuth2RefreshConfig")
+            .field("provider", &self.provider)
+            .field(
+                "token_url",
+                &crate::secret::redact_url_userinfo(&self.token_url),
+            )
+            .field("host_pin", &self.host_pin)
+            .field("client_id", &self.client_id)
+            .field(
+                "client_secret",
+                &self.client_secret.as_ref().map(|_| REDACTED),
+            )
+            .field("scope", &self.scope)
+            .field("expiry_skew_ms", &self.expiry_skew_ms)
+            .field("timeout_ms", &self.timeout_ms)
+            .finish()
+    }
 }
 
 impl GenericOAuth2RefreshConfig {
@@ -324,7 +355,7 @@ pub async fn refresh_generic_oauth2_token(
             .is_some_and(|c| STANDARD_TERMINAL_CODES.contains(&c));
         return Err(RefreshError::EndpointRejected {
             provider,
-            status: resp.status,
+            status: Some(resp.status),
             oauth_error,
             terminal,
             refresh_attention: false,
@@ -429,7 +460,7 @@ pub fn refresh_durable_provider(
         OAuthProviderId::Devin | OAuthProviderId::DshAccount | OAuthProviderId::OrcaRouterOAuth => {
             Err(RefreshError::EndpointRejected {
                 provider,
-                status: 401,
+                status: Some(401),
                 oauth_error: Some("invalid_grant".to_owned()),
                 terminal: true,
                 refresh_attention: false,
@@ -504,7 +535,7 @@ impl OAuthRefreshDiagnostic {
                 status,
                 oauth_error,
                 ..
-            } => (Some(*status), oauth_error.clone(), "endpoint_rejected"),
+            } => (*status, oauth_error.clone(), "endpoint_rejected"),
             RefreshError::Ambiguous { status, .. } => (*status, None, "ambiguous"),
             RefreshError::InvalidResponse { .. } => (None, None, "invalid_response"),
             RefreshError::ForeignAccount { .. } => (None, None, "foreign_account"),

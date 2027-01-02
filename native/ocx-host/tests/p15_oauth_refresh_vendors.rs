@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use ocx_host::oauth_refresh::anthropic::{
     AnthropicInstance, AnthropicRefreshConfig, ClaudeCliContinuityObservation,
@@ -16,8 +16,8 @@ use ocx_host::oauth_refresh::chatgpt::{
 use ocx_host::oauth_refresh::coordinator::AccountPoolStore;
 use ocx_host::oauth_refresh::google_and_other::{
     GenericOAuth2RefreshConfig, GoogleAntigravityRefreshConfig, KiroRefreshConfig,
-    normalize_kiro_region, refresh_durable_provider, refresh_generic_oauth2_token,
-    refresh_google_antigravity_token, refresh_kiro_token, refresh_workbuddy_token,
+    normalize_kiro_region, refresh_generic_oauth2_token, refresh_google_antigravity_token,
+    refresh_kiro_token,
 };
 use ocx_host::oauth_refresh::tier2_vendors::{
     CursorRefreshConfig, GitHubCopilotRefreshConfig, KimiRefreshConfig, NousRefreshConfig,
@@ -30,7 +30,6 @@ use ocx_host::oauth_refresh::transport::{
 };
 use ocx_host::oauth_refresh::{
     CredentialSource, KiroRefreshMetadata, OAuthCredentials, OAuthProviderId, RefreshError,
-    WorkBuddyMetadata,
 };
 use ocx_host::secret::SecretString;
 
@@ -245,6 +244,58 @@ async fn p15_03_anthropic_vs_anthropic2_scope_isolation_and_continuity() {
         assert_no_cross_anthropic_registration(&store, AnthropicInstance::Anthropic2, &reg_creds)
             .is_err()
     );
+    // Token-fingerprint collision without identity & LocalCli in anthropic2 both rejected.
+    let no_id_same_rt = OAuthCredentials::new(
+        SecretString::new("tok-other"),
+        SecretString::new("rt-a"),
+        1_800_000_000_000,
+    );
+    assert!(
+        assert_no_cross_anthropic_registration(
+            &store,
+            AnthropicInstance::Anthropic2,
+            &no_id_same_rt
+        )
+        .is_err()
+    );
+    let mut local_cli_a2 = OAuthCredentials::new(
+        SecretString::new("tok-cli"),
+        SecretString::new("rt-cli"),
+        1_800_000_000_000,
+    );
+    local_cli_a2.source = CredentialSource::LocalCli;
+    assert!(
+        assert_no_cross_anthropic_registration(
+            &store,
+            AnthropicInstance::Anthropic2,
+            &local_cli_a2
+        )
+        .is_err()
+    );
+
+    // Profile enrichment preserves exchange_org when profile omits org.
+    let org_preserve_tr = RecordingTransport::new(vec![
+        ok_json(
+            r#"{"access_token":"tok-org-ok","refresh_token":"rt-org-2","expires_in":3600,"organization":{"uuid":"11111111-2222-3333-4444-555555555555"}}"#,
+        ),
+        ok_json(r#"{"account":{"uuid":"acct-uuid-1"}}"#),
+    ]);
+    let enriched = refresh_anthropic_token(
+        &reg_creds,
+        &AnthropicRefreshConfig::for_instance(AnthropicInstance::Anthropic),
+        1_750_000_000_000,
+        &org_preserve_tr,
+        Box::new(|_| Ok(())),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        enriched
+            .anthropic_identity
+            .as_ref()
+            .and_then(|id| id.organization_uuid.as_deref()),
+        Some("11111111-2222-3333-4444-555555555555")
+    );
 
     // ForeignAccount rejected when refresh returns different account UUID, while rotated RT is already saved.
     let transport = RecordingTransport::new(vec![
@@ -376,7 +427,8 @@ async fn p15_04_tier2_vendors_protocols_headers_and_edge_cases() {
 
     // 4. Kimi: X-Msh headers + refresh token user_id beats access token sub.
     let kimi_access = fake_jwt(&serde_json::json!({ "sub": "sub-weak" }));
-    let kimi_rt = fake_jwt(&serde_json::json!({ "user_id": "uid-strong", "email": "A@B.COM" }));
+    let kimi_rt =
+        fake_jwt(&serde_json::json!({ "user_id": "uid-strong", "email": "ALICE@EXAMPLE.TEST" }));
     let kimi_tr = RecordingTransport::new(vec![ok_json(
         &serde_json::json!({
             "access_token": kimi_access,
@@ -395,7 +447,7 @@ async fn p15_04_tier2_vendors_protocols_headers_and_edge_cases() {
     .await
     .unwrap();
     assert_eq!(kimi_creds.account_id.as_deref(), Some("uid-strong"));
-    assert_eq!(kimi_creds.email.as_deref(), Some("a@b.com"));
+    assert_eq!(kimi_creds.email.as_deref(), Some("alice@example.test"));
 
     // 5. GitHub Copilot host pinning & GHE tenant enforcement.
     assert_eq!(
@@ -544,44 +596,4 @@ async fn p15_05_06_google_kiro_m365_workbuddy_qwen_and_durable() {
     .await
     .unwrap();
     assert_eq!(qwen_creds.access.expose_secret(), "qwen-acc");
-
-    // 4. WorkBuddy pre-flight expiry rejection (0 wire calls) + envelope success.
-    let wb_tr = RecordingTransport::new(vec![]);
-    let expired_meta = WorkBuddyMetadata {
-        uid: "u1".to_owned(),
-        domain: "www.workbuddy.ai".to_owned(),
-        enterprise_id: None,
-        refresh_expires_at_ms: Some(1_700_000_000_000),
-    };
-    let wb_err = refresh_workbuddy_token(
-        &SecretString::new("wb-rt"),
-        &expired_meta,
-        None,
-        None,
-        1_750_000_000_000,
-        &wb_tr,
-        Box::new(|_| Ok(())),
-    )
-    .await
-    .unwrap_err();
-    assert!(matches!(
-        wb_err,
-        RefreshError::EndpointRejected { terminal: true, .. }
-    ));
-    assert_eq!(wb_tr.captured().len(), 0);
-
-    // 5. Durable static-key providers.
-    let mut zed_creds = OAuthCredentials::new(
-        SecretString::new("zed-key"),
-        SecretString::new("zed-key"),
-        100,
-    );
-    zed_creds.account_id = Some("zed-user".to_owned());
-    let zed_out = refresh_durable_provider(OAuthProviderId::Zed, &zed_creds).unwrap();
-    assert_eq!(zed_out.expires_at_ms, u64::MAX);
-    assert!(matches!(
-        refresh_durable_provider(OAuthProviderId::Devin, &zed_creds),
-        Err(RefreshError::EndpointRejected { terminal: true, .. })
-    ));
-    let _ = Arc::new(wb_tr);
 }

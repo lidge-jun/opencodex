@@ -1,19 +1,17 @@
 //! OCP1 OAuth token refresh coordinator: single-flight coalescing, WAL zero-retransmit
-//! state machine, and generation-fenced concurrent relogin preservation.
+//! state machine, rotated-token settlement, and generation-fenced relogin preservation.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use tokio::sync::Notify;
+use tokio::sync::watch;
 
 use crate::security::generate_uuid_v4;
 
 use super::store::same_login_generation;
-pub use super::store::{
-    AccountPoolStore, AccountRecord, AccountSlotKey, CasCommitOutcome, GrantWalRecord,
-    GrantWalStore,
-};
+pub use super::store::{AccountPoolStore, AccountRecord, AccountSlotKey, CasCommitOutcome};
 use super::transport::{BoxFuture, OAuthHttpTransport};
+pub use super::wal::{GrantWalRecord, GrantWalStore, is_valid_grant_hash};
 use super::{
     ExchangeFailureKind, OAuthCredentials, OAuthProviderId, OmittedRefreshPolicy,
     ProviderRefreshPolicy, RefreshError, RotatedCallback, RotatedTokenNotice,
@@ -30,37 +28,28 @@ pub enum RefreshOutcome {
 }
 
 struct InFlightEntry {
-    notify: Notify,
-    result: Mutex<Option<Result<RefreshOutcome, RefreshError>>>,
+    tx: watch::Sender<Option<Result<RefreshOutcome, RefreshError>>>,
 }
 
 impl InFlightEntry {
     fn new() -> Self {
-        Self {
-            notify: Notify::new(),
-            result: Mutex::new(None),
-        }
+        let (tx, _rx) = watch::channel(None);
+        Self { tx }
     }
 
     fn finish(&self, outcome: Result<RefreshOutcome, RefreshError>) {
-        let mut slot = self.result.lock().unwrap_or_else(|e| e.into_inner());
-        *slot = Some(outcome);
-        drop(slot);
-        self.notify.notify_waiters();
+        let _ = self.tx.send(Some(outcome));
     }
 
-    async fn wait(&self) -> Result<RefreshOutcome, RefreshError> {
-        loop {
-            let notified = self.notify.notified();
-            if let Some(res) = self
-                .result
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
+    /// Immune to lost wakeups: `watch::Receiver::wait_for` atomically observes the
+    /// latest state before suspending.
+    async fn wait(&self, provider: OAuthProviderId) -> Result<RefreshOutcome, RefreshError> {
+        let mut rx = self.tx.subscribe();
+        match rx.wait_for(|slot| slot.is_some()).await {
+            Ok(guard) => guard
                 .clone()
-            {
-                return res;
-            }
-            notified.await;
+                .unwrap_or(Err(RefreshError::Cancelled { provider })),
+            Err(_) => Err(RefreshError::Cancelled { provider }),
         }
     }
 }
@@ -152,7 +141,7 @@ impl RefreshCoordinator {
         };
 
         if !is_leader {
-            return match flight.wait().await {
+            return match flight.wait(provider).await {
                 Ok(RefreshOutcome::Refreshed(rec)) => Ok(RefreshOutcome::Coalesced(rec)),
                 other => other,
             };
@@ -240,26 +229,34 @@ impl RefreshCoordinator {
             });
         }
 
-        let rotated_recorded = Arc::new(Mutex::new(false));
-        let rotated_flag = Arc::clone(&rotated_recorded);
+        let rotated_notice: Arc<Mutex<Option<RotatedTokenNotice>>> = Arc::new(Mutex::new(None));
+        let rotated_slot = Arc::clone(&rotated_notice);
         let wal_for_cb = Arc::clone(&self.wal);
         let grant_for_cb = grant.clone();
         let attempt_for_cb = attempt_id.clone();
 
         let on_rotated: RotatedCallback<'_> = Box::new(move |notice: RotatedTokenNotice| {
             wal_for_cb
-                .record_rotated(policy.issuer, &grant_for_cb, &attempt_for_cb, notice)
+                .record_rotated(
+                    policy.issuer,
+                    &grant_for_cb,
+                    &attempt_for_cb,
+                    notice.clone(),
+                )
                 .map_err(|reason| RefreshError::Ambiguous {
                     provider,
                     status: None,
                     reason,
                 })?;
-            *rotated_flag.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            *rotated_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(notice);
             Ok(())
         });
 
         let result = execute(&snapshot, self.transport.as_ref(), on_rotated).await;
-        let saw_rotation = *rotated_recorded.lock().unwrap_or_else(|e| e.into_inner());
+        let saw_rotation = rotated_notice
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
 
         match result {
             Ok(fresh) => {
@@ -271,14 +268,14 @@ impl RefreshCoordinator {
                     self.store.mark_needs_reauth_cas(key, &snapshot);
                     return Err(RefreshError::EndpointRejected {
                         provider,
-                        status: 200,
+                        status: None,
                         oauth_error: Some("refresh_token_reused".to_owned()),
                         terminal: true,
                         refresh_attention: false,
                     });
                 }
 
-                if !saw_rotation {
+                if saw_rotation.is_none() {
                     let _ = self.wal.record_rotated(
                         policy.issuer,
                         &grant,
@@ -332,16 +329,40 @@ impl RefreshCoordinator {
         policy: ProviderRefreshPolicy,
         grant: &str,
         attempt_id: &str,
-        saw_rotation: bool,
+        saw_rotation: Option<RotatedTokenNotice>,
         err: &RefreshError,
     ) {
-        if saw_rotation {
-            if !self.wal.is_retired(grant) {
+        if let Some(notice) = saw_rotation {
+            // Foreign account tokens MUST NEVER be written to the target account slot.
+            if matches!(err, RefreshError::ForeignAccount { .. }) {
                 self.wal
                     .mark_unknown_and_retire(policy.issuer, grant, attempt_id);
-            }
-            if err.is_terminal(policy) {
                 self.store.mark_needs_reauth_cas(key, snapshot);
+                return;
+            }
+            let next_grant = credential_grant_hash(policy.issuer, &notice.refresh_token);
+            let mark_reauth = notice.needs_login || err.is_terminal(policy);
+            if next_grant != grant {
+                // Promote the rotated refresh token via generation-fenced CAS so subsequent
+                // refreshes use the new valid token while old_grant remains permanently retired.
+                let _ = self.store.commit_rotated_refresh_cas(
+                    key,
+                    snapshot,
+                    notice.refresh_token,
+                    mark_reauth,
+                );
+                self.wal.retire_grant(grant, Some(next_grant));
+                self.wal.delete_record(grant);
+            } else {
+                if mark_reauth {
+                    self.store.mark_needs_reauth_cas(key, snapshot);
+                }
+                if !err.is_terminal(policy) {
+                    self.wal
+                        .mark_unknown_and_retire(policy.issuer, grant, attempt_id);
+                } else {
+                    self.wal.delete_record(grant);
+                }
             }
             return;
         }

@@ -46,11 +46,27 @@ pub fn normalize_kiro_region(raw: Option<&str>) -> Option<String> {
     valid.then_some(region)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct KiroRefreshConfig {
     pub url_override: Option<String>,
     pub host_pin_override: Option<HostPinPolicy>,
     pub timeout_ms: u64,
+}
+
+impl std::fmt::Debug for KiroRefreshConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KiroRefreshConfig")
+            .field(
+                "url_override",
+                &self
+                    .url_override
+                    .as_deref()
+                    .map(crate::secret::redact_url_userinfo),
+            )
+            .field("host_pin_override", &self.host_pin_override)
+            .field("timeout_ms", &self.timeout_ms)
+            .finish()
+    }
 }
 
 impl Default for KiroRefreshConfig {
@@ -160,7 +176,7 @@ pub async fn refresh_kiro_token(
         let terminal = oauth_error.is_some();
         return Err(RefreshError::EndpointRejected {
             provider,
-            status: resp.status,
+            status: Some(resp.status),
             oauth_error,
             terminal,
             refresh_attention,
@@ -219,6 +235,12 @@ struct WorkBuddyData {
     refresh_expires_in: Option<u64>,
 }
 
+const WORKBUDDY_USER_AGENT: &str = "WorkBuddy/5.5.6";
+
+fn is_workbuddy_header_value(value: &str, max_len: usize) -> bool {
+    !value.is_empty() && value.len() <= max_len && value.bytes().all(|b| (0x21..=0x7e).contains(&b))
+}
+
 /// WorkBuddy AI header-token refresh (`X-Refresh-Token` + `{code: 0, data: ...}` envelope).
 pub async fn refresh_workbuddy_token(
     refresh_token: &SecretString,
@@ -230,10 +252,17 @@ pub async fn refresh_workbuddy_token(
     mut on_rotated: RotatedCallback<'_>,
 ) -> Result<OAuthCredentials, RefreshError> {
     let provider = OAuthProviderId::WorkBuddyAi;
-    if refresh_token.is_empty() || metadata.uid.is_empty() || metadata.domain.is_empty() {
+    if !is_workbuddy_header_value(refresh_token.expose_secret(), 32_768)
+        || !is_workbuddy_header_value(&metadata.uid, 1024)
+        || !is_workbuddy_header_value(&metadata.domain, 1024)
+        || metadata
+            .enterprise_id
+            .as_deref()
+            .is_some_and(|e| !is_workbuddy_header_value(e, 1024))
+    {
         return Err(RefreshError::NotSent {
             provider,
-            reason: "missing WorkBuddy credentials or metadata",
+            reason: "missing or invalid WorkBuddy credentials or metadata",
         });
     }
     if metadata
@@ -242,7 +271,7 @@ pub async fn refresh_workbuddy_token(
     {
         return Err(RefreshError::EndpointRejected {
             provider,
-            status: 401,
+            status: Some(401),
             oauth_error: Some("expired_token".to_owned()),
             terminal: true,
             refresh_attention: false,
@@ -253,6 +282,15 @@ pub async fn refresh_workbuddy_token(
     let mut req = OAuthHttpRequest::post(url, pin)
         .header("Content-Type", "application/json")
         .header("Accept", "application/json")
+        .header("User-Agent", WORKBUDDY_USER_AGENT)
+        .header("X-Product", "SaaS")
+        .header("X-IDE-Type", "WorkBuddy")
+        .header("X-IDE-Name", "WorkBuddy")
+        .header("X-IDE-Version", "5.5.6")
+        .header("X-Requested-With", "XMLHttpRequest")
+        .header("X-Agent-Intent", "craft")
+        .header("X-Agent-Purpose", "conversation")
+        .header("X-Agent-Type", "main")
         .header("X-Auth-Refresh-Source", "plugin")
         .header("X-User-Id", metadata.uid.clone())
         .header("X-Domain", metadata.domain.clone())
@@ -260,7 +298,9 @@ pub async fn refresh_workbuddy_token(
         .body(SecretString::new("{}"))
         .timeout_ms(WORKBUDDY_REFRESH_TIMEOUT_MS);
     if let Some(ent) = &metadata.enterprise_id {
-        req = req.header("X-Enterprise-Id", ent.clone());
+        req = req
+            .header("X-Enterprise-Id", ent.clone())
+            .header("X-Tenant-Id", ent.clone());
     }
     let resp = transport
         .send(req)
@@ -326,6 +366,13 @@ pub async fn refresh_workbuddy_token(
             reason: "invalid WorkBuddy expiry",
         })?;
     let mut creds = OAuthCredentials::new(SecretString::new(access_raw), rotated, expires_at_ms);
+    creds.account_id = Some(
+        serde_json::json!([
+            metadata.uid,
+            metadata.enterprise_id.as_deref().unwrap_or("")
+        ])
+        .to_string(),
+    );
     creds.workbuddy = Some(WorkBuddyMetadata {
         uid: metadata.uid.clone(),
         domain: data.domain.unwrap_or_else(|| metadata.domain.clone()),
