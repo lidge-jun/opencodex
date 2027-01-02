@@ -3,9 +3,10 @@
 //! `src/server/gui-pair-delivery.ts`, `src/lib/gui-pair-intent.ts`).
 
 use std::collections::HashMap;
+use std::fmt;
 use std::fs;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use hyper::Method;
@@ -34,7 +35,7 @@ use crate::peer_scope::{
     ProxyDeclaration, RequestIngress, RequestPeerSnapshot, canonical_gui_browser_origin,
     canonical_http_origin, has_desktop_forwarding_headers,
 };
-use crate::secret::constant_time_eq_bytes;
+use crate::secret::{REDACTED, constant_time_eq_bytes};
 
 pub const GUI_PAIR_INTENT_HEADER: &str = "x-opencodex-gui-pair-intent";
 pub const GUI_PAIRING_GRANT_TTL_MS: i64 = 5 * 60_000;
@@ -58,13 +59,24 @@ pub struct GuiPairingGrantRecord {
     pub desktop_binding: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatedPairingGrant {
     pub grant: String,
     pub browser_origin: String,
     pub server_origin: String,
     pub expires_at: i64,
+}
+
+impl fmt::Debug for CreatedPairingGrant {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CreatedPairingGrant")
+            .field("grant", &REDACTED)
+            .field("browser_origin", &self.browser_origin)
+            .field("server_origin", &self.server_origin)
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -446,6 +458,72 @@ pub fn parse_strict_pairing_body(bytes: &[u8]) -> Option<String> {
     Some(grant.to_owned())
 }
 
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct EntryIdentity {
+    dev: u64,
+    ino: u64,
+    ctime_ns: i128,
+}
+
+#[cfg(unix)]
+fn entry_identity(meta: &fs::Metadata) -> EntryIdentity {
+    use std::os::unix::fs::MetadataExt;
+    EntryIdentity {
+        dev: meta.dev(),
+        ino: meta.ino(),
+        ctime_ns: i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec()),
+    }
+}
+
+#[cfg(unix)]
+fn is_safe_owned_dir(meta: &fs::Metadata, expected_uid: Option<u32>) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    meta.file_type().is_dir()
+        && !meta.file_type().is_symlink()
+        && (meta.mode() & 0o022) == 0
+        && expected_uid.is_none_or(|uid| meta.uid() == uid)
+}
+
+#[cfg(not(unix))]
+fn is_safe_owned_dir(meta: &fs::Metadata, _expected_uid: Option<u32>) -> bool {
+    meta.file_type().is_dir() && !meta.file_type().is_symlink()
+}
+
+#[cfg(target_os = "linux")]
+fn current_process_uid() -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata("/proc/self").ok().map(|m| m.uid())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn current_process_uid() -> Option<u32> {
+    None
+}
+
+struct ConsumeLockGuard {
+    path: PathBuf,
+    #[cfg(unix)]
+    identity: EntryIdentity,
+}
+
+impl Drop for ConsumeLockGuard {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            if let Ok(meta) = fs::symlink_metadata(&self.path)
+                && entry_identity(&meta) == self.identity
+            {
+                let _ = fs::remove_dir(&self.path);
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = fs::remove_dir(&self.path);
+        }
+    }
+}
+
 /// `consumeGuiPairIntent` (`src/lib/gui-pair-intent.ts:124-169`).
 pub fn consume_gui_pair_intent(
     capability: Option<&str>,
@@ -458,26 +536,86 @@ pub fn consume_gui_pair_intent(
     if !is_base64url_256(capability) || !is_base64url_256(proof) {
         return false;
     }
-    let dir = home_dir.join("gui-pair-intents");
-    let dir_meta = match fs::symlink_metadata(&dir) {
-        Ok(m) if m.file_type().is_dir() && !m.file_type().is_symlink() => m,
-        _ => return false,
+    let process_uid = current_process_uid();
+    let Ok(home_meta) = fs::symlink_metadata(home_dir) else {
+        return false;
     };
+    if !is_safe_owned_dir(&home_meta, process_uid) {
+        return false;
+    }
+    #[cfg(unix)]
+    let expected_uid = {
+        use std::os::unix::fs::MetadataExt;
+        Some(process_uid.unwrap_or_else(|| home_meta.uid()))
+    };
+    #[cfg(not(unix))]
+    let expected_uid: Option<u32> = None;
+
+    let dir = home_dir.join("gui-pair-intents");
+    let Ok(parent_meta) = fs::symlink_metadata(&dir) else {
+        return false;
+    };
+    if !is_safe_owned_dir(&parent_meta, expected_uid) {
+        return false;
+    }
+
     let name = sha256_hex(format!("opencodex-gui-pair-intent-v1\n{capability}").as_bytes());
     let path = dir.join(name);
-    let before = match fs::symlink_metadata(&path) {
-        Ok(m) if m.file_type().is_file() && !m.file_type().is_symlink() && m.len() == 65 => m,
-        _ => return false,
+    let lock_path = dir.join(format!(
+        "{}.consuming",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("")
+    ));
+    if fs::create_dir(&lock_path).is_err() {
+        return false;
+    }
+    #[cfg(unix)]
+    let _lock_guard = {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&lock_path, fs::Permissions::from_mode(0o700));
+        let Ok(lock_meta) = fs::symlink_metadata(&lock_path) else {
+            return false;
+        };
+        if !is_safe_owned_dir(&lock_meta, expected_uid) {
+            return false;
+        }
+        ConsumeLockGuard {
+            path: lock_path,
+            identity: entry_identity(&lock_meta),
+        }
     };
+    #[cfg(not(unix))]
+    let _lock_guard = ConsumeLockGuard { path: lock_path };
+
+    let Ok(locked_parent) = fs::symlink_metadata(&dir) else {
+        return false;
+    };
+    if !is_safe_owned_dir(&locked_parent, expected_uid) {
+        return false;
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        if (dir_meta.mode() & 0o022) != 0 || before.nlink() != 1 || (before.mode() & 0o022) != 0 {
+        if locked_parent.dev() != parent_meta.dev() || locked_parent.ino() != parent_meta.ino() {
             return false;
         }
     }
-    #[cfg(not(unix))]
-    let _ = dir_meta;
+
+    let Ok(before) = fs::symlink_metadata(&path) else {
+        return false;
+    };
+    if !before.file_type().is_file() || before.file_type().is_symlink() || before.len() != 65 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if before.nlink() != 1
+            || (before.mode() & 0o022) != 0
+            || expected_uid.is_some_and(|uid| before.uid() != uid)
+        {
+            return false;
+        }
+    }
 
     let Ok(file) = open_readonly_nofollow(&path) else {
         return false;
@@ -489,20 +627,102 @@ pub fn consume_gui_pair_intent(
         return false;
     }
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if opened.dev() != before.dev() || opened.ino() != before.ino() {
+    let opened_id = {
+        let before_id = entry_identity(&before);
+        let id = entry_identity(&opened);
+        if id != before_id {
             return false;
         }
-    }
+        id
+    };
     let mut buf = Vec::with_capacity(66);
-    if file.take(66).read_to_end(&mut buf).is_err() || buf.len() != 65 {
+    if (&file).take(66).read_to_end(&mut buf).is_err() || buf.len() != 65 {
         return false;
     }
     let expected = format!("{}\n", sha256_hex(proof.as_bytes()));
     if !constant_time_eq_bytes(&buf, expected.as_bytes()) {
         return false;
     }
-    let _ = fs::remove_file(&path);
-    true
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(after) = file.metadata() else {
+            return false;
+        };
+        let Ok(lstat_after) = fs::symlink_metadata(&path) else {
+            return false;
+        };
+        let Ok(parent_after) = fs::symlink_metadata(&dir) else {
+            return false;
+        };
+        if entry_identity(&after) != opened_id
+            || entry_identity(&lstat_after) != opened_id
+            || parent_after.dev() != parent_meta.dev()
+            || parent_after.ino() != parent_meta.ino()
+        {
+            return false;
+        }
+    }
+    drop(file);
+    fs::remove_file(&path).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CreatedPairingGrant, consume_gui_pair_intent};
+    use crate::attestation;
+    use crate::auth::session::sha256_hex;
+    use crate::secret::REDACTED;
+
+    #[test]
+    fn created_pairing_grant_redacts_secret_in_debug() {
+        let grant = CreatedPairingGrant {
+            grant: format!("ocx_pair_{}", attestation::create_secret().unwrap()),
+            browser_origin: "http://127.0.0.1:10100".to_owned(),
+            server_origin: "http://127.0.0.1:10100".to_owned(),
+            expires_at: 1_700_000_000_000,
+        };
+        let dbg = format!("{grant:?}");
+        assert!(dbg.contains(REDACTED), "{dbg}");
+        assert!(!dbg.contains("ocx_pair_"), "{dbg}");
+        assert!(!dbg.contains(&grant.grant), "{dbg}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn consume_gui_pair_intent_rejects_group_writable_and_fails_closed_on_unlink_error() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = std::env::temp_dir().join(format!(
+            "ocx-intent-test-{}",
+            crate::security::generate_uuid_v4().unwrap()
+        ));
+        let intent_dir = base.join("gui-pair-intents");
+        std::fs::create_dir_all(&intent_dir).unwrap();
+        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&intent_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let cap = attestation::create_secret().unwrap();
+        let proof = attestation::create_secret().unwrap();
+        let name = sha256_hex(format!("opencodex-gui-pair-intent-v1\n{cap}").as_bytes());
+        let path = intent_dir.join(name);
+        std::fs::write(&path, format!("{}\n", sha256_hex(proof.as_bytes()))).unwrap();
+
+        // Group-writable intent file must be refused.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o620)).unwrap();
+        assert!(!consume_gui_pair_intent(Some(&cap), Some(&proof), &base));
+
+        // Group-writable home directory must be refused.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o720)).unwrap();
+        assert!(!consume_gui_pair_intent(Some(&cap), Some(&proof), &base));
+
+        // Valid permissions succeed once and remove file (and lock dir).
+        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(consume_gui_pair_intent(Some(&cap), Some(&proof), &base));
+        assert!(!path.exists());
+        assert!(!consume_gui_pair_intent(Some(&cap), Some(&proof), &base));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

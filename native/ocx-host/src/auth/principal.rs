@@ -7,8 +7,10 @@ use hyper::header::{AUTHORIZATION, HeaderMap};
 use hyper::{Method, Uri};
 
 use crate::attestation::{base64url_encode, hmac_sha256};
-use crate::auth::origin::single_header_str;
+use crate::auth::origin::{is_api_auth_required, single_header_str};
 use crate::auth::session::GuiSessionIssuance;
+use crate::config::HostConfig;
+use crate::secret::constant_time_eq_bytes;
 
 pub const AGENT_ASSERTION_UNSUPPORTED_CODE: &str = "agent_assertion_unsupported";
 pub const AGENT_ASSERTION_UNSUPPORTED_MESSAGE: &str = "Codex runtime agent assertion_only authentication (Authorization: AgentAssertion) is not supported through opencodex pooling or routing. Use dual_header mode, or turn off features.runtime_agent_instances.";
@@ -56,23 +58,25 @@ pub enum AuthorizationScheme {
 }
 
 /// `parseAuthorizationScheme` (`src/lib/authorization-scheme.ts:36-46`).
+/// Uses byte-slice prefix checks so arbitrary UTF-8 input can never panic on a char boundary.
 pub fn parse_authorization_scheme(value: Option<&str>) -> AuthorizationScheme {
     let Some(raw) = value else {
         return AuthorizationScheme::None;
     };
     let trimmed_start = raw.trim_start();
-    if trimmed_start.len() >= 14
-        && trimmed_start[..14].eq_ignore_ascii_case("agentassertion")
-        && trimmed_start
-            .as_bytes()
-            .get(14)
-            .is_none_or(|b| b.is_ascii_whitespace())
+    let trimmed_bytes = trimmed_start.as_bytes();
+    if trimmed_bytes
+        .get(..14)
+        .is_some_and(|p| p.eq_ignore_ascii_case(b"agentassertion"))
+        && trimmed_bytes.get(14).is_none_or(u8::is_ascii_whitespace)
     {
         return AuthorizationScheme::AgentAssertion;
     }
-    if raw.len() >= 7
-        && raw[..6].eq_ignore_ascii_case("bearer")
-        && raw.as_bytes()[6].is_ascii_whitespace()
+    let raw_bytes = raw.as_bytes();
+    if raw_bytes
+        .get(..6)
+        .is_some_and(|p| p.eq_ignore_ascii_case(b"bearer"))
+        && raw_bytes.get(6).is_some_and(u8::is_ascii_whitespace)
     {
         let token = raw[6..].trim();
         return if token.is_empty() {
@@ -108,12 +112,17 @@ pub fn authorization_credential(headers: &HeaderMap) -> Option<String> {
 }
 
 /// `requestManagementCredential` (`src/server/management-auth.ts:569-573`).
+/// Fails closed if `x-opencodex-api-key` is duplicated or non-UTF-8.
 pub fn extract_management_credential(headers: &HeaderMap) -> Option<String> {
-    if let Ok(Some(key)) = single_header_str(headers, "x-opencodex-api-key") {
-        let trimmed = key.trim();
-        if !trimmed.is_empty() {
-            return Some(trimmed.to_owned());
+    match single_header_str(headers, "x-opencodex-api-key") {
+        Err(_) => return None,
+        Ok(Some(key)) => {
+            let trimmed = key.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_owned());
+            }
         }
+        Ok(None) => {}
     }
     authorization_credential(headers)
 }
@@ -326,6 +335,38 @@ pub fn authorize_principal_for_route(
     }
 }
 
+/// Data-plane API auth matching `resolveApiAuth` (`allow_x_api_key = true`) and
+/// `resolveResponsesApiAuth` (`allow_x_api_key = false`) in `src/server/auth-cors-admission.ts`.
+pub fn is_data_plane_authorized(
+    headers: &HeaderMap,
+    config: &HostConfig,
+    allow_x_api_key: bool,
+) -> bool {
+    if !is_api_auth_required(config) {
+        return true;
+    }
+    let cred = match single_header_str(headers, "x-opencodex-api-key") {
+        Err(_) => return false,
+        Ok(Some(v)) if !v.trim().is_empty() => Some(v.trim().to_owned()),
+        Ok(_) => extract_management_credential(headers).or_else(|| {
+            if !allow_x_api_key {
+                return None;
+            }
+            match single_header_str(headers, "x-api-key") {
+                Ok(Some(v)) if !v.trim().is_empty() => Some(v.trim().to_owned()),
+                _ => None,
+            }
+        }),
+    };
+    let Some(cred) = cred else {
+        return false;
+    };
+    config
+        .api_keys
+        .iter()
+        .any(|k| constant_time_eq_bytes(cred.as_bytes(), k.expose_secret().as_bytes()))
+}
+
 #[cfg(test)]
 mod tests {
     use hyper::header::AUTHORIZATION;
@@ -425,5 +466,65 @@ mod tests {
         let mut h = HeaderMap::new();
         h.insert(AUTHORIZATION, "AgentAssertion secret".parse().unwrap());
         assert!(has_agent_assertion_authorization(&h));
+
+        // Multibyte UTF-8 at byte indices 6 and 14 must never panic.
+        for s in ["한글테스트한글테스트", "a\u{1f680}bcdefghijklm", "éééééééé"] {
+            assert!(matches!(
+                parse_authorization_scheme(Some(s)),
+                AuthorizationScheme::Other(_)
+            ));
+        }
+
+        // Duplicate `x-opencodex-api-key` must fail closed instead of falling through to Authorization.
+        let mut dup = HeaderMap::new();
+        dup.append("x-opencodex-api-key", "k1".parse().unwrap());
+        dup.append("x-opencodex-api-key", "k2".parse().unwrap());
+        dup.insert(AUTHORIZATION, "Bearer valid".parse().unwrap());
+        assert_eq!(super::extract_management_credential(&dup), None);
+    }
+
+    #[test]
+    fn data_plane_auth_matches_ts_precedence_and_x_api_key_rules() {
+        use crate::secret::SecretString;
+        let loopback_cfg = crate::config::HostConfig {
+            hostname: "127.0.0.1".to_owned(),
+            api_keys: vec![SecretString::from("ocx_data_secret".to_owned())],
+            ..crate::config::HostConfig::default()
+        };
+        assert!(super::is_data_plane_authorized(
+            &HeaderMap::new(),
+            &loopback_cfg,
+            false
+        ));
+
+        let public_cfg = crate::config::HostConfig {
+            hostname: "0.0.0.0".to_owned(),
+            api_keys: vec![SecretString::from("ocx_data_secret".to_owned())],
+            ..crate::config::HostConfig::default()
+        };
+        assert!(!super::is_data_plane_authorized(
+            &HeaderMap::new(),
+            &public_cfg,
+            false
+        ));
+
+        let mut x_api = HeaderMap::new();
+        x_api.insert("x-api-key", "ocx_data_secret".parse().unwrap());
+        assert!(!super::is_data_plane_authorized(&x_api, &public_cfg, false));
+        assert!(super::is_data_plane_authorized(&x_api, &public_cfg, true));
+
+        // Dedicated header mismatch must not fall through to valid Bearer.
+        let mut mismatch = HeaderMap::new();
+        mismatch.insert("x-opencodex-api-key", "wrong".parse().unwrap());
+        mismatch.insert(AUTHORIZATION, "Bearer ocx_data_secret".parse().unwrap());
+        assert!(!super::is_data_plane_authorized(
+            &mismatch,
+            &public_cfg,
+            true
+        ));
+
+        let mut bearer = HeaderMap::new();
+        bearer.insert(AUTHORIZATION, "Bearer ocx_data_secret".parse().unwrap());
+        assert!(super::is_data_plane_authorized(&bearer, &public_cfg, false));
     }
 }

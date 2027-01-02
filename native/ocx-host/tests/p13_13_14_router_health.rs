@@ -396,7 +396,7 @@ async fn p13_14_memory_metrics_and_package_replacement_guard() {
     }
 
     // Management auth endpoints remain reachable so operators can inspect/restart.
-    let (st, _, _) = send_custom(
+    let (st, hdrs, _) = send_custom(
         port,
         Method::GET,
         "/api/system/memory",
@@ -405,6 +405,73 @@ async fn p13_14_memory_metrics_and_package_replacement_guard() {
     )
     .await;
     assert_eq!(st, StatusCode::OK);
+    assert!(hdrs.contains_key("access-control-allow-origin"));
+    assert!(hdrs.contains_key("access-control-allow-headers"));
+    assert_eq!(hdrs["vary"], "Origin, Access-Control-Request-Headers");
+    assert_eq!(hdrs["x-frame-options"], "DENY");
+    assert_eq!(hdrs["content-security-policy"], "frame-ancestors 'none'");
+
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn p13_13_management_cors_and_responses_preflight_preserve_allowed_origin() {
+    let home = TestHome::new("p13_13_cors_origin");
+    let cfg = HostConfig {
+        cors_allow_origins: vec!["tauri://localhost".to_owned()],
+        ..HostConfig::default()
+    };
+    let server = spawn_host(&home, cfg).await;
+    let port = server.port();
+
+    // Actual `/api/*` responses (both 401 and 200) must echo allowed Origin & management CORS headers.
+    let (st, hdrs, _) = send_custom(
+        port,
+        Method::GET,
+        "/api/system/memory",
+        &[(ORIGIN.as_str(), "tauri://localhost")],
+        Bytes::new(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    assert_eq!(hdrs["access-control-allow-origin"], "tauri://localhost");
+    assert!(
+        hdrs["access-control-allow-headers"]
+            .to_str()
+            .unwrap()
+            .contains("X-OpenCodex-CSRF-Token")
+    );
+
+    let (st, hdrs, _) = send_custom(
+        port,
+        Method::GET,
+        "/api/system/memory",
+        &[
+            (AUTHORIZATION.as_str(), "Bearer test-admin-token"),
+            (ORIGIN.as_str(), "tauri://localhost"),
+        ],
+        Bytes::new(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(hdrs["access-control-allow-origin"], "tauri://localhost");
+
+    // `OPTIONS /v1/responses` must preserve validated Origin (not overwrite with http://localhost:<port>).
+    let origin_127 = format!("http://127.0.0.1:{port}");
+    let (st, hdrs, _) = send_custom(
+        port,
+        Method::OPTIONS,
+        "/v1/responses",
+        &[(ORIGIN.as_str(), origin_127.as_str())],
+        Bytes::new(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NO_CONTENT);
+    assert_eq!(hdrs["access-control-allow-origin"], origin_127.as_str());
+    assert_eq!(
+        hdrs["access-control-expose-headers"],
+        "x-opencodex-request-id"
+    );
 
     server.shutdown().await;
 }

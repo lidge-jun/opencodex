@@ -19,6 +19,9 @@ pub const CAPABILITY_TTL_MS: i64 = 10_000;
 pub const SYSTEM_RESTART_REPLAY_TTL_MS: i64 = 60_000;
 pub const CAPABILITY_BODY_LIMIT: usize = 1024;
 
+pub const CAPABILITIES_PROOF_HEADER: &str = "x-opencodex-capabilities-proof";
+pub const SYSTEM_CAPABILITIES_PATH: &str = "/api/system/capabilities";
+
 pub const LOCAL_EXPECTED_PID_HEADER: &str = "x-opencodex-local-expected-pid";
 pub const LOCAL_NONCE_HEADER: &str = "x-opencodex-local-nonce";
 pub const LOCAL_EXPIRES_AT_HEADER: &str = "x-opencodex-local-expires-at";
@@ -769,6 +772,29 @@ pub fn create_system_restart_capability(
     }
     let payload = format!("opencodex-system-restart-v1\n{nonce}\n{method}\n{path}\n{pid}\n{port}");
     sign_payload(secret, &payload)
+}
+
+/// `capabilitiesProof` (`src/lib/runtime-capability-proof.ts:6-12`):
+/// HMAC-SHA256 over `"opencodex-capabilities-v1\n{nonce}\nGET\n/api/system/capabilities\n{pid}\n{port}\n{status}\n"`
+/// followed by the exact response body bytes.
+pub fn create_capabilities_proof(
+    secret: &str,
+    nonce: &str,
+    pid: u32,
+    port: u16,
+    status: u16,
+    body: &[u8],
+) -> Option<String> {
+    if !is_base64url_256(secret) || !is_base64url_256(nonce) || pid == 0 || port == 0 {
+        return None;
+    }
+    let prefix = format!(
+        "opencodex-capabilities-v1\n{nonce}\nGET\n{SYSTEM_CAPABILITIES_PATH}\n{pid}\n{port}\n{status}\n"
+    );
+    let mut payload = Vec::with_capacity(prefix.len() + body.len());
+    payload.extend_from_slice(prefix.as_bytes());
+    payload.extend_from_slice(body);
+    Some(base64url_encode(&hmac_sha256(secret.as_bytes(), &payload)))
 }
 
 #[cfg(test)]

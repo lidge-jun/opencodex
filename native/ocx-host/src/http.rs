@@ -21,7 +21,7 @@ use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use hyper::header::{
     ALLOW, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HOST, HeaderMap,
-    HeaderValue, ORIGIN, RETRY_AFTER, UPGRADE,
+    HeaderName, HeaderValue, ORIGIN, RETRY_AFTER, UPGRADE,
 };
 use hyper::{Method, Request, Response, StatusCode, Uri};
 use serde_json::json;
@@ -29,7 +29,8 @@ use tokio::sync::Semaphore;
 
 use crate::attestation;
 use crate::auth::capability::{
-    CAPABILITY_BODY_LIMIT, DESKTOP_GUI_PAIR_PATH, GUI_PAIR_PATH, is_local_account_switch_path,
+    CAPABILITIES_PROOF_HEADER, CAPABILITY_BODY_LIMIT, DESKTOP_GUI_PAIR_PATH, GUI_PAIR_PATH,
+    SYSTEM_CAPABILITIES_PATH, create_capabilities_proof, is_local_account_switch_path,
     verify_body_digest,
 };
 use crate::auth::origin::{
@@ -45,7 +46,7 @@ use crate::auth::peer::{peer_is_exact_loopback, trusted_loopback_for_ingress};
 use crate::auth::principal::{
     AGENT_ASSERTION_UNSUPPORTED_CODE, AGENT_ASSERTION_UNSUPPORTED_MESSAGE, ManagementPrincipal,
     RouteAuthContext, authorize_principal_for_route, extract_management_credential,
-    has_agent_assertion_authorization,
+    has_agent_assertion_authorization, is_data_plane_authorized,
 };
 use crate::auth::session::session_bootstrap_response;
 use crate::auth::{RequestAdmission, resolve_request_admission};
@@ -67,7 +68,6 @@ use crate::peer_scope::{RequestIngress, RequestPeerSnapshot};
 use crate::router::{
     ManagementRouteTable, SIBLING_SKIP_MESSAGE, sibling_refuses_management_request,
 };
-use crate::secret::constant_time_eq_bytes;
 use crate::security::is_json_content_type;
 use crate::state::{HostState, USAGE_READ_FLUSH_TIMEOUT, unix_now_ms};
 use crate::turn::handle_post_responses;
@@ -248,19 +248,6 @@ fn is_websocket_upgrade(headers: &HeaderMap) -> bool {
     })
 }
 
-fn is_data_plane_authorized(headers: &HeaderMap, config: &crate::config::HostConfig) -> bool {
-    if !is_api_auth_required(config) && config.api_keys.is_empty() {
-        return true;
-    }
-    let Some(cred) = extract_management_credential(headers) else {
-        return false;
-    };
-    config
-        .api_keys
-        .iter()
-        .any(|k| constant_time_eq_bytes(cred.as_bytes(), k.expose_secret().as_bytes()))
-}
-
 fn handle_options(
     state: &HostState,
     peer: &RequestPeerSnapshot,
@@ -302,10 +289,10 @@ fn handle_options(
             state.port(),
         );
     } else {
-        apply_data_plane_cors(&mut resp, req_headers, &state.config, state.port());
         if path == "/v1/responses" {
             apply_data_plane_cors_headers(&mut resp, state.port());
         }
+        apply_data_plane_cors(&mut resp, req_headers, &state.config, state.port());
     }
     resp
 }
@@ -314,7 +301,7 @@ fn handle_responses_ws_upgrade(state: &HostState, req_headers: &HeaderMap) -> Re
     let mut resp = if state.is_draining() {
         let req_id = state.next_request_id();
         HostError::from(RequestBodyError::Draining).to_http_response(Some(&req_id))
-    } else if !is_data_plane_authorized(req_headers, &state.config) {
+    } else if !is_data_plane_authorized(req_headers, &state.config, false) {
         json_response(
             StatusCode::UNAUTHORIZED,
             &json!({
@@ -378,7 +365,8 @@ fn handle_ollama_data_route(
         apply_data_plane_cors(&mut resp, req_headers, &state.config, state.port());
         return resp;
     }
-    if !is_data_plane_authorized(req_headers, &state.config) {
+    let allow_x_api_key = matches!(path, "/api/version" | "/api/tags" | "/api/show");
+    if !is_data_plane_authorized(req_headers, &state.config, allow_x_api_key) {
         let mut resp = json_response(
             StatusCode::UNAUTHORIZED,
             &json!({ "error": "opencodex API key required" }),
@@ -431,16 +419,77 @@ async fn handle_management_plane(
         state.port(),
         now_ms,
     ) else {
-        return with_sec(HostError::from(AuthError::Unauthorized).to_http_response(None));
+        let resp = HostError::from(AuthError::Unauthorized).to_http_response(None);
+        return with_mgmt_cors(resp, &req_headers, &peer, &state);
     };
 
-    // STEP B: Origin (403) BEFORE Body Size (413).
-    if !is_allowed_management_origin(
-        &peer,
+    let mut resp = handle_management_plane_admitted(
+        Arc::clone(&state),
+        req,
+        peer,
+        method,
+        uri,
+        &path,
         &req_headers,
-        &state.config,
-        state.proxy_declaration(),
-    ) {
+        &admission,
+        now_ms,
+    )
+    .await;
+
+    // Local-read capability responses carry the signed attestation proof over the request nonce
+    // (and `x-opencodex-capabilities-proof` over status + body bytes for `/api/system/capabilities`).
+    if admission.principal == ManagementPrincipal::LocalReadCapability
+        && let (Some(secret), Some(nonce)) = (
+            state.attestation_secret(),
+            admission.local_read_nonce.as_deref(),
+        )
+        && let Some(proof) = attestation::proof(secret, nonce, std::process::id(), state.port())
+        && let Ok(val) = HeaderValue::from_str(&proof)
+    {
+        if path == SYSTEM_CAPABILITIES_PATH {
+            let (mut parts, body) = resp.into_parts();
+            let bytes = body
+                .collect()
+                .await
+                .map(|c| c.to_bytes())
+                .unwrap_or_default();
+            parts.headers.insert(attestation::PROOF_HEADER, val);
+            if let Some(cap_proof) = create_capabilities_proof(
+                secret,
+                nonce,
+                std::process::id(),
+                state.port(),
+                parts.status.as_u16(),
+                &bytes,
+            ) && let Ok(cap_val) = HeaderValue::from_str(&cap_proof)
+            {
+                parts
+                    .headers
+                    .insert(HeaderName::from_static(CAPABILITIES_PROOF_HEADER), cap_val);
+            }
+            resp = Response::from_parts(parts, full_bytes_body(bytes));
+        } else {
+            resp.headers_mut().insert(attestation::PROOF_HEADER, val);
+        }
+    }
+
+    with_mgmt_cors(resp, &req_headers, &peer, &state)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_management_plane_admitted(
+    state: Arc<HostState>,
+    req: Request<Incoming>,
+    peer: RequestPeerSnapshot,
+    method: Method,
+    uri: Uri,
+    path: &str,
+    req_headers: &HeaderMap,
+    admission: &RequestAdmission,
+    now_ms: i64,
+) -> Response<RespBody> {
+    // STEP B: Origin (403) BEFORE Body Size (413).
+    if !is_allowed_management_origin(&peer, req_headers, &state.config, state.proxy_declaration()) {
         let body = if path == SESSION_REMEMBER_PATH {
             json!({
                 "error": "cross-origin request blocked",
@@ -449,22 +498,22 @@ async fn handle_management_plane(
         } else {
             json!({ "error": "cross-origin request blocked" })
         };
-        return with_sec(json_response(StatusCode::FORBIDDEN, &body));
+        return json_response(StatusCode::FORBIDDEN, &body);
     }
 
     // Account-switch capability body checks (`management-api.ts:75-90`).
     if admission.principal == ManagementPrincipal::LocalAccountSwitchCapability {
-        if method != Method::PUT || !is_local_account_switch_path(&path) || uri.query().is_some() {
-            return with_sec(json_response(
+        if method != Method::PUT || !is_local_account_switch_path(path) || uri.query().is_some() {
+            return json_response(
                 StatusCode::FORBIDDEN,
                 &json!({ "error": "account switch capability scope mismatch" }),
-            ));
+            );
         }
         if req_headers.contains_key(CONTENT_ENCODING) {
-            return with_sec(json_response(
+            return json_response(
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
                 &json!({ "error": "content encoding is not supported" }),
-            ));
+            );
         }
     }
 
@@ -475,11 +524,11 @@ async fn handle_management_plane(
             | ManagementPrincipal::LocalDesktopSnapshotCapability => CAPABILITY_BODY_LIMIT,
             _ => MANAGEMENT_BODY_MAX_BYTES,
         };
-        if declared_exceeds(&req_headers, cap_limit) {
-            return with_sec(json_response(
+        if declared_exceeds(req_headers, cap_limit) {
+            return json_response(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 &json!({ "error": "request body too large" }),
-            ));
+            );
         }
         let read_res = tokio::time::timeout(
             REQUEST_BODY_READ_TIMEOUT,
@@ -489,25 +538,23 @@ async fn handle_management_plane(
         let bytes = match read_res {
             Ok(Ok((b, _permit))) => b,
             Ok(Err(RequestBodyError::TooLarge)) => {
-                return with_sec(json_response(
+                return json_response(
                     StatusCode::PAYLOAD_TOO_LARGE,
                     &json!({ "error": "request body too large" }),
-                ));
-            }
-            Ok(Err(err)) => return with_sec(HostError::from(err).to_http_response(None)),
-            Err(_) => {
-                return with_sec(
-                    HostError::from(RequestBodyError::ReadTimeout).to_http_response(None),
                 );
+            }
+            Ok(Err(err)) => return HostError::from(err).to_http_response(None),
+            Err(_) => {
+                return HostError::from(RequestBodyError::ReadTimeout).to_http_response(None);
             }
         };
         if let Some(expected_digest) = admission.verified_body_digest.as_deref()
             && !verify_body_digest(expected_digest, &bytes)
         {
-            return with_sec(json_response(
+            return json_response(
                 StatusCode::FORBIDDEN,
                 &json!({ "error": "capability body digest mismatch" }),
-            ));
+            );
         }
         Some(bytes)
     } else {
@@ -515,34 +562,32 @@ async fn handle_management_plane(
     };
 
     // STEP D: Sibling Conflict (409) BEFORE Handler / 501.
-    if sibling_refuses_management_request(state.is_sibling(), &method, &path) {
-        return with_sec(json_response(
+    if sibling_refuses_management_request(state.is_sibling(), &method, path) {
+        return json_response(
             StatusCode::CONFLICT,
             &json!({
                 "error": SIBLING_SKIP_MESSAGE,
                 "code": "sibling_instance",
             }),
-        ));
+        );
     }
 
     // Special GUI pairing grant endpoints (`serve-options.ts:730-752`).
     if path == GUI_PAIR_PATH || path == DESKTOP_GUI_PAIR_PATH {
-        let mut resp = handle_gui_pair_grant_route(
+        return handle_gui_pair_grant_route(
             &state,
             &method,
-            &path,
-            &req_headers,
+            path,
+            req_headers,
             &peer,
-            &admission,
+            admission,
             now_ms,
         );
-        apply_browser_security_headers(&mut resp);
-        return resp;
     }
 
     // STEP E: Peer scope for dashboard reads (`r1_06`) + Contract route auth class enforcement.
     let dashboard_read = matches!(
-        path.as_str(),
+        path,
         "/api/system/health"
             | "/api/config"
             | "/api/providers"
@@ -551,18 +596,16 @@ async fn handle_management_plane(
             | "/api/settings"
     );
     if dashboard_read && !peer.local {
-        let mut resp = HostError::from(AuthError::ForbiddenPeer).to_http_response(None);
-        apply_browser_security_headers(&mut resp);
-        return resp;
+        return HostError::from(AuthError::ForbiddenPeer).to_http_response(None);
     }
 
-    let matched_contract = ManagementRouteTable::global().match_route(&method, &path);
+    let matched_contract = ManagementRouteTable::global().match_route(&method, path);
     if let Some(route) = matched_contract {
         let trusted_loopback = trusted_loopback_for_ingress(
             &peer,
             &state.config.hostname,
             state.proxy_declaration(),
-            &req_headers,
+            req_headers,
         );
         let auth_ctx = RouteAuthContext {
             principal: admission.principal,
@@ -573,14 +616,12 @@ async fn handle_management_plane(
             has_origin_header: req_headers.contains_key(ORIGIN),
         };
         if let Err(reason) = authorize_principal_for_route(&route.auth, auth_ctx) {
-            let mut resp = json_response(StatusCode::FORBIDDEN, &json!({ "error": reason }));
-            apply_browser_security_headers(&mut resp);
-            return resp;
+            return json_response(StatusCode::FORBIDDEN, &json!({ "error": reason }));
         }
     }
 
     // STEP F: Handler dispatch -> Ported / 501 (`engine_route_unported`) / 404 (`not_found`).
-    let mut resp = match (method.clone(), path.as_str()) {
+    match (method.clone(), path) {
         (Method::GET, "/api/system/health") => handle_system_health(&state),
         (Method::GET, "/api/system/memory") => handle_system_memory(&state),
         (Method::GET, "/api/config") => handle_config(&state),
@@ -601,30 +642,15 @@ async fn handle_management_plane(
             handle_usage(&state, &uri)
         }
         (Method::POST, SESSION_LOGOUT_PATH) => {
-            handle_session_logout(&state, &req_headers, &admission)
+            handle_session_logout(&state, req_headers, admission)
         }
-        _ if matched_contract.is_some() => unported_route_response(method.as_str(), &path),
+        _ if matched_contract.is_some() => unported_route_response(method.as_str(), path),
         _ => HostError::from(RouteError::NotFound {
             method: method.as_str().to_owned(),
-            path,
+            path: path.to_owned(),
         })
         .to_http_response(None),
-    };
-
-    // Local-read capability responses carry the signed attestation proof over the request nonce.
-    if admission.principal == ManagementPrincipal::LocalReadCapability
-        && let (Some(secret), Some(nonce)) = (
-            state.attestation_secret(),
-            admission.local_read_nonce.as_deref(),
-        )
-        && let Some(proof) = attestation::proof(secret, nonce, std::process::id(), state.port())
-        && let Ok(val) = HeaderValue::from_str(&proof)
-    {
-        resp.headers_mut().insert(attestation::PROOF_HEADER, val);
     }
-
-    apply_browser_security_headers(&mut resp);
-    resp
 }
 
 fn handle_gui_pair_grant_route(
@@ -715,11 +741,6 @@ fn handle_session_logout(
     json_response(StatusCode::OK, &json!({ "ok": true }))
 }
 
-fn with_sec(mut resp: Response<RespBody>) -> Response<RespBody> {
-    apply_browser_security_headers(&mut resp);
-    resp
-}
-
 fn with_mgmt_cors(
     mut resp: Response<RespBody>,
     req_headers: &HeaderMap,
@@ -776,96 +797,88 @@ async fn handle_opencodex_session(
     }
 
     if method == Method::POST {
-        if declared_exceeds(&req_headers, GUI_PAIRING_EXCHANGE_BODY_LIMIT) {
-            return with_mgmt_cors(
-                json_response(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    &json!({ "error": "pairing exchange body too large" }),
-                ),
-                &req_headers,
-                &peer,
-                &state,
-            );
-        }
-        let body = match tokio::time::timeout(
-            REQUEST_BODY_READ_TIMEOUT,
-            read_bounded_body(
-                req.into_body(),
-                &state.request_bytes,
-                GUI_PAIRING_EXCHANGE_BODY_LIMIT,
-            ),
-        )
-        .await
-        {
-            Ok(Ok((b, _permit))) => b,
-            Ok(Err(RequestBodyError::TooLarge)) => {
-                return with_mgmt_cors(
-                    json_response(
-                        StatusCode::PAYLOAD_TOO_LARGE,
-                        &json!({ "error": "pairing exchange body too large" }),
-                    ),
-                    &req_headers,
-                    &peer,
-                    &state,
-                );
-            }
-            _ => {
-                return with_mgmt_cors(
-                    json_response(
-                        StatusCode::BAD_REQUEST,
-                        &json!({ "error": "invalid pairing exchange body" }),
-                    ),
-                    &req_headers,
-                    &peer,
-                    &state,
-                );
-            }
-        };
-        let Some(grant) = parse_strict_pairing_body(&body) else {
-            return with_mgmt_cors(
-                json_response(
-                    StatusCode::BAD_REQUEST,
-                    &json!({ "error": "invalid pairing exchange body" }),
-                ),
-                &req_headers,
-                &peer,
-                &state,
-            );
-        };
-        let resp = match state.auth_runtime().pairing.consume_grant(
-            &method,
-            &req_headers,
-            &grant,
-            &peer,
-            &state.config,
-            state.proxy_declaration(),
-            state.port(),
-            &state.auth_runtime().sessions,
-            now_ms,
-        ) {
-            ConsumePairingOutcome::Session(boot) => session_bootstrap_response(&boot),
-            ConsumePairingOutcome::RateLimited(refusal) => {
-                let mut r = json_response(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    &json!({ "error": "pairing exchange refused" }),
-                );
-                if let Ok(v) = HeaderValue::from_str(&refusal.retry_after_seconds.to_string()) {
-                    r.headers_mut().insert(RETRY_AFTER, v);
-                }
-                r
-            }
-            ConsumePairingOutcome::Unauthorized => Response::builder()
-                .status(StatusCode::UNAUTHORIZED)
-                .header(CACHE_CONTROL, "no-store")
-                .body(full_bytes_body(Bytes::new()))
-                .expect("valid 401 pairing response"),
-        };
+        let resp =
+            handle_opencodex_session_post(&state, req, &peer, &method, &req_headers, now_ms).await;
         return with_mgmt_cors(resp, &req_headers, &peer, &state);
     }
 
     let mut resp = not_found_response(method.as_str(), "/opencodex-session");
     apply_data_plane_cors(&mut resp, &req_headers, &state.config, state.port());
     resp
+}
+
+async fn handle_opencodex_session_post(
+    state: &HostState,
+    req: Request<Incoming>,
+    peer: &RequestPeerSnapshot,
+    method: &Method,
+    req_headers: &HeaderMap,
+    now_ms: i64,
+) -> Response<RespBody> {
+    if declared_exceeds(req_headers, GUI_PAIRING_EXCHANGE_BODY_LIMIT) {
+        return json_response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            &json!({ "error": "pairing exchange body too large" }),
+        );
+    }
+    let body = match tokio::time::timeout(
+        REQUEST_BODY_READ_TIMEOUT,
+        read_bounded_body(
+            req.into_body(),
+            &state.request_bytes,
+            GUI_PAIRING_EXCHANGE_BODY_LIMIT,
+        ),
+    )
+    .await
+    {
+        Ok(Ok((b, _permit))) => b,
+        Ok(Err(RequestBodyError::TooLarge)) => {
+            return json_response(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                &json!({ "error": "pairing exchange body too large" }),
+            );
+        }
+        _ => {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({ "error": "invalid pairing exchange body" }),
+            );
+        }
+    };
+    let Some(grant) = parse_strict_pairing_body(&body) else {
+        return json_response(
+            StatusCode::BAD_REQUEST,
+            &json!({ "error": "invalid pairing exchange body" }),
+        );
+    };
+    match state.auth_runtime().pairing.consume_grant(
+        method,
+        req_headers,
+        &grant,
+        peer,
+        &state.config,
+        state.proxy_declaration(),
+        state.port(),
+        &state.auth_runtime().sessions,
+        now_ms,
+    ) {
+        ConsumePairingOutcome::Session(boot) => session_bootstrap_response(&boot),
+        ConsumePairingOutcome::RateLimited(refusal) => {
+            let mut r = json_response(
+                StatusCode::TOO_MANY_REQUESTS,
+                &json!({ "error": "pairing exchange refused" }),
+            );
+            if let Ok(v) = HeaderValue::from_str(&refusal.retry_after_seconds.to_string()) {
+                r.headers_mut().insert(RETRY_AFTER, v);
+            }
+            r
+        }
+        ConsumePairingOutcome::Unauthorized => Response::builder()
+            .status(StatusCode::UNAUTHORIZED)
+            .header(CACHE_CONTROL, "no-store")
+            .body(full_bytes_body(Bytes::new()))
+            .expect("valid 401 pairing response"),
+    }
 }
 
 pub async fn read_request_body(
@@ -913,10 +926,22 @@ async fn handle_data_plane_responses(
     req: Request<Incoming>,
 ) -> Response<RespBody> {
     let port = state.port();
+    let req_headers = req.headers().clone();
     let mut resp = if state.is_draining() {
         let req_id = state.next_request_id();
         HostError::from(RequestBodyError::Draining).to_http_response(Some(&req_id))
-    } else if !has_single_json_content_type(req.headers()) {
+    } else if !is_data_plane_authorized(&req_headers, &state.config, false) {
+        json_response(
+            StatusCode::UNAUTHORIZED,
+            &json!({
+                "error": {
+                    "type": "authentication_error",
+                    "code": "authentication_error",
+                    "message": "opencodex API key required",
+                }
+            }),
+        )
+    } else if !has_single_json_content_type(&req_headers) {
         let req_id = state.next_request_id();
         HostError::from(RequestBodyError::UnsupportedMediaType).to_http_response(Some(&req_id))
     } else {
@@ -934,6 +959,7 @@ async fn handle_data_plane_responses(
         }
     };
     apply_data_plane_cors_headers(&mut resp, port);
+    apply_data_plane_cors(&mut resp, &req_headers, &state.config, port);
     resp
 }
 

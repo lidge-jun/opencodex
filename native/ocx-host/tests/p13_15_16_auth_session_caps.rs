@@ -23,17 +23,18 @@ use ocx_host::attestation;
 use ocx_host::auth::capability::{
     ACCOUNT_SWITCH_BODY_HEADER, ASIDE_SYNC_CAPABILITY_HEADER, ASIDE_SYNC_EXPECTED_PID_HEADER,
     ASIDE_SYNC_EXPIRES_AT_HEADER, ASIDE_SYNC_NONCE_HEADER, ASIDE_SYNC_PATH,
-    DESKTOP_SNAPSHOT_BODY_HEADER, DESKTOP_SNAPSHOT_PATH, GUI_PAIR_BROWSER_ORIGIN_HEADER,
-    GUI_PAIR_CAPABILITY_HEADER, GUI_PAIR_EXPECTED_PID_HEADER, GUI_PAIR_EXPIRES_AT_HEADER,
-    GUI_PAIR_NONCE_HEADER, GUI_PAIR_PATH, LOCAL_CAPABILITY_HEADER, LOCAL_EXPECTED_PID_HEADER,
-    LOCAL_EXPIRES_AT_HEADER, LOCAL_NONCE_HEADER, PROVIDER_RELOAD_CAPABILITY_HEADER,
-    PROVIDER_RELOAD_EXPECTED_PID_HEADER, PROVIDER_RELOAD_EXPIRES_AT_HEADER,
-    PROVIDER_RELOAD_NAME_HEADER, PROVIDER_RELOAD_NONCE_HEADER, PROVIDER_RELOAD_PATH,
-    SYSTEM_RESTART_CAPABILITY_HEADER, SYSTEM_RESTART_EXPECTED_PID_HEADER,
-    SYSTEM_RESTART_NONCE_HEADER, SYSTEM_RESTART_PATH, create_gui_pair_capability,
-    create_local_account_switch_capability, create_local_aside_sync_capability,
-    create_local_desktop_snapshot_capability, create_local_provider_reload_capability,
-    create_local_read_capability, create_system_restart_capability, sha256_base64url,
+    CAPABILITIES_PROOF_HEADER, DESKTOP_SNAPSHOT_BODY_HEADER, DESKTOP_SNAPSHOT_PATH,
+    GUI_PAIR_BROWSER_ORIGIN_HEADER, GUI_PAIR_CAPABILITY_HEADER, GUI_PAIR_EXPECTED_PID_HEADER,
+    GUI_PAIR_EXPIRES_AT_HEADER, GUI_PAIR_NONCE_HEADER, GUI_PAIR_PATH, LOCAL_CAPABILITY_HEADER,
+    LOCAL_EXPECTED_PID_HEADER, LOCAL_EXPIRES_AT_HEADER, LOCAL_NONCE_HEADER,
+    PROVIDER_RELOAD_CAPABILITY_HEADER, PROVIDER_RELOAD_EXPECTED_PID_HEADER,
+    PROVIDER_RELOAD_EXPIRES_AT_HEADER, PROVIDER_RELOAD_NAME_HEADER, PROVIDER_RELOAD_NONCE_HEADER,
+    PROVIDER_RELOAD_PATH, SYSTEM_CAPABILITIES_PATH, SYSTEM_RESTART_CAPABILITY_HEADER,
+    SYSTEM_RESTART_EXPECTED_PID_HEADER, SYSTEM_RESTART_NONCE_HEADER, SYSTEM_RESTART_PATH,
+    create_capabilities_proof, create_gui_pair_capability, create_local_account_switch_capability,
+    create_local_aside_sync_capability, create_local_desktop_snapshot_capability,
+    create_local_provider_reload_capability, create_local_read_capability,
+    create_system_restart_capability, sha256_base64url,
 };
 use ocx_host::auth::csrf::{HEADER_CSRF_TOKEN, HEADER_GUI_ORIGIN};
 use ocx_host::auth::pairing::GUI_PAIR_INTENT_HEADER;
@@ -750,6 +751,37 @@ async fn p13_16_all_seven_one_time_capabilities_enforce_single_use_and_scope() {
     )
     .await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+    // 7. `local-read` on `/api/system/capabilities` emits signed `x-opencodex-capabilities-proof`.
+    let n_cap = attestation::create_secret().unwrap();
+    let c_cap = create_local_read_capability(
+        &secret,
+        &n_cap,
+        "GET",
+        SYSTEM_CAPABILITIES_PATH,
+        pid,
+        port,
+        exp,
+    )
+    .unwrap();
+    let (st, hdrs, body) = send(
+        port,
+        Method::GET,
+        SYSTEM_CAPABILITIES_PATH,
+        &[
+            (LOCAL_EXPECTED_PID_HEADER, pid_str.as_str()),
+            (LOCAL_NONCE_HEADER, n_cap.as_str()),
+            (LOCAL_EXPIRES_AT_HEADER, exp_str.as_str()),
+            (LOCAL_CAPABILITY_HEADER, c_cap.as_str()),
+        ],
+        Bytes::new(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_IMPLEMENTED);
+    let expected_cap_proof =
+        create_capabilities_proof(&secret, &n_cap, pid, port, st.as_u16(), &body).unwrap();
+    assert_eq!(hdrs[CAPABILITIES_PROOF_HEADER], expected_cap_proof.as_str());
+    assert!(hdrs.contains_key(attestation::PROOF_HEADER));
 
     server.shutdown().await;
 }
