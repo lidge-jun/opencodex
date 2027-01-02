@@ -480,10 +480,11 @@
     "path": "ocx-wasm-bridge.md",
     "tier": 3,
     "title": "Pure Core WASM Brain and TypeScript Bridge",
-    "scope": "Zero-I/O Rust core (ocx-protocol, quota parser, pool selector, circuit breaker, credential generation), JSON ABI, optional WASM/TS parity bridge, and shared answer vectors.",
+    "scope": "Zero-I/O Rust core (ocx-protocol, quota parser, pool selector, circuit breaker, credential generation, client config patchers, client projection/frontmatter/fence, deep-link validator), JSON ABI, hub client capability facts, optional WASM/TS parity bridge, and shared answer vectors.",
     "documents": [
       "native/ocx-core-wasm/",
       "native/ocx-e2e/vectors/",
+      "src/hub/",
       "src/lib/"
     ]
   }

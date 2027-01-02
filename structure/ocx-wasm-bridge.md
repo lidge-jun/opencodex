@@ -43,6 +43,25 @@ multi-account pool selection, and a sans-IO circuit breaker.
   Each patcher preserves comments, sibling key order, indentation, quoting, BOM, and line endings,
   guarantees 0-byte round-trip restoration when removing owned entries (with SHA-256 absent-EOF-newline
   provenance), and fails closed without corruption on duplicate keys, comment conflicts, or malformed syntax.
+- `native/ocx-core-wasm/src/client_project/mod.rs` provides pure, zero-I/O canonical MCP server
+  validation and 8-client projection (`mcp.rs` for Claude Code, Codex, Gemini CLI, Grok Build, OpenCode,
+  OpenClaw, Hermes, and Kimi Code, rejecting unknown keys and mixed transport keys), `SKILL.md` YAML
+  frontmatter parsing and skill tree path/symlink/Windows-reserved-name/case-collision validation
+  (`frontmatter.rs`), and lossless `<!-- opencodex:begin prompt=<id> -->` / `<!-- opencodex:end -->`
+  prompt section fencing with 0-byte round-trip removal (`fence.rs`). Exposed over the JSON ABI via
+  `client_project_mcp`, `client_parse_mcp`, `client_parse_frontmatter`, `client_validate_skill_paths`,
+  and `client_fence_prompt`.
+- `native/ocx-core-wasm/src/client_link.rs` implements the pure, zero-I/O `ocx://v1/import?data=<base64url JSON>`
+  deep-link parser and security validator (`client_parse_link` ABI op). It enforces `schema = 1`,
+  `1..=8` items of kind `mcp | skill | prompt | provider`, a 16 KiB decoded ceiling, strict UTF-8 and
+  duplicate-key/unknown-key rejection, forbids `enabled`, environment-variable interpolation
+  (`${NAME}`, `$NAME`, `%NAME%`, `{env:...}`), secret/token-helper keys, literal values in `env`/`headers`
+  (names only), UNC paths, relative `cwd`, non-http/https URLs, URL userinfo, and unpinned skill sources
+  (requiring `github.com`, a 40-hex commit SHA, and a safe relative path), while never echoing raw
+  untrusted values in rejection messages.
+- `src/hub/client-facts.ts` records the verified vs unverified capability table across the 8 hub clients
+  (MCP config formats, container paths, transports, key shapes, skills directories, and global prompt
+  files), enforcing that unverified cells default to unsupported (`supported: false`).
 - `native/ocx-core-wasm/src/cost.rs` implements pure token-to-cost math (base/cache read/5m & 1h
   cache write, optional reasoning/audio/image modalities, long-context tier thresholds, custom user
   overlays, missing-price handling, credit billing, provider-reported cost summation, and
@@ -171,8 +190,10 @@ tests/e2e-style/parity-harness-recorder.test.ts checks the real HTTP exchange an
 - `native/ocx-core-wasm/tests/` covers circuit-breaker lifecycles, pool preflight and quota
   parsing, the inputs that `goat2-usage` alone answers differently (`quota_goat2.rs`),
   protocol JSON ABI, surgical client config patching across all supported formats (`client_patch.rs`),
-  the `ocx-core-wasm-wasi` stdin/stdout binary, and the shared golden corpus in
-  `native/ocx-e2e/vectors/wasm/golden_parity_vectors.json`.
+  8-client MCP projection, skill frontmatter/path validation, prompt fencing, and deep-link security
+  validation (`client_project_and_link.rs`), the `ocx-core-wasm-wasi` stdin/stdout binary, and the
+  shared golden corpus in `native/ocx-e2e/vectors/wasm/golden_parity_vectors.json`.
+- tests/hub/client-facts.test.ts verifies the 8-client capability matrix and the unverified-defaults-to-unsupported invariant.
 - `native/ocx-e2e/vectors/` holds the answers both languages must give for account selection, 429
   failover, quota parsing, the circuit breaker and credential generations.
   native/ocx-core-wasm/tests/shared_vectors.rs and tests/lib/ocx-core-shared-vectors.test.ts read

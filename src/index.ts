@@ -8,6 +8,24 @@ export { createGoogleAdapter } from "./adapters/google";
 export { createOpenAIChatAdapter } from "./adapters/openai-chat";
 export { createResponsesPassthroughAdapter } from "./adapters/openai-responses/passthrough";
 export { loadConfig, saveConfig } from "./config";
+export {
+  HUB_CLIENT_FACTS,
+  HUB_CLIENT_IDS,
+  getHubClientFacts,
+  isHubCapabilitySupported,
+  listHubClientFacts,
+  supportsMcpTransport,
+} from "./hub/client-facts";
+export type {
+  CapabilityFact,
+  FactVerificationStatus,
+  HubClientFacts,
+  HubClientId,
+  HubConfigFormat,
+  HubMcpFacts,
+  HubMcpTransport,
+  PathCapabilityFact,
+} from "./hub/client-facts";
 export type { ProviderAdapter } from "./adapters/base";
 export type {
   OcxConfig,
