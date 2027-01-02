@@ -110,7 +110,7 @@ describe("shared answer vectors", () => {
   });
 });
 
-const LIVE_GROUP: Record<ModelFamily, string> = { gemini: "gemini", claude_gpt: "3p", other: "other" };
+const LIVE_GROUP: Record<ModelFamily, string> = { gemini: "gemini", claude_gpt: "3p", grok: "grok", muse: "muse", other: "other" };
 
 /** The reading for the live selector, which never gets two groups of one family: the live parser merges them by window. */
 function liveQuota(quota: UnifiedAccountQuota | undefined): LiveQuota | undefined {

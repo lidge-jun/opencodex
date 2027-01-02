@@ -20,8 +20,10 @@ export const WASI_EFAULT = 21;
 export const WASI_ENOSPC = 28;
 
 export type QuotaStatus = "ok" | "needs_login" | "not_eligible" | "unavailable" | "error";
-export type QuotaSource = "agy_usage_json" | "agy_print_usage";
-export type ModelFamily = "gemini" | "claude_gpt" | "other";
+export type QuotaSource =
+  | "agy_usage_json" | "agy_print_usage" | "claude_get_usage"
+  | "codex_rate_limits" | "grok_billing_credits" | "muse_usage_read";
+export type ModelFamily = "gemini" | "claude_gpt" | "grok" | "muse" | "other";
 export type QuotaWindow = "five_hour" | "weekly" | "other";
 export type SelectionStrategy = "sticky_cache" | "round_robin" | "least_used" | "pinned";
 export type SelectionReason =
@@ -32,9 +34,11 @@ export type CircuitOutcome = "success" | "failure" | "probe_cancelled";
 export type CircuitAdmissionReason = "closed" | "half_open_probe" | "open_cooldown" | "half_open_probe_limit";
 
 export interface QuotaBucket { id: string; window: QuotaWindow; remainingFraction: number; resetAtMs?: number; }
-export interface QuotaGroup { family: ModelFamily; name: string; buckets: QuotaBucket[]; }
+export interface QuotaGroup { family: ModelFamily; name: string; informational?: boolean; buckets: QuotaBucket[]; }
+export interface AccountRefusal { untilMs?: number; }
 export interface UnifiedAccountQuota {
-  provider: string; status: QuotaStatus; source?: QuotaSource; checkedAtMs: number; groups: QuotaGroup[]; detail?: string;
+  provider: string; status: QuotaStatus; source?: QuotaSource; checkedAtMs: number; groups: QuotaGroup[];
+  refused?: AccountRefusal; detail?: string;
   /** The reading is old or a newer attempt failed. Absent means current. */
   stale?: boolean;
 }
@@ -241,8 +245,11 @@ export function errEnvelope<T = never>(code: string, message: string): AbiRespon
 export const errFrom = <T = never>(error: AbiError): AbiResponse<T> => errEnvelope(error.code, error.message);
 
 export const QUOTA_STATUSES = new Set<QuotaStatus>(["ok", "needs_login", "not_eligible", "unavailable", "error"]);
-export const QUOTA_SOURCES = new Set<QuotaSource>(["agy_usage_json", "agy_print_usage"]);
-export const MODEL_FAMILIES = new Set<ModelFamily>(["gemini", "claude_gpt", "other"]);
+export const QUOTA_SOURCES = new Set<QuotaSource>([
+  "agy_usage_json", "agy_print_usage", "claude_get_usage",
+  "codex_rate_limits", "grok_billing_credits", "muse_usage_read",
+]);
+export const MODEL_FAMILIES = new Set<ModelFamily>(["gemini", "claude_gpt", "grok", "muse", "other"]);
 export const QUOTA_WINDOWS = new Set<QuotaWindow>(["five_hour", "weekly", "other"]);
 export const STRATEGIES = new Set<SelectionStrategy>(["sticky_cache", "round_robin", "least_used", "pinned"]);
 export const CIRCUIT_STATES = new Set<CircuitState>(["closed", "open", "half_open"]);

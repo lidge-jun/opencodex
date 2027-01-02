@@ -22,11 +22,11 @@ use crate::contracts::ids::ProviderInstanceId;
 use crate::engine_api::ProbeUsageUpdate;
 use crate::env::{ProxyConfig, agy_acp_network_env, current_host_env};
 use crate::usage_cli::{ProbeFailure, account_quota, resolve_profile};
-use crate::usage_types::{ModelFamily, QuotaGroup, QuotaSource, UnifiedAccountQuota};
 use crate::usage_wire::quota_groups;
 use goat2_usage::time::rfc3339_ms;
 use goat2_usage::usage::{ProviderUsageSnapshot, ProviderUsageStatus};
 use goat2_usage::usage_grok::grok_usage_response_to_snapshot;
+use ocx_core_wasm::quota::{ModelFamily, QuotaGroup, QuotaSource, UnifiedAccountQuota};
 
 pub const GROK_PROVIDER: &str = "grok";
 pub const GROK_USAGE_URL: &str = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";

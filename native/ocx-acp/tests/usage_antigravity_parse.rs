@@ -75,6 +75,18 @@ fn both_commands_map_to_the_same_groups() {
         ]
     );
     assert_eq!(groups[1].name, "Claude and GPT models");
+    for source in [
+        QuotaSource::ClaudeGetUsage,
+        QuotaSource::CodexRateLimits,
+        QuotaSource::GrokBillingCredits,
+        QuotaSource::MuseUsageRead,
+    ] {
+        assert_eq!(
+            parse_usage_output(USAGE_JSON, source),
+            Err(UsageParseError::NotUsage),
+            "{source:?}"
+        );
+    }
 }
 
 #[test]

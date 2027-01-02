@@ -2,8 +2,8 @@ use serde_json::json as value;
 
 use super::*;
 use crate::test_http::{Answer, Request, Server, json};
-use crate::usage_types::QuotaStatus;
 use crate::usage_wire::now_ms;
+use ocx_core_wasm::quota::QuotaStatus;
 
 const KEY: &str = "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828";
 
@@ -413,7 +413,7 @@ fn grok_parser_edges_convert_percent_and_reject_unknown_answers() {
             "2026-12-01T00:00:00.000Z".to_string(),
         );
         let groups = crate::usage_wire::quota_groups(
-            crate::usage_types::ModelFamily::Grok,
+            ocx_core_wasm::quota::ModelFamily::Grok,
             &snapshot.windows,
             |_| ("Grok credits", false),
         );
@@ -434,7 +434,7 @@ fn grok_parser_edges_convert_percent_and_reject_unknown_answers() {
         "2026-12-01T00:00:00.000Z".to_string(),
     );
     let groups = crate::usage_wire::quota_groups(
-        crate::usage_types::ModelFamily::Grok,
+        ocx_core_wasm::quota::ModelFamily::Grok,
         &past.windows,
         |_| ("Grok credits", false),
     );

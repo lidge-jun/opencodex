@@ -8,7 +8,6 @@
 //! host can restrict the provider to local, interactive turns. In every mode the runtime
 //! approves no permission request and disables the CLI's local built-in tools.
 
-pub mod account_pool;
 pub mod binary;
 mod bounded_file;
 pub mod capture_catalog;
@@ -41,13 +40,11 @@ mod turn;
 mod turn_io;
 pub mod types;
 pub mod usage_antigravity;
-pub mod usage_antigravity_parse;
 pub mod usage_claude;
 pub mod usage_cli;
 pub mod usage_codex;
 pub mod usage_grok;
 pub mod usage_muse;
-pub mod usage_types;
 mod usage_wire;
 
 // These retained non-usage compatibility modules are still partial copies from goat2.
@@ -61,11 +58,6 @@ mod engine_api;
 mod port_seams;
 use port_seams::items;
 
-pub use account_pool::{
-    DEFAULT_MAX_FAILOVERS, PoolAccount, PoolRequestError, PoolSelectionDecision,
-    PoolSelectionRequest, QuotaTarget, SelectionReason, SelectionStrategy, SkipReason,
-    SkippedAccount, fail_over_after_429, select_account,
-};
 pub use binary::{
     AGY_ACP_MIN_VERSION, ExecutableIdentity, MAX_AGY_VERSION_OUTPUT_LENGTH, VersionProbeResult,
     parse_agy_version, read_executable_identity, version_at_least,
@@ -79,6 +71,16 @@ pub use env::{
     current_host_env,
 };
 pub use grok_sign_in::{GrokAuthFile, grok_sign_in};
+pub use ocx_core_wasm;
+pub use ocx_core_wasm::pool::{
+    DEFAULT_MAX_FAILOVERS, PoolAccount, PoolRequestError, PoolSelectionDecision,
+    PoolSelectionRequest, QuotaTarget, SIGN_IN_VERDICT_TTL_MS, SelectionReason, SelectionStrategy,
+    SkipReason, SkippedAccount, fail_over_after_429, select_account,
+};
+pub use ocx_core_wasm::quota::{
+    AccountRefusal, ModelFamily, QuotaBucket, QuotaGroup, QuotaSource, QuotaStatus, QuotaWindow,
+    UnifiedAccountQuota, UsageParseError, classify_usage_failure, parse_usage_output,
+};
 pub use options::{
     AcpConfigOption, AcpSelectValue, ModelPhase, ModelProof, ModelProofError, current_selection,
     effort_labels, find_selector, match_value, parse_config_options, prove_model,
@@ -117,16 +119,11 @@ pub use types::{
 pub use usage_antigravity::{
     AGY_USAGE_MIN_VERSION, ANTIGRAVITY_PROVIDER, AntigravityUsageProbe, DEFAULT_USAGE_BUDGET,
 };
-pub use usage_antigravity_parse::{UsageParseError, classify_usage_failure, parse_usage_output};
 pub use usage_claude::{CLAUDE_PROVIDER, ClaudeRateLimits, ClaudeUsageError, ClaudeUsageProbe};
 pub use usage_cli::CliProbeSettings;
 pub use usage_codex::{CODEX_PROVIDER, CodexRateLimits, CodexUsageProbe};
 pub use usage_grok::{GROK_PROVIDER, GrokUsageProbe};
 pub use usage_muse::{MUSE_PROVIDER, MuseUsage, MuseUsageProbe, parse_muse_usage};
-pub use usage_types::{
-    AccountRefusal, ModelFamily, QuotaBucket, QuotaGroup, QuotaSource, QuotaStatus, QuotaWindow,
-    UnifiedAccountQuota,
-};
 
 #[cfg(test)]
 mod claude_parsing_tests {

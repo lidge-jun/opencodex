@@ -193,6 +193,10 @@ pub fn select_account(
         }
         if let Some(quota) = &account.quota
             && (quota.checked_at_ms > MAX_SAFE_JS_INTEGER
+                || quota
+                    .refused
+                    .and_then(|refused| refused.until_ms)
+                    .is_some_and(|ms| ms > MAX_SAFE_JS_INTEGER)
                 || quota.groups.iter().flat_map(|g| &g.buckets).any(|b| {
                     b.reset_at_ms.is_some_and(|ms| ms > MAX_SAFE_JS_INTEGER)
                         || !b.remaining_fraction.is_finite()
@@ -382,10 +386,16 @@ fn sign_in_refusal(account: &PoolAccount, now_ms: u64) -> Option<SkipReason> {
 }
 
 fn exhausted_until(account: &PoolAccount, request: &PoolSelectionRequest) -> Option<Option<u64>> {
-    quota_reading(account)?
+    let quota = quota_reading(account)?;
+    quota
         .current_buckets(request.target.family, request.target.window, request.now_ms)
         .filter(|bucket| normalize_fraction(bucket.remaining_fraction) <= 0.0)
         .map(|bucket| bucket.reset_at_ms)
+        .chain(
+            quota
+                .refusal_at(request.now_ms)
+                .map(|refused| refused.until_ms),
+        )
         .reduce(|a, b| a.zip(b).map(|(a, b)| a.max(b)))
 }
 

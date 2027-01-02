@@ -21,9 +21,11 @@ use crate::binary::{
 use crate::env::{ProxyConfig, agy_acp_network_env, current_host_env, host_lookup};
 use crate::launch::WorkspaceGuard;
 use crate::process::{LaunchSpec, ManagedChild, ReapOptions, TurnWorkspace, resolve_program};
-use crate::usage_antigravity_parse::{UsageParseError, classify_usage_failure, parse_usage_output};
-use crate::usage_types::{QuotaGroup, QuotaSource, QuotaStatus, UnifiedAccountQuota};
 use crate::usage_wire::now_ms;
+use ocx_core_wasm::quota::{
+    QuotaGroup, QuotaSource, QuotaStatus, UnifiedAccountQuota, UsageParseError,
+    classify_usage_failure, parse_usage_output,
+};
 
 pub const ANTIGRAVITY_PROVIDER: &str = "antigravity";
 /// First release that answers `-p /usage` locally. An older CLI could send it to a model
@@ -100,6 +102,7 @@ impl AntigravityUsageProbe {
             groups,
             refused: None,
             detail,
+            stale: false,
         }
     }
 

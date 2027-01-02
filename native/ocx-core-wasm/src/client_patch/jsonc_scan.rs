@@ -605,21 +605,14 @@ fn is_valid_json5_primitive(token: &str) -> bool {
     if bytes.is_empty() {
         return false;
     }
+    if bytes[0] == b'0' && bytes.get(1).is_some_and(u8::is_ascii_digit) {
+        return false;
+    }
     let mut i = 0;
-    let has_int = if bytes[i] == b'0' {
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
         i += 1;
-        if i < bytes.len() && bytes[i].is_ascii_digit() {
-            return false;
-        }
-        true
-    } else if bytes[i].is_ascii_digit() {
-        while i < bytes.len() && bytes[i].is_ascii_digit() {
-            i += 1;
-        }
-        true
-    } else {
-        false
-    };
+    }
+    let has_int = i > 0;
     let mut has_frac = false;
     if i < bytes.len() && bytes[i] == b'.' {
         i += 1;

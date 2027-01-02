@@ -12,11 +12,15 @@ multi-account pool selection, and a sans-IO circuit breaker.
   `TurnReplaySeal`, `is_body_replay_veto`) and `native/goat2/crates/goat2-usage/`, which depends on
   `serde` and `serde_json` only. The library target performs no filesystem,
   network, environment, randomness, or wall-clock I/O.
-- `native/ocx-core-wasm/src/quota.rs` parses official `agy` usage JSON payloads with strict
+- `native/ocx-core-wasm/src/quota.rs` owns the shared Rust quota types (`UnifiedAccountQuota`,
+  `QuotaGroup` with `informational`, `AccountRefusal`, `QuotaBucket`, `ModelFamily`, `QuotaSource`,
+  `QuotaStatus`, `QuotaWindow`) and parses official `agy` usage JSON payloads with strict
   UTC ISO-8601 timestamps, finite-float clamping (`-0.0 -> 0.0`), and privacy-safe failure
   classification (`not_eligible`, `needs_login`, `error`). `goat2-usage` reads each bucket and its reset
   time. `quota.rs` keeps the groups, the first of equal ids, the exact fraction and the error codes, and it
   passes on only the UTC times that the TypeScript copy accepts, because `goat2-usage` accepts more.
+  `native/ocx-acp` and `native/ocx-child` reuse `ocx-core-wasm::quota` and `ocx-core-wasm::pool`
+  directly instead of maintaining duplicate Rust copies.
 - `native/ocx-core-wasm/src/circuit_breaker.rs` implements a deterministic `Closed -> Open -> Half-Open`
   circuit breaker with `failureThreshold`, `successThreshold`, `openTimeoutMs`,
   `halfOpenMaxProbes` concurrency caps, monotonic `generation` fencing, double-settlement

@@ -41,12 +41,16 @@ pub enum QuotaStatus {
     Error,
 }
 
-/// Official command whose output produced the quota snapshot.
+/// Official command or endpoint whose output produced the quota snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QuotaSource {
     AgyUsageJson,
     AgyPrintUsage,
+    ClaudeGetUsage,
+    CodexRateLimits,
+    GrokBillingCredits,
+    MuseUsageRead,
 }
 
 /// Models sharing a quota limit group.
@@ -55,6 +59,8 @@ pub enum QuotaSource {
 pub enum ModelFamily {
     Gemini,
     ClaudeGpt,
+    Grok,
+    Muse,
     Other,
 }
 
@@ -67,13 +73,18 @@ impl ModelFamily {
         } else if ["claude", "gpt", "opus", "sonnet"]
             .iter()
             .any(|name| lower.contains(name))
-            || lower
-                .split(|c: char| !c.is_ascii_alphanumeric())
-                .any(|word| word == "3p")
         {
             Self::ClaudeGpt
         } else {
-            Self::Other
+            lower
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .find_map(|word| match word {
+                    "3p" => Some(Self::ClaudeGpt),
+                    "grok" => Some(Self::Grok),
+                    "muse" => Some(Self::Muse),
+                    _ => None,
+                })
+                .unwrap_or(Self::Other)
         }
     }
 }
@@ -99,6 +110,36 @@ pub struct QuotaBucket {
     pub reset_at_ms: Option<u64>,
 }
 
+impl QuotaBucket {
+    /// A bucket from a provider that reports how many percent are used. `None` when the
+    /// number is not finite. Values outside 0 to 100 are clamped.
+    pub fn from_used_percent(
+        id: impl Into<String>,
+        window: QuotaWindow,
+        used_percent: f64,
+        reset_at_ms: Option<u64>,
+    ) -> Option<Self> {
+        used_percent.is_finite().then(|| Self {
+            id: id.into(),
+            window,
+            remaining_fraction: normalize_fraction(
+                (100.0 - used_percent.clamp(0.0, 100.0)) / 100.0,
+            ),
+            reset_at_ms,
+        })
+    }
+
+    /// The remaining fraction at `now_ms`. A window whose reset has passed since the check
+    /// counts as full.
+    pub fn remaining_at(&self, now_ms: u64) -> f64 {
+        if self.reset_at_ms.is_some_and(|reset| reset <= now_ms) {
+            1.0
+        } else {
+            normalize_fraction(self.remaining_fraction)
+        }
+    }
+}
+
 /// Normalize a fraction into `[0.0, 1.0]` with `-0.0 -> 0.0` and non-finite -> `0.0`.
 pub(crate) fn normalize_fraction(value: f64) -> f64 {
     if !value.is_finite() {
@@ -114,7 +155,20 @@ pub(crate) fn normalize_fraction(value: f64) -> f64 {
 pub struct QuotaGroup {
     pub family: ModelFamily,
     pub name: String,
+    /// Limits worth showing that do not decide whether the account can be used, such as the
+    /// weekly limit of a single model or a spending cap beside the plan. Account selection
+    /// ignores them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub informational: bool,
     pub buckets: Vec<QuotaBucket>,
+}
+
+/// Account-level refusal from the provider regardless of individual bucket readings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountRefusal {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until_ms: Option<u64>,
 }
 
 /// Provider-neutral quota snapshot of one account at `checked_at_ms`.
@@ -128,6 +182,8 @@ pub struct UnifiedAccountQuota {
     pub checked_at_ms: u64,
     pub groups: Vec<QuotaGroup>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<AccountRefusal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     /// The reading is old or a newer attempt failed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -135,6 +191,26 @@ pub struct UnifiedAccountQuota {
 }
 
 impl UnifiedAccountQuota {
+    /// The account-level refusal that still applies at `now_ms`.
+    pub fn refusal_at(&self, now_ms: u64) -> Option<AccountRefusal> {
+        self.refused
+            .filter(|refused| refused.until_ms.is_none_or(|until| until > now_ms))
+    }
+
+    /// The buckets that limit `family`, optionally narrowed to one window. Informational groups
+    /// are left out.
+    pub fn buckets_for(
+        &self,
+        family: ModelFamily,
+        window: Option<QuotaWindow>,
+    ) -> impl Iterator<Item = &QuotaBucket> {
+        self.groups
+            .iter()
+            .filter(move |group| group.family == family && !group.informational)
+            .flat_map(|group| &group.buckets)
+            .filter(move |bucket| window.is_none_or(|wanted| bucket.window == wanted))
+    }
+
     /// The buckets limiting `family`, optionally narrowed to one `window`, that still say something at
     /// `now_ms`. When several groups share the family, a later one adds only the windows that no earlier one
     /// has, because the live parser merges them that way. A window past its reset has refilled since the
@@ -148,7 +224,7 @@ impl UnifiedAccountQuota {
         let mut seen = (false, false);
         self.groups
             .iter()
-            .filter(move |group| group.family == family)
+            .filter(move |group| group.family == family && !group.informational)
             .flat_map(move |group| {
                 let earlier = seen;
                 let has = |wanted| group.buckets.iter().any(|bucket| bucket.window == wanted);
@@ -197,6 +273,12 @@ pub fn parse_usage_output(
     stdout: &str,
     source: QuotaSource,
 ) -> Result<Vec<QuotaGroup>, UsageParseError> {
+    if !matches!(
+        source,
+        QuotaSource::AgyUsageJson | QuotaSource::AgyPrintUsage
+    ) {
+        return Err(UsageParseError::NotUsage);
+    }
     let output: Value =
         serde_json::from_str(stdout.trim()).map_err(|_| UsageParseError::NotUsage)?;
     match output.get("num_turns") {
@@ -242,6 +324,7 @@ fn parse_group(group: &Value) -> Option<QuotaGroup> {
     Some(QuotaGroup {
         family,
         name,
+        informational: false,
         buckets,
     })
 }

@@ -1,8 +1,8 @@
 import {
   MAX_LABEL_CHARS, MAX_SAFE_JS_INTEGER, MODEL_FAMILIES, QUOTA_SOURCES, QUOTA_STATUSES, QUOTA_WINDOWS,
   decOk, decodeEnum, decodeOptEnum, decodeOptStr, decodeOptU64, errEnvelope, invalidJson, isNonNegInt,
-  isPlainObject, normalizeFraction, okEnvelope, type AbiResponse, type DecodeResult, type ModelFamily,
-  type QuotaBucket, type QuotaGroup, type QuotaSource, type QuotaStatus, type QuotaWindow,
+  isPlainObject, normalizeFraction, okEnvelope, type AbiResponse, type AccountRefusal, type DecodeResult,
+  type ModelFamily, type QuotaBucket, type QuotaGroup, type QuotaSource, type QuotaStatus, type QuotaWindow,
   type UnifiedAccountQuota,
 } from "./ocx-wasm-contract";
 
@@ -38,6 +38,9 @@ function decodeQuotaGroup(raw: unknown): DecodeResult<QuotaGroup> {
   const family = decodeEnum(raw.family, MODEL_FAMILIES, "quota group family is invalid");
   if (!family.ok) return family;
   if (typeof raw.name !== "string") return invalidJson("quota group name must be a string");
+  if (raw.informational !== undefined && typeof raw.informational !== "boolean") {
+    return invalidJson("quota group informational must be a boolean");
+  }
   if (!Array.isArray(raw.buckets)) return invalidJson("quota group buckets must be an array");
   const buckets: QuotaBucket[] = [];
   for (const b of raw.buckets) {
@@ -45,7 +48,12 @@ function decodeQuotaGroup(raw: unknown): DecodeResult<QuotaGroup> {
     if (!dec.ok) return dec;
     buckets.push(dec.value);
   }
-  return decOk({ family: family.value, name: raw.name, buckets });
+  return decOk({
+    family: family.value,
+    name: raw.name,
+    ...(raw.informational === true ? { informational: true } : {}),
+    buckets,
+  });
 }
 
 export function decodeUnifiedQuota(raw: unknown): DecodeResult<UnifiedAccountQuota> {
@@ -63,6 +71,13 @@ export function decodeUnifiedQuota(raw: unknown): DecodeResult<UnifiedAccountQuo
     if (!dec.ok) return dec;
     groups.push(dec.value);
   }
+  let refused: AccountRefusal | undefined;
+  if (raw.refused !== undefined && raw.refused !== null) {
+    if (!isPlainObject(raw.refused)) return invalidJson("quota.refused must be an object");
+    const untilMs = decodeOptU64(raw.refused, "untilMs");
+    if (!untilMs.ok) return untilMs;
+    refused = untilMs.value !== undefined ? { untilMs: untilMs.value } : {};
+  }
   const detail = decodeOptStr(raw, "detail");
   if (!detail.ok) return detail;
   if (raw.stale !== undefined && typeof raw.stale !== "boolean") return invalidJson("quota.stale must be a boolean");
@@ -72,6 +87,7 @@ export function decodeUnifiedQuota(raw: unknown): DecodeResult<UnifiedAccountQuo
     ...(source.value !== undefined ? { source: source.value } : {}),
     checkedAtMs: raw.checkedAtMs,
     groups,
+    ...(refused !== undefined ? { refused } : {}),
     ...(detail.value !== undefined ? { detail: detail.value } : {}),
     ...(raw.stale === true ? { stale: true } : {}),
   });
@@ -80,11 +96,11 @@ export function decodeUnifiedQuota(raw: unknown): DecodeResult<UnifiedAccountQuo
 export function classifyModelFamily(text: string): ModelFamily {
   const lower = text.toLowerCase();
   if (lower.includes("gemini")) return "gemini";
-  if (
-    ["claude", "gpt", "opus", "sonnet"].some(name => lower.includes(name))
-    || lower.split(/[^a-z0-9]+/).includes("3p")
-  ) {
-    return "claude_gpt";
+  if (["claude", "gpt", "opus", "sonnet"].some(name => lower.includes(name))) return "claude_gpt";
+  for (const word of lower.split(/[^a-z0-9]+/)) {
+    if (word === "3p") return "claude_gpt";
+    if (word === "grok") return "grok";
+    if (word === "muse") return "muse";
   }
   return "other";
 }
@@ -180,6 +196,7 @@ export function parseAntigravityUsageOutput(
   source: QuotaSource,
 ): AbiResponse<{ groups: QuotaGroup[] }> {
   const notUsage = () => errEnvelope<{ groups: QuotaGroup[] }>("not_usage", "output is not a valid usage JSON response");
+  if (source !== "agy_usage_json" && source !== "agy_print_usage") return notUsage();
   let output: unknown;
   try { output = JSON.parse(stdout.trim()); } catch { return notUsage(); }
   if (!isPlainObject(output)) return notUsage();

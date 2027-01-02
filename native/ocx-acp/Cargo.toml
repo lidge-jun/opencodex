@@ -25,6 +25,7 @@ jsonschema = { version = "0.67", default-features = false }
 # An unchanged upstream crate. native/BUILDING.md says how to update it.
 goat2-secret-redaction = { path = "../goat2/crates/goat2-secret-redaction" }
 goat2-usage = { path = "../goat2/crates/goat2-usage" }
+ocx-core-wasm = { path = "../ocx-core-wasm" }
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl"] }
 # The same release and TLS stack as the desktop shell. Both root stores are loaded, so the
 # request works behind a company certificate and in a container without a system store.

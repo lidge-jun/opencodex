@@ -983,6 +983,7 @@ dependencies = [
  "goat2-secret-redaction",
  "goat2-usage",
  "jsonschema",
+ "ocx-core-wasm",
  "process-wrap",
  "regex",
  "reqwest",

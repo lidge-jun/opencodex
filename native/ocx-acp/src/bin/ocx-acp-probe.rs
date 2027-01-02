@@ -297,6 +297,7 @@ mod tests {
             groups: Vec::new(),
             refused: None,
             detail: Some(detail.to_string()),
+            stale: false,
         }
     }
 

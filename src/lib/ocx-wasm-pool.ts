@@ -2,7 +2,7 @@ import {
   DEFAULT_MAX_FAILOVERS, MODEL_FAMILIES, QUOTA_WINDOWS, SIGN_IN_VERDICT_TTL_MS, STRATEGIES,
   createDefaultCircuitConfig, decOk, decodeEnum, decodeOptEnum, decodeOptStr, decodeOptU64,
   errEnvelope, errFrom, invalidJson, isNonNegInt, isSafeU64, isU32, normalizeFraction,
-  okEnvelope, requireObj, type AbiError, type AbiResponse, type CircuitBreakerConfig,
+  okEnvelope, requireObj, type AbiError, type AbiResponse, type AccountRefusal, type CircuitBreakerConfig,
   type CircuitBreakerSnapshot, type DecodeResult, type FailOverAfter429Result, type PoolAccount,
   type PoolSelectionDecision, type PoolSelectionRequest, type QuotaBucket, type QuotaTarget,
   type QuotaWindow, type SelectionReason, type SelectionStrategy, type SkipReason,
@@ -132,7 +132,7 @@ function currentBuckets(account: PoolAccount, target: QuotaTarget, nowMs: number
   const out: QuotaBucket[] = [];
   const seen = new Set<QuotaWindow>();
   for (const group of quota.groups) {
-    if (group.family !== target.family) continue;
+    if (group.family !== target.family || group.informational === true) continue;
     const earlier = new Set(seen);
     for (const bucket of group.buckets) {
       if (bucket.window !== "other" && earlier.has(bucket.window)) continue;
@@ -144,16 +144,28 @@ function currentBuckets(account: PoolAccount, target: QuotaTarget, nowMs: number
   return out;
 }
 
+function refusalAt(quota: UnifiedAccountQuota, nowMs: number): AccountRefusal | undefined {
+  const refused = quota.refused;
+  if (!refused) return undefined;
+  return refused.untilMs === undefined || refused.untilMs > nowMs ? refused : undefined;
+}
+
 function accountExhaustedUntil(
   account: PoolAccount,
   target: QuotaTarget,
   nowMs: number,
 ): { exhausted: false } | { exhausted: true; resetAtMs?: number } {
-  const buckets = currentBuckets(account, target, nowMs).filter(b => normalizeFraction(b.remainingFraction) <= 0);
-  if (buckets.length === 0) return { exhausted: false };
-  let resetAtMs = buckets[0]!.resetAtMs;
-  for (let i = 1; i < buckets.length; i++) {
-    const nextReset = buckets[i]!.resetAtMs;
+  const quota = account.quota;
+  if (!quota || quota.status === "needs_login" || quota.status === "not_eligible") return { exhausted: false };
+  const resets: Array<number | undefined> = currentBuckets(account, target, nowMs)
+    .filter(b => normalizeFraction(b.remainingFraction) <= 0)
+    .map(b => b.resetAtMs);
+  const activeRefusal = refusalAt(quota, nowMs);
+  if (activeRefusal) resets.push(activeRefusal.untilMs);
+  if (resets.length === 0) return { exhausted: false };
+  let resetAtMs = resets[0];
+  for (let i = 1; i < resets.length; i++) {
+    const nextReset = resets[i];
     if (resetAtMs === undefined || nextReset === undefined) { resetAtMs = undefined; break; }
     resetAtMs = Math.max(resetAtMs, nextReset);
   }
@@ -167,6 +179,7 @@ function accountRemaining(account: PoolAccount, target: QuotaTarget, nowMs: numb
 
 function hasUnsafeQuotaTimestamp(quota: UnifiedAccountQuota): boolean {
   if (!isSafeU64(quota.checkedAtMs)) return true;
+  if (quota.refused?.untilMs !== undefined && !isSafeU64(quota.refused.untilMs)) return true;
   return quota.groups.some(g => g.buckets.some(b => b.resetAtMs !== undefined && !isSafeU64(b.resetAtMs)));
 }
 

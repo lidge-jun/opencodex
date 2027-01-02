@@ -6,7 +6,8 @@ use ocx_core_wasm::pool::{
     SelectionStrategy, SkipReason, fail_over_after_429, select_account,
 };
 use ocx_core_wasm::quota::{
-    ModelFamily, QuotaSource, QuotaStatus, QuotaWindow, UsageParseError, classify_usage_failure,
+    AccountRefusal, MAX_SAFE_JS_INTEGER, ModelFamily, QuotaBucket, QuotaGroup, QuotaSource,
+    QuotaStatus, QuotaWindow, UnifiedAccountQuota, UsageParseError, classify_usage_failure,
     parse_usage_output,
 };
 use serde_json::json;
@@ -259,4 +260,197 @@ fn quota_parser_and_failure_classifier_enforce_strict_contracts() {
         select_account(&bad_req),
         Err(PoolRequestError::InvalidCircuitConfig)
     );
+}
+
+fn sample_bucket(remaining_fraction: f64, reset_at_ms: Option<u64>) -> QuotaBucket {
+    QuotaBucket {
+        id: "gemini-5h".to_string(),
+        window: QuotaWindow::FiveHour,
+        remaining_fraction,
+        reset_at_ms,
+    }
+}
+
+#[test]
+fn quota_wire_format_and_enum_strings_round_trip() {
+    let quota = UnifiedAccountQuota {
+        provider: "antigravity".to_string(),
+        status: QuotaStatus::Ok,
+        source: Some(QuotaSource::AgyUsageJson),
+        checked_at_ms: NOW,
+        groups: vec![QuotaGroup {
+            family: ModelFamily::ClaudeGpt,
+            name: "Claude and GPT models".to_string(),
+            informational: false,
+            buckets: vec![
+                sample_bucket(0.25, Some(NOW + 100_000)),
+                sample_bucket(1.0, None),
+            ],
+        }],
+        refused: None,
+        detail: None,
+        stale: false,
+    };
+    let wire = json!({
+        "provider": "antigravity",
+        "status": "ok",
+        "source": "agy_usage_json",
+        "checkedAtMs": NOW,
+        "groups": [{
+            "family": "claude_gpt",
+            "name": "Claude and GPT models",
+            "buckets": [
+                { "id": "gemini-5h", "window": "five_hour", "remainingFraction": 0.25,
+                  "resetAtMs": NOW + 100_000 },
+                { "id": "gemini-5h", "window": "five_hour", "remainingFraction": 1.0 }
+            ]
+        }]
+    });
+    assert_eq!(serde_json::to_value(&quota).unwrap(), wire);
+    assert_eq!(
+        serde_json::from_value::<UnifiedAccountQuota>(wire).unwrap(),
+        quota
+    );
+
+    for (source, text) in [
+        (QuotaSource::AgyUsageJson, "agy_usage_json"),
+        (QuotaSource::AgyPrintUsage, "agy_print_usage"),
+        (QuotaSource::ClaudeGetUsage, "claude_get_usage"),
+        (QuotaSource::CodexRateLimits, "codex_rate_limits"),
+        (QuotaSource::GrokBillingCredits, "grok_billing_credits"),
+        (QuotaSource::MuseUsageRead, "muse_usage_read"),
+    ] {
+        assert_eq!(serde_json::to_value(source).unwrap(), json!(text));
+    }
+    for (family, text) in [
+        (ModelFamily::Gemini, "gemini"),
+        (ModelFamily::ClaudeGpt, "claude_gpt"),
+        (ModelFamily::Grok, "grok"),
+        (ModelFamily::Muse, "muse"),
+        (ModelFamily::Other, "other"),
+    ] {
+        assert_eq!(serde_json::to_value(family).unwrap(), json!(text));
+    }
+    for (text, family) in [
+        ("Gemini Models", ModelFamily::Gemini),
+        ("gemini-4-argon", ModelFamily::Gemini),
+        ("Claude and GPT models", ModelFamily::ClaudeGpt),
+        ("3p-weekly", ModelFamily::ClaudeGpt),
+        ("claude-sonnet-4", ModelFamily::ClaudeGpt),
+        ("x3px", ModelFamily::Other),
+        ("xai/grok-4.7", ModelFamily::Grok),
+        ("muse-ember-1.1", ModelFamily::Muse),
+        ("museum guide", ModelFamily::Other),
+        ("Image generation", ModelFamily::Other),
+    ] {
+        assert_eq!(ModelFamily::classify(text), family, "{text}");
+    }
+}
+
+#[test]
+fn informational_groups_used_percent_and_account_refusals_work_in_pool() {
+    let left = |used| {
+        QuotaBucket::from_used_percent("x", QuotaWindow::Weekly, used, None)
+            .map(|bucket| bucket.remaining_fraction)
+    };
+    assert_eq!(left(25.0), Some(0.75));
+    assert_eq!(left(118.5), Some(0.0));
+    assert_eq!(left(-3.0), Some(1.0));
+    assert_eq!(left(f64::NAN), None);
+
+    let used = sample_bucket(0.0, Some(1_000));
+    assert_eq!(used.remaining_at(999), 0.0);
+    assert_eq!(used.remaining_at(1_000), 1.0);
+    assert_eq!(sample_bucket(0.0, None).remaining_at(u64::MAX), 0.0);
+    assert_eq!(sample_bucket(7.0, None).remaining_at(0), 1.0);
+
+    let info_group = QuotaGroup {
+        family: ModelFamily::ClaudeGpt,
+        name: "Claude extra usage".to_string(),
+        informational: true,
+        buckets: vec![sample_bucket(0.0, None)],
+    };
+    let wire = serde_json::to_value(&info_group).unwrap();
+    assert_eq!(wire["informational"], json!(true));
+
+    let mut acct_a = PoolAccount {
+        id: "a".to_string(),
+        quota: Some(UnifiedAccountQuota {
+            provider: "claude".to_string(),
+            status: QuotaStatus::Ok,
+            source: Some(QuotaSource::ClaudeGetUsage),
+            checked_at_ms: NOW,
+            groups: vec![info_group],
+            refused: None,
+            detail: None,
+            stale: false,
+        }),
+        cooldown_until_ms: None,
+        circuit: None,
+    };
+    let acct_b = PoolAccount {
+        id: "b".to_string(),
+        quota: None,
+        cooldown_until_ms: None,
+        circuit: None,
+    };
+    assert_eq!(
+        acct_a
+            .quota
+            .as_ref()
+            .unwrap()
+            .buckets_for(ModelFamily::ClaudeGpt, None)
+            .count(),
+        0
+    );
+
+    let mut req = PoolSelectionRequest {
+        strategy: SelectionStrategy::StickyCache,
+        now_ms: NOW,
+        target: QuotaTarget {
+            family: ModelFamily::ClaudeGpt,
+            window: None,
+        },
+        accounts: vec![acct_a.clone(), acct_b.clone()],
+        sticky_account_id: Some("a".to_string()),
+        last_account_id: None,
+        pinned_account_id: None,
+        conversation_account_id: None,
+        attempted_account_ids: vec![],
+        max_failovers: 2,
+        circuit_config: None,
+    };
+    assert_eq!(
+        select_account(&req).unwrap().account_id.as_deref(),
+        Some("a")
+    );
+
+    // Account-level refusal skips account "a" with its retry deadline until it expires.
+    acct_a.quota.as_mut().unwrap().refused = Some(AccountRefusal {
+        until_ms: Some(NOW + 20_000),
+    });
+    req.accounts[0] = acct_a.clone();
+    let refused = select_account(&req).unwrap();
+    assert_eq!(refused.account_id.as_deref(), Some("b"));
+    assert_eq!(refused.skipped.len(), 1);
+    assert_eq!(refused.skipped[0].reason, SkipReason::QuotaExhausted);
+    assert_eq!(refused.skipped[0].retry_at_ms, Some(NOW + 20_000));
+
+    req.now_ms = NOW + 20_000;
+    assert_eq!(
+        select_account(&req).unwrap().account_id.as_deref(),
+        Some("a")
+    );
+
+    // Indefinite refusal carries no retry deadline; unsafe refusal timestamp is rejected.
+    req.now_ms = NOW;
+    req.accounts[0].quota.as_mut().unwrap().refused = Some(AccountRefusal { until_ms: None });
+    let indefinite = select_account(&req).unwrap();
+    assert_eq!(indefinite.account_id.as_deref(), Some("b"));
+    assert_eq!(indefinite.skipped[0].retry_at_ms, None);
+
+    req.accounts[0].quota.as_mut().unwrap().refused = Some(AccountRefusal {
+        until_ms: Some(MAX_SAFE_JS_INTEGER + 1),
+    });
+    assert_eq!(select_account(&req), Err(PoolRequestError::UnsafeInteger));
 }

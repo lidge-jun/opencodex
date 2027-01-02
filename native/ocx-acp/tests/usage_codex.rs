@@ -7,7 +7,7 @@ mod scripted_cli;
 
 use ocx_acp::{
     CodexRateLimits, CodexUsageProbe, ModelFamily, QuotaBucket, QuotaGroup, QuotaSource,
-    QuotaStatus, QuotaWindow, select_account,
+    QuotaStatus, QuotaWindow, ocx_core_wasm, select_account,
 };
 use scripted_cli::{ScriptedCli, say};
 use serde_json::{Value, json};
@@ -164,11 +164,13 @@ fn usable(limits: &CodexRateLimits, now_ms: u64) -> bool {
         .into_iter()
         .map(|window| {
             let request = json!({
-                "nowMs": now_ms, "target": { "family": "claude_gpt", "window": window },
-                "accounts": [{ "id": "a", "quota": quota }]
+                "nowMs": now_ms,
+                "target": { "family": "claude_gpt", "window": window },
+                "stickyAccountId": "a",
+                "accounts": [{ "id": "a", "quota": quota }, { "id": "b" }]
             });
             let request = serde_json::from_value(request).unwrap();
-            select_account(&request).unwrap().account_id.is_some()
+            select_account(&request).unwrap().account_id.as_deref() == Some("a")
         })
         .collect();
     assert!(
@@ -230,7 +232,7 @@ fn a_refusal_after_the_known_reset_or_without_a_window_stays() {
 
     let mut unknown = CodexRateLimits::default();
     assert!(unknown.apply_update(&refusal, NOW));
-    assert!(!usable(&unknown, u64::MAX));
+    assert!(!usable(&unknown, ocx_core_wasm::MAX_SAFE_JS_INTEGER));
 
     let other =
         json!({ "rateLimits": { "limitId": "codex_other" }, "ordinaryUsageAllowed": false });

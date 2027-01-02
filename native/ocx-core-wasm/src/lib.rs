@@ -53,8 +53,8 @@ pub use cost::{
 pub use credential::{Credential, InvalidCredential, credential_generation};
 pub use pool::{
     DEFAULT_MAX_FAILOVERS, PoolAccount, PoolRequestError, PoolSelectionDecision,
-    PoolSelectionRequest, SelectionReason, SelectionStrategy, SkipReason, SkippedAccount,
-    fail_over_after_429, select_account,
+    PoolSelectionRequest, QuotaTarget, SIGN_IN_VERDICT_TTL_MS, SelectionReason, SelectionStrategy,
+    SkipReason, SkippedAccount, fail_over_after_429, select_account,
 };
 pub use protocol::{
     ProtocolCommitDecisionWire, ProtocolDecodeSseRequest, ProtocolDecodeSseResponse, ProtocolError,
@@ -63,6 +63,7 @@ pub use protocol::{
     inspect_body_replay_veto,
 };
 pub use quota::{
-    MAX_SAFE_JS_INTEGER, ModelFamily, QuotaBucket, QuotaGroup, QuotaSource, QuotaStatus,
-    QuotaWindow, UnifiedAccountQuota, UsageParseError, classify_usage_failure, parse_usage_output,
+    AccountRefusal, MAX_SAFE_JS_INTEGER, ModelFamily, QuotaBucket, QuotaGroup, QuotaSource,
+    QuotaStatus, QuotaWindow, UnifiedAccountQuota, UsageParseError, classify_usage_failure,
+    parse_usage_output,
 };

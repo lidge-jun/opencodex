@@ -14,10 +14,10 @@ use crate::contracts::ids::ProviderInstanceId;
 use crate::usage_cli::{
     CliLaunch, CliProbeSettings, JsonLines, ProbeFailure, account_quota, converse,
 };
-use crate::usage_types::{ModelFamily, QuotaGroup, QuotaSource, UnifiedAccountQuota};
 use crate::usage_wire::{epoch_ms, quota_groups};
 use goat2_usage::muse::usage::parse_subscription_usage;
 use goat2_usage::usage::ProviderUsageSnapshot;
+use ocx_core_wasm::quota::{ModelFamily, QuotaGroup, QuotaSource, UnifiedAccountQuota};
 
 pub const MUSE_PROVIDER: &str = "muse";
 

@@ -32,6 +32,7 @@ fn quota(limits: &ClaudeRateLimits) -> UnifiedAccountQuota {
         groups: limits.groups(),
         refused: None,
         detail: None,
+        stale: false,
     }
 }
 
@@ -45,23 +46,38 @@ fn bucket<'a>(quota: &'a UnifiedAccountQuota, id: &str) -> &'a QuotaBucket {
 }
 
 fn select(quota: UnifiedAccountQuota, family: ModelFamily) -> ocx_acp::PoolSelectionDecision {
+    let now_ms = match quota.status {
+        QuotaStatus::NeedsLogin | QuotaStatus::NotEligible => quota.checked_at_ms,
+        _ => 1_796_100_000_000,
+    };
     select_account(&PoolSelectionRequest {
         strategy: Default::default(),
-        now_ms: 1_796_100_000_000,
+        now_ms,
         target: QuotaTarget {
             family,
             window: None,
         },
-        accounts: vec![PoolAccount {
-            id: "a".to_string(),
-            quota: Some(quota),
-            cooldown_until_ms: None,
-        }],
-        sticky_account_id: None,
+        accounts: vec![
+            PoolAccount {
+                id: "a".to_string(),
+                quota: Some(quota),
+                cooldown_until_ms: None,
+                circuit: None,
+            },
+            PoolAccount {
+                id: "b".to_string(),
+                quota: None,
+                cooldown_until_ms: None,
+                circuit: None,
+            },
+        ],
+        sticky_account_id: Some("a".to_string()),
         last_account_id: None,
         pinned_account_id: None,
+        conversation_account_id: None,
         attempted_account_ids: Vec::new(),
         max_failovers: 2,
+        circuit_config: None,
     })
     .unwrap()
 }
@@ -113,9 +129,11 @@ fn a_used_up_model_or_spend_limit_does_not_exclude_the_account() {
     answer["rate_limits"]["seven_day"]["utilization"] = json!(100);
     let spent = quota(&parse(&answer).unwrap());
     let decision = select(spent, ModelFamily::ClaudeGpt);
-    assert_eq!(decision.reason, SelectionReason::NoUsableAccount);
+    assert_eq!(decision.account_id.as_deref(), Some("b"));
+    assert_eq!(decision.reason, SelectionReason::NextInOrder);
+    assert_eq!(decision.skipped[0].account_id, "a");
     assert_eq!(decision.skipped[0].reason, SkipReason::QuotaExhausted);
-    assert_eq!(decision.retry_at_ms, Some(1_796_428_800_000));
+    assert_eq!(decision.skipped[0].retry_at_ms, Some(1_796_428_800_000));
 }
 
 #[test]
@@ -346,7 +364,7 @@ async fn refusals_map_to_a_status_with_fixed_text() {
         assert!(!detail.contains("canary"), "{detail}");
         assert_eq!(cli.workspaces_left(), 0, "{label}");
         // Only a missing sign-in excludes an account from selection.
-        let usable = select(quota, ModelFamily::ClaudeGpt).account_id.is_some();
+        let usable = select(quota, ModelFamily::ClaudeGpt).account_id.as_deref() == Some("a");
         assert_eq!(usable, status != QuotaStatus::NeedsLogin, "{label}");
     }
 }

@@ -310,6 +310,242 @@ describe("ocx-wasm-bridge: quota, pool, protocol, and shared golden vectors", ()
     expect(fo2.data?.decision.retryAtMs).toBe(NOW + 8_000);
   });
 
+  test("TS fallback matches ocx-core-wasm on account refusals, informational groups, and expanded provider enums", () => {
+    const exeName = process.platform === "win32" ? "ocx-core-wasm-wasi.exe" : "ocx-core-wasm-wasi";
+    const rustBin = repoPath("native", "target", "debug", exeName);
+    const hasRustBin = existsSync(rustBin);
+
+    const assertMatches = (request: Record<string, unknown>, expected: Record<string, unknown>) => {
+      const raw = JSON.stringify(request);
+      const tsResp = JSON.parse(bridge.dispatchRawJson(raw)) as Record<string, unknown>;
+      expect(tsResp).toEqual(expected);
+      if (hasRustBin) {
+        const proc = Bun.spawnSync([rustBin], {
+          stdin: new TextEncoder().encode(raw),
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        expect(proc.exitCode).toBe(0);
+        const rustResp = JSON.parse(new TextDecoder().decode(proc.stdout)) as Record<string, unknown>;
+        expect(rustResp).toEqual(tsResp);
+      }
+    };
+
+    const refusedAndInfoAccounts: PoolAccount[] = [
+      {
+        id: "acct-refused",
+        quota: {
+          provider: "codex",
+          status: "ok",
+          source: "codex_rate_limits",
+          checkedAtMs: NOW - 1_000,
+          refused: { untilMs: NOW + 25_000 },
+          groups: [
+            {
+              family: "claude_gpt",
+              name: "Codex plan",
+              buckets: [{ id: "primary", window: "five_hour", remainingFraction: 0.8, resetAtMs: NOW + 5_000 }],
+            },
+          ],
+        },
+      },
+      {
+        id: "acct-info",
+        quota: {
+          provider: "claude",
+          status: "ok",
+          source: "claude_get_usage",
+          checkedAtMs: NOW - 1_000,
+          groups: [
+            {
+              family: "claude_gpt",
+              name: "Claude extra usage",
+              informational: true,
+              buckets: [{ id: "monthly_spend", window: "five_hour", remainingFraction: 0.0, resetAtMs: NOW + 90_000 }],
+            },
+            {
+              family: "claude_gpt",
+              name: "Claude plan",
+              buckets: [{ id: "five_hour", window: "five_hour", remainingFraction: 0.6, resetAtMs: NOW + 5_000 }],
+            },
+          ],
+        },
+      },
+    ];
+
+    // 1. Active timed refusal skips acct-refused; informational 0.0 group does not block or shadow acct-info.
+    assertMatches(
+      {
+        op: "select_account",
+        payload: {
+          strategy: "sticky_cache",
+          nowMs: NOW,
+          target: { family: "claude_gpt" },
+          stickyAccountId: "acct-refused",
+          accounts: refusedAndInfoAccounts,
+        },
+      },
+      {
+        ok: true,
+        abiVersion: OCX_CORE_ABI_VERSION,
+        data: {
+          accountId: "acct-info",
+          reason: "next_in_order",
+          skipped: [{ accountId: "acct-refused", reason: "quota_exhausted", retryAtMs: NOW + 25_000 }],
+        },
+      },
+    );
+
+    // 2. Expired refusal becomes selectable again at its exact deadline.
+    assertMatches(
+      {
+        op: "select_account",
+        payload: {
+          strategy: "sticky_cache",
+          nowMs: NOW + 25_000,
+          target: { family: "claude_gpt" },
+          stickyAccountId: "acct-refused",
+          accounts: refusedAndInfoAccounts,
+        },
+      },
+      {
+        ok: true,
+        abiVersion: OCX_CORE_ABI_VERSION,
+        data: {
+          accountId: "acct-refused",
+          reason: "sticky",
+          skipped: [],
+        },
+      },
+    );
+
+    // 3. Indefinite refusal (no untilMs) omits retryAtMs; unsafe refusal timestamp is rejected.
+    assertMatches(
+      {
+        op: "select_account",
+        payload: {
+          strategy: "least_used",
+          nowMs: NOW,
+          target: { family: "grok" },
+          accounts: [
+            {
+              id: "grok-refused",
+              quota: {
+                provider: "grok",
+                status: "ok",
+                source: "grok_billing_credits",
+                checkedAtMs: NOW,
+                refused: {},
+                groups: [{ family: "grok", name: "Grok credits", buckets: [{ id: "w", window: "weekly", remainingFraction: 0.9 }] }],
+              },
+            },
+            {
+              id: "grok-open",
+              quota: {
+                provider: "grok",
+                status: "ok",
+                source: "grok_billing_credits",
+                checkedAtMs: NOW,
+                groups: [{ family: "grok", name: "Grok credits", buckets: [{ id: "w", window: "weekly", remainingFraction: 0.4 }] }],
+              },
+            },
+          ],
+        },
+      },
+      {
+        ok: true,
+        abiVersion: OCX_CORE_ABI_VERSION,
+        data: {
+          accountId: "grok-open",
+          reason: "least_used",
+          skipped: [{ accountId: "grok-refused", reason: "quota_exhausted" }],
+        },
+      },
+    );
+
+    // 4. Expanded muse family + muse_usage_read source + unsafe refusal deadline error.
+    assertMatches(
+      {
+        op: "select_account",
+        payload: {
+          strategy: "least_used",
+          nowMs: NOW,
+          target: { family: "muse" },
+          accounts: [
+            {
+              id: "muse-a",
+              quota: {
+                provider: "muse",
+                status: "ok",
+                source: "muse_usage_read",
+                checkedAtMs: NOW,
+                groups: [{ family: "muse", name: "Muse subscription", buckets: [{ id: "w", window: "five_hour", remainingFraction: 0.2 }] }],
+              },
+            },
+            {
+              id: "muse-b",
+              quota: {
+                provider: "muse",
+                status: "ok",
+                source: "muse_usage_read",
+                checkedAtMs: NOW,
+                groups: [{ family: "muse", name: "Muse subscription", buckets: [{ id: "w", window: "five_hour", remainingFraction: 0.7 }] }],
+              },
+            },
+          ],
+        },
+      },
+      {
+        ok: true,
+        abiVersion: OCX_CORE_ABI_VERSION,
+        data: {
+          accountId: "muse-b",
+          reason: "least_used",
+          skipped: [],
+        },
+      },
+    );
+
+    assertMatches(
+      {
+        op: "select_account",
+        payload: {
+          nowMs: NOW,
+          target: { family: "claude_gpt" },
+          accounts: [
+            {
+              id: "bad-refusal",
+              quota: {
+                provider: "codex",
+                status: "ok",
+                checkedAtMs: NOW,
+                refused: { untilMs: MAX_SAFE_JS_INTEGER + 1 },
+                groups: [],
+              },
+            },
+          ],
+        },
+      },
+      {
+        ok: false,
+        abiVersion: OCX_CORE_ABI_VERSION,
+        error: { code: "unsafe_integer", message: "timestamp exceeds JavaScript MAX_SAFE_INTEGER" },
+      },
+    );
+
+    // 5. Non-Agy QuotaSource is rejected as not_usage by parse_quota in both TS and Rust.
+    for (const source of ["claude_get_usage", "codex_rate_limits", "grok_billing_credits", "muse_usage_read"] as const) {
+      assertMatches(
+        { op: "parse_quota", payload: { stdout: readFixture("agy_usage.json"), source } },
+        {
+          ok: false,
+          abiVersion: OCX_CORE_ABI_VERSION,
+          error: { code: "not_usage", message: "output is not a valid usage JSON response" },
+        },
+      );
+    }
+  });
+
   test("default chunk cap stays independent of maxBufferedBytes (300 control events hold)", () => {
     const events = Array.from({ length: 300 }, () => ({
       event: "response.heartbeat",

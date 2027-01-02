@@ -364,6 +364,7 @@ function addSmokeSlices(addSlice, allEntries, desktopScope) {
     || path.startsWith("native/remote-workspace-helper/")
     || path.startsWith("native/ocx-child/")
     || path.startsWith("native/ocx-acp/")
+    || path.startsWith("native/ocx-core-wasm/")
     || path.startsWith("native/ocx-protocol/")
     || path.startsWith("native/goat2/")
     || path === "native/clippy.toml"
