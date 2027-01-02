@@ -8,6 +8,7 @@ import type { ResponsesCompletionPolicy } from "./completion-policy";
 import type { AdapterExchange } from "./adapter-dispatch";
 import type { AdapterContinuations } from "./adapter-continuation";
 import { guardTerminalEventStream } from "./terminal-guard";
+import { releaseSettledRequestBody } from "./adapter-send";
 import { guardEmptyCompletionEventStream, mergeUsage } from "./empty-completion-guard";
 import { UNDECLARED_TOOL_CALL_ERROR_CODE } from "../../lib/errors";
 import { bridgeToResponsesSSE, buildResponseJSON, formatErrorResponse } from "../../bridge";
@@ -48,7 +49,7 @@ export async function deliverAdapterResponse(
     | "turnMembership"
     | "completedToolBlocks"
   >,
-  transportState: Pick<ResponsesTransport, "activeAdapter" | "bindKeyUsageFromBridge" | "sentOAuthSnapshot" | "trackGuardedOAuthAttemptUsage">,
+  transportState: Pick<ResponsesTransport, "activeAdapter" | "bindKeyUsageFromBridge" | "sameTargetParsed" | "sameTargetRequest" | "sentOAuthSnapshot" | "trackGuardedOAuthAttemptUsage">,
   sidecarState: Pick<ResponsesSidecarAuth, "routedCompaction">,
   responseEffects: Pick<
     ResponsesEffects,
@@ -188,17 +189,13 @@ export async function deliverAdapterResponse(
         )) {
           observeInitialSpend?.(event);
           options.onCompactionRecoveryAdapterEvent?.(event);
+          releaseSettledRequestBody(transportState, event);
           yield event;
         }
       } catch (error) {
         if (error instanceof ResponseBodyInactivityError) {
-          yield {
-            type: "error",
-            message: error.message,
-            status: 504,
-            errorType: "upstream_error",
-            code: "upstream_stall_timeout",
-          };
+          yield { type: "error", message: error.message,
+            status: 504, errorType: "upstream_error", code: "upstream_stall_timeout" };
           return;
         }
         throw error;

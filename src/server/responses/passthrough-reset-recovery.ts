@@ -24,7 +24,7 @@ import { codexWsSocketDeathStage } from "./codex-ws-wire";
 import { preflightComboStreamResponse } from "./combo-stream-preflight";
 import { codexPoolAccountRoute } from "./core-codex-account";
 import { clientCancelledResponse } from "./core-errors";
-import { attemptOpaqueBlobRecovery, isEncryptedFunctionOutputRejection, outboundResponsesBodyCarriesEncryptedFunctionOutput, rememberVetoedReasoningCiphertextRejection, resetStreamedOpaqueBlobLogContext, retainedReasoningStreamCandidate, retainedReasoningStreamRejection, type OpaqueBlobRecoveryGuard } from "./core-opaque-recovery";
+import { attemptOpaqueBlobRecovery, isEncryptedFunctionOutputRejection, outboundFactsOf, rememberVetoedReasoningCiphertextRejection, resetStreamedOpaqueBlobLogContext, retainedReasoningStreamCandidate, retainedReasoningStreamRejection, type OpaqueBlobRecoveryGuard } from "./core-opaque-recovery";
 import type { PassthroughAdmissionState, ResponsesAdmissionState, ResponsesRequestContext } from "./core-options";
 import { fetchWithHeaderTimeout } from "./header-timeout";
 import { providerFetch } from "./provider-fetch";
@@ -170,7 +170,7 @@ async function recoverStreamedFunctionOutputPreflight(
   const candidate = current.ok && !isAutomaticReplayBlocked(current) && !!current.body
     && (recoveryContentType.includes("text/event-stream") || (!recoveryContentType && env.upstreamRequestsStream))
     && !opaqueBlobRecoveryGuard.attempted && !env.configuredTransientSendBudgetExhausted()
-    && (outboundResponsesBodyCarriesEncryptedFunctionOutput(request.body) || (!sendBudgetState.ambiguousResendSpent && retainedReasoningStreamCandidate(parsed, request.body)));
+    && (outboundFactsOf(request).carriesEncryptedFunctionOutput || (!sendBudgetState.ambiguousResendSpent && retainedReasoningStreamCandidate(parsed, request)));
   if (!candidate) return { kind: "none", response: current };
   const preflightLog: RequestLogContext = { model: logCtx.model, provider: logCtx.provider };
   const preflight = await preflightComboStreamResponse(current, preflightLog, payload => {
@@ -179,7 +179,7 @@ async function recoverStreamedFunctionOutputPreflight(
     const decryptRejection = (type === "error" || type === "response.failed" || type === "response.incomplete")
       && isEncryptedFunctionOutputRejection(JSON.stringify(payload));
     if (decryptRejection) preflightLog.upstreamError = ENCRYPTED_FUNCTION_OUTPUT_REJECTION;
-    return decryptRejection || (!sendBudgetState.ambiguousResendSpent && retainedReasoningStreamRejection(payload, parsed, request.body, preflightLog));
+    return decryptRejection || (!sendBudgetState.ambiguousResendSpent && retainedReasoningStreamRejection(payload, parsed, request, preflightLog));
   }, { allowMissingContentType: !recoveryContentType && env.upstreamRequestsStream, replayReadErrors: true });
   if (options.abortSignal?.aborted) return { kind: "return", response: env.transportFailureResponse(options.abortSignal.reason) };
   current = preflight.response;
@@ -373,7 +373,6 @@ export function buildPassthroughExchangeResult(
     set request(value: AdapterRequest) { env.state.request = value; },
     functionRepairSchemas: tools.functionRepairSchemas,
     get outboundRequestBody(): Record<string, unknown> | undefined { return tools.getOutboundRequestScope(); },
-    set outboundRequestBody(value: Record<string, unknown> | undefined) { tools.setOutboundRequestScope(value); },
     declaredWireToolNames: tools.declaredWireToolNames,
     declaredBareWireToolNames: tools.declaredBareWireToolNames,
     recoverableBareCustomWireToolNames: tools.recoverableBareCustomWireToolNames,

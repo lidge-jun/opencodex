@@ -25,6 +25,7 @@ import {
 } from "./native-chat-bridge";
 import { createNativeFinalLog, type NativeFinalLog } from "./native-final-log";
 import { findOllamaRoute, listOllamaRoutes, preflightOllamaRoute } from "./ollama-route-policy";
+import { jsonSerializedBytes } from "../responses/json-byte-length";
 import { DecompressedBodyTooLargeError, readJsonRequestBody, resolveInboundBodyLimitBytes } from "./request-decompress";
 import { addFinalRequestLog, type RequestLogContext } from "./request-log";
 
@@ -184,12 +185,11 @@ export async function handleGeminiGeneration(
     logCtx.errorCode = preflight.error.code;
     return failBeforeInner(ids, logCtx, preflight.error.status, preflight.error.message);
   }
-  const chatJson = JSON.stringify(chat);
-  if (Buffer.byteLength(chatJson) > limit) return failBeforeInner(ids, logCtx, 413, "request body too large");
+  if ((jsonSerializedBytes(chat) ?? Infinity) > limit) return failBeforeInner(ids, logCtx, 413, "request body too large");
   const finalLog = createNativeFinalLog(ids.requestId, ids.start, logCtx);
   let inner: Response;
   try {
-    inner = await handleNativeChat(req, originalBody, chatJson, config, logCtx, ids);
+    inner = await handleNativeChat(req, originalBody, chat, config, logCtx, ids);
   } catch {
     await finalLog.waitForInner();
     if (req.signal.aborted) return cancelledNonStream(finalLog);

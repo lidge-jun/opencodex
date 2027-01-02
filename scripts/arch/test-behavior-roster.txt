@@ -43207,6 +43207,7 @@
 5	does not hop on a lookalike or conflicting image refusal: %j
 # image turns that overlap
 1	a WebSocket image turn that ends is collected while another turn is still running
+1	a running HTTP turn through %s holds one copy of the image request
 1	a running WebSocket turn holds its images and the outbound body, and no serialized copy between them
 1	a running WebSocket turn releases the serialized image request while streaming
 4	a small %s message to %s that continues an image conversation counts the history it restores
@@ -58350,7 +58351,9 @@
 1	reject malformed JSON and invalid fields with exact envelopes
 # request copies under a stalled reader (#8601)
 1	a non-streaming answer is repaired from the same single parse
+1	a non-streaming answer is repaired without parsing the outbound body
 1	readers get the outbound body's tool scope, never its input, from one parse per build
+1	readers get the outbound body's tool scope, never its input, without parsing it
 # request evidence extraction (RI-05)
 1	images nested under input[].content are detected
 1	images nested under messages[].content are detected (chat/claude bodies)

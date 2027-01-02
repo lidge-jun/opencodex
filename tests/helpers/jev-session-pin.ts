@@ -1,4 +1,5 @@
 import { spyOn } from "bun:test";
+import { readIngressJsonBody } from "../../src/server/internal-json-request";
 import * as capability from "../../src/combos/request-capability";
 import { createProtocolEnvelope } from "../../src/protocols/envelope";
 import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
@@ -69,7 +70,7 @@ export type Child = (
 function dispatchers(child: Child): ResponsesDispatchers {
   return {
     async handleResponses(request, config, _logCtx, options) {
-      const body = await request.json() as Record<string, unknown>;
+      const body = await readIngressJsonBody(request, undefined, Number.MAX_SAFE_INTEGER) as Record<string, unknown>;
       return child(body, () => options?.onResponseComplete?.(String(body.model)), options, config);
     },
     async handleComboResponses() {
