@@ -20,7 +20,7 @@ use crate::drain::{
 };
 use crate::errors::{BindError, HostError};
 use crate::management::RespBody;
-use crate::peer_scope::{RequestPeerSnapshot, is_local_client};
+use crate::peer_scope::{RequestIngress, RequestPeerSnapshot};
 use crate::router::route_request;
 use crate::security::resolve_loopback_bind_ip;
 use crate::state::HostState;
@@ -191,8 +191,13 @@ fn spawn_connection(
         let _permit = permit;
         let svc = service_fn(move |mut req: Request<Incoming>| {
             let st = Arc::clone(&state);
-            let local = is_local_client(Some(peer.ip()), st.proxy_declaration(), req.headers());
-            req.extensions_mut().insert(RequestPeerSnapshot { local });
+            let snapshot = RequestPeerSnapshot::from_peer(
+                Some(peer.ip()),
+                RequestIngress::Public,
+                st.proxy_declaration(),
+                req.headers(),
+            );
+            req.extensions_mut().insert(snapshot);
             async move { Ok::<Response<RespBody>, Infallible>(route_request(st, req).await) }
         });
         let conn = http1::Builder::new()
