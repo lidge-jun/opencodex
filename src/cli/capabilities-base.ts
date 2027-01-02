@@ -196,14 +196,19 @@ export const CAPABILITIES: readonly Capability[] = [
       "--reset clears every override (including the API-only responsesCustomTools) with null and cannot be combined with other settings. A saved-but-catalog-refresh-failed receipt must not be mistaken for an unsaved change."],
     usage: "ocx models set <provider/model> [--context-window <tokens|0|->] [--modalities <text,image,audio|->] [--reasoning-efforts <levels|->] [--default-reasoning-effort <level|->] [--reset] [--json]" }),
 
-  // No management route: `collectStatus` identity-probes `/healthz` through
-  // `findLiveProxy` and reads local config. Declaring `GET /api/status` here was wrong
-  // -- that route does not exist, and the registry cross-check caught it.
   capability("status", "Proxy status, engine selection and blockers, injection state, and version skew between this CLI and the running proxy.", {
-    mutates: false, json: "envelope", flags: [jsonFlag("Emit the status envelope as JSON.")],
-    details: ["Reads /healthz plus local config; drives no management API route.",
+    mutates: false, json: "envelope", routes: [get("/api/system/runtime")],
+    flags: [
+      toggle("--runtime", "Read the passive runtime summary (engine, WASM core, helpers, storage, update and rollback) from the running proxy or offline local state."),
+      jsonFlag("Emit the status envelope or runtime summary as JSON."),
+    ],
+    usage: "ocx status [--runtime] [--json]",
+    details: [
+      "Reads /healthz plus local config; with --runtime, fetches GET /api/system/runtime over a bound local read and falls back to offline local metadata when no proxy answers.",
       "--json reports the local engineSelection (requested, engine, blockers) separately from the running proxy.engine.",
-      "--json includes install: {method: bun|npm|pnpm|mise|source|standalone|unknown, evidence: {basis, mise?, error?}} from the updater's install detector."] }),
+      "--json includes install: {method: bun|npm|pnpm|mise|source|standalone|unknown, evidence: {basis, mise?, error?}} from the updater's install detector.",
+    ],
+  }),
 
   capability("resolve", "One JSON document naming the config home, the effective port, and the identity-checked proxy liveness verdict.", {
     mutates: false, json: "envelope", routes: [get("/api/system/capabilities")], flags: [jsonFlag("Emit the resolve document as JSON (the shell contract).")],

@@ -228,6 +228,20 @@ impl ComboConfig {
     }
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubConfig {
+    #[serde(default)]
+    pub management_public_origin: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoteGuiConfig {
+    #[serde(default)]
+    pub allowed_tailscale_users: Vec<String>,
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HostConfig {
@@ -250,6 +264,18 @@ pub struct HostConfig {
     /// `dashboardTrustedProxy` (#8338); parsed by `peer_scope`, refused when malformed.
     #[serde(default)]
     pub dashboard_trusted_proxy: Option<serde_json::Value>,
+    #[serde(default)]
+    pub runtime_role: Option<String>,
+    #[serde(default)]
+    pub cors_allow_origins: Vec<String>,
+    #[serde(default)]
+    pub hub: Option<HubConfig>,
+    #[serde(default)]
+    pub remote_gui: Option<RemoteGuiConfig>,
+    #[serde(default)]
+    pub api_keys: Vec<SecretString>,
+    #[serde(default)]
+    pub websockets: Option<bool>,
 }
 
 impl fmt::Debug for HostConfig {
@@ -268,6 +294,12 @@ impl fmt::Debug for HostConfig {
             .field("providers", &self.providers)
             .field("combos", &self.combos)
             .field("dashboard_trusted_proxy", &proxy_debug)
+            .field("runtime_role", &self.runtime_role)
+            .field("cors_allow_origins", &self.cors_allow_origins)
+            .field("hub", &self.hub)
+            .field("remote_gui", &self.remote_gui)
+            .field("api_keys_count", &self.api_keys.len())
+            .field("websockets", &self.websockets)
             .finish()
     }
 }
@@ -288,6 +320,12 @@ impl Default for HostConfig {
             providers: BTreeMap::new(),
             combos: BTreeMap::new(),
             dashboard_trusted_proxy: None,
+            runtime_role: None,
+            cors_allow_origins: Vec::new(),
+            hub: None,
+            remote_gui: None,
+            api_keys: Vec::new(),
+            websockets: None,
         }
     }
 }

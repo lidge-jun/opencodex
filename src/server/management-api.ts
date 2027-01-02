@@ -4,6 +4,8 @@ import { nativeContextLimits } from "../codex/catalog";
 import { OAuthMutationBusyError } from "../oauth/store";
 import type { OcxConfig } from "../types";
 import { drainAndShutdown } from "./lifecycle";
+import { resolveShutdownTimeoutMs } from "../lib/shutdown-budget";
+import { NORMAL_EXIT_CODE, RESTART_EXIT_CODE } from "../update/stop-contract.mjs";
 import { acquireExplicitShutdownIntent, noteExplicitShutdownRequested } from "./management/system-restart";
 import { inheritTrustedHubManagementRequest, isAllowedManagementOrigin, jsonResponse } from "./auth-cors";
 
@@ -302,19 +304,13 @@ async function routeManagementRequest(
       const teardown = await performStopTeardown(url, { ownsReceipt: ownsThisReceipt });
       if (teardown.sharedTeardown === "refused") return jsonResponse(teardown, 409, req, config);
       noteExplicitShutdownRequested(); // Accepted stops and signals remain irreversible.
-      setTimeout(async () => {
-        let shutdownSucceeded = false;
-        try {
-          shutdownSucceeded = await drainAndShutdown(undefined, config.shutdownTimeoutMs ?? 5000);
-        } catch {
-          console.warn("[opencodex] shutdown drain failed");
-        }
-        // A drained proxy whose shared teardown failed did not finish the job. Exiting 0
-        // told a supervisor the stop was clean while native Codex or the Grok fence was
-        // still pointed at this process (#3008).
-        process.exit(shutdownSucceeded && teardown.success ? 0 : 1);
+      const shutdownBudgetMs = resolveShutdownTimeoutMs(config.shutdownTimeoutMs);
+      setTimeout(() => {
+        void drainAndShutdown(undefined, shutdownBudgetMs)
+          .catch(() => { console.warn("[opencodex] shutdown drain failed"); return false; })
+          .then(ok => { process.exit(ok && teardown.success ? NORMAL_EXIT_CODE : RESTART_EXIT_CODE); });
       }, 200);
-      return jsonResponse(teardown);
+      return jsonResponse({ ...teardown, shutdownBudgetMs });
     } finally { releaseStopIntent(); }
   }
 

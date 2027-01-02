@@ -160,6 +160,8 @@ export interface ManagementApiDeps {
   gatewayClientContext?: () => import("../../integrations/gateway-clients").GatewayClientContext;
   /** Bound public inference port, not the ingress receiving this management request. */
   liveListenPort?: () => number | undefined;
+  /** Optional subsystem reader seams for GET /api/system/runtime isolation tests. */
+  runtimeStatusCollectors?: import("./runtime-routes").RuntimeStatusCollectors;
   now?: () => number;
 }
 

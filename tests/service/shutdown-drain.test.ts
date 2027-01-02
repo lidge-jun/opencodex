@@ -10,6 +10,8 @@ import {
   registerDrainStartHook,
   resetOptionalShutdownHooksForTests,
 } from "../../src/lib/optional-shutdown-hooks";
+import { resolveShutdownTimeoutMs } from "../../src/lib/shutdown-budget";
+import { RESTART_EXIT_CODE } from "../../src/update/stop-contract.mjs";
 import {
   drainAndShutdown,
   registerTurn,
@@ -277,6 +279,7 @@ describe("routing cleanup before listener release", () => {
           return restoreSucceeded;
         },
         noteExplicitShutdownRequested() {}, handledSignalExitCode: () => 0,
+        resolveShutdownTimeoutMs, RESTART_EXIT_CODE,
         process: { exit }, console: { log() {} },
       };
       const shutdown = new Function(...Object.keys(bindings), code + "\nreturn createShutdown();")(
