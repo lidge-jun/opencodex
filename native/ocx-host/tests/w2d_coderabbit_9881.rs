@@ -15,25 +15,23 @@ use common::TestHome;
 fn entry(id: &str) -> RequestLogEntry {
     RequestLogEntry {
         request_id: id.to_owned(),
-        logical_request_id: id.to_owned(),
-        timestamp: ocx_host::state::now_iso8601_utc(),
+        logical_request_id: Some(id.to_owned()),
+        timestamp: ocx_host::state::unix_now_ms(),
         provider: "p1".to_owned(),
         model: "m1".to_owned(),
-        requested_model: "p1/m1".to_owned(),
+        requested_model: Some("p1/m1".to_owned()),
         status: 200,
+        duration_ms: 0,
         terminal_status: Some("completed".to_owned()),
-        close_reason: "terminal".to_owned(),
+        close_reason: Some("terminal".to_owned()),
         error_code: None,
         terminal_source: Some("upstream".to_owned()),
         usage_status: "reported".to_owned(),
         usage: Some(UsageTotals::from_counts(1, 1, Some(2))),
         total_tokens: Some(2),
         attempts: vec![],
-        spend: Some(SpendSummary {
-            sends: 1,
-            settled: 1,
-            unresolved: 0,
-        }),
+        spend: Some(SpendSummary::new(1, 1, 0)),
+        extra: Default::default(),
     }
 }
 

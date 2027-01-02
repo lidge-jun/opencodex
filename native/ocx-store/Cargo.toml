@@ -6,6 +6,9 @@ rust-version = "1.95"
 license = "MIT"
 publish = false
 
+[package.metadata.ocx]
+layer = 2
+
 [lib]
 name = "ocx_store"
 path = "src/lib.rs"
@@ -19,8 +22,5 @@ serde_json = "1"
 [dev-dependencies]
 tempfile = "3"
 
-[lints.rust]
-unsafe_code = "forbid"
-
-[lints.clippy]
-disallowed_methods = "deny"
+[lints]
+workspace = true

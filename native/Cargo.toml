@@ -4,6 +4,7 @@ members = [
   "ocx-platform",
   "ocx-protocol",
   "ocx-store",
+  "ocx-wire",
   "ocx-core-wasm",
   "ocx-acp",
   "ocx-child",
@@ -13,6 +14,13 @@ members = [
 exclude = [
   "goat2",
 ]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+disallowed_methods = "deny"
 
 [profile.dev]
 debug = false

@@ -287,7 +287,7 @@ fn sanitize_reset_detail(raw: &str) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    let redacted = redact_secret_tokens(trimmed);
+    let redacted = crate::secret::redact_text(&redact_secret_tokens(trimmed));
     let mut out = String::new();
     for ch in redacted.chars().take(256) {
         out.push(ch);

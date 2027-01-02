@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use bytes::Bytes;
 use http_body::Frame;
 use ocx_protocol::{
@@ -13,7 +15,7 @@ use crate::sse_helpers::{
     synthetic_bare_error_failed_sse, synthetic_stall_timeout_sse, synthetic_upstream_reset_sse,
     terminal_kind_str,
 };
-use crate::state::{AttemptLog, RequestLogEntry, UsageTotals, compute_spend, now_iso8601_utc};
+use crate::state::{AttemptLog, RequestLogEntry, UsageTotals, compute_spend, unix_now_ms};
 
 pub enum Settlement {
     Cancelled,
@@ -260,24 +262,27 @@ pub fn record_cancelled_relay(ctx: LiveRelayContext) {
         status: 499,
         duration_ms: ctx.attempt_start.elapsed().as_millis() as u64,
         send_count: 1,
+        recovery_kinds: Vec::new(),
         usage_status: "unreported".to_owned(),
         usage: None,
         total_tokens: None,
         stream_aborted: true,
         error_code: Some("client_cancel".to_owned()),
         settled: true,
+        extra: BTreeMap::new(),
     });
     let spend = compute_spend(&attempts);
     ctx.state.record_request(RequestLogEntry {
         request_id: ctx.request_id.clone(),
-        logical_request_id: ctx.request_id,
-        timestamp: now_iso8601_utc(),
+        logical_request_id: Some(ctx.request_id),
+        timestamp: unix_now_ms(),
         provider: ctx.log_provider,
         model: ctx.log_model,
-        requested_model: ctx.requested_model,
+        requested_model: Some(ctx.requested_model),
         status: 499,
+        duration_ms: ctx.request_start.elapsed().as_millis() as u64,
         terminal_status: None,
-        close_reason: "client_cancel".to_owned(),
+        close_reason: Some("client_cancel".to_owned()),
         error_code: Some("client_cancel".to_owned()),
         terminal_source: None,
         usage_status: "unreported".to_owned(),
@@ -285,6 +290,7 @@ pub fn record_cancelled_relay(ctx: LiveRelayContext) {
         total_tokens: None,
         attempts,
         spend: Some(spend),
+        extra: BTreeMap::new(),
     });
 }
 
@@ -313,24 +319,27 @@ pub fn record_terminal_relay(
         status,
         duration_ms: ctx.attempt_start.elapsed().as_millis() as u64,
         send_count: 1,
+        recovery_kinds: Vec::new(),
         usage_status: usage_status.clone(),
         usage: usage.clone(),
         total_tokens,
         stream_aborted,
         error_code: error_code.clone(),
         settled: true,
+        extra: BTreeMap::new(),
     });
     let spend = compute_spend(&attempts);
     ctx.state.record_request(RequestLogEntry {
         request_id: ctx.request_id.clone(),
-        logical_request_id: ctx.request_id,
-        timestamp: now_iso8601_utc(),
+        logical_request_id: Some(ctx.request_id),
+        timestamp: unix_now_ms(),
         provider: ctx.log_provider,
         model: ctx.log_model,
-        requested_model: ctx.requested_model,
+        requested_model: Some(ctx.requested_model),
         status,
+        duration_ms: ctx.request_start.elapsed().as_millis() as u64,
         terminal_status,
-        close_reason: "terminal".to_owned(),
+        close_reason: Some("terminal".to_owned()),
         error_code,
         terminal_source,
         usage_status,
@@ -338,6 +347,7 @@ pub fn record_terminal_relay(
         total_tokens,
         attempts,
         spend: Some(spend),
+        extra: BTreeMap::new(),
     });
 }
 

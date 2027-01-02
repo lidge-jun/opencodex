@@ -8,6 +8,7 @@
 
 pub mod abi;
 pub mod circuit_breaker;
+pub mod client_patch;
 pub mod credential;
 mod input;
 pub mod pool;
@@ -18,7 +19,8 @@ pub use ocx_protocol;
 
 pub use abi::{
     ABI_VERSION, AbiError, AbiResponse, circuit_breaker_admit_json, circuit_breaker_record_json,
-    classify_usage_failure_json, dispatch_json, fail_over_after_429_json, parse_quota_json,
+    classify_usage_failure_json, client_patch_dotenv_json, client_patch_jsonc_json,
+    client_patch_toml_json, dispatch_json, fail_over_after_429_json, parse_quota_json,
     protocol_decode_sse_json, protocol_evaluate_turn_json, select_account_json,
 };
 pub use circuit_breaker::{
@@ -27,6 +29,12 @@ pub use circuit_breaker::{
     DEFAULT_FAILURE_THRESHOLD, DEFAULT_HALF_OPEN_MAX_PROBES, DEFAULT_OPEN_TIMEOUT_MS,
     DEFAULT_SUCCESS_THRESHOLD, PersistedCircuitBreakerSnapshot, evaluate_admission,
     peek_availability, record_outcome,
+};
+pub use client_patch::{
+    DotenvPatchRequest, DotenvUpsert, JsonPatchRequest, JsonUpsert, PatchError, PatchErrorCode,
+    PatchResult, TomlKeyPath, TomlKeyUpsert, TomlPatchRequest, TomlTableUpsert,
+    missing_line_end_fingerprint, parse_dotenv, patch_dotenv, patch_dotenv_request, patch_jsonc,
+    patch_jsonc_request, patch_toml, patch_toml_request,
 };
 pub use credential::{Credential, InvalidCredential, credential_generation};
 pub use pool::{

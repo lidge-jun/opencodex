@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "allowlistedHeaders": [
+    "content-type",
+    "cache-control",
+    "access-control-allow-origin"
+  ],
+  "externalCatalogSentinels": {
+    "codex-home/config.toml": "# synthetic codex sentinel\n",
+    "home/.claude/settings.json": "{\"synthetic\":true}\n",
+    "home/.aside/accounts.json": "{\"accounts\":[]}\n"
+  },
+  "expectEmptyTempHomeDiff": true,
+  "expectEmptyExternalCatalogDiff": true,
+  "steps": {
+    "healthz": {
+      "passive": true,
+      "volatilePointers": ["/pid", "/uptime", "/instanceId", "/bootId", "/buildSha", "/version"]
+    },
+    "readyz": {
+      "passive": true,
+      "volatilePointers": ["/pid", "/uptime", "/version"]
+    },
+    "config": {
+      "passive": true,
+      "volatilePointers": []
+    },
+    "providers": {
+      "passive": true,
+      "volatilePointers": []
+    },
+    "combos": {
+      "passive": true,
+      "volatilePointers": ["/writeFence"]
+    },
+    "capabilities": {
+      "passive": true,
+      "volatilePointers": []
+    },
+    "sys_health": {
+      "passive": true,
+      "volatilePointers": ["/pid", "/uptime", "/version", "/memory", "/rss", "/heapUsed", "/heapTotal", "/startedAt", "/timestamp"]
+    },
+    "aliases": {
+      "passive": true,
+      "volatilePointers": []
+    },
+    "fallback": {
+      "passive": true,
+      "volatilePointers": []
+    },
+    "workflow_budget": {
+      "passive": true,
+      "volatilePointers": []
+    }
+  }
+}

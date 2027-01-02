@@ -20,7 +20,7 @@ import { withoutGitRepositoryEnv } from "../git-repository-env";
 export const CHECKED_BY_CI_YML: readonly string[] = ["native/ocx-child", "native/remote-workspace-helper"];
 /** Discovery must find these. Moving one out of its place fails the job instead of dropping its check. */
 export const REQUIRED_CRATES: readonly string[] = [
-  "native/ocx-acp", "native/ocx-core-wasm", "native/ocx-host", "native/ocx-platform", "native/ocx-protocol", "native/ocx-store",
+  "native/ocx-acp", "native/ocx-core-wasm", "native/ocx-host", "native/ocx-platform", "native/ocx-protocol", "native/ocx-store", "native/ocx-wire",
 ];
 export const FAMILY_ROOT = "native/goat2";
 /**

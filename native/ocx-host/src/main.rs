@@ -5,14 +5,17 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use ocx_host::config::{CliArgs, HostConfig, load_or_create_admin_token, resolve_opencodex_home};
+use ocx_host::secret::{SecretString, install_redacting_panic_hook, redact_text};
 use ocx_host::{HostState, start_server};
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    install_redacting_panic_hook();
+
     let args = match CliArgs::parse_from(env::args()) {
         Ok(parsed) => parsed,
         Err(msg) => {
-            eprintln!("ocx-host: {msg}");
+            eprintln!("ocx-host: {}", redact_text(&msg));
             return ExitCode::from(2);
         }
     };
@@ -26,16 +29,25 @@ async fn main() -> ExitCode {
     let config = match HostConfig::load_from_home(&home) {
         Ok(cfg) => cfg,
         Err(err) => {
-            eprintln!("ocx-host: failed to load config.json: {err}");
+            eprintln!(
+                "ocx-host: failed to load config.json: {}",
+                redact_text(&err.to_string())
+            );
             return ExitCode::from(1);
         }
     };
 
     let env_token = ocx_host::config::admin_token_from_env();
-    let admin_token = match load_or_create_admin_token(&home, env_token.as_deref()) {
+    let admin_token = match load_or_create_admin_token(
+        &home,
+        env_token.as_ref().map(SecretString::expose_secret),
+    ) {
         Ok(token) => token,
         Err(err) => {
-            eprintln!("ocx-host: failed to load/create admin-api-token: {err}");
+            eprintln!(
+                "ocx-host: failed to load/create admin-api-token: {}",
+                redact_text(&err.to_string())
+            );
             return ExitCode::from(1);
         }
     };
@@ -47,7 +59,10 @@ async fn main() -> ExitCode {
     let server = match start_server(state, &hostname, port).await {
         Ok(s) => s,
         Err(err) => {
-            eprintln!("ocx-host: failed to bind {hostname}:{port}: {err}");
+            eprintln!(
+                "ocx-host: failed to bind {hostname}:{port}: {}",
+                redact_text(&err.to_string())
+            );
             return ExitCode::from(1);
         }
     };

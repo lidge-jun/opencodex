@@ -296,44 +296,25 @@ async fn r2_04_future_day_records_are_outside_bounded_ranges() {
 
 fn entry(id: &str, at: SystemTime) -> RequestLogEntry {
     let ms = at.duration_since(UNIX_EPOCH).unwrap().as_millis() as i64;
-    let (secs, millis) = (ms.div_euclid(1000), ms.rem_euclid(1000));
-    let days = secs.div_euclid(86_400);
-    let sod = secs.rem_euclid(86_400);
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
     RequestLogEntry {
         request_id: id.to_owned(),
-        logical_request_id: id.to_owned(),
-        timestamp: format!(
-            "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{millis:03}Z",
-            sod / 3600,
-            sod % 3600 / 60,
-            sod % 60
-        ),
+        logical_request_id: Some(id.to_owned()),
+        timestamp: ms,
         provider: "p1".to_owned(),
         model: "m1".to_owned(),
-        requested_model: "p1/m1".to_owned(),
+        requested_model: Some("p1/m1".to_owned()),
         status: 200,
+        duration_ms: 0,
         terminal_status: Some("completed".to_owned()),
-        close_reason: "terminal".to_owned(),
+        close_reason: Some("terminal".to_owned()),
         error_code: None,
         terminal_source: Some("upstream".to_owned()),
         usage_status: "unreported".to_owned(),
         usage: None,
         total_tokens: None,
         attempts: vec![],
-        spend: Some(SpendSummary {
-            sends: 1,
-            settled: 1,
-            unresolved: 0,
-        }),
+        spend: Some(SpendSummary::new(1, 1, 0)),
+        extra: Default::default(),
     }
 }
 
