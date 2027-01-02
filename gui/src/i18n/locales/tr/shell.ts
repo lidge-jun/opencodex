@@ -81,6 +81,7 @@ export const shell: Record<keyof typeof source, string> = {
   "auth.adminTokenHelp": "Bu, sağlayıcı API anahtarı değil, OpenCodex yönetim API’sinin yönetici jetonudur. Proxy ilk açılışta bunu ~/.opencodex/admin-api-token (veya $OPENCODEX_HOME/admin-api-token) dosyasına yazar; OPENCODEX_ADMIN_AUTH_TOKEN bu değeri geçersiz kılar.",
   "auth.rememberDevice": "Bu cihazı hatırla",
   "auth.rememberDeviceHint": "Yönetici belirteci yerine iptal edilebilir HttpOnly oturumunu 30 gün tutar. API ile aynı origin'de doğrudan bir HTTPS paneli (veya yerel loopback) gerekir.",
+  "auth.rememberDeviceHttpHint": "Yönetici belirteci yerine iptal edilebilir HttpOnly oturumunu 30 gün tutar. Bu adres şifrelenmemiş HTTP kullanır; bu ağdaki trafiği okuyabilen biri oturumu kopyalayabilir.",
   "auth.rememberUnsupported": "OpenCodex bu adreste bu cihazı hatırlayamıyor. Hatırlama, doğrudan bir HTTPS paneli (veya yerel loopback) gerektirir; ters proxy arkasında bu seçenek olmadan oturum açın.",
   "auth.adminTokenDocsLink": "Nasıl bulunur",
   "app.logoAria": "opencodex logosu",

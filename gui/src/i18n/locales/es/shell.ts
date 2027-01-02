@@ -80,6 +80,7 @@ export const shell: Record<keyof typeof source, string> = {
   "auth.adminTokenHelp": "Este es el token de administración de OpenCodex, no una clave API de un proveedor. El proxy lo escribe en ~/.opencodex/admin-api-token (o $OPENCODEX_HOME/admin-api-token) al iniciarse por primera vez. OPENCODEX_ADMIN_AUTH_TOKEN tiene prioridad sobre ese archivo.",
   "auth.rememberDevice": "Recordar este dispositivo",
   "auth.rememberDeviceHint": "Conserva una sesión revocable del panel mediante una cookie HttpOnly durante 30 días. No almacena el token de administrador. Requiere acceso directo al panel por HTTPS con el mismo origen que la API, o acceso local por loopback.",
+  "auth.rememberDeviceHttpHint": "Conserva una sesión revocable del panel mediante una cookie HttpOnly durante 30 días. No almacena el token de administrador. Esta dirección usa HTTP sin cifrar: quien pueda leer el tráfico de esta red podría copiar la sesión.",
   "auth.rememberUnsupported": "OpenCodex no puede recordar este dispositivo en esta dirección. Se necesita acceso directo al panel por HTTPS o acceso local por loopback. Si usas un proxy inverso, inicia sesión sin activar esta opción.",
   "auth.adminTokenDocsLink": "Cómo encontrarlo",
   "app.logoAria": "Logo opencodex",

@@ -110,7 +110,6 @@ import {
   managementCorsHeaders,
   isAllowedRequestOrigin,
   isAllowedManagementOrigin,
-  isApiAuthRequired,
   isLoopbackHostname,
   markDashboardProxyPeer,
   markTrustedHubManagementRequest,
@@ -125,6 +124,7 @@ import {
   withManagementCors,
 } from "../auth-cors";
 import { managementSessionIssuance } from "../management-auth";
+import { dashboardPageAccess } from "../persistent-gui-session";
 import { resolveAdmissionModelScope, routeAllowedByScope } from "../admission-model-scope";
 import { captureAdmissionPolicy } from "../capture-admission-policy";
 import { captureChatListenerAdmissionPolicy } from "./chat-listener-admission-policy";
@@ -1644,7 +1644,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         undefined,
         guiSessionCandidate ?? undefined,
         config.runtimeRole ?? "standalone",
-        isApiAuthRequired(policy),
+        ...dashboardPageAccess(req, config, policy, ingress),
       );
       if (guiFile) return guiFile;
       if (url.pathname === "/" && req.method === "GET") {

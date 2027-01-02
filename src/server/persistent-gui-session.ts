@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { getConfigDir } from "../config/paths";
 import { withConfigMutationLockSync } from "../config/mutation-lock";
 import { atomicWriteFileNoFollowStreamed } from "../config/atomic-write";
+import { parseDashboardRememberHttpOrigins } from "../config/dashboard-remember-http";
 import type { OcxConfig } from "../types";
-import { dashboardProxyOrigin, isLoopbackHostname, isTrustedHubManagementRequest, managementRequestOrigin } from "./auth-cors";
+import { dashboardProxyOrigin, isApiAuthRequired, isLoopbackHostname, isTrustedHubManagementRequest, managementRequestOrigin } from "./auth-cors";
+import type { ServerIngress } from "./index/serve-contract";
 import { mintSession, type GuiSessionRecord, type GuiSessionState } from "./gui-session";
 
 const REMEMBERED_GUI_TTL_MS = 30 * 86400_000;
@@ -23,6 +25,30 @@ interface DeviceRecord {
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const storePath = () => join(getConfigDir(), "dashboard-sessions.json");
 
+/**
+ * The operator listed this exact plain-HTTP origin. Standalone with remote auth only, like the
+ * trusted proxy above it: a loopback bind never needs it and a Hub has its own HTTPS listener.
+ */
+function rememberHttpOriginAllowed(origin: string, config: OcxConfig): boolean {
+  if (config.dashboardRememberHttpOrigins === undefined) return false;
+  if ((config.runtimeRole ?? "standalone") !== "standalone" || !isApiAuthRequired(config)) return false;
+  const origins = parseDashboardRememberHttpOrigins(config.dashboardRememberHttpOrigins);
+  return typeof origins !== "string" && origins.has(origin);
+}
+
+/** Address only: how the browser reached the page (a link from another site) matters to enrollment, not here. */
+function rememberOverHttpOffered(req: Request, config: OcxConfig): boolean {
+  const origin = managementRequestOrigin(req, config);
+  return origin !== null && new URL(req.url).origin === origin && rememberHttpOriginAllowed(origin, config);
+}
+
+/** What the dashboard page is told about access: whether sign-in is required, and Remember over plain HTTP. */
+export function dashboardPageAccess(
+  req: Request, config: OcxConfig, policy: Pick<OcxConfig, "hostname">, ingress: ServerIngress,
+): [managementAuthRequired: boolean, rememberOverHttp: boolean] {
+  return [isApiAuthRequired(policy), ingress === "public" && rememberOverHttpOffered(req, config)];
+}
+
 function directOrigin(req: Request, config: OcxConfig): string | null {
   const origin = managementRequestOrigin(req, config);
   if (!origin) return null;
@@ -33,7 +59,8 @@ function directOrigin(req: Request, config: OcxConfig): string | null {
   // is trusted.
   if (new URL(req.url).origin !== origin && !isTrustedHubManagementRequest(req)
     && dashboardProxyOrigin(req, config) !== origin) return null;
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopbackHostname(url.hostname))) return null;
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopbackHostname(url.hostname))
+    && !rememberHttpOriginAllowed(origin, config)) return null;
   const browser = req.headers.get("Origin");
   if (browser !== null && browser !== origin) return null;
   const site = req.headers.get("Sec-Fetch-Site");

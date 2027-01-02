@@ -2,6 +2,7 @@ import type { OcxProviderConfig } from "./provider";
 import type { CodexAccount, CodexAccountLoginConfig } from "./accounts";
 import type { AnthropicAccountPoolConfig, OcxAccountPoolRotationStrategy } from "./anthropic-account-pool";
 import type { AnthropicInstanceId } from "../providers/anthropic-instance-id";
+import type { OcxDashboardAccessConfig } from "./dashboard-access";
 import type { OcxFallbackConfig } from "./fallback";
 import type { MultiAgentMode, MultiAgentModelMode } from "./multi-agent";
 import type { OcxTelemetryConfig } from "./telemetry";
@@ -234,7 +235,7 @@ export interface OcxClientConnectionConfig {
   };
 }
 
-export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
+export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig, OcxDashboardAccessConfig {
   /** Exact whole-proxy preference, including engine names from newer builds. */
   engine?: string;
   /** Experimental macOS app-server stdout shim; absent or false disables it. */
@@ -765,12 +766,6 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   tokenGuardian?: OcxTokenGuardianConfig;
   /** Additional exact origins allowed for CORS (e.g. HTTPS or chrome-extension://<id>). Loopback origins are always allowed. */
   corsAllowOrigins?: string[];
-  /** #8338, opt-in, standalone only: the one reverse proxy a dashboard may sit behind and still remember devices. */
-  dashboardTrustedProxy?: {
-    origin: string;
-    proxyAddresses: string[];
-    trustHeaders?: Array<"x-forwarded-host" | "x-forwarded-proto">;
-  };
   /**
    * OCX-11 fallback off: refuse model or provider fallback per scope, and record per-device local
    * fallback permission. Absent keeps every chain as it was. See src/routing/fallback-policy.ts.
