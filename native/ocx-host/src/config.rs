@@ -333,7 +333,10 @@ impl HostConfig {
                     )
                 })?;
             let has_key = p.api_key.as_deref().is_some_and(|k| !k.trim().is_empty());
-            if has_key && crate::security::resolve_loopback_bind_ip(&parsed_url.host).is_err() {
+            if has_key
+                && !parsed_url.https
+                && crate::security::resolve_loopback_bind_ip(&parsed_url.host).is_err()
+            {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     format!(

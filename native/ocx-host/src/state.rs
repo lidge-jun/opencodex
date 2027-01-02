@@ -321,6 +321,7 @@ impl Drop for UsageLogWriter {
 }
 
 pub struct HostState {
+    pub upstream: crate::upstream_http::UpstreamClient,
     pub config: HostConfig,
     pub(crate) request_bytes: Semaphore,
     pub home_dir: PathBuf,
@@ -390,6 +391,7 @@ impl HostState {
             ProxyDeclaration::from_config(config.dashboard_trusted_proxy.as_ref());
         let usage_writer = Arc::new(UsageLogWriter::spawn(home_dir.clone()));
         Arc::new(Self {
+            upstream: crate::upstream_http::UpstreamClient::default(),
             config,
             home_dir,
             admin_token,
@@ -553,6 +555,7 @@ impl HostState {
 
     pub fn start_draining(&self) {
         let prev = self.turn_state.fetch_or(DRAINING_BIT, Ordering::AcqRel);
+        self.upstream.shutdown();
         if (prev & !DRAINING_BIT) == 0 {
             self.drain_notify.notify_waiters();
         }

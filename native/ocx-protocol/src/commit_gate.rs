@@ -227,6 +227,15 @@ impl OutputCommitGate {
         }
     }
 
+    pub(crate) fn apply_event(&mut self, event: &crate::EventObservation) -> CommitDecision {
+        self.response_created_seen |= event.created;
+        match &event.decision {
+            CommitDecision::Hold => CommitDecision::Hold,
+            CommitDecision::AcceptedTerminal(kind) => self.accept_terminal(*kind),
+            CommitDecision::Committed(reason) => self.commit(reason.clone()),
+        }
+    }
+
     fn accept_terminal(&mut self, kind: TerminalKind) -> CommitDecision {
         if self.terminal_accepted.is_none() && self.committed.is_none() {
             self.terminal_accepted = Some(kind);
@@ -415,7 +424,7 @@ fn has_non_replayable_upstream_code(payload: &JsonValue) -> bool {
 /// Matches `responsesCompletionError` in `src/lib/errors.ts:116-145`:
 /// checks canonical `replayRefusalVerdict` refusal codes and non-blank error
 /// strings or `{type|code|message}` objects across the 4 completion error slots.
-fn completion_has_embedded_error(payload: &JsonValue) -> bool {
+pub(crate) fn completion_has_embedded_error(payload: &JsonValue) -> bool {
     if is_canonical_replay_refusal_code_value(payload) {
         return true;
     }

@@ -19,7 +19,6 @@ use crate::turn_guard::{
     combo_target_send_allowance, error_with_request_id, failed_preflight_attempt,
     max_attempts_for_target, record_non_stream_final, target_body,
 };
-use crate::upstream_http::post_responses;
 
 mod response;
 use response::{Attempt, Failure, Outcome, cancelled};
@@ -114,10 +113,6 @@ async fn dispatch(
     mut guard: PreResponseGuard,
     cancel: CancellationToken,
 ) -> Response<RespBody> {
-    let expect_stream = payload_val
-        .get("stream")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
     let mut coord = build_coordinator(&plan);
     let mut ordinal = 0usize;
     let mut last_error_response: Option<Failure> = None;
@@ -186,15 +181,16 @@ async fn dispatch(
                 .provider
                 .allow_private_network
                 .or(state.config.allow_private_network);
-            let result = post_responses(
-                &target.provider.base_url,
-                target.provider.api_key.as_deref(),
-                allow_private,
-                upstream_body.clone(),
-                expect_stream,
-                &cancel,
-            )
-            .await;
+            let result = state
+                .upstream
+                .post_responses(
+                    &target.provider.base_url,
+                    target.provider.api_key.as_deref(),
+                    allow_private,
+                    upstream_body.clone(),
+                    &cancel,
+                )
+                .await;
             if let Ok(upstream) = &result {
                 coord.observe_response_headers(upstream.should_retry_header());
             }
@@ -293,19 +289,7 @@ async fn dispatch(
                 ordinal,
                 attempt_start,
                 coord,
-                ready.boundary,
-                ready.decoder,
-                ready.held_frames,
-                ready.observed_usage,
-                ready.bare_error,
-                ready.terminal_error_type,
-                ready.terminal_error_code,
-                ready.terminal_error_status,
-                ready.incomplete_reason,
-                ready.eof_close,
-                ready.reset_detail,
-                ready.stall_timeout,
-                ready.upstream,
+                ready,
                 cancel,
             );
         }

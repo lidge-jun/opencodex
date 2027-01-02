@@ -426,7 +426,7 @@ async fn same_target_sse_retries_only_transient_statuses() {
             observed.fetch_add(1, Ordering::SeqCst);
             async move {
                 let frame = format!("event: error\ndata: {{\"type\":\"error\",\"status\":{status}}}\n\n");
-                let head = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n", frame.len());
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n", frame.len());
                 sock.write_all(head.as_bytes()).await.unwrap();
                 sock.write_all(frame.as_bytes()).await.unwrap();
             }
