@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 
 use crate::config::{ComboConfig, ProviderConfig, ProviderModelSpec};
 use crate::management::{RespBody, VERSION, json_response};
+use crate::secret::SecretString;
 use crate::state::HostState;
 
 /// `publicProviderBaseUrl`: http(s) only, without credentials, query or fragment.
@@ -109,7 +110,10 @@ fn models_json(models: &[ProviderModelSpec]) -> Value {
 }
 
 fn has_api_key(p: &ProviderConfig) -> bool {
-    p.api_key.as_deref().is_some_and(|k| !k.trim().is_empty())
+    p.api_key
+        .as_ref()
+        .and_then(SecretString::trim_non_empty)
+        .is_some()
 }
 
 /// The public provider row shared by `/api/config` and `/api/providers`.

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -15,7 +16,7 @@ use crate::config::{ResolvedTarget, RoutePlan};
 use crate::management::{RespBody, full_bytes_body};
 use crate::state::{
     ActiveTurnGuard, AttemptLog, HostState, RequestLogEntry, UsageTotals, compute_spend,
-    now_iso8601_utc,
+    unix_now_ms,
 };
 use crate::upstream_http::UpstreamResponse;
 use ocx_protocol::{ExecutionBudgetPolicy, OutputCommitGateOptions, TurnCoordinatorState};
@@ -90,6 +91,7 @@ pub struct PreResponseGuard {
     turn_guard: Option<ActiveTurnGuard>,
     cancel: CancellationToken,
     request_id: String,
+    request_start: Instant,
     requested_model: String,
     log_provider: String,
     log_model: String,
@@ -99,11 +101,13 @@ pub struct PreResponseGuard {
 }
 
 impl PreResponseGuard {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         state: Arc<HostState>,
         turn_guard: ActiveTurnGuard,
         cancel: CancellationToken,
         request_id: String,
+        request_start: Instant,
         requested_model: String,
         log_provider: String,
         log_model: String,
@@ -113,6 +117,7 @@ impl PreResponseGuard {
             turn_guard: Some(turn_guard),
             cancel,
             request_id,
+            request_start,
             requested_model,
             log_provider,
             log_model,
@@ -120,6 +125,10 @@ impl PreResponseGuard {
             in_flight: None,
             disarmed: false,
         }
+    }
+
+    pub fn request_start(&self) -> Instant {
+        self.request_start
     }
 
     pub fn disarm(&mut self) -> (ActiveTurnGuard, Vec<AttemptLog>) {
@@ -146,25 +155,28 @@ impl Drop for PreResponseGuard {
                 status: 499,
                 duration_ms: inflight.started_at.elapsed().as_millis() as u64,
                 send_count: 1,
+                recovery_kinds: Vec::new(),
                 usage_status: "unreported".to_owned(),
                 usage: None,
                 total_tokens: None,
                 stream_aborted: true,
                 error_code: Some("client_cancel".to_owned()),
                 settled: true,
+                extra: BTreeMap::new(),
             });
         }
         let spend = compute_spend(&self.attempts);
         self.state.record_request(RequestLogEntry {
             request_id: self.request_id.clone(),
-            logical_request_id: self.request_id.clone(),
-            timestamp: now_iso8601_utc(),
+            logical_request_id: Some(self.request_id.clone()),
+            timestamp: unix_now_ms(),
             provider: self.log_provider.clone(),
             model: self.log_model.clone(),
-            requested_model: self.requested_model.clone(),
+            requested_model: Some(self.requested_model.clone()),
             status: 499,
+            duration_ms: self.request_start.elapsed().as_millis() as u64,
             terminal_status: None,
-            close_reason: "client_cancel".to_owned(),
+            close_reason: Some("client_cancel".to_owned()),
             error_code: Some("client_cancel".to_owned()),
             terminal_source: None,
             usage_status: "unreported".to_owned(),
@@ -172,6 +184,7 @@ impl Drop for PreResponseGuard {
             total_tokens: None,
             attempts: std::mem::take(&mut self.attempts),
             spend: Some(spend),
+            extra: BTreeMap::new(),
         });
     }
 }
@@ -215,6 +228,7 @@ pub fn error_with_request_id(
 pub fn record_non_stream_final(
     state: &HostState,
     request_id: &str,
+    request_start: Instant,
     plan: &RoutePlan,
     status: u16,
     terminal_status: Option<String>,
@@ -233,14 +247,15 @@ pub fn record_non_stream_final(
     let spend = (!attempts.is_empty()).then(|| compute_spend(&attempts));
     state.record_request(RequestLogEntry {
         request_id: request_id.to_owned(),
-        logical_request_id: request_id.to_owned(),
-        timestamp: now_iso8601_utc(),
+        logical_request_id: Some(request_id.to_owned()),
+        timestamp: unix_now_ms(),
         provider: plan.log_provider.clone(),
         model: plan.log_model.clone(),
-        requested_model: plan.requested_model.clone(),
+        requested_model: Some(plan.requested_model.clone()),
         status,
+        duration_ms: request_start.elapsed().as_millis() as u64,
         terminal_status,
-        close_reason: "non_stream".to_owned(),
+        close_reason: Some("non_stream".to_owned()),
         error_code,
         terminal_source,
         usage_status,
@@ -248,6 +263,7 @@ pub fn record_non_stream_final(
         total_tokens,
         attempts,
         spend,
+        extra: BTreeMap::new(),
     });
 }
 
@@ -267,12 +283,14 @@ pub fn failed_attempt(
         status,
         duration_ms: started_at.elapsed().as_millis() as u64,
         send_count: 1,
+        recovery_kinds: Vec::new(),
         usage_status: "unreported".to_owned(),
         usage: None,
         total_tokens: None,
         stream_aborted,
         error_code,
         settled: true,
+        extra: BTreeMap::new(),
     }
 }
 
@@ -317,12 +335,14 @@ pub fn policy_rejected_attempt(
         status,
         duration_ms: started_at.elapsed().as_millis() as u64,
         send_count: 0,
+        recovery_kinds: Vec::new(),
         usage_status: "unreported".to_owned(),
         usage: None,
         total_tokens: None,
         stream_aborted: false,
         error_code,
         settled: false,
+        extra: BTreeMap::new(),
     }
 }
 
