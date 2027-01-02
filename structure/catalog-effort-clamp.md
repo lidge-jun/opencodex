@@ -56,9 +56,9 @@ Before a request is built, `src/server/new-reasoning-level.ts` checks it against
   Cursor’s effort parameter or tiered model, Devin’s resolved model tier, Step CLI’s query budget,
   Zed’s delegated `reasoningLog`, or the mapped/omitted wire effort on Claude Code CLI (`--effort`),
   Command Code (including when an effort-strip retry removes a rejected new level), Qoder, and
-  CodeBuddy. Antigravity ACP (`agy-acp`) accepts new level names in `effortLabels` and
-  `readThoughtLevels`, and logs `default` on physical send when the model has no `thought_level`
-  selector. Adapters without a reasoning wire knob (`cursor-acp`, `vibe-acp`, `grok-acp`,
+  CodeBuddy. Antigravity ACP (`agy-acp`) accepts listed new level names in `effortLabels` and
+  `readThoughtLevels`, refuses unlisted names before spawning ACP, and logs `default` on physical
+  send when the model has no `thought_level` selector. Adapters without a reasoning wire knob (`cursor-acp`, `vibe-acp`, `grok-acp`,
   `m365-copilot`) log `default` on physical send so logs never claim the new level was sent.
   An omitted setting appears as `default` without a wire value. A continuation that only returns tool
   results sends no new setting. Devin can report an unfamiliar valid effort name without ranking it.

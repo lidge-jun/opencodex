@@ -64,9 +64,9 @@ const EFFORT_LABELS: Record<string, readonly string[]> = {
   max: ["max"],
 };
 
-export function effortLabels(effort: string): readonly string[] | undefined {
+export function effortLabels(effort: string, allowNewLevel = false): readonly string[] | undefined {
   const key = effort.trim().toLowerCase();
-  return Object.hasOwn(EFFORT_LABELS, key) ? EFFORT_LABELS[key] : isNewReasoningLevel(key) ? [key] : undefined;
+  return Object.hasOwn(EFFORT_LABELS, key) ? EFFORT_LABELS[key] : allowNewLevel && isNewReasoningLevel(key) ? [key] : undefined;
 }
 
 export interface AgyThoughtLevels {

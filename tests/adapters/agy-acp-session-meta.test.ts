@@ -22,8 +22,9 @@ describe("Antigravity session metadata", () => {
   test("new reasoning levels are accepted by effortLabels/readThoughtLevels and log default when thought_level is absent", async () => {
     const { effortLabels, parseConfigOptions, readThoughtLevels } = await import("../../src/adapters/agy-acp/options");
     const { modelOption, OFFERED, parsed, thoughtOption } = await import("../fixtures/agy-acp/harness");
-    expect(effortLabels("future")).toEqual(["future"]);
-    expect(effortLabels("auto")).toBeUndefined();
+    expect(effortLabels("future", true)).toEqual(["future"]);
+    expect(effortLabels("future")).toBeUndefined();
+    expect(effortLabels("auto", true)).toBeUndefined();
 
     const state = parseConfigOptions([{
       id: "thought_level", category: "thought_level", type: "select", currentValue: "future",
@@ -35,8 +36,10 @@ describe("Antigravity session metadata", () => {
     }])!;
     expect(readThoughtLevels(state)).toEqual({ efforts: ["low", "future"], current: "future" });
 
+    const listedProvider = { modelReasoningEfforts: { "gemini-3.8-flash": ["low", "high", "future"] } };
     const fixedLogs: unknown[] = [];
     await run(script(undefined, { initial: [modelOption("gemini-3.8-flash", OFFERED)] }), {
+      provider: listedProvider,
       parsed: parsed({}, "future"),
       sendAccounting: { onReasoningLog: log => fixedLogs.push(log) },
     });
@@ -44,6 +47,7 @@ describe("Antigravity session metadata", () => {
 
     const offeredLogs: unknown[] = [];
     const offered = await run(script(undefined, { initial: [modelOption("gemini-3.8-flash", OFFERED), thoughtOption("high", ["low", "high", "future"])] }), {
+      provider: listedProvider,
       parsed: parsed({}, "future"),
       sendAccounting: { onReasoningLog: log => offeredLogs.push(log) },
     });
