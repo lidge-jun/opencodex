@@ -24,6 +24,7 @@ import { decodePoolRequest, failOverPoolAfter429, selectNormalizedPoolAccount } 
 import {
   decodeEvaluateTurnRequest, decodeSseChunksFallback, evaluateTurnSequenceImpl, inspectBodyReplayVetoFallback,
 } from "./ocx-wasm-protocol";
+import { dispatchCalculateUsageCostFallback, dispatchSumProviderCostsFallback } from "./ocx-wasm-cost";
 
 export {
   MAX_SAFE_JS_INTEGER, OCX_CORE_ABI_VERSION, createDefaultCircuitConfig, createDefaultCircuitSnapshot, type AbiResponse,
@@ -131,6 +132,10 @@ function dispatchCoreOp(op: string, payload: unknown): AbiResponse<unknown> {
       const dec = decodeEvaluateTurnRequest(payload);
       return dec.ok ? okEnvelope(evaluateTurnSequenceImpl(dec.value)) : errFrom(dec.error);
     }
+    case "calculate_usage_cost":
+      return dispatchCalculateUsageCostFallback(payload);
+    case "sum_provider_costs":
+      return dispatchSumProviderCostsFallback(payload);
     default:
       return errEnvelope("unknown_op", "unsupported ABI operation");
   }
@@ -360,6 +365,8 @@ function buildBridge(backend: OcxCoreBackend, rawDispatch: (rawJson: string) => 
     decodeSse: request => callOp("protocol_decode_sse", request),
     inspectBodyReplayVeto: payload => callOp("protocol_inspect_body_veto", { payload }),
     evaluateTurn: request => callOp("protocol_evaluate_turn", request),
+    calculateUsageCost: request => callOp("calculate_usage_cost", request),
+    sumProviderCosts: request => callOp("sum_provider_costs", request),
   };
 }
 

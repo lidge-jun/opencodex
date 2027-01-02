@@ -3,6 +3,7 @@ resolver = "2"
 members = [
   "ocx-protocol",
   "ocx-wire",
+  "ocx-config",
   "ocx-core-wasm",
   "ocx-acp",
   "ocx-child",
@@ -12,6 +13,13 @@ members = [
 exclude = [
   "goat2",
 ]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+disallowed_methods = "deny"
 
 [profile.dev]
 debug = false

@@ -9,7 +9,18 @@ const host = join(nativeDir, "ocx-host");
 const read = (file: string) => Bun.TOML.parse(readFileSync(file, "utf8"));
 const lock = read(join(nativeDir, "Cargo.lock")) as { package: { name: string; version: string }[] };
 const tokio = lock.package.find(pkg => pkg.name === "tokio")!.version;
-const { lints } = read(join(host, "Cargo.toml")) as { lints: { clippy: { disallowed_methods: string } } };
+const hostManifest = read(join(host, "Cargo.toml")) as {
+  lints?: { workspace?: boolean; clippy?: { disallowed_methods?: string } };
+};
+const workspaceManifest = read(join(nativeDir, "Cargo.toml")) as {
+  workspace?: { lints?: { clippy?: { disallowed_methods?: string } } };
+};
+const disallowedMethodsLevel = hostManifest.lints?.workspace
+  ? workspaceManifest.workspace?.lints?.clippy?.disallowed_methods
+  : hostManifest.lints?.clippy?.disallowed_methods;
+if (disallowedMethodsLevel !== "deny") {
+  throw new Error(`expected disallowed_methods = "deny" for ocx-host, got ${String(disallowedMethodsLevel)}`);
+}
 const cases = {
   spawn: "use tokio::spawn as start; drop(start(async {}));",
   exit: "use std::process::exit as stop; stop(1);",
@@ -46,7 +57,7 @@ path = "lib.rs"
 [dependencies]
 tokio = { version = "=${tokio}", features = ["rt"] }
 [lints.clippy]
-disallowed_methods = "${lints.clippy.disallowed_methods}"
+disallowed_methods = "${disallowedMethodsLevel}"
 [profile.dev]
 debug = false
 `);
