@@ -568,4 +568,68 @@ fn zero_negative_unmeasured_credits_and_provider_cost_edges() {
     assert_eq!(calculate_cache_hit_rate(false, 100.0, 50.0), None);
     assert_eq!(calculate_cache_hit_rate(true, 0.0, 50.0), None);
     assert_eq!(calculate_cache_hit_rate(true, 100.0, 150.0), Some(1.0));
+
+    // PromptLengthPricing::Custom rejects array structs and object enums via input.rs.
+    let bad_rates = call(
+        "calculate_usage_cost",
+        json!({
+            "usage": { "inputTokens": 200000, "outputTokens": 100 },
+            "cost4": { "input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0 },
+            "promptLengthPricing": {
+                "mode": "custom",
+                "thresholdTokens": 100000,
+                "comparison": "gt",
+                "rates": [2, 3, 0, 0]
+            }
+        }),
+    );
+    assert_eq!(bad_rates["ok"], json!(false));
+    assert_eq!(bad_rates["error"]["code"], json!("invalid_json"));
+
+    let bad_cmp = call(
+        "calculate_usage_cost",
+        json!({
+            "usage": { "inputTokens": 200000, "outputTokens": 100 },
+            "cost4": { "input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0 },
+            "promptLengthPricing": {
+                "mode": "custom",
+                "thresholdTokens": 100000,
+                "comparison": { "gt": null },
+                "rates": { "input": 2, "output": 3, "cacheRead": 0, "cacheWrite": 0 }
+            }
+        }),
+    );
+    assert_eq!(bad_cmp["ok"], json!(false));
+    assert_eq!(bad_cmp["error"]["code"], json!("invalid_json"));
+
+    // Explicit null for defaulted non-Option fields is rejected consistently.
+    for field in ["usageStatus", "confirmedFast", "acceptReportedCost"] {
+        let null_field = call(
+            "calculate_usage_cost",
+            json!({
+                field: null,
+                "usage": { "inputTokens": 100, "outputTokens": 10 },
+                "cost4": { "input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0 }
+            }),
+        );
+        assert_eq!(null_field["ok"], json!(false), "{field}");
+        assert_eq!(
+            null_field["error"]["code"],
+            json!("invalid_json"),
+            "{field}"
+        );
+    }
+
+    // Direct negative req.tokens cannot bypass validation through reported_cost_fallback.
+    let neg_direct_reported = call(
+        "calculate_usage_cost",
+        json!({
+            "tokens": { "input": -5, "output": -10, "cacheRead": 0, "cacheWrite": 0 },
+            "acceptReportedCost": true,
+            "reportedProviderCost": { "input": 0.01, "output": 0.02, "cacheRead": 0, "cacheWrite": 0 }
+        }),
+    );
+    assert_eq!(neg_direct_reported["ok"], json!(true));
+    assert_eq!(neg_direct_reported["data"]["priced"], json!(false));
+    assert_eq!(neg_direct_reported["data"]["tokens"], json!(null));
 }

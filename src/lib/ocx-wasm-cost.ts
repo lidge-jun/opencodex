@@ -1,5 +1,5 @@
 import {
-  decOk, decodeOptEnum, decodeOptStr, errFrom, invalidJson, isPlainObject, okEnvelope, requireObj,
+  decOk, decodeEnum, decodeOptEnum, decodeOptStr, errFrom, invalidJson, isPlainObject, okEnvelope, requireObj,
   type AbiResponse, type DecodeResult, type SumProviderCostsRequest, type SumProviderCostsResponse,
   type UsageCostRequest, type UsageCostResponse, type WasmConfirmedPriorityRelation, type WasmContextTierRule,
   type WasmCost4, type WasmCostBreakdown, type WasmCostTokens, type WasmExtraTokenRates, type WasmPriceEntrySource,
@@ -69,17 +69,19 @@ function decodeOptCost4(obj: Record<string, unknown>, key: string): DecodeResult
   return v === undefined || v === null ? decOk(undefined) : decodeCost4(v);
 }
 
+function fillOptNums<T extends object>(obj: Record<string, unknown>, keys: Iterable<string>, target: T): DecodeResult<T> {
+  for (const key of keys) {
+    const val = decodeOptNum(obj, key);
+    if (!val.ok) return val;
+    if (val.value !== undefined) (target as Record<string, number>)[key] = val.value;
+  }
+  return decOk(target);
+}
+
 function decodeOptExtraRates(raw: unknown): DecodeResult<WasmExtraTokenRates | undefined> {
   if (raw === undefined || raw === null) return decOk(undefined);
   const obj = requireObj(raw, EXTRA_RATE_KEYS, "extraRates must be an object");
-  if (!obj.ok) return obj;
-  const out: WasmExtraTokenRates = {};
-  for (const key of EXTRA_RATE_KEYS) {
-    const val = decodeOptNum(obj.value, key);
-    if (!val.ok) return val;
-    if (val.value !== undefined) out[key as keyof WasmExtraTokenRates] = val.value;
-  }
-  return decOk(out);
+  return obj.ok ? fillOptNums(obj.value, EXTRA_RATE_KEYS, {} as WasmExtraTokenRates) : obj;
 }
 
 function decodeOptPromptPricing(raw: unknown): DecodeResult<WasmPromptLengthPricing | undefined> {
@@ -132,31 +134,30 @@ function decodeOptPriceEntries(raw: unknown): DecodeResult<WasmPriceTableEntry[]
   for (const item of raw) {
     const obj = requireObj(item, PRICE_ENTRY_KEYS, "price entry must be an object");
     if (!obj.ok) return obj;
-    if (typeof obj.value.provider !== "string" || typeof obj.value.modelId !== "string") {
-      return invalidJson("price entry requires string provider and modelId");
-    }
-    const cost4 = decodeCost4(obj.value.cost4);
-    if (!cost4.ok) return cost4;
-    const extraRates = decodeOptExtraRates(obj.value.extraRates);
-    if (!extraRates.ok) return extraRates;
-    const promptLengthPricing = decodeOptPromptPricing(obj.value.promptLengthPricing);
-    if (!promptLengthPricing.ok) return promptLengthPricing;
-    const contextTier = decodeOptContextTier(obj.value.contextTier);
-    if (!contextTier.ok) return contextTier;
-    const multiplier = decodeOptNum(obj.value, "multiplier");
-    if (!multiplier.ok) return multiplier;
+    const o = obj.value;
+    if (typeof o.provider !== "string" || typeof o.modelId !== "string") return invalidJson("price entry requires string provider and modelId");
+    const [cost4, extraRates, promptLengthPricing, contextTier, multiplier] = [
+      decodeCost4(o.cost4), decodeOptExtraRates(o.extraRates), decodeOptPromptPricing(o.promptLengthPricing),
+      decodeOptContextTier(o.contextTier), decodeOptNum(o, "multiplier"),
+    ] as const;
+    for (const r of [cost4, extraRates, promptLengthPricing, contextTier, multiplier]) if (!r.ok) return r;
     out.push({
-      provider: obj.value.provider,
-      modelId: obj.value.modelId,
-      cost4: cost4.value,
-      ...(extraRates.value ? { extraRates: extraRates.value } : {}),
-      ...(promptLengthPricing.value ? { promptLengthPricing: promptLengthPricing.value } : {}),
-      ...(contextTier.value ? { contextTier: contextTier.value } : {}),
-      ...(multiplier.value !== undefined ? { multiplier: multiplier.value } : {}),
+      provider: o.provider, modelId: o.modelId, cost4: unwrap(cost4),
+      ...(unwrap(extraRates) ? { extraRates: unwrap(extraRates) } : {}),
+      ...(unwrap(promptLengthPricing) ? { promptLengthPricing: unwrap(promptLengthPricing) } : {}),
+      ...(unwrap(contextTier) ? { contextTier: unwrap(contextTier) } : {}),
+      ...(unwrap(multiplier) !== undefined ? { multiplier: unwrap(multiplier) } : {}),
     });
   }
   return decOk(out);
 }
+
+const USAGE_OPT_KEYS = [
+  "cachedInputTokens", "cacheReadInputTokens", "cacheCreationInputTokens", "cacheCreation1hInputTokens",
+  "reasoningOutputTokens", "audioInputTokens", "audioOutputTokens", "imageInputTokens", "imageOutputTokens",
+  "providerCredits",
+] as const;
+const TOKEN_OPT_KEYS = ["cacheWrite1h", "reasoning", "audioInput", "audioOutput", "imageInput", "imageOutput"] as const;
 
 function decodeOptUsage(raw: unknown): DecodeResult<WasmUsageTokenCounts | undefined> {
   if (raw === undefined || raw === null) return decOk(undefined);
@@ -165,14 +166,7 @@ function decodeOptUsage(raw: unknown): DecodeResult<WasmUsageTokenCounts | undef
   if (!isNum(obj.value.inputTokens) || !isNum(obj.value.outputTokens)) {
     return invalidJson("usage requires numeric inputTokens and outputTokens");
   }
-  const out: WasmUsageTokenCounts = { inputTokens: obj.value.inputTokens, outputTokens: obj.value.outputTokens };
-  for (const key of USAGE_KEYS) {
-    if (key === "inputTokens" || key === "outputTokens") continue;
-    const val = decodeOptNum(obj.value, key);
-    if (!val.ok) return val;
-    if (val.value !== undefined) out[key as keyof WasmUsageTokenCounts] = val.value;
-  }
-  return decOk(out);
+  return fillOptNums(obj.value, USAGE_OPT_KEYS, { inputTokens: obj.value.inputTokens, outputTokens: obj.value.outputTokens });
 }
 
 function decodeOptTokens(raw: unknown): DecodeResult<WasmCostTokens | undefined> {
@@ -182,22 +176,28 @@ function decodeOptTokens(raw: unknown): DecodeResult<WasmCostTokens | undefined>
   if (!isNum(obj.value.input) || !isNum(obj.value.output) || !isNum(obj.value.cacheRead) || !isNum(obj.value.cacheWrite)) {
     return invalidJson("tokens requires numeric input, output, cacheRead, cacheWrite");
   }
-  const out: WasmCostTokens = {
+  return fillOptNums(obj.value, TOKEN_OPT_KEYS, {
     input: obj.value.input, output: obj.value.output, cacheRead: obj.value.cacheRead, cacheWrite: obj.value.cacheWrite,
-  };
-  for (const key of ["cacheWrite1h", "reasoning", "audioInput", "audioOutput", "imageInput", "imageOutput"] as const) {
-    const val = decodeOptNum(obj.value, key);
-    if (!val.ok) return val;
-    if (val.value !== undefined) out[key] = val.value;
-  }
-  return decOk(out);
+  });
 }
+
+function decodeDefaultBool(obj: Record<string, unknown>, key: string): DecodeResult<boolean> {
+  const v = obj[key];
+  if (v === undefined) return decOk(false);
+  return typeof v === "boolean" ? decOk(v) : invalidJson(`${key} must be a boolean`);
+}
+
+function decodeDefaultUsageStatus(raw: unknown): DecodeResult<WasmUsageStatus> {
+  return raw === undefined ? decOk("reported") : decodeEnum(raw, USAGE_STATUSES, "usageStatus is invalid");
+}
+
+const unwrap = <T>(res: DecodeResult<T>): T => (res as { ok: true; value: T }).value;
 
 function decodeUsageCostRequest(raw: unknown): DecodeResult<UsageCostRequest> {
   const obj = requireObj(raw, REQUEST_KEYS);
   if (!obj.ok) return obj;
   const o = obj.value;
-  const usageStatus = decodeOptEnum(o.usageStatus, USAGE_STATUSES, "usageStatus is invalid");
+  const usageStatus = decodeDefaultUsageStatus(o.usageStatus);
   const usage = decodeOptUsage(o.usage);
   const tokens = decodeOptTokens(o.tokens);
   const provider = decodeOptStr(o, "provider");
@@ -208,44 +208,31 @@ function decodeUsageCostRequest(raw: unknown): DecodeResult<UsageCostRequest> {
   const userOverlays = decodeOptPriceEntries(o.userOverlays);
   const promptLengthPricing = decodeOptPromptPricing(o.promptLengthPricing);
   const contextTier = decodeOptContextTier(o.contextTier);
-  const confirmedFast = decodeOptBool(o, "confirmedFast");
+  const confirmedFast = decodeDefaultBool(o, "confirmedFast");
   const priorityMultiplier = decodeOptNum(o, "priorityMultiplier");
   const ultrafastMultiplier = decodeOptNum(o, "ultrafastMultiplier");
   const creditPriceUsd = decodeOptNum(o, "creditPriceUsd");
   const reportedProviderCost = decodeOptCost4(o, "reportedProviderCost");
-  const acceptReportedCost = decodeOptBool(o, "acceptReportedCost");
+  const acceptReportedCost = decodeDefaultBool(o, "acceptReportedCost");
   const cacheObserved = decodeOptBool(o, "cacheObserved");
   const observedInputTokens = decodeOptNum(o, "observedInputTokens");
   const cacheReadTokens = decodeOptNum(o, "cacheReadTokens");
-  const checks = [
+  for (const res of [
     usageStatus, usage, tokens, provider, modelId, cost4, extraRates, priceTable, userOverlays, promptLengthPricing,
     contextTier, confirmedFast, priorityMultiplier, ultrafastMultiplier, creditPriceUsd, reportedProviderCost,
     acceptReportedCost, cacheObserved, observedInputTokens, cacheReadTokens,
-  ];
-  for (const res of checks) {
+  ]) {
     if (!res.ok) return res;
   }
   return decOk({
-    usageStatus: usageStatus.ok ? (usageStatus.value ?? "reported") : "reported",
-    usage: usage.ok ? usage.value : undefined,
-    tokens: tokens.ok ? tokens.value : undefined,
-    provider: provider.ok ? provider.value : undefined,
-    modelId: modelId.ok ? modelId.value : undefined,
-    cost4: cost4.ok ? cost4.value : undefined,
-    extraRates: extraRates.ok ? extraRates.value : undefined,
-    priceTable: priceTable.ok ? priceTable.value : undefined,
-    userOverlays: userOverlays.ok ? userOverlays.value : undefined,
-    promptLengthPricing: promptLengthPricing.ok ? promptLengthPricing.value : undefined,
-    contextTier: contextTier.ok ? contextTier.value : undefined,
-    confirmedFast: confirmedFast.ok ? (confirmedFast.value ?? false) : false,
-    priorityMultiplier: priorityMultiplier.ok ? priorityMultiplier.value : undefined,
-    ultrafastMultiplier: ultrafastMultiplier.ok ? ultrafastMultiplier.value : undefined,
-    creditPriceUsd: creditPriceUsd.ok ? creditPriceUsd.value : undefined,
-    reportedProviderCost: reportedProviderCost.ok ? reportedProviderCost.value : undefined,
-    acceptReportedCost: acceptReportedCost.ok ? (acceptReportedCost.value ?? false) : false,
-    cacheObserved: cacheObserved.ok ? cacheObserved.value : undefined,
-    observedInputTokens: observedInputTokens.ok ? observedInputTokens.value : undefined,
-    cacheReadTokens: cacheReadTokens.ok ? cacheReadTokens.value : undefined,
+    usageStatus: unwrap(usageStatus), usage: unwrap(usage), tokens: unwrap(tokens), provider: unwrap(provider),
+    modelId: unwrap(modelId), cost4: unwrap(cost4), extraRates: unwrap(extraRates), priceTable: unwrap(priceTable),
+    userOverlays: unwrap(userOverlays), promptLengthPricing: unwrap(promptLengthPricing),
+    contextTier: unwrap(contextTier), confirmedFast: unwrap(confirmedFast),
+    priorityMultiplier: unwrap(priorityMultiplier), ultrafastMultiplier: unwrap(ultrafastMultiplier),
+    creditPriceUsd: unwrap(creditPriceUsd), reportedProviderCost: unwrap(reportedProviderCost),
+    acceptReportedCost: unwrap(acceptReportedCost), cacheObserved: unwrap(cacheObserved),
+    observedInputTokens: unwrap(observedInputTokens), cacheReadTokens: unwrap(cacheReadTokens),
   });
 }
 
@@ -294,12 +281,22 @@ function normalizeTokens(usage: WasmUsageTokenCounts): WasmCostTokens | null {
   return null;
 }
 
+const tokenBuckets = (t: WasmCostTokens): number[] => [
+  t.input, t.output, t.cacheRead, t.cacheWrite, t.cacheWrite1h ?? 0,
+  t.reasoning ?? 0, t.audioInput ?? 0, t.audioOutput ?? 0, t.imageInput ?? 0, t.imageOutput ?? 0,
+];
+
+function normalizeDirectTokens(t: WasmCostTokens): WasmCostTokens | null {
+  if (!tokenBuckets(t).every(finNonNeg)) return null;
+  const out: WasmCostTokens = {
+    input: normZero(t.input), output: normZero(t.output), cacheRead: normZero(t.cacheRead), cacheWrite: normZero(t.cacheWrite),
+  };
+  for (const key of TOKEN_OPT_KEYS) if (t[key] !== undefined) out[key] = normZero(t[key]);
+  return out;
+}
+
 function calcCost(tokens: WasmCostTokens, cost4: WasmCost4, extra?: WasmExtraTokenRates): { ok: true; cost: WasmCostBreakdown } | { ok: false; reason: WasmUnpricedReason } {
-  const buckets = [
-    tokens.input, tokens.output, tokens.cacheRead, tokens.cacheWrite,
-    tokens.cacheWrite1h ?? 0, tokens.reasoning ?? 0, tokens.audioInput ?? 0, tokens.audioOutput ?? 0,
-    tokens.imageInput ?? 0, tokens.imageOutput ?? 0,
-  ];
+  const buckets = tokenBuckets(tokens);
   if (!buckets.every(finNonNeg)) return { ok: false, reason: "invalid_usage" };
   if (buckets.some(v => v > MAX_COST_TOKENS)) return { ok: false, reason: "tokens_out_of_bounds" };
   if (!validCost4(cost4) || !validExtraRates(extra)) return { ok: false, reason: "invalid_price" };
@@ -309,12 +306,10 @@ function calcCost(tokens: WasmCostTokens, cost4: WasmCost4, extra?: WasmExtraTok
   const write1h = Math.min(tokens.cacheWrite1h ?? 0, tokens.cacheWrite);
   const cacheWrite = normZero((cost4.cacheWrite * (tokens.cacheWrite - write1h) + cost4.cacheWrite * CACHE_WRITE_1H_OVER_5M * write1h) / 1_000_000);
   const reasoning = extra?.reasoning !== undefined ? normZero(extra.reasoning * (tokens.reasoning ?? 0) / 1_000_000) : undefined;
-  const audio = (extra?.audioInput !== undefined || extra?.audioOutput !== undefined)
-    ? normZero(((extra.audioInput ?? 0) * (tokens.audioInput ?? 0) + (extra.audioOutput ?? 0) * (tokens.audioOutput ?? 0)) / 1_000_000)
-    : undefined;
-  const image = (extra?.imageInput !== undefined || extra?.imageOutput !== undefined)
-    ? normZero(((extra.imageInput ?? 0) * (tokens.imageInput ?? 0) + (extra.imageOutput ?? 0) * (tokens.imageOutput ?? 0)) / 1_000_000)
-    : undefined;
+  const pairCost = (ir?: number, or?: number, it?: number, ot?: number) =>
+    (ir !== undefined || or !== undefined) ? normZero((ir ?? 0) * (it ?? 0) / 1_000_000 + (or ?? 0) * (ot ?? 0) / 1_000_000) : undefined;
+  const audio = pairCost(extra?.audioInput, extra?.audioOutput, tokens.audioInput, tokens.audioOutput);
+  const image = pairCost(extra?.imageInput, extra?.imageOutput, tokens.imageInput, tokens.imageOutput);
   const total = normZero(input + output + cacheRead + cacheWrite + (reasoning ?? 0) + (audio ?? 0) + (image ?? 0));
   if (![input, output, cacheRead, cacheWrite, total].every(Number.isFinite)) return { ok: false, reason: "overflow" };
   return {
@@ -360,7 +355,7 @@ function resolveRates(req: UsageCostRequest):
     if (!validCost4(req.cost4) || !validExtraRates(req.extraRates)) return { ok: false, reason: "invalid_price" };
     return { ok: true, value: { cost4: req.cost4, extraRates: req.extraRates, promptLengthPricing: req.promptLengthPricing, contextTier: req.contextTier, source: "catalog" } };
   }
-  if (!req.provider || !req.modelId) return { ok: true, value: null };
+  if (req.provider === undefined || req.modelId === undefined) return { ok: true, value: null };
   const match = (rows?: WasmPriceTableEntry[]) => rows?.find(e => e.provider === req.provider && e.modelId === req.modelId);
   const overlay = match(req.userOverlays);
   if (overlay) {
@@ -459,7 +454,7 @@ function evalUsageCost(req: UsageCostRequest): UsageCostResponse {
     priced: false, unpricedReason: reason, ...(tokens ? { tokens } : {}), ...(hitRate !== undefined ? { cacheHitRate: hitRate } : {}),
   });
   if (req.usageStatus !== "reported" && req.usageStatus !== "estimated") return unpriced("unmeasured_usage");
-  const normalized = req.tokens ?? (req.usage ? normalizeTokens(req.usage) : null);
+  const normalized = req.tokens ? normalizeDirectTokens(req.tokens) : (req.usage ? normalizeTokens(req.usage) : null);
   if (!req.tokens && !req.usage) return unpriced("invalid_usage");
   const resolved = resolveRates(req);
   if (!resolved.ok) return unpriced(resolved.reason, normalized ?? undefined);

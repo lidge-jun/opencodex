@@ -210,7 +210,7 @@ export function normalizeCostTokensWithBrain(
   if (!isOcxWasmBrainEnabled(env)) return undefined;
   const nums = [
     usage.inputTokens, usage.outputTokens, usage.cachedInputTokens, usage.cacheReadInputTokens,
-    usage.cacheCreationInputTokens, usage.cacheCreation1hInputTokens, usage.reasoningOutputTokens,
+    usage.cacheCreationInputTokens, usage.cacheCreation1hInputTokens,
   ];
   if (!allFiniteNumbers(nums)) return undefined;
   const wire: WasmUsageTokenCounts = {
@@ -220,7 +220,6 @@ export function normalizeCostTokensWithBrain(
     ...(typeof usage.cacheReadInputTokens === "number" ? { cacheReadInputTokens: usage.cacheReadInputTokens } : {}),
     ...(typeof usage.cacheCreationInputTokens === "number" ? { cacheCreationInputTokens: usage.cacheCreationInputTokens } : {}),
     ...(typeof usage.cacheCreation1hInputTokens === "number" ? { cacheCreation1hInputTokens: usage.cacheCreation1hInputTokens } : {}),
-    ...(typeof usage.reasoningOutputTokens === "number" ? { reasoningOutputTokens: usage.reasoningOutputTokens } : {}),
   };
   try {
     const res = getOcxCoreBrain(env).calculateUsageCost({ usageStatus: "reported", usage: wire });
@@ -270,7 +269,8 @@ export function sumProviderCostsWithBrain(
   if (!isOcxWasmBrainEnabled(env)) return undefined;
   const wire: Array<WasmCost4 | null> = [];
   for (const r of readings) {
-    if (r === undefined) { wire.push(null); continue; }
+    if (r === undefined || r === null) { wire.push(null); continue; }
+    if (typeof r !== "object" || Array.isArray(r)) return undefined;
     if (!allFiniteNumbers([r.input, r.output, r.cacheRead, r.cacheWrite])) return undefined;
     wire.push({ input: r.input, output: r.output, cacheRead: r.cacheRead, cacheWrite: r.cacheWrite });
   }

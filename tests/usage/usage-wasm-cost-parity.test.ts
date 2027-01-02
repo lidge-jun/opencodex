@@ -234,6 +234,26 @@ describe("usage cost WASM bridge and Rust parity", () => {
         },
         expectedReason: "invalid_usage",
       },
+      {
+        name: "empty-string provider matches overlay consistently",
+        req: {
+          usageStatus: "reported",
+          usage: { inputTokens: 1_000, outputTokens: 500 },
+          provider: "",
+          modelId: "m",
+          userOverlays: [{ provider: "", modelId: "m", cost4: { input: 2, output: 4, cacheRead: 0, cacheWrite: 0 } }],
+        },
+        expectedTotal: 0.004,
+      },
+      {
+        name: "direct negative tokens cannot bypass reported-cost fallback",
+        req: {
+          tokens: { input: -5, output: -10, cacheRead: 0, cacheWrite: 0 },
+          acceptReportedCost: true,
+          reportedProviderCost: { input: 0.01, output: 0.02, cacheRead: 0, cacheWrite: 0 },
+        },
+        expectedReason: "missing_price",
+      },
     ];
 
     for (const tc of cases) {
@@ -315,6 +335,7 @@ describe("usage cost WASM bridge and Rust parity", () => {
       largeCost: calculateCost(normalizeCostTokens(largeUsage)!, cost4),
       negNorm: normalizeCostTokens({ inputTokens: -5, outputTokens: 10 }),
       nanNorm: normalizeCostTokens({ inputTokens: Number.NaN, outputTokens: 10 }),
+      negReasoningNorm: normalizeCostTokens({ inputTokens: 1_000, outputTokens: 100, reasoningOutputTokens: -1 }),
       customReq: estimateRequestCost(
         { provider: "custom", model: "big-model", usage: { inputTokens: 150_000, outputTokens: 1_000 }, usageStatus: "reported" },
         undefined,
@@ -325,6 +346,7 @@ describe("usage cost WASM bridge and Rust parity", () => {
       hitRateUnobserved: calculateCacheHitRate(false, 120_000, 80_000),
       providerSum: sumProviderCosts(providerReadings),
       providerSumIncomplete: sumProviderCosts([providerReadings[0], undefined]),
+      providerSumNullElement: sumProviderCosts([null as unknown as undefined]),
     });
 
     delete process.env[OCX_WASM_BRAIN_ENV];
@@ -340,6 +362,8 @@ describe("usage cost WASM bridge and Rust parity", () => {
     expectWithinMicroUsd(withBrain.largeCost.total, 76_050.0, "largeCost exact");
     expect(withBrain.negNorm).toBeNull();
     expect(withBrain.nanNorm).toBeNull();
+    expect(withBrain.negReasoningNorm).toEqual(tsDefault.negReasoningNorm);
+    expect(withBrain.negReasoningNorm).toEqual({ input: 1_000, output: 100, cacheRead: 0, cacheWrite: 0 });
     expect(withBrain.customReq?.cost).toEqual(tsDefault.customReq?.cost);
     expect(withBrain.entryCost.isPriced).toBe(true);
     expectWithinMicroUsd(withBrain.entryCost.costTotal, tsDefault.entryCost.costTotal, "entryCost");
@@ -348,6 +372,35 @@ describe("usage cost WASM bridge and Rust parity", () => {
     expect(withBrain.providerSum).toEqual(tsDefault.providerSum);
     expectWithinMicroUsd(providerCostTotal(withBrain.providerSum!), 2.0, "providerSum total");
     expect(withBrain.providerSumIncomplete).toBeUndefined();
+    expect(withBrain.providerSumNullElement).toBeUndefined();
+
+    // Strict JSON shape parity: null defaulted fields and malformed PromptLengthPricing.Custom rejected by both.
+    const bridge = createOcxCoreFallbackBridge();
+    const invalidPayloads: unknown[] = [
+      { usageStatus: null, usage: { inputTokens: 10, outputTokens: 1 } },
+      { confirmedFast: null, usage: { inputTokens: 10, outputTokens: 1 } },
+      { acceptReportedCost: null, usage: { inputTokens: 10, outputTokens: 1 } },
+      {
+        usage: { inputTokens: 200_000, outputTokens: 100 },
+        cost4: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+        promptLengthPricing: { mode: "custom", thresholdTokens: 100_000, comparison: "gt", rates: [2, 3, 0, 0] },
+      },
+      {
+        usage: { inputTokens: 200_000, outputTokens: 100 },
+        cost4: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+        promptLengthPricing: { mode: "custom", thresholdTokens: 100_000, comparison: { gt: null }, rates: { input: 2, output: 3, cacheRead: 0, cacheWrite: 0 } },
+      },
+    ];
+    for (const bad of invalidPayloads) {
+      const tsBad = JSON.parse(bridge.dispatchRawJson(JSON.stringify({ op: "calculate_usage_cost", payload: bad }))) as { ok: boolean; error?: { code: string } };
+      expect(tsBad.ok).toBe(false);
+      expect(tsBad.error?.code).toBe("invalid_json");
+      const rustBad = runRustAbi("calculate_usage_cost", bad) as { ok: boolean; error?: { code: string } } | null;
+      if (rustBad) {
+        expect(rustBad.ok).toBe(false);
+        expect(rustBad.error?.code).toBe("invalid_json");
+      }
+    }
 
     const rustSum = runRustAbi("sum_provider_costs", { readings: providerReadings });
     if (rustSum) {

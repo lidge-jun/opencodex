@@ -129,8 +129,48 @@ pub enum ContextTierName {
     Long,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum PromptLengthMode {
+    Automatic,
+    Flat,
+    Custom,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RawPromptLengthPricing {
+    mode: PromptLengthMode,
+    threshold_tokens: Option<f64>,
+    comparison: Option<PromptLengthComparison>,
+    rates: Option<Cost4>,
+}
+
+impl TryFrom<RawPromptLengthPricing> for PromptLengthPricing {
+    type Error = &'static str;
+
+    fn try_from(raw: RawPromptLengthPricing) -> Result<Self, Self::Error> {
+        let has_custom =
+            raw.threshold_tokens.is_some() || raw.comparison.is_some() || raw.rates.is_some();
+        match raw.mode {
+            PromptLengthMode::Automatic if !has_custom => Ok(Self::Automatic),
+            PromptLengthMode::Flat if !has_custom => Ok(Self::Flat),
+            PromptLengthMode::Custom => Ok(Self::Custom {
+                threshold_tokens: raw.threshold_tokens.ok_or("missing thresholdTokens")?,
+                comparison: raw.comparison.ok_or("missing comparison")?,
+                rates: raw.rates.ok_or("missing rates")?,
+            }),
+            _ => Err("unexpected custom fields on non-custom promptLengthPricing"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "mode", rename_all = "lowercase", deny_unknown_fields)]
+#[serde(
+    tag = "mode",
+    rename_all = "lowercase",
+    try_from = "RawPromptLengthPricing"
+)]
 pub enum PromptLengthPricing {
     Automatic,
     Flat,
@@ -303,12 +343,19 @@ pub fn valid_cost4(c: &Cost4) -> bool {
 }
 
 fn extra_rate_list(e: &ExtraTokenRates) -> [Option<f64>; 5] {
+    let ExtraTokenRates {
+        reasoning,
+        audio_input,
+        audio_output,
+        image_input,
+        image_output,
+    } = *e;
     [
-        e.reasoning,
-        e.audio_input,
-        e.audio_output,
-        e.image_input,
-        e.image_output,
+        reasoning,
+        audio_input,
+        audio_output,
+        image_input,
+        image_output,
     ]
 }
 
@@ -327,23 +374,11 @@ pub fn valid_extra_rates(e: &ExtraTokenRates) -> bool {
 }
 
 pub fn scale_cost4(c: Cost4, k: f64) -> Cost4 {
-    scale_cost4_by(
-        c,
-        Cost4 {
-            input: k,
-            output: k,
-            cache_read: k,
-            cache_write: k,
-        },
-    )
-}
-
-fn scale_cost4_by(c: Cost4, f: Cost4) -> Cost4 {
     Cost4 {
-        input: norm_zero(c.input * f.input),
-        output: norm_zero(c.output * f.output),
-        cache_read: norm_zero(c.cache_read * f.cache_read),
-        cache_write: norm_zero(c.cache_write * f.cache_write),
+        input: norm_zero(c.input * k),
+        output: norm_zero(c.output * k),
+        cache_read: norm_zero(c.cache_read * k),
+        cache_write: norm_zero(c.cache_write * k),
     }
 }
 
@@ -368,14 +403,6 @@ fn subtract_cached(input: f64, cache_read: f64, cache_write: f64) -> Option<f64>
     (cached.is_finite() && cached <= input).then(|| norm_zero((input - cached).max(0.0)))
 }
 
-fn opt_token(value: Option<f64>) -> Result<Option<f64>, ()> {
-    match value {
-        None => Ok(None),
-        Some(v) if finite_non_negative(v) => Ok(Some(norm_zero(v))),
-        Some(_) => Err(()),
-    }
-}
-
 pub fn normalize_cost_tokens(usage: &UsageTokenCounts) -> Option<CostTokens> {
     let (input, output) = (usage.input_tokens, usage.output_tokens);
     let cache_write = usage.cache_creation_input_tokens.unwrap_or(0.0);
@@ -383,12 +410,6 @@ pub fn normalize_cost_tokens(usage: &UsageTokenCounts) -> Option<CostTokens> {
         .cache_read_input_tokens
         .or(usage.cached_input_tokens)
         .unwrap_or(0.0);
-    let reasoning = opt_token(usage.reasoning_output_tokens).ok()?;
-    let audio_input = opt_token(usage.audio_input_tokens).ok()?;
-    let audio_output = opt_token(usage.audio_output_tokens).ok()?;
-    let image_input = opt_token(usage.image_input_tokens).ok()?;
-    let image_output = opt_token(usage.image_output_tokens).ok()?;
-
     let mut candidates = [primary_read, f64::NAN];
     let mut len = 1usize;
     if usage.cache_read_input_tokens.is_none()
@@ -398,7 +419,6 @@ pub fn normalize_cost_tokens(usage: &UsageTokenCounts) -> Option<CostTokens> {
         candidates[1] = (cached - created).max(0.0);
         len = 2;
     }
-
     for &cache_read in &candidates[..len] {
         if !all_ok(&[input, output, cache_read, cache_write]) {
             return None;
@@ -409,18 +429,18 @@ pub fn normalize_cost_tokens(usage: &UsageTokenCounts) -> Option<CostTokens> {
         let cache_write_1h = usage
             .cache_creation_1h_input_tokens
             .filter(|&w| finite_non_negative(w) && w > 0.0)
-            .map(|w| norm_zero(w.min(cache_write)));
-        return Some(CostTokens {
-            input: norm_zero(uncached),
-            output: norm_zero(output),
-            cache_read: norm_zero(cache_read),
-            cache_write: norm_zero(cache_write),
+            .map(|w| w.min(cache_write));
+        return normalize_direct_tokens(&CostTokens {
+            input: uncached,
+            output,
+            cache_read,
+            cache_write,
             cache_write_1h,
-            reasoning,
-            audio_input,
-            audio_output,
-            image_input,
-            image_output,
+            reasoning: usage.reasoning_output_tokens,
+            audio_input: usage.audio_input_tokens,
+            audio_output: usage.audio_output_tokens,
+            image_input: usage.image_input_tokens,
+            image_output: usage.image_output_tokens,
         });
     }
     None
@@ -441,6 +461,21 @@ fn token_buckets(t: &CostTokens) -> [f64; 10] {
     ]
 }
 
+fn normalize_direct_tokens(t: &CostTokens) -> Option<CostTokens> {
+    all_ok(&token_buckets(t)).then(|| CostTokens {
+        input: norm_zero(t.input),
+        output: norm_zero(t.output),
+        cache_read: norm_zero(t.cache_read),
+        cache_write: norm_zero(t.cache_write),
+        cache_write_1h: t.cache_write_1h.map(norm_zero),
+        reasoning: t.reasoning.map(norm_zero),
+        audio_input: t.audio_input.map(norm_zero),
+        audio_output: t.audio_output.map(norm_zero),
+        image_input: t.image_input.map(norm_zero),
+        image_output: t.image_output.map(norm_zero),
+    })
+}
+
 pub fn cost_tokens_within_bound(tokens: &CostTokens) -> bool {
     let max_tok = MAX_COST_TOKENS as f64;
     token_buckets(tokens)
@@ -452,14 +487,13 @@ pub fn calculate_cost_u64(
     tokens: &CostTokensU64,
     cost4: &Cost4,
 ) -> Result<CostBreakdown, CostError> {
-    let counts = [
-        tokens.input,
-        tokens.output,
-        tokens.cache_read,
-        tokens.cache_write,
-        tokens.cache_write_1h.unwrap_or(0),
-    ];
-    if counts.into_iter().any(|n| n > MAX_COST_TOKENS) {
+    let max = tokens
+        .input
+        .max(tokens.output)
+        .max(tokens.cache_read)
+        .max(tokens.cache_write)
+        .max(tokens.cache_write_1h.unwrap_or(0));
+    if max > MAX_COST_TOKENS {
         return Err(CostError::TokensOutOfBounds);
     }
     let converted = CostTokens {
@@ -476,24 +510,28 @@ pub fn calculate_cost_u64(
     calculate_cost(&converted, cost4, None)
 }
 
+fn scaled(rate: f64, tok: f64) -> f64 {
+    norm_zero(rate * tok / 1_000_000.0)
+}
+
 fn modality_cost(
     in_r: Option<f64>,
     out_r: Option<f64>,
     in_t: Option<f64>,
     out_t: Option<f64>,
 ) -> Option<f64> {
-    if in_r.is_none() && out_r.is_none() {
-        return None;
-    }
-    let a = in_r.unwrap_or(0.0) * in_t.unwrap_or(0.0) / 1_000_000.0;
-    let b = out_r.unwrap_or(0.0) * out_t.unwrap_or(0.0) / 1_000_000.0;
-    Some(norm_zero(a + b))
+    (in_r.is_some() || out_r.is_some()).then(|| {
+        norm_zero(
+            scaled(in_r.unwrap_or(0.0), in_t.unwrap_or(0.0))
+                + scaled(out_r.unwrap_or(0.0), out_t.unwrap_or(0.0)),
+        )
+    })
 }
 
 pub fn calculate_cost(
     tokens: &CostTokens,
     cost4: &Cost4,
-    extra_rates: Option<&ExtraTokenRates>,
+    extra: Option<&ExtraTokenRates>,
 ) -> Result<CostBreakdown, CostError> {
     if !all_ok(&token_buckets(tokens)) {
         return Err(CostError::InvalidTokens);
@@ -501,22 +539,24 @@ pub fn calculate_cost(
     if !cost_tokens_within_bound(tokens) {
         return Err(CostError::TokensOutOfBounds);
     }
-    if !valid_cost4(cost4) || extra_rates.is_some_and(|e| !valid_extra_rates(e)) {
+    if !valid_cost4(cost4) || extra.is_some_and(|e| !valid_extra_rates(e)) {
         return Err(CostError::InvalidRates);
     }
-    let input = norm_zero(cost4.input * tokens.input / 1_000_000.0);
-    let output = norm_zero(cost4.output * tokens.output / 1_000_000.0);
-    let cache_read = norm_zero(cost4.cache_read * tokens.cache_read / 1_000_000.0);
-    let write_1h = tokens.cache_write_1h.unwrap_or(0.0).min(tokens.cache_write);
+    let (input, output, cache_read) = (
+        scaled(cost4.input, tokens.input),
+        scaled(cost4.output, tokens.output),
+        scaled(cost4.cache_read, tokens.cache_read),
+    );
+    let w1h = tokens.cache_write_1h.unwrap_or(0.0).min(tokens.cache_write);
     let cache_write = norm_zero(
-        (cost4.cache_write * (tokens.cache_write - write_1h)
-            + cost4.cache_write * CACHE_WRITE_1H_OVER_5M * write_1h)
+        (cost4.cache_write * (tokens.cache_write - w1h)
+            + cost4.cache_write * CACHE_WRITE_1H_OVER_5M * w1h)
             / 1_000_000.0,
     );
-    let reasoning = extra_rates
+    let reasoning = extra
         .and_then(|e| e.reasoning)
-        .map(|r| norm_zero(r * tokens.reasoning.unwrap_or(0.0) / 1_000_000.0));
-    let audio = extra_rates.and_then(|e| {
+        .map(|r| scaled(r, tokens.reasoning.unwrap_or(0.0)));
+    let audio = extra.and_then(|e| {
         modality_cost(
             e.audio_input,
             e.audio_output,
@@ -524,7 +564,7 @@ pub fn calculate_cost(
             tokens.audio_output,
         )
     });
-    let image = extra_rates.and_then(|e| {
+    let image = extra.and_then(|e| {
         modality_cost(
             e.image_input,
             e.image_output,
@@ -541,10 +581,7 @@ pub fn calculate_cost(
             + audio.unwrap_or(0.0)
             + image.unwrap_or(0.0),
     );
-    if ![input, output, cache_read, cache_write, total]
-        .into_iter()
-        .all(f64::is_finite)
-    {
+    if !total.is_finite() {
         return Err(CostError::Overflow);
     }
     Ok(CostBreakdown {
@@ -564,11 +601,9 @@ pub fn provider_cost_total(cost: &ProviderCost) -> f64 {
 }
 
 pub fn valid_provider_cost(cost: &ProviderCost) -> Option<ProviderCost> {
-    if !valid_cost4(cost) {
-        return None;
-    }
-    let norm = scale_cost4(*cost, 1.0);
-    provider_cost_total(&norm).is_finite().then_some(norm)
+    valid_cost4(cost)
+        .then(|| scale_cost4(*cost, 1.0))
+        .filter(|n| provider_cost_total(n).is_finite())
 }
 
 pub fn sum_provider_costs(readings: &[Option<ProviderCost>]) -> Option<ProviderCost> {
@@ -591,16 +626,11 @@ pub fn calculate_cache_hit_rate(
     observed_input_tokens: f64,
     cache_read_tokens: f64,
 ) -> Option<f64> {
-    if !cache_observed
-        || !observed_input_tokens.is_finite()
-        || observed_input_tokens <= 0.0
-        || !cache_read_tokens.is_finite()
-    {
-        return None;
-    }
-    Some(norm_zero(
-        (cache_read_tokens / observed_input_tokens).clamp(0.0, 1.0),
-    ))
+    (cache_observed
+        && observed_input_tokens.is_finite()
+        && observed_input_tokens > 0.0
+        && cache_read_tokens.is_finite())
+    .then(|| norm_zero((cache_read_tokens / observed_input_tokens).clamp(0.0, 1.0)))
 }
 
 pub fn is_long_context(rule: &ContextTierRule, raw_input_tokens: f64) -> bool {
@@ -628,61 +658,61 @@ fn apply_prompt_length_pricing(
     policy: Option<PromptLengthPricing>,
     rule: Option<ContextTierRule>,
 ) -> Result<PromptLengthOutcome, UnpricedReason> {
-    let unchanged = || PromptLengthOutcome {
+    let unchanged = PromptLengthOutcome {
         cost4,
         ..Default::default()
     };
-    if let Some(policy) = policy {
-        match policy {
-            PromptLengthPricing::Flat => return Ok(unchanged()),
-            PromptLengthPricing::Custom {
-                threshold_tokens,
-                comparison,
-                rates,
-            } => {
-                if !finite_non_negative(threshold_tokens) || !valid_cost4(&rates) {
-                    return Err(UnpricedReason::InvalidPrice);
-                }
-                let crossed = raw_input.is_some_and(|raw| {
-                    raw.is_finite()
-                        && match comparison {
-                            PromptLengthComparison::Gte => raw >= threshold_tokens,
-                            PromptLengthComparison::Gt => raw > threshold_tokens,
-                        }
-                });
-                let rel = rule.and_then(|r| r.confirmed_priority_relation);
-                if !crossed || (confirmed_fast && rel == Some(ConfirmedPriorityRelation::Exclusive))
-                {
-                    return Ok(unchanged());
-                }
-                return Ok(PromptLengthOutcome {
-                    cost4: rates,
-                    context_tier: None,
-                    priority_lower_bound: confirmed_fast
-                        && rel == Some(ConfirmedPriorityRelation::LowerBound),
-                    custom_threshold_applied: true,
-                });
+    let rel = rule.and_then(|r| r.confirmed_priority_relation);
+    let is_excl = confirmed_fast && rel == Some(ConfirmedPriorityRelation::Exclusive);
+    let is_floor = confirmed_fast && rel == Some(ConfirmedPriorityRelation::LowerBound);
+    match policy {
+        Some(PromptLengthPricing::Flat) => return Ok(unchanged),
+        Some(PromptLengthPricing::Custom {
+            threshold_tokens,
+            comparison,
+            rates,
+        }) => {
+            if !finite_non_negative(threshold_tokens) || !valid_cost4(&rates) {
+                return Err(UnpricedReason::InvalidPrice);
             }
-            PromptLengthPricing::Automatic => {}
+            let crossed = raw_input.is_some_and(|raw| {
+                raw.is_finite()
+                    && match comparison {
+                        PromptLengthComparison::Gte => raw >= threshold_tokens,
+                        PromptLengthComparison::Gt => raw > threshold_tokens,
+                    }
+            });
+            if !crossed || is_excl {
+                return Ok(unchanged);
+            }
+            return Ok(PromptLengthOutcome {
+                cost4: rates,
+                context_tier: None,
+                priority_lower_bound: is_floor,
+                custom_threshold_applied: true,
+            });
         }
+        Some(PromptLengthPricing::Automatic) | None => {}
     }
     let (Some(raw), Some(rule)) = (raw_input, rule) else {
-        return Ok(unchanged());
+        return Ok(unchanged);
     };
     if !valid_cost4(&rule.multiplier) {
         return Err(UnpricedReason::InvalidPrice);
     }
-    if !is_long_context(&rule, raw)
-        || (confirmed_fast
-            && rule.confirmed_priority_relation == Some(ConfirmedPriorityRelation::Exclusive))
-    {
-        return Ok(unchanged());
+    if !is_long_context(&rule, raw) || is_excl {
+        return Ok(unchanged);
     }
+    let m = rule.multiplier;
     Ok(PromptLengthOutcome {
-        cost4: scale_cost4_by(cost4, rule.multiplier),
+        cost4: Cost4 {
+            input: norm_zero(cost4.input * m.input),
+            output: norm_zero(cost4.output * m.output),
+            cache_read: norm_zero(cost4.cache_read * m.cache_read),
+            cache_write: norm_zero(cost4.cache_write * m.cache_write),
+        },
         context_tier: Some(ContextTierName::Long),
-        priority_lower_bound: confirmed_fast
-            && rule.confirmed_priority_relation == Some(ConfirmedPriorityRelation::LowerBound),
+        priority_lower_bound: is_floor,
         custom_threshold_applied: false,
     })
 }
@@ -695,45 +725,39 @@ struct ResolvedRates {
     source: PriceEntrySource,
 }
 
-fn validate_entry_rates(
-    cost4: &Cost4,
-    extra: Option<&ExtraTokenRates>,
-) -> Result<(), UnpricedReason> {
-    if valid_cost4(cost4) && extra.is_none_or(valid_extra_rates) {
-        Ok(())
-    } else {
-        Err(UnpricedReason::InvalidPrice)
-    }
-}
-
-fn find_price_entry<'a>(
-    list: Option<&'a [PriceTableEntry]>,
-    provider: &str,
-    model_id: &str,
-) -> Option<&'a PriceTableEntry> {
-    list?
-        .iter()
-        .find(|e| e.provider == provider && e.model_id == model_id)
-}
-
-fn from_entry(
+fn resolve_entry(
     entry: &PriceTableEntry,
     cost4: Cost4,
     source: PriceEntrySource,
     req: &UsageCostRequest,
-) -> ResolvedRates {
-    ResolvedRates {
+) -> Result<ResolvedRates, UnpricedReason> {
+    if !valid_cost4(&entry.cost4)
+        || entry
+            .extra_rates
+            .as_ref()
+            .is_some_and(|e| !valid_extra_rates(e))
+    {
+        return Err(UnpricedReason::InvalidPrice);
+    }
+    Ok(ResolvedRates {
         cost4,
         extra_rates: entry.extra_rates.or(req.extra_rates),
         prompt_length_pricing: entry.prompt_length_pricing.or(req.prompt_length_pricing),
         context_tier: entry.context_tier.or(req.context_tier),
         source,
-    }
+    })
 }
 
 fn resolve_rates(req: &UsageCostRequest) -> Result<Option<ResolvedRates>, UnpricedReason> {
     if let Some(cost4) = req.cost4 {
-        validate_entry_rates(&cost4, req.extra_rates.as_ref())?;
+        if !valid_cost4(&cost4)
+            || req
+                .extra_rates
+                .as_ref()
+                .is_some_and(|e| !valid_extra_rates(e))
+        {
+            return Err(UnpricedReason::InvalidPrice);
+        }
         return Ok(Some(ResolvedRates {
             cost4,
             extra_rates: req.extra_rates,
@@ -742,37 +766,34 @@ fn resolve_rates(req: &UsageCostRequest) -> Result<Option<ResolvedRates>, Unpric
             source: PriceEntrySource::Catalog,
         }));
     }
-    let (Some(provider), Some(model_id)) = (req.provider.as_deref(), req.model_id.as_deref())
+    let (Some(p), Some(m)) = (req.provider.as_deref(), req.model_id.as_deref()) else {
+        return Ok(None);
+    };
+    if let Some(e) = req
+        .user_overlays
+        .as_deref()
+        .and_then(|l| l.iter().find(|e| e.provider == p && e.model_id == m))
+    {
+        return resolve_entry(e, e.cost4, PriceEntrySource::User, req).map(Some);
+    }
+    let Some(e) = req
+        .price_table
+        .as_deref()
+        .and_then(|l| l.iter().find(|e| e.provider == p && e.model_id == m))
     else {
         return Ok(None);
     };
-    if let Some(entry) = find_price_entry(req.user_overlays.as_deref(), provider, model_id) {
-        validate_entry_rates(&entry.cost4, entry.extra_rates.as_ref())?;
-        return Ok(Some(from_entry(
-            entry,
-            entry.cost4,
-            PriceEntrySource::User,
-            req,
-        )));
-    }
-    let Some(entry) = find_price_entry(req.price_table.as_deref(), provider, model_id) else {
-        return Ok(None);
-    };
-    validate_entry_rates(&entry.cost4, entry.extra_rates.as_ref())?;
-    if !has_non_zero_cost(&entry.cost4, entry.extra_rates.as_ref()) {
+    let mut resolved = resolve_entry(e, e.cost4, PriceEntrySource::Catalog, req)?;
+    if !has_non_zero_cost(&e.cost4, e.extra_rates.as_ref()) {
         return Ok(None);
     }
-    let cost4 = match entry.multiplier {
-        Some(m) if m.is_finite() && m > 0.0 && m <= 1_000.0 => scale_cost4(entry.cost4, m),
-        Some(_) => return Err(UnpricedReason::InvalidPrice),
-        None => entry.cost4,
-    };
-    Ok(Some(from_entry(
-        entry,
-        cost4,
-        PriceEntrySource::Catalog,
-        req,
-    )))
+    if let Some(k) = e.multiplier {
+        if !k.is_finite() || k <= 0.0 || k > 1_000.0 {
+            return Err(UnpricedReason::InvalidPrice);
+        }
+        resolved.cost4 = scale_cost4(e.cost4, k);
+    }
+    Ok(Some(resolved))
 }
 
 enum CreditResolution {
@@ -795,15 +816,13 @@ fn evaluate_credit_cost(
             CreditResolution::Absent
         };
     };
+    let total = norm_zero(credits * price);
     if !finite_non_negative(credits)
         || credits > MAX_PROVIDER_CREDITS
         || !finite_non_negative(price)
         || price > MAX_CREDIT_PRICE_USD
+        || !total.is_finite()
     {
-        return CreditResolution::Unrepresentable;
-    }
-    let total = norm_zero(credits * price);
-    if !total.is_finite() {
         return CreditResolution::Unrepresentable;
     }
     CreditResolution::Billed(
@@ -818,20 +837,6 @@ fn evaluate_credit_cost(
     )
 }
 
-fn unpriced(
-    reason: UnpricedReason,
-    tokens: Option<CostTokens>,
-    cache_hit_rate: Option<f64>,
-) -> UsageCostResponse {
-    UsageCostResponse {
-        priced: false,
-        unpriced_reason: Some(reason),
-        tokens,
-        cache_hit_rate,
-        ..Default::default()
-    }
-}
-
 fn apply_speed_multipliers(
     req: &UsageCostRequest,
     prompt_len: &PromptLengthOutcome,
@@ -840,11 +845,13 @@ fn apply_speed_multipliers(
     let mut cost4 = prompt_len.cost4;
     let mut applied_priority = None;
     let mut lower_bound = prompt_len.priority_lower_bound;
+    let non_stack_long =
+        prompt_len.context_tier.is_some() && relation != Some(ConfirmedPriorityRelation::Stack);
     if let Some(uf) = req.ultrafast_multiplier {
         if !uf.is_finite() || uf <= 0.0 {
             return Err(UnpricedReason::InvalidPrice);
         }
-        if prompt_len.context_tier.is_some() && relation != Some(ConfirmedPriorityRelation::Stack) {
+        if non_stack_long {
             lower_bound = true;
         } else {
             cost4 = scale_cost4(cost4, uf);
@@ -853,12 +860,10 @@ fn apply_speed_multipliers(
         if !pm.is_finite() || pm <= 0.0 {
             return Err(UnpricedReason::InvalidPrice);
         }
-        let blocked_ctx =
-            prompt_len.context_tier.is_some() && relation != Some(ConfirmedPriorityRelation::Stack);
         let blocked_custom = prompt_len.custom_threshold_applied
             && req.confirmed_fast
             && relation == Some(ConfirmedPriorityRelation::LowerBound);
-        if !blocked_ctx && !blocked_custom && pm != 1.0 {
+        if !non_stack_long && !blocked_custom && pm != 1.0 {
             cost4 = scale_cost4(cost4, pm);
             applied_priority = Some(pm);
         }
@@ -871,31 +876,98 @@ fn reported_cost_fallback(
     normalized: Option<CostTokens>,
     cache_hit_rate: Option<f64>,
 ) -> Option<UsageCostResponse> {
-    if !req.accept_reported_cost
-        || normalized.is_none()
-        || !matches!(
-            evaluate_credit_cost(req.credit_price_usd, req.usage.as_ref()),
-            CreditResolution::Absent
-        )
-    {
+    let credit_absent = matches!(
+        evaluate_credit_cost(req.credit_price_usd, req.usage.as_ref()),
+        CreditResolution::Absent
+    );
+    if !req.accept_reported_cost || normalized.is_none() || !credit_absent {
         return None;
     }
     let v = valid_provider_cost(req.reported_provider_cost.as_ref()?)?;
+    let cost = CostBreakdown {
+        input: v.input,
+        output: v.output,
+        cache_read: v.cache_read,
+        cache_write: v.cache_write,
+        total: provider_cost_total(&v),
+        ..Default::default()
+    };
     Some(UsageCostResponse {
         priced: true,
         tokens: normalized,
-        cost: Some(CostBreakdown {
-            input: v.input,
-            output: v.output,
-            cache_read: v.cache_read,
-            cache_write: v.cache_write,
-            total: provider_cost_total(&v),
-            ..Default::default()
-        }),
+        cost: Some(cost),
         reported_cost: Some(true),
         cache_hit_rate,
         ..Default::default()
     })
+}
+
+fn try_evaluate_usage_cost(
+    req: &UsageCostRequest,
+    hit_rate: Option<f64>,
+    tokens_out: &mut Option<CostTokens>,
+) -> Result<UsageCostResponse, UnpricedReason> {
+    if !is_measured_status(req.usage_status) {
+        return Err(UnpricedReason::UnmeasuredUsage);
+    }
+    let normalized = match (req.tokens.as_ref(), req.usage.as_ref()) {
+        (Some(t), _) => normalize_direct_tokens(t),
+        (None, Some(u)) => normalize_cost_tokens(u),
+        (None, None) => return Err(UnpricedReason::InvalidUsage),
+    };
+    *tokens_out = normalized;
+    let Some(resolved) = resolve_rates(req)? else {
+        return reported_cost_fallback(req, normalized, hit_rate)
+            .ok_or(UnpricedReason::MissingPrice);
+    };
+    let raw_input = req
+        .usage
+        .map(|u| u.input_tokens)
+        .or_else(|| normalized.map(|t| t.input + t.cache_read + t.cache_write));
+    let prompt_len = apply_prompt_length_pricing(
+        resolved.cost4,
+        raw_input,
+        req.confirmed_fast,
+        resolved.prompt_length_pricing,
+        resolved.context_tier,
+    )?;
+    let rel = resolved
+        .context_tier
+        .and_then(|r| r.confirmed_priority_relation);
+    let (eff_cost4, applied_priority, lower_bound) =
+        apply_speed_multipliers(req, &prompt_len, rel)?;
+    let mut resp = UsageCostResponse {
+        priced: true,
+        tokens: normalized,
+        price_source: Some(resolved.source),
+        context_tier: prompt_len.context_tier,
+        custom_threshold_applied: prompt_len.custom_threshold_applied.then_some(true),
+        priority_multiplier: applied_priority,
+        cache_hit_rate: hit_rate,
+        ..Default::default()
+    };
+    match evaluate_credit_cost(req.credit_price_usd, req.usage.as_ref()) {
+        CreditResolution::Unrepresentable => return Err(UnpricedReason::CreditUnrepresentable),
+        CreditResolution::Billed(cost, billing) => {
+            resp.cost = Some(cost);
+            resp.billing = Some(billing);
+            return Ok(resp);
+        }
+        CreditResolution::Absent => {}
+    }
+    let tokens = normalized.ok_or(UnpricedReason::InvalidUsage)?;
+    let cost =
+        calculate_cost(&tokens, &eff_cost4, resolved.extra_rates.as_ref()).map_err(
+            |e| match e {
+                CostError::InvalidTokens => UnpricedReason::InvalidUsage,
+                CostError::TokensOutOfBounds => UnpricedReason::TokensOutOfBounds,
+                CostError::InvalidRates => UnpricedReason::InvalidPrice,
+                CostError::Overflow => UnpricedReason::Overflow,
+            },
+        )?;
+    resp.cost = Some(cost);
+    resp.priority_lower_bound = lower_bound.then_some(true);
+    Ok(resp)
 }
 
 pub fn evaluate_usage_cost(req: &UsageCostRequest) -> UsageCostResponse {
@@ -907,83 +979,12 @@ pub fn evaluate_usage_cost(req: &UsageCostRequest) -> UsageCostResponse {
         (Some(obs), Some(inp), Some(read)) => calculate_cache_hit_rate(obs, inp, read),
         _ => None,
     };
-    if !is_measured_status(req.usage_status) {
-        return unpriced(UnpricedReason::UnmeasuredUsage, None, hit_rate);
-    }
-    let normalized = match (req.tokens, req.usage.as_ref()) {
-        (Some(t), _) => Some(t),
-        (None, Some(u)) => normalize_cost_tokens(u),
-        (None, None) => return unpriced(UnpricedReason::InvalidUsage, None, hit_rate),
-    };
-    let resolved = match resolve_rates(req) {
-        Ok(Some(r)) => r,
-        Ok(None) => {
-            return reported_cost_fallback(req, normalized, hit_rate)
-                .unwrap_or_else(|| unpriced(UnpricedReason::MissingPrice, normalized, hit_rate));
-        }
-        Err(reason) => return unpriced(reason, normalized, hit_rate),
-    };
-    let raw_input = req
-        .usage
-        .map(|u| u.input_tokens)
-        .or_else(|| normalized.map(|t| t.input + t.cache_read + t.cache_write));
-    let prompt_len = match apply_prompt_length_pricing(
-        resolved.cost4,
-        raw_input,
-        req.confirmed_fast,
-        resolved.prompt_length_pricing,
-        resolved.context_tier,
-    ) {
-        Ok(outcome) => outcome,
-        Err(reason) => return unpriced(reason, normalized, hit_rate),
-    };
-    let rel = resolved
-        .context_tier
-        .and_then(|r| r.confirmed_priority_relation);
-    let (effective_cost4, applied_priority, lower_bound) =
-        match apply_speed_multipliers(req, &prompt_len, rel) {
-            Ok(res) => res,
-            Err(reason) => return unpriced(reason, normalized, hit_rate),
-        };
-    let mut base_resp = UsageCostResponse {
-        priced: true,
-        tokens: normalized,
-        price_source: Some(resolved.source),
-        context_tier: prompt_len.context_tier,
-        custom_threshold_applied: prompt_len.custom_threshold_applied.then_some(true),
-        priority_multiplier: applied_priority,
+    let mut tokens = None;
+    try_evaluate_usage_cost(req, hit_rate, &mut tokens).unwrap_or_else(|r| UsageCostResponse {
+        priced: false,
+        unpriced_reason: Some(r),
+        tokens,
         cache_hit_rate: hit_rate,
         ..Default::default()
-    };
-    match evaluate_credit_cost(req.credit_price_usd, req.usage.as_ref()) {
-        CreditResolution::Unrepresentable => {
-            return unpriced(UnpricedReason::CreditUnrepresentable, normalized, hit_rate);
-        }
-        CreditResolution::Billed(cost, billing) => {
-            base_resp.cost = Some(cost);
-            base_resp.billing = Some(billing);
-            return base_resp;
-        }
-        CreditResolution::Absent => {}
-    }
-    let Some(tokens) = normalized else {
-        return unpriced(UnpricedReason::InvalidUsage, None, hit_rate);
-    };
-    match calculate_cost(&tokens, &effective_cost4, resolved.extra_rates.as_ref()) {
-        Ok(cost) => {
-            base_resp.cost = Some(cost);
-            base_resp.priority_lower_bound = lower_bound.then_some(true);
-            base_resp
-        }
-        Err(err) => unpriced(
-            match err {
-                CostError::InvalidTokens => UnpricedReason::InvalidUsage,
-                CostError::TokensOutOfBounds => UnpricedReason::TokensOutOfBounds,
-                CostError::InvalidRates => UnpricedReason::InvalidPrice,
-                CostError::Overflow => UnpricedReason::Overflow,
-            },
-            Some(tokens),
-            hit_rate,
-        ),
-    }
+    })
 }
