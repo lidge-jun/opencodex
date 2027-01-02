@@ -25,7 +25,9 @@ function objectKey(v: Obj, replacement?: { field: string; key: string }): string
   return '{' + Object.keys(v).filter(k => v[k] !== undefined).sort()
     .map(k => JSON.stringify(k) + ':' + (k === replacement?.field ? replacement.key : stable(v[k]))).join(',') + '}';
 }
-type ComparisonSize = { bytes: number };
+
+type ComparisonSize = { bytes: number; pending?: { url: string; kind: string }[] };
+
 // Only a typed media slot can substitute a key. Keep the original header, format,
 // detail and every sibling field literal, including strings that look like media.
 function mediaPartKey(part: unknown, size?: ComparisonSize): string {
@@ -36,12 +38,19 @@ function mediaPartKey(part: unknown, size?: ComparisonSize): string {
   const field = kind + '_url';
   const url = part[field];
   if (typeof url !== 'string' || url.length <= INLINE_MEDIA_THRESHOLD) return stable(part);
-  const parsed = parseMediaDataUrl(url);
   let payload: string;
-  if (parsed.ok && parsed.mime.startsWith(kind + '/')) payload = parsed.base64;
-  else if (!parsed.ok && parsed.reason === 'not_data_url' && kind === 'audio'
-    && audioContentFromRaw(url, part.format)?.data === url) payload = url;
-  else return stable(part);
+
+  if (size?.pending && url.slice(0, 5).toLowerCase() === "data:" && url.includes(",")) {
+    payload = url.slice(url.indexOf(",") + 1);
+    size.pending.push({ url, kind });
+  } else {
+    const parsed = parseMediaDataUrl(url);
+
+    if (parsed.ok && parsed.mime.startsWith(kind + '/')) payload = parsed.base64;
+    else if (!parsed.ok && parsed.reason === 'not_data_url' && kind === 'audio'
+      && audioContentFromRaw(url, part.format)?.data === url) payload = url;
+    else return stable(part);
+  }
   if (payload.length <= INLINE_MEDIA_THRESHOLD) return stable(part);
 
   // A literal JSON value cannot start with '#'. Bind the exact base64 spelling
@@ -49,7 +58,8 @@ function mediaPartKey(part: unknown, size?: ComparisonSize): string {
   comparisonSecret ??= crypto.getRandomValues(new Uint8Array(32));
   const mac = new Bun.CryptoHasher("sha256", comparisonSecret).update(payload).digest("hex");
   const tag = `#${payload.length}:${mac}:`;
-  if (size) size.bytes -= payload.length - tag.length;
+
+  if (size) size.bytes += payload.length - tag.length;
   return objectKey(part, { field, key: tag + JSON.stringify(url.slice(0, url.length - payload.length)) });
 }
 function itemKey(item: unknown, size?: ComparisonSize): string {
@@ -63,6 +73,27 @@ function itemKey(item: unknown, size?: ComparisonSize): string {
   const parts = item[field].map(part => mediaPartKey(part, size));
   return objectKey(item, { field, key: '[' + parts.join(',') + ']' });
 }
+
+// An identical item already passed validation. On edits validate the new URLs
+// before accepting their byte discount, without hashing the payloads a second time.
+function inputKey(item: Obj, size: ComparisonSize, previous: string): string {
+  const pending: { url: string; kind: string }[] = [];
+  const trial = { bytes: 0, pending };
+  const key = itemKey(item, trial);
+
+  if (key !== previous) {
+    for (const { url, kind } of pending) {
+      const parsed = parseMediaDataUrl(url);
+
+      if (!parsed.ok || !parsed.mime.startsWith(kind + '/')) return itemKey(item, size);
+    }
+  }
+
+  size.bytes += trial.bytes;
+
+  return key;
+}
+
 function outputItemKey(v: unknown): string {
   if (!record(v)) return stable(v);
   const item = { ...v };
@@ -107,22 +138,34 @@ function envelopeKey(body: Obj): string {
 export function codexWsCallerKey(principal: string | undefined): string | undefined {
   return principal ? `principal:${principal}` : undefined;
 }
-export type IncrementalPlan = { session: object; caller: string; frameText: string; fullFrameText: string; fullBytes: number; sentBytes: number;
+
+export type IncrementalPlan = { session: object; caller: string; frameText: string; fullFrameText: string; deferredCreate?: () => string; fullBytes: number; sentBytes: number;
   delta: boolean; envelope: string; items: string[]; retainable: boolean };
+
 // The planner is an optimization only: a failure (for example a RangeError from deeply nested
 // items) must forget that socket's prefix and fall back to a full frame, never escape into the
 // caller after the session was reserved, where it would leave the pooled socket busy.
 // A retained prefix belongs to the caller that created it: only the same admitted caller may
 // continue it, and a request with no admitted caller neither continues nor seeds one.
-export function prepareIncrementalFrame(session: object, fullFrame: string, caller: string | undefined, parsedFrame?: unknown): IncrementalPlan | undefined {
-  try { return planIncrementalFrame(session, fullFrame, caller, parsedFrame); } catch { forgetIncrementalSession(session); return undefined; }
+export function prepareIncrementalFrame(session: object, fullFrame: string, caller: string | undefined, parsedFrame?: unknown,
+  deferredCreate?: () => string): IncrementalPlan | undefined {
+  try {
+    return planIncrementalFrame(session, fullFrame, caller, parsedFrame, deferredCreate);
+  } catch {
+    forgetIncrementalSession(session);
+
+    return undefined;
+  }
 }
 export function clearIncrementalPlanFrames(plan: IncrementalPlan | undefined): void {
   if (!plan) return;
   plan.frameText = "";
   plan.fullFrameText = "";
+  plan.deferredCreate = undefined;
 }
-function planIncrementalFrame(session: object, fullFrame: string, caller: string | undefined, parsedFrame?: unknown): IncrementalPlan | undefined {
+
+function planIncrementalFrame(session: object, fullFrame: string, caller: string | undefined, parsedFrame?: unknown,
+  deferredCreate?: () => string): IncrementalPlan | undefined {
   if (!codexWsIncrementalUploadEnabled()) return undefined;
   if (!caller) { counters.unidentifiedCaller++; forgetIncrementalSession(session); return undefined; }
   let body: unknown = parsedFrame;
@@ -134,15 +177,30 @@ function planIncrementalFrame(session: object, fullFrame: string, caller: string
     || Object.hasOwn(body, 'stream_id') || Object.hasOwn(body, 'generate')) {
     counters.ineligible++; forgetIncrementalSession(session); return undefined;
   }
-  const fullBytes = Buffer.byteLength(fullFrame);
+
+  const prior = states.get(session);
+
+  if (!prior && deferredCreate) fullFrame = JSON.stringify(body);
   const envelope = envelopeKey(body);
   const input = body.input;
   // Discount only the media bytes replaced in the comparison keys. The full
   // request and the actual send keep their original bytes for recovery and accounting.
-  const size = { bytes: fullBytes };
-  const items = input.map(item => itemKey(item, size));
-  const prior = states.get(session);
-  let frameText = fullFrame;
+  const size = { bytes: 0 };
+  const prefix = prior?.caller === caller && prior.envelope === envelope ? prior : undefined;
+
+  const items = input.map((item, index) => {
+    const previous = prefix && index < prefix.outputStart ? prefix.items[index] : undefined;
+
+    return previous?.includes('":#') && record(item) ? inputKey(item, size, previous) : itemKey(item, size);
+  });
+
+  // Sorting JSON keys preserves byte length. Restore the media bytes discounted above
+  // and count the commas missing from the empty input array.
+  const fullBytes = fullFrame ? Buffer.byteLength(fullFrame)
+    : Buffer.byteLength(JSON.stringify({ ...body, input: [] })) + Math.max(0, items.length - 1)
+      + items.reduce((bytes, item) => bytes + Buffer.byteLength(item), 0) + size.bytes;
+
+  let frameText = "";
   let delta = false;
   if (!prior) counters.cold++;
   else if (prior.caller !== caller) counters.callerChanged++;
@@ -155,8 +213,12 @@ function planIncrementalFrame(session: object, fullFrame: string, caller: string
   }
   // An in-flight turn invalidates the previous local prefix. Unknown completion never seeds reuse.
   forgetIncrementalSession(session);
-  const retainable = size.bytes <= MAX_CONTEXT;
-  return { session, caller, frameText, fullFrameText: fullFrame, fullBytes, sentBytes: Buffer.byteLength(frameText), delta,
+  const retainable = fullBytes - size.bytes <= MAX_CONTEXT;
+
+  if (!delta) frameText = fullFrame || JSON.stringify(body);
+
+  return { session, caller, frameText, fullFrameText: delta ? fullFrame : frameText,
+    deferredCreate: delta ? deferredCreate : undefined, fullBytes, sentBytes: Buffer.byteLength(frameText), delta,
     envelope, items: retainable ? items : [], retainable };
 }
 export function recordIncrementalDispatch(plan: IncrementalPlan): void {

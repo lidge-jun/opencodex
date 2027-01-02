@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import * as media from "../../src/lib/media-data-url";
 import { codexWsUpstreamFetch } from "../../src/server/responses/ws-upstream";
 import { runOptionalShutdownHooks } from "../../src/lib/optional-shutdown-hooks";
 import { CodexWsPool, codexWsPool } from "../../src/server/responses/codex-ws-pool";
 import { prepareCodexWsRequest } from "../../src/server/responses/codex-ws-request";
-import { setCodexWsIncrementalUpload } from "../../src/server/responses/codex-ws-incremental";
+import { codexWsIncrementalStats, setCodexWsIncrementalUpload } from "../../src/server/responses/codex-ws-incremental";
 import { setCodexWsReuseAcrossTurns } from "../../src/config/codex-ws-reuse-setting";
 import { providerFetch } from "../../src/server/responses/provider-fetch";
 import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
@@ -378,6 +379,50 @@ test("WS upstream avoids redundant JSON.parse calls across providerFetch, pool i
       expect(largeParses).toBe(1);
     } finally { parseSpy.mockRestore(); }
   } finally {
+    setCodexWsIncrementalUpload(false);
+    setCodexWsReuseAcrossTurns(false);
+  }
+});
+
+test("a successful incremental send counts the full image frame without serializing it", async () => {
+  setCodexWsIncrementalUpload(true);
+  setCodexWsReuseAcrossTurns(true);
+
+  try {
+    const send = async (options: RequestInit) => (await codexWsUpstreamFetch(URL, options, fallback, "1.4.4",
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "principal:image")).text();
+
+    const image = { type: "input_image", image_url: "data:image/png;base64," + "A".repeat(64 * 1024) };
+    const first = { role: "user", content: [image, image], note: '界"\n' };
+    await send(bodyWith({ input: [first] }));
+    const next = { role: "user", content: "next" };
+    const follow = bodyWith({ input: [first, next] });
+    const expected = prepareCodexWsRequest(URL, follow)!.frameText;
+    const before = codexWsIncrementalStats();
+    const validate = spyOn(media, "parseMediaDataUrl");
+    const stringify = spyOn(JSON, "stringify");
+
+    try {
+      await send(follow);
+      expect(Socket.all[0]!.frames[1]!.input).toEqual([next]);
+      expect(codexWsIncrementalStats().fullFrameBytes - before.fullFrameBytes).toBe(Buffer.byteLength(expected));
+      expect(validate).not.toHaveBeenCalled();
+      expect(stringify.mock.results.some(result => result.value === expected)).toBe(false);
+    } finally {
+      validate.mockRestore();
+      stringify.mockRestore();
+    }
+
+    const invalid = { ...image, image_url: image.image_url.slice(0, -1) + '"' };
+    const edited = bodyWith({ input: [{ ...first, content: [image, invalid] }, next, next] });
+    const full = prepareCodexWsRequest(URL, edited)!.frameText;
+    const prior = codexWsIncrementalStats();
+
+    await send(edited);
+    expect(Socket.all[0]!.frames[2]).toEqual(JSON.parse(full));
+    expect(codexWsIncrementalStats().fullFrameBytes - prior.fullFrameBytes).toBe(Buffer.byteLength(full));
+  } finally {
+    codexWsPool.dispose();
     setCodexWsIncrementalUpload(false);
     setCodexWsReuseAcrossTurns(false);
   }

@@ -14,8 +14,9 @@ export const WS_BETA = "responses_websockets=2026-02-06";
 export const PRE_PARSED_CODEX_WS_BODY = Symbol("opencodex.pre-parsed-codex-ws-body");
 
 export interface PreparedCodexWsRequest {
-  /** Fully synthesized frame; the transport measures this exact text before dialing. */
+  /** Empty only while the incremental planner is choosing the outbound frame. */
   frameText: string;
+  deferredCreate?: () => string;
   parsedFrame?: Record<string, unknown>;
   /** Captured before encoding. Incremental upload changes input and continuation state only. */
   serviceTier?: unknown;
@@ -66,8 +67,29 @@ export function prepareCodexHttpInit(url: string, init: RequestInit): RequestIni
   return { ...init, headers };
 }
 
+function createFrame(body: NonNullable<PreparedCodexWsRequest["parsedFrame"]>) {
+  delete body.stream;
+
+  return { ...body, type: "response.create" };
+}
+
+// Keep the HTTP text and the metadata fixed at admission, without retaining the parsed history.
+function replayCreate(raw: string, frame: NonNullable<PreparedCodexWsRequest["parsedFrame"]>): () => string {
+  const metadata = frame.client_metadata;
+
+  return () => {
+    const body: unknown = JSON.parse(raw);
+
+    if (!isRecord(body)) throw new TypeError("Expected a Codex request object");
+
+    if (metadata !== undefined) body.client_metadata = metadata;
+
+    return JSON.stringify(createFrame(body));
+  };
+}
+
 /** Null refuses only WS conversion; canonical HTTP normalization is independently reusable. */
-export function prepareCodexWsRequest(url: string, init: RequestInit): PreparedCodexWsRequest | null {
+export function prepareCodexWsRequest(url: string, init: RequestInit, deferCreate = false): PreparedCodexWsRequest | null {
   if (typeof init.body !== "string") return null;
   const initWithParsed = init as RequestInit & Record<symbol, unknown>;
   const preParsed = initWithParsed[PRE_PARSED_CODEX_WS_BODY];
@@ -84,9 +106,12 @@ export function prepareCodexWsRequest(url: string, init: RequestInit): PreparedC
     }
     const httpInit = { ...init, headers: httpHeaders };
     // WS is implicitly streaming; retain every other caller field except type.
-    delete body.stream;
-    const parsedFrame = { ...body, type: "response.create" };
-    const frameText = JSON.stringify(parsedFrame);
+    const parsedFrame = createFrame(body);
+
+    const deferredCreate = deferCreate && canonical && codexWsIncrementalUploadEnabled()
+      ? replayCreate(init.body, parsedFrame) : undefined;
+
+    const frameText = deferredCreate ? "" : JSON.stringify(parsedFrame);
     const headers: Record<string, string> = {};
     httpHeaders.forEach((value, key) => {
       if (key === "content-type" || key === "content-length" || key === "accept" || key === "accept-encoding") return;
@@ -101,7 +126,8 @@ export function prepareCodexWsRequest(url: string, init: RequestInit): PreparedC
     const replayableOverHttp = parsed.stream === true && parsed.background !== true
       && parsed.previous_response_id == null && parsed.conversation == null
       && !Object.hasOwn(parsed, "stream_id") && !Object.hasOwn(parsed, "generate");
-    return { frameText, parsedFrame, headers, httpInit, canonical, replayableOverHttp, serviceTier: body.service_tier,
+
+    return { frameText, deferredCreate, parsedFrame, headers, httpInit, canonical, replayableOverHttp, serviceTier: body.service_tier,
       ...(typeof body.model === "string" ? { model: body.model } : {}) };
   } catch {
     return null;

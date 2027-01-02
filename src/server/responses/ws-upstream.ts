@@ -207,10 +207,14 @@ function buildOutboundPlan(
 ): { incrementalPlan: IncrementalPlan | undefined; outboundPrepared: PreparedCodexWsRequest } {
   const parsedFrame = prepared.parsedFrame;
   prepared.parsedFrame = undefined;
+  const deferredCreate = prepared.deferredCreate;
+  prepared.deferredCreate = undefined;
   const incrementalPlan = allowIncremental && codexWsIncrementalUploadEnabled() && prepared.canonical
-    ? prepareIncrementalFrame(session, prepared.frameText, caller, parsedFrame)
+    ? prepareIncrementalFrame(session, prepared.frameText, caller, parsedFrame, deferredCreate)
     : undefined;
   const outboundPrepared = incrementalPlan ? { ...prepared, frameText: incrementalPlan.frameText } : prepared;
+
+  if (!incrementalPlan && deferredCreate) outboundPrepared.frameText = JSON.stringify(parsedFrame);
   return { incrementalPlan, outboundPrepared };
 }
 
@@ -254,6 +258,25 @@ function sendCodexCreate(initial: ExchangeOptions): Promise<Response> {
   });
 }
 
+function resolveNativeControl(url: string, prepared: PreparedCodexWsRequest, nativeControl?: NativeResponseControl) {
+  const { headers } = prepared;
+
+  // Never infer backend support from a model name or enable controls on a gateway.
+  const control = nativeControl?.kind === "injection"
+    ? ((prepared.canonical || url === OPENAI_API_RESPONSES_URL) && isInjectionRequest(prepared.parsedFrame!) ? nativeControl : undefined)
+    : prepared.canonical ? nativeControl : undefined;
+
+  if (control?.kind === "injection" && url === OPENAI_API_RESPONSES_URL) {
+    const beta = headers["openai-beta"];
+
+    if (!beta?.split(",").some(value => value.trim() === "responses_multi_agent=v1")) {
+      headers["openai-beta"] = beta ? `${beta}, responses_multi_agent=v1` : "responses_multi_agent=v1";
+    }
+  }
+
+  return control;
+}
+
 export async function codexWsUpstreamFetch(
   url: string,
   init: RequestInit,
@@ -275,7 +298,7 @@ export async function codexWsUpstreamFetch(
   onFrameSent?: (serviceTier: unknown, model?: unknown) => void,
   cooldown?: CodexWsCooldownOptions,
 ): Promise<Response> {
-  const prepared = prepareCodexWsRequest(url, init);
+  const prepared = prepareCodexWsRequest(url, init, !nativeControl && !!caller);
   if (!prepared) return sseFallback(url, prepareCodexHttpInit(url, init));
   init = prepared.httpInit;
   if ((url !== CODEX_RESPONSES_HTTP_URL && url !== OPENAI_API_RESPONSES_URL)
@@ -288,17 +311,7 @@ export async function codexWsUpstreamFetch(
   }
 
   const { frameText, headers } = prepared;
-  // Never infer backend support from a model name or enable controls on a gateway.
-  const control = nativeControl?.kind === "injection"
-    ? ((prepared.canonical || url === OPENAI_API_RESPONSES_URL) && isInjectionRequest(prepared.parsedFrame!) ? nativeControl : undefined)
-    : prepared.canonical ? nativeControl : undefined;
-  if (control?.kind === "injection" && url === OPENAI_API_RESPONSES_URL) {
-    const beta = headers["openai-beta"];
-    if (!beta?.split(",").some(value => value.trim() === "responses_multi_agent=v1")) {
-      headers["openai-beta"] = beta ? `${beta}, responses_multi_agent=v1` : "responses_multi_agent=v1";
-    }
-  }
-
+  const control = resolveNativeControl(url, prepared, nativeControl);
   const wsUrl = wsUpstreamUrlFor(url);
   // Bun's WebSocket also skips an explicit proxy for a destination the process NO_PROXY exempts.
   // The HTTP path refuses that route rather than dialing around it.
@@ -327,7 +340,8 @@ export async function codexWsUpstreamFetch(
     && prepared.replayableOverHttp;
   const observer = createCooldownObserver();
   const { settleCooldown } = observer;
-  let session: CodexWsSession;
+  let session: CodexWsSession | undefined;
+  let plan: ReturnType<typeof buildOutboundPlan>;
   let frameGuard = beforeDispatch;
   try {
     // Steering keeps a private physical connection across successor responses; it
@@ -384,13 +398,16 @@ export async function codexWsUpstreamFetch(
       settleCooldown({ kind: "neutral", closeCode: null, stage: "fallback" });
       return wsFellBack(sseFallback(url, init), "session-unavailable");
     }
+
+    // Only the reserved socket knows its accepted prefix. Check the final frame at open.
+    plan = buildOutboundPlan(session, prepared, caller, !control);
   } catch {
+    session?.dispose();
     settleCooldown({ kind: "neutral", closeCode: null, stage: "setup" });
     return wsFellBack(sseFallback(url, init), "session-unavailable");
   }
-  // Only this socket knows its accepted prefix and its upload ceiling. The exchange checks
-  // the final frame at open, when even a cold connection has validated its handshake.
-  const { incrementalPlan, outboundPrepared } = buildOutboundPlan(session, prepared, caller, !control);
+
+  const { incrementalPlan, outboundPrepared } = plan;
   let exchange: Promise<Response>;
   try {
     exchange = sendCodexCreate({
@@ -406,7 +423,7 @@ export async function codexWsUpstreamFetch(
       beforeContinuation,
       onPhysicalDispatch, onContinuationDispatch,
       onFrameSent,
-      recoverPhysicalSend: recoverPhysicalSend && (send => recoverPhysicalSend(send, estimateTokens(frameText, prepared.model))),
+      recoverPhysicalSend: recoverPhysicalSend && ((send, fullText) => recoverPhysicalSend(send, estimateTokens(fullText, prepared.model))),
       preOutputRefusalHold,
       bunVersion: typeof runtime === "string" ? runtime : runtime.version,
       metadataContext: codexWsMetadataContext(init, prepared.model),
