@@ -38,7 +38,11 @@ pub struct PreflightReady {
 // One outcome per attempt, moved straight into the relay; boxing buys nothing.
 #[allow(clippy::large_enum_variant)]
 pub enum PreflightOutcome {
-    RetryableFail(PreOutputSseError, Option<UsageTotals>),
+    Failed {
+        error: PreOutputSseError,
+        usage: Option<UsageTotals>,
+        stream_aborted: bool,
+    },
     Committed(PreflightReady),
     Cancelled,
 }
@@ -84,6 +88,14 @@ impl PreflightAcc {
             terminal_error_code: None,
             terminal_error_status: None,
             incomplete_reason: None,
+        }
+    }
+
+    fn failure(self, error: PreOutputSseError, stream_aborted: bool) -> PreflightOutcome {
+        PreflightOutcome::Failed {
+            error,
+            usage: self.observed_usage,
+            stream_aborted,
         }
     }
 
@@ -314,7 +326,7 @@ pub async fn preflight_sse_stream(
             }
             _ = tokio::time::sleep_until(deadline) => {
                 if let Some(error) = acc.pending_error.take() {
-                    return PreflightOutcome::RetryableFail(error, acc.observed_usage);
+                    return acc.failure(error, false);
                 }
                 // CR#7: Bound stalled preflight SSE stream; seal non-replayable (M1 forbids retryOnReset).
                 coord.seal_non_replayable();
@@ -335,11 +347,11 @@ pub async fn preflight_sse_stream(
             None => match acc.boundary.finish_eof() {
                 Ok((tail_frames, close)) => match acc.process_batch(tail_frames, coord) {
                     Err(error) => {
-                        return PreflightOutcome::RetryableFail(error, acc.observed_usage);
+                        return acc.failure(error, false);
                     }
                     Ok(committed) => {
-                        if !committed && let Some(error) = acc.pending_error {
-                            return PreflightOutcome::RetryableFail(error, acc.observed_usage);
+                        if !committed && let Some(error) = acc.pending_error.take() {
+                            return acc.failure(error, false);
                         }
                         // P1-H5: Clean post-200 EOF without explicit retryable error must
                         // NOT replay to p2 when retryOnReset is disabled — seal & settle.
@@ -369,6 +381,14 @@ pub async fn preflight_sse_stream(
                 coord.seal_non_replayable();
                 upstream._conn_guard.abort_now();
                 let (tail_frames, close) = acc.boundary.on_mid_stream_reset();
+                if matches!(close, BoundaryClose::MidStreamReset { .. })
+                    && let Some(error) = acc.pending_error.take()
+                {
+                    crate::diagnostics::emit(format!(
+                        "Stream reset after pre-output failure: {err}"
+                    ));
+                    return acc.failure(error, true);
+                }
                 acc.flush_reset_tails(tail_frames, coord);
                 return PreflightOutcome::Committed(acc.into_ready(
                     upstream,
@@ -404,7 +424,7 @@ pub async fn preflight_sse_stream(
 
                 match acc.process_batch(frames, coord) {
                     Err(error) => {
-                        return PreflightOutcome::RetryableFail(error, acc.observed_usage);
+                        return acc.failure(error, false);
                     }
                     Ok(true) => {
                         return PreflightOutcome::Committed(
@@ -415,7 +435,7 @@ pub async fn preflight_sse_stream(
                         if acc.boundary.done_seen()
                             && let Some(error) = acc.pending_error.take()
                         {
-                            return PreflightOutcome::RetryableFail(error, acc.observed_usage);
+                            return acc.failure(error, false);
                         }
                         deadline = deadline.min(tokio::time::Instant::now() + FINAL_ERROR_GRACE);
                     }

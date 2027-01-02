@@ -17,7 +17,7 @@ use crate::state::HostState;
 use crate::turn_guard::{
     InFlightAttempt, PreResponseGuard, build_coordinator, build_passthrough_response,
     combo_target_send_allowance, error_with_request_id, failed_preflight_attempt,
-    max_attempts_for_target, record_non_stream_final, rewrite_model_field,
+    max_attempts_for_target, record_non_stream_final, target_body,
 };
 use crate::upstream_http::post_responses;
 
@@ -141,16 +141,13 @@ async fn dispatch(
             configured_attempts
         };
 
-        let upstream_body = if payload_val["model"].as_str() == Some(&target.model) {
-            raw_body.clone()
-        } else {
-            let mut bytes = Vec::new();
-            if let Err(error) = rewrite_model_field(&mut payload_val, &target.model, &mut bytes) {
+        let upstream_body = match target_body(&mut payload_val, &raw_body, &target.model) {
+            Ok(body) => body,
+            Err(error) => {
                 crate::diagnostics::emit(format!("Request serialization failed: {error}"));
                 last_error_response = Some(Failure::serialization());
                 break;
             }
-            Bytes::from(bytes)
         };
         let target_key = format!("{}/{}", target.provider_id, target.model);
         let mut attempted = false;
@@ -253,7 +250,11 @@ async fn dispatch(
                 )
                 .await
                 {
-                    PreflightOutcome::RetryableFail(error, usage) => {
+                    PreflightOutcome::Failed {
+                        error,
+                        usage,
+                        stream_aborted,
+                    } => {
                         guard.in_flight = None;
                         cooldown_retry_after = sse_retry_after;
                         guard.attempts.push(failed_preflight_attempt(
@@ -261,6 +262,7 @@ async fn dispatch(
                             target,
                             attempt_start,
                             &error,
+                            stream_aborted,
                             usage,
                         ));
                         let retry_local = has_more_local_retries
@@ -343,7 +345,6 @@ fn finish_failed_turn(
         terminal_source: None,
     });
     let (_turn_guard, attempts) = guard.disarm();
-    let usage = terminal_source.and_then(|_| attempts.last()?.usage.clone());
     record_non_stream_final(
         state,
         request_id,
@@ -352,7 +353,7 @@ fn finish_failed_turn(
         terminal_source.map(|_| "failed".to_owned()),
         terminal_source.map(str::to_owned),
         code,
-        usage,
+        None,
         attempts,
     );
     build_passthrough_response(status, &content_type, request_id, headers.as_ref(), body)

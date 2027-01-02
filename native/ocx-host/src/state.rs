@@ -607,7 +607,21 @@ impl HostState {
 
     /// Records one logical request into the bounded in-memory ring buffer and
     /// enqueues a non-blocking append to `usage.jsonl` on the dedicated writer thread.
-    pub fn record_request(&self, entry: RequestLogEntry) {
+    pub fn record_request(&self, mut entry: RequestLogEntry) {
+        if let Some(usage) = entry
+            .attempts
+            .iter()
+            .filter_map(|a| a.usage.clone())
+            .reduce(|a, b| UsageTotals {
+                input_tokens: a.input_tokens.saturating_add(b.input_tokens),
+                output_tokens: a.output_tokens.saturating_add(b.output_tokens),
+                total_tokens: a.total_tokens.saturating_add(b.total_tokens),
+            })
+        {
+            entry.total_tokens = Some(usage.total_tokens);
+            entry.usage = Some(usage);
+            entry.usage_status = "reported".to_owned();
+        }
         let req_id = entry.request_id.clone();
         let json_line = serde_json::to_string(&entry);
         {

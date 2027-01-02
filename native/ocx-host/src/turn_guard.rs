@@ -281,6 +281,7 @@ pub(crate) fn failed_preflight_attempt(
     target: &ResolvedTarget,
     started_at: Instant,
     error: &crate::sse_helpers::PreOutputSseError,
+    stream_aborted: bool,
     usage: Option<UsageTotals>,
 ) -> AttemptLog {
     let mut attempt = failed_attempt(
@@ -288,7 +289,7 @@ pub(crate) fn failed_preflight_attempt(
         target,
         error.status,
         started_at,
-        false,
+        stream_aborted,
         error.code.clone(),
     );
     if let Some(usage) = usage {
@@ -393,7 +394,20 @@ pub fn max_attempts_for_target(target: &ResolvedTarget) -> u32 {
     }
 }
 
-pub(crate) fn rewrite_model_field(
+pub(crate) fn target_body(
+    payload: &mut Value,
+    raw: &Bytes,
+    model: &str,
+) -> serde_json::Result<Bytes> {
+    if payload["model"].as_str() == Some(model) {
+        return Ok(raw.clone());
+    }
+    let mut bytes = Vec::new();
+    rewrite_model_field(payload, model, &mut bytes)?;
+    Ok(Bytes::from(bytes))
+}
+
+fn rewrite_model_field(
     payload: &mut Value,
     target_model: &str,
     dest: impl std::io::Write,

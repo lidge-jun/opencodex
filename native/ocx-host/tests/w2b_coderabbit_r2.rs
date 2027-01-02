@@ -377,7 +377,7 @@ async fn metered_failure_retains_usage_in_attempt_and_final_log() {
 data: {"type":"response.failed","response":{"status":"failed","output":[],"error":{"code":"server_is_overloaded"},"usage":{"input_tokens":17,"output_tokens":3,"total_tokens":20}}}
 
 "#]).await;
-    let server = spawn_host(&home, single_target_config(p1)).await;
+    let server = spawn_host(&home, retry_config(p1)).await;
     let (st, body) = stream_turn(server.port()).await;
     assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
     assert!(
@@ -389,7 +389,13 @@ data: {"type":"response.failed","response":{"status":"failed","output":[],"error
     let logs = get_admin_json(server.port(), "/api/logs").await;
     let row = &logs["logs"][0];
     assert_eq!(row["attempts"][0]["usage"]["totalTokens"], 20);
-    assert_eq!(row["usage"]["totalTokens"], 20);
+    assert_eq!(row["attempts"][1]["usage"]["totalTokens"], 20);
+    assert_eq!(row["usage"]["totalTokens"], 40);
+    assert_eq!(row["totalTokens"], 40);
+    let usage = get_admin_json(server.port(), "/api/usage?range=all&surface=all").await;
+    assert_eq!(usage["summary"]["inputTokens"], 34);
+    assert_eq!(usage["summary"]["outputTokens"], 6);
+    assert_eq!(usage["summary"]["totalTokens"], 40);
     assert_eq!(row["terminalSource"], "upstream");
     server.shutdown().await;
 }
@@ -415,4 +421,32 @@ async fn same_target_sse_retries_only_transient_statuses() {
         assert_eq!(hits.load(Ordering::SeqCst), attempts, "status {status}");
         server.shutdown().await;
     }
+}
+
+#[tokio::test]
+async fn truncated_overload_cools_without_retrying_the_interrupted_post() {
+    let home = TestHome::new("truncated_overload");
+    let hits = Arc::new(AtomicUsize::new(0));
+    let observed = hits.clone();
+    let p1 = start_raw_upstream(move |mut sock, _| {
+        observed.fetch_add(1, Ordering::SeqCst);
+        async move {
+            sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n").await.unwrap();
+            write_chunk(&mut sock, BARE_OVERLOAD).await.unwrap();
+            sock.shutdown().await.unwrap();
+        }
+    }).await;
+    let server = spawn_host(&home, retry_config(p1)).await;
+    let (first, _) = stream_turn(server.port()).await;
+    let (next, body) = stream_turn(server.port()).await;
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    assert_eq!(first, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(next, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["error"]["code"],
+        "combo_unavailable"
+    );
+    let logs = get_admin_json(server.port(), "/api/logs").await;
+    assert_eq!(logs["logs"][0]["attempts"][0]["streamAborted"], true);
+    server.shutdown().await;
 }
