@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod attestation;
+pub mod background_audit;
 pub mod combo_cooldown;
 pub mod config;
 pub mod dashboard;
@@ -19,6 +20,7 @@ pub mod security;
 pub mod slug_codec;
 pub mod sse_helpers;
 pub mod state;
+pub mod telemetry;
 pub mod turn;
 pub mod turn_guard;
 pub mod upstream_http;

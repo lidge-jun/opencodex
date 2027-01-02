@@ -1127,7 +1127,7 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
       runtimeRole: config.runtimeRole ?? "standalone",
       ...(configDiagnostics.source === "fallback"
         ? { engineSelectionUnavailable: true }
-        : { engineSelection: localEngineSelection(config.engine) }),
+        : { engineSelection: localEngineSelection(config.engine, undefined, config) }),
       proxy: {
         running: proxyUp,
         ...(live?.engine === undefined ? {} : { engine: live.engine }),
