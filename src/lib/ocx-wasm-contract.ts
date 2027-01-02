@@ -90,6 +90,61 @@ export interface ProtocolEvaluateTurnResponse {
   sealed: boolean; sealReason?: ProtocolSealReason; outputCommitted: boolean; canReplay: boolean;
   decisions: ProtocolCommitDecision[];
 }
+export type WasmUsageStatus = "reported" | "estimated" | "unreported" | "unsupported";
+export type WasmPromptLengthComparison = "gt" | "gte";
+export type WasmConfirmedPriorityRelation = "exclusive" | "lower-bound" | "stack";
+export type WasmPriceEntrySource = "user" | "catalog";
+export type WasmUnpricedReason =
+  | "unmeasured_usage" | "invalid_usage" | "tokens_out_of_bounds" | "missing_price"
+  | "invalid_price" | "credit_unrepresentable" | "overflow";
+export interface WasmCost4 { input: number; output: number; cacheRead: number; cacheWrite: number; }
+export interface WasmExtraTokenRates {
+  reasoning?: number; audioInput?: number; audioOutput?: number; imageInput?: number; imageOutput?: number;
+}
+export interface WasmUsageTokenCounts {
+  inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheReadInputTokens?: number;
+  cacheCreationInputTokens?: number; cacheCreation1hInputTokens?: number; reasoningOutputTokens?: number;
+  audioInputTokens?: number; audioOutputTokens?: number; imageInputTokens?: number; imageOutputTokens?: number;
+  providerCredits?: number;
+}
+export interface WasmCostTokens {
+  input: number; output: number; cacheRead: number; cacheWrite: number; cacheWrite1h?: number;
+  reasoning?: number; audioInput?: number; audioOutput?: number; imageInput?: number; imageOutput?: number;
+}
+export interface WasmCostBreakdown {
+  input: number; output: number; cacheRead: number; cacheWrite: number;
+  reasoning?: number; audio?: number; image?: number; total: number;
+}
+export type WasmPromptLengthPricing =
+  | { mode: "automatic" }
+  | { mode: "flat" }
+  | { mode: "custom"; thresholdTokens: number; comparison: WasmPromptLengthComparison; rates: WasmCost4 };
+export interface WasmContextTierRule {
+  thresholdInputTokens: number; inclusive: boolean; multiplier: WasmCost4;
+  confirmedPriorityRelation?: WasmConfirmedPriorityRelation;
+}
+export interface WasmPriceTableEntry {
+  provider: string; modelId: string; cost4: WasmCost4; extraRates?: WasmExtraTokenRates;
+  promptLengthPricing?: WasmPromptLengthPricing; contextTier?: WasmContextTierRule; multiplier?: number;
+}
+export interface UsageCostRequest {
+  usageStatus?: WasmUsageStatus; usage?: WasmUsageTokenCounts; tokens?: WasmCostTokens;
+  provider?: string; modelId?: string; cost4?: WasmCost4; extraRates?: WasmExtraTokenRates;
+  priceTable?: WasmPriceTableEntry[]; userOverlays?: WasmPriceTableEntry[];
+  promptLengthPricing?: WasmPromptLengthPricing; contextTier?: WasmContextTierRule;
+  confirmedFast?: boolean; priorityMultiplier?: number; ultrafastMultiplier?: number;
+  creditPriceUsd?: number; reportedProviderCost?: WasmCost4; acceptReportedCost?: boolean;
+  cacheObserved?: boolean; observedInputTokens?: number; cacheReadTokens?: number;
+}
+export interface UsageCostResponse {
+  priced: boolean; unpricedReason?: WasmUnpricedReason; tokens?: WasmCostTokens; cost?: WasmCostBreakdown;
+  priceSource?: WasmPriceEntrySource; contextTier?: "long"; customThresholdApplied?: boolean;
+  priorityMultiplier?: number; priorityLowerBound?: boolean;
+  billing?: { source: "provider-credits"; providerCredits: number; creditPriceUsd: number };
+  reportedCost?: boolean; cacheHitRate?: number;
+}
+export interface SumProviderCostsRequest { readings: Array<WasmCost4 | null>; }
+export interface SumProviderCostsResponse { cost?: WasmCost4; total?: number; }
 export interface AbiError { code: string; message: string; }
 export interface AbiResponse<T> { ok: boolean; abiVersion: number; data?: T; error?: AbiError; }
 export type OcxCoreBackend = "wasm-wasi" | "wasm-linear" | "ts-fallback";
@@ -114,6 +169,8 @@ export interface OcxCoreBridge {
   decodeSse(request: ProtocolDecodeSseRequest): AbiResponse<ProtocolDecodeSseResponse>;
   inspectBodyReplayVeto(payload: string): AbiResponse<{ veto: boolean }>;
   evaluateTurn(request: ProtocolEvaluateTurnRequest): AbiResponse<ProtocolEvaluateTurnResponse>;
+  calculateUsageCost(request: UsageCostRequest): AbiResponse<UsageCostResponse>;
+  sumProviderCosts(request: SumProviderCostsRequest): AbiResponse<SumProviderCostsResponse>;
 }
 
 export const utf8Encoder = new TextEncoder();

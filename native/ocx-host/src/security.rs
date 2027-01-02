@@ -4,6 +4,8 @@ use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 
+use crate::secret::SecretString;
+
 const MAX_ADMIN_TOKEN_FILE_BYTES: u64 = 512;
 
 /// P0-SEC-1: Normalize `localhost` -> `127.0.0.1` and reject every non-loopback
@@ -79,12 +81,15 @@ pub fn validate_header_token(trimmed: &str) -> io::Result<()> {
 /// P1-SEC-2 & CR#10/#11: Load or atomically create `$OPENCODEX_HOME/admin-api-token`
 /// with symlink rejection, `(dev, ino)` TOCTOU verification, 512-byte cap, `0600`
 /// mode enforcement on existing files, and HTTP-header character validation.
-pub fn load_or_create_admin_token(home: &Path, env_override: Option<&str>) -> io::Result<String> {
+pub fn load_or_create_admin_token(
+    home: &Path,
+    env_override: Option<&str>,
+) -> io::Result<SecretString> {
     if let Some(raw) = env_override {
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
             validate_header_token(trimmed)?;
-            return Ok(trimmed.to_owned());
+            return Ok(SecretString::new(trimmed));
         }
     }
     let token_path = home.join("admin-api-token");
@@ -157,7 +162,7 @@ pub fn load_or_create_admin_token(home: &Path, env_override: Option<&str>) -> io
             let trimmed = existing.trim();
             if !trimmed.is_empty() {
                 validate_header_token(trimmed)?;
-                return Ok(trimmed.to_owned());
+                return Ok(SecretString::new(trimmed));
             }
         }
         Err(err) if err.kind() == io::ErrorKind::NotFound => {}
@@ -167,7 +172,7 @@ pub fn load_or_create_admin_token(home: &Path, env_override: Option<&str>) -> io
     fs::create_dir_all(home)?;
     let token = generate_csprng_hex_token()?;
     write_secret_file_atomic(home, &token_path, &token)?;
-    Ok(token)
+    Ok(SecretString::new(token))
 }
 
 pub(crate) fn write_secret_file_atomic(

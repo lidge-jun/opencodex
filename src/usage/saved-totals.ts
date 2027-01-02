@@ -1,6 +1,6 @@
 /** The folded usage totals, kept on disk so the first read after a restart folds only new rows. */
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { lstat, opendir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { atomicTempScope, atomicWriteFileAsync } from "../config/atomic-write";
@@ -8,12 +8,12 @@ import { getConfigDir } from "../config/paths";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { holderPidMayBeAlive } from "../lib/process-holder.mjs";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
-import { packageVersion } from "../lib/package-version";
 import type { UsageLogRevision } from "./log";
 import { restoreUsageSummaryAccumulator, USAGE_SUMMARY_SHAPE_VERSION, type UsageSummaryAccumulator } from "./summary";
 
 export const SAVED_USAGE_TOTALS_FILENAME = "usage-totals-cache.json";
 const FORMAT_VERSION = 1;
+const USAGE_TOTALS_CALC_VERSION = 1;
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_SAVE_SLICE_MS = 8;
 
@@ -38,23 +38,26 @@ export interface SavedUsageTotals {
   priceConfig: string;
 }
 
-let code: string | undefined;
-/** What folds a row besides the row itself. */
-function codeIdentity(): string {
-  if (code !== undefined) return code;
-  const hash = createHash("sha256").update(JSON.stringify([FORMAT_VERSION, USAGE_SUMMARY_SHAPE_VERSION, packageVersion(), Bun.version]));
-  try {
-    for (const name of readdirSync(import.meta.dir).sort()) hash.update(name).update(readFileSync(join(import.meta.dir, name)));
-  } catch { /* compiled build */ }
-  return code = hash.digest("hex");
+const defaultCodeIdentity = createHash("sha256")
+  .update(JSON.stringify([FORMAT_VERSION, USAGE_SUMMARY_SHAPE_VERSION, USAGE_TOTALS_CALC_VERSION]))
+  .digest("hex");
+
+function codeIdentity(calcVersion: number = USAGE_TOTALS_CALC_VERSION): string {
+  if (calcVersion === USAGE_TOTALS_CALC_VERSION) return defaultCodeIdentity;
+  return createHash("sha256")
+    .update(JSON.stringify([FORMAT_VERSION, USAGE_SUMMARY_SHAPE_VERSION, calcVersion]))
+    .digest("hex");
 }
 
 const checksum = (body: string): string => createHash("sha256").update(body).digest("hex");
 
 /** Write the totals. The accumulator must be a published one: those are never added to again. */
-export async function saveUsageTotals({ accumulator, ...facts }: SavedUsageTotals): Promise<void> {
+export async function saveUsageTotals(
+  { accumulator, ...facts }: SavedUsageTotals,
+  calcVersion: number = USAGE_TOTALS_CALC_VERSION,
+): Promise<void> {
   const dir = getConfigDir();
-  const lines = [JSON.stringify({ code: codeIdentity(), ...facts })];
+  const lines = [JSON.stringify({ code: codeIdentity(calcVersion), ...facts })];
   let sliceStart = performance.now();
   for (const line of accumulator.saveLines()) {
     lines.push(line);
@@ -93,7 +96,7 @@ export async function reclaimUsageTemps(dir: string): Promise<void> {
   }
 }
 
-export function readSavedUsageTotals(): SavedUsageTotals | null {
+export function readSavedUsageTotals(calcVersion: number = USAGE_TOTALS_CALC_VERSION): SavedUsageTotals | null {
   try {
     const path = join(getConfigDir(), SAVED_USAGE_TOTALS_FILENAME);
     if (statSync(path).size > MAX_FILE_BYTES) return null;
@@ -103,7 +106,7 @@ export function readSavedUsageTotals(): SavedUsageTotals | null {
     if (text.slice(0, split) !== checksum(body)) return null;
     const [head, ...lines] = body.split("\n");
     const { code: writtenBy, ...facts } = JSON.parse(head!);
-    return writtenBy === codeIdentity() ? { ...facts, accumulator: restoreUsageSummaryAccumulator(lines) } : null;
+    return writtenBy === codeIdentity(calcVersion) ? { ...facts, accumulator: restoreUsageSummaryAccumulator(lines) } : null;
   } catch {
     return null;
   }

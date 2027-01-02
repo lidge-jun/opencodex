@@ -17,6 +17,7 @@ use tokio::time::{Instant, timeout_at};
 use tokio_rustls::{TlsConnector, rustls};
 use tokio_util::sync::CancellationToken;
 
+use crate::secret::{redact_text, redact_url_userinfo};
 use crate::security::{is_restricted_hostname, is_restricted_ip};
 
 mod pool;
@@ -30,7 +31,6 @@ const UPSTREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const UPSTREAM_HEADER_TIMEOUT: Duration = Duration::from_secs(60);
 const UPSTREAM_BODY_TIMEOUT: Duration = Duration::from_secs(60);
 
-#[derive(Debug)]
 pub enum UpstreamError {
     InvalidUrl(String),
     Connect(String),
@@ -41,13 +41,25 @@ pub enum UpstreamError {
     Cancelled,
 }
 
+impl fmt::Debug for UpstreamError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidUrl(msg) => write!(f, "InvalidUrl({:?})", redact_text(msg)),
+            Self::Connect(msg) => write!(f, "Connect({:?})", redact_text(msg)),
+            Self::Protocol(msg) => write!(f, "Protocol({:?})", redact_text(msg)),
+            Self::AmbiguousSend(msg) => write!(f, "AmbiguousSend({:?})", redact_text(msg)),
+            Self::Cancelled => f.write_str("Cancelled"),
+        }
+    }
+}
+
 impl fmt::Display for UpstreamError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidUrl(msg) => write!(f, "invalid upstream url: {msg}"),
-            Self::Connect(msg) => write!(f, "upstream connect error: {msg}"),
-            Self::Protocol(msg) => write!(f, "upstream http error: {msg}"),
-            Self::AmbiguousSend(msg) => write!(f, "upstream post-send error: {msg}"),
+            Self::InvalidUrl(msg) => write!(f, "invalid upstream url: {}", redact_text(msg)),
+            Self::Connect(msg) => write!(f, "upstream connect error: {}", redact_text(msg)),
+            Self::Protocol(msg) => write!(f, "upstream http error: {}", redact_text(msg)),
+            Self::AmbiguousSend(msg) => write!(f, "upstream post-send error: {}", redact_text(msg)),
             Self::Cancelled => write!(f, "upstream request cancelled"),
         }
     }
@@ -55,7 +67,7 @@ impl fmt::Display for UpstreamError {
 
 impl std::error::Error for UpstreamError {}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ParsedHttpUrl {
     pub https: bool,
     pub host: String,
@@ -64,11 +76,29 @@ pub struct ParsedHttpUrl {
     pub path_and_query: String,
 }
 
+impl fmt::Debug for ParsedHttpUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let scheme = if self.https { "https" } else { "http" };
+        let sanitized_path = redact_url_userinfo(&format!(
+            "{scheme}://{}{}",
+            self.host_header, self.path_and_query
+        ));
+        f.debug_struct("ParsedHttpUrl")
+            .field("https", &self.https)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("host_header", &self.host_header)
+            .field("url", &sanitized_path)
+            .finish()
+    }
+}
+
 pub fn build_responses_url(base_url: &str) -> Result<ParsedHttpUrl, UpstreamError> {
     let trimmed = base_url.trim();
+    let safe_url = redact_url_userinfo(trimmed);
     if trimmed.contains('#') {
         return Err(UpstreamError::InvalidUrl(format!(
-            "URI fragment not allowed in '{trimmed}'"
+            "URI fragment not allowed in '{safe_url}'"
         )));
     }
     let (https, default_port, rest) = if let Some(rest) = trimmed.strip_prefix("https://") {
@@ -85,7 +115,7 @@ pub fn build_responses_url(base_url: &str) -> Result<ParsedHttpUrl, UpstreamErro
     };
     if authority.is_empty() {
         return Err(UpstreamError::InvalidUrl(format!(
-            "missing host in '{trimmed}'"
+            "missing host in '{safe_url}'"
         )));
     }
 
@@ -134,12 +164,12 @@ pub fn build_responses_url(base_url: &str) -> Result<ParsedHttpUrl, UpstreamErro
             .is_ok_and(|u| u.scheme().is_none() && u.authority().is_none());
     if !valid_origin_target {
         return Err(UpstreamError::InvalidUrl(format!(
-            "invalid HTTP request target '{path_and_query}' in '{trimmed}'"
+            "invalid HTTP request target in '{safe_url}'"
         )));
     }
     if HeaderValue::from_str(&host_header).is_err() {
         return Err(UpstreamError::InvalidUrl(format!(
-            "invalid Host header '{host_header}' in '{trimmed}'"
+            "invalid Host header in '{safe_url}'"
         )));
     }
 
@@ -153,32 +183,33 @@ pub fn build_responses_url(base_url: &str) -> Result<ParsedHttpUrl, UpstreamErro
 }
 
 fn parse_authority(authority: &str, default_port: u16) -> Result<(String, u16), UpstreamError> {
+    let safe_auth = redact_url_userinfo(authority);
     if authority.contains('@') || authority.bytes().any(|b| b <= 0x20 || b == 0x7f) {
         return Err(UpstreamError::InvalidUrl(format!(
-            "invalid authority '{authority}'"
+            "invalid authority '{safe_auth}'"
         )));
     }
     if let Some(bracketed) = authority.strip_prefix('[') {
         let end = bracketed
             .find(']')
-            .ok_or_else(|| UpstreamError::InvalidUrl(format!("malformed IPv6 '{authority}'")))?;
+            .ok_or_else(|| UpstreamError::InvalidUrl(format!("malformed IPv6 '{safe_auth}'")))?;
         let host = bracketed[..end].to_owned();
         // CR-R2#9: Reject empty bracketed host such as `http://[]?region=us`.
         if host.parse::<std::net::Ipv6Addr>().is_err() {
             return Err(UpstreamError::InvalidUrl(format!(
-                "invalid bracketed host in '{authority}'"
+                "invalid bracketed host in '{safe_auth}'"
             )));
         }
         let after = &bracketed[end + 1..];
         let port = if let Some(port_str) = after.strip_prefix(':') {
             port_str
                 .parse::<u16>()
-                .map_err(|_| UpstreamError::InvalidUrl(format!("invalid port in '{authority}'")))?
+                .map_err(|_| UpstreamError::InvalidUrl(format!("invalid port in '{safe_auth}'")))?
         } else if after.is_empty() {
             default_port
         } else {
             return Err(UpstreamError::InvalidUrl(format!(
-                "invalid authority '{authority}'"
+                "invalid authority '{safe_auth}'"
             )));
         };
         return Ok((host, port));
@@ -188,12 +219,12 @@ fn parse_authority(authority: &str, default_port: u16) -> Result<(String, u16), 
         Some((host, port_str)) => {
             if host.is_empty() {
                 return Err(UpstreamError::InvalidUrl(format!(
-                    "missing host in '{authority}'"
+                    "missing host in '{safe_auth}'"
                 )));
             }
             let port = port_str
                 .parse::<u16>()
-                .map_err(|_| UpstreamError::InvalidUrl(format!("invalid port in '{authority}'")))?;
+                .map_err(|_| UpstreamError::InvalidUrl(format!("invalid port in '{safe_auth}'")))?;
             Ok((host.to_owned(), port))
         }
         None => Ok((authority.to_owned(), default_port)),

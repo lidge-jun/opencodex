@@ -294,6 +294,11 @@ export const OBSERVE_SYSTEM_CAPABILITIES: readonly Capability[] = [
     mutates: false, json: "payload", routes: [get("/api/system/windows-replace-retries")],
     flags: [jsonFlag("Emit the counters, keyed by writer and error code, as JSON.")],
     details: ["Counters start at zero with each proxy start and only a proxy on Windows adds to them. retried counts repeated attempts; exhausted counts replaces that failed after every retry."] }),
+  command("engine report", "[--json]", "Emit a redacted diagnostic report of engine, state, lease, service and exit-code health.", {
+    mutates: false, json: "envelope",
+    flags: [jsonFlag("Emit the redacted ocx.engine.report/1 JSON document.")],
+    details: ["Read-only local inspection; works offline without starting or mutating the proxy or shims.",
+      "Redacts secrets, tokens, API keys, sensitive headers and raw user home paths before printing."] }),
   command("system sync", "[--json]", "Synchronize client catalogs and configuration.", {
     mutates: true, json: "payload", routes: [post("/api/sync")], details: ["Runs against the serving proxy; inspect the returned saved/applied or failure result."] }),
   command("system update check", "[--channel <latest|preview>] [--json]", "Check the package update channel.", {

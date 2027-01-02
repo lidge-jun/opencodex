@@ -1,4 +1,5 @@
 import { compareStrictSemver, parseStrictSemver } from "../lib/strict-semver";
+import { STATE_ROLLBACK_FLOOR } from "../state/formats";
 import { createUpdatePlanToken } from "./orchestrated-token.mjs";
 import type { ServingIdentity } from "./orchestrated-identity";
 
@@ -8,7 +9,7 @@ export const ORCHESTRATED_MUTATION_BOUND_MS = 900_000;
  * Older releases could not be moved forward by an orchestrator again, and their package trees predate
  * the post-install verification this contract relies on.
  */
-export const ORCHESTRATED_DOWNGRADE_FLOOR = "2.97.0";
+export const ORCHESTRATED_DOWNGRADE_FLOOR = STATE_ROLLBACK_FLOOR;
 const DOWNGRADE_FLOOR = parseStrictSemver(ORCHESTRATED_DOWNGRADE_FLOOR)!;
 type Installer = "npm" | "pnpm" | "bun" | "mise" | "desktop-app" | "source" | "unknown";
 type RuntimeOwner = "service" | "desktop-app" | "unmanaged" | "none" | "unknown";
@@ -25,6 +26,15 @@ export interface PlanInputs {
   updateInFlight: boolean;
   /** An explicit --allow-downgrade with an exact --version. */
   allowDowngrade?: boolean;
+  /** Optional home or package rollback floor that may raise the minimum downgrade version. */
+  rollbackFloor?: string | null;
+}
+
+function effectiveDowngradeFloor(customFloor: string | null | undefined) {
+  if (customFloor === undefined || customFloor === null) return DOWNGRADE_FLOOR;
+  const parsed = parseStrictSemver(customFloor);
+  if (!parsed) return null;
+  return compareStrictSemver(parsed, DOWNGRADE_FLOOR) >= 0 ? parsed : DOWNGRADE_FLOOR;
 }
 
 /** Construct the public plan from already-observed facts, refusing every uncertain boundary. */
@@ -33,6 +43,7 @@ export function buildOrchestratedPlan(input: PlanInputs) {
   const servingRoot = live?.servingRoot ?? null;
   const current = parseStrictSemver(input.currentVersion);
   const target = parseStrictSemver(input.targetVersion);
+  const floor = effectiveDowngradeFloor(input.rollbackFloor);
   let reason: Reason | undefined;
   if (input.installer === "desktop-app") reason = "desktop-app-owned";
   else if (input.installer === "source") reason = "source-checkout";
@@ -46,7 +57,7 @@ export function buildOrchestratedPlan(input: PlanInputs) {
   else if (!input.ownershipPermits || input.runtimeOwner === "unknown") reason = "runtime-ownership-refused";
   else if (!current || !target) reason = "target-unresolved";
   else if (compareStrictSemver(target, current) < 0 && (input.allowDowngrade !== true
-    || compareStrictSemver(target, DOWNGRADE_FLOOR) < 0)) reason = "downgrade-refused";
+    || !floor || compareStrictSemver(target, floor) < 0)) reason = "downgrade-refused";
   else if (compareStrictSemver(target, current) === 0) reason = "up-to-date";
   const planToken = createUpdatePlanToken({
     currentVersion: input.currentVersion, targetVersion: input.targetVersion, installer: input.installer,

@@ -35,10 +35,16 @@ fn sender() -> Option<&'static SyncSender<String>> {
         .as_ref()
 }
 
-/// Queue one diagnostic line without waiting on stderr. Returns `false` and
-/// counts the line in [`dropped`] when it cannot be queued.
+/// Scrub secrets from a diagnostic line prior to emission.
+pub fn sanitize_diagnostic(message: &str) -> String {
+    crate::secret::redact_text(message)
+}
+
+/// Queue one redacted diagnostic line without waiting on stderr. Returns `false`
+/// and counts the line in [`dropped`] when it cannot be queued.
 pub fn emit(message: String) -> bool {
-    let queued = sender().is_some_and(|tx| tx.try_send(message).is_ok());
+    let redacted = sanitize_diagnostic(&message);
+    let queued = sender().is_some_and(|tx| tx.try_send(redacted).is_ok());
     if !queued {
         DROPPED.fetch_add(1, Ordering::Relaxed);
     }

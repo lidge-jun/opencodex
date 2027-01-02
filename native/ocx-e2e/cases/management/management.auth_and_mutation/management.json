@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "allowlistedHeaders": [
+    "content-type",
+    "cache-control",
+    "access-control-allow-origin"
+  ],
+  "externalCatalogSentinels": {
+    "codex-home/config.toml": "# synthetic codex sentinel\n",
+    "home/.claude/settings.json": "{\"synthetic\":true}\n"
+  },
+  "expectEmptyTempHomeDiff": false,
+  "expectedTempHomeModifiedPaths": ["config-mutation.sqlite", "config.json", "local-credentials.json"],
+  "volatileContentPaths": ["local-credentials.json"],
+  "expectEmptyExternalCatalogDiff": true,
+  "steps": {
+    "unauth_config": {
+      "passive": true,
+      "volatilePointers": []
+    },
+    "unauth_fallback": {
+      "passive": true,
+      "volatilePointers": []
+    },
+    "fallback_before": {
+      "passive": true,
+      "volatilePointers": []
+    },
+    "fallback_put": {
+      "passive": false,
+      "volatilePointers": []
+    },
+    "fallback_after": {
+      "passive": true,
+      "volatilePointers": []
+    }
+  }
+}
