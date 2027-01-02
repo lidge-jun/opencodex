@@ -11,6 +11,7 @@ mod reasoning_sanitize;
 pub mod stages_ab;
 pub mod stages_cd;
 pub mod stages_ef;
+mod surface_guards;
 mod tool_catalog;
 mod wire_projection;
 
@@ -472,7 +473,8 @@ pub struct PipelineConfig {
     pub portable_compaction: bool,
     pub supports_native_compaction_trigger: bool,
     pub routed_compaction_prompt: Option<String>,
-    pub responses_lite: bool,
+    /// Explicit HTTP `x-openai-internal-codex-responses-lite` header (`Some(true/false)`), or `None` when absent.
+    pub responses_lite: Option<bool>,
     pub project_responses_lite_hosted_search_history: bool,
     pub compaction_history_max_tokens: Option<usize>,
     pub tier_decision: Option<TierDecision>,
@@ -564,15 +566,62 @@ pub(crate) fn blocked(
     })
 }
 
+fn plain_user_text_starts_with_summary_prefix(obj: &JsonObject) -> bool {
+    if obj.get("role").and_then(JsonValue::as_str) != Some("user") {
+        return false;
+    }
+    let ty = obj.get("type").and_then(JsonValue::as_str);
+    if ty.is_some() && ty != Some("message") {
+        return false;
+    }
+    match obj.get("content") {
+        Some(JsonValue::String(s)) => {
+            crate::envelopes::js_starts_with_ascii(s, crate::envelopes::SUMMARY_PREFIX)
+        }
+        Some(JsonValue::Array(parts)) if !parts.is_empty() => {
+            let mut texts = Vec::with_capacity(parts.len());
+            for part in parts {
+                let Some(pobj) = part.as_object() else {
+                    return false;
+                };
+                if !matches!(
+                    pobj.get("type").and_then(JsonValue::as_str),
+                    Some("input_text" | "text")
+                ) {
+                    return false;
+                }
+                let Some(t) = pobj.get("text").and_then(JsonValue::as_js_str) else {
+                    return false;
+                };
+                texts.push(t.to_string_lossy().into_owned());
+            }
+            texts
+                .join("\n")
+                .starts_with(crate::envelopes::SUMMARY_PREFIX)
+        }
+        _ => false,
+    }
+}
+
+/// Mirrors `isCheckpoint` in `src/responses/compaction-history-framing.ts`.
 pub(crate) fn has_compaction_checkpoint_in_input(doc: &JsonDoc) -> bool {
     let Some(input) = doc.get("input").and_then(JsonValue::as_array) else {
         return false;
     };
     input.iter().any(|item| {
-        item.as_object()
-            .and_then(|o| o.get("type"))
+        let Some(o) = item.as_object() else {
+            return false;
+        };
+        if plain_user_text_starts_with_summary_prefix(o) {
+            return true;
+        }
+        o.get("type")
             .and_then(JsonValue::as_str)
             .is_some_and(crate::envelopes::is_compaction_item_type)
+            && o.get("encrypted_content")
+                .and_then(JsonValue::as_js_str)
+                .and_then(crate::envelopes::decode_compaction_summary_js)
+                .is_some_and(|s| !crate::envelopes::js_trim(&s).is_empty())
     })
 }
 
@@ -693,16 +742,24 @@ pub(crate) fn parse_http_url_parts(
     if scheme_lower != "http" && scheme_lower != "https" {
         return None;
     }
-    let has_query_or_hash = after_scheme.contains('?') || after_scheme.contains('#');
-    let before_qh = after_scheme
-        .split(['?', '#'])
-        .next()
-        .unwrap_or(after_scheme);
+    // WHATWG URL treats a trailing empty `?` or `#` as empty search/hash.
+    let (before_hash, hash_part) = match after_scheme.split_once('#') {
+        Some((b, h)) => (b, Some(h)),
+        None => (after_scheme, None),
+    };
+    let (before_qh, query_part) = match before_hash.split_once('?') {
+        Some((b, q)) => (b, Some(q)),
+        None => (before_hash, None),
+    };
+    let has_nonempty_query_or_hash =
+        query_part.is_some_and(|q| !q.is_empty()) || hash_part.is_some_and(|h| !h.is_empty());
     let (authority, path) = match before_qh.find('/') {
         Some(idx) => (&before_qh[..idx], &before_qh[idx..]),
         None => (before_qh, "/"),
     };
-    let has_userinfo = authority.contains('@');
+    let has_userinfo = authority
+        .split_once('@')
+        .is_some_and(|(user, _)| !user.is_empty());
     let host_port = authority.rsplit('@').next().unwrap_or(authority);
     let (host, port) = if let Some(rest) = host_port.strip_prefix('[') {
         let end = rest.find(']')?;
@@ -727,6 +784,6 @@ pub(crate) fn parse_http_url_parts(
         host.to_ascii_lowercase(),
         normalized_port,
         path.to_owned(),
-        has_userinfo || has_query_or_hash,
+        has_userinfo || has_nonempty_query_or_hash,
     ))
 }

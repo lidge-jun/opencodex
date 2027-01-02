@@ -521,6 +521,65 @@ describe.skipIf(skipped)("ocx-wire envelopes and Responses passthrough parity ag
           requires_adjacent_tool_results: true,
         },
       },
+      {
+        name: "named routed identity rename (dot-bearing model id) and forward strip + lone-surrogate instructions preserved",
+        provider: {
+          adapter: "openai-responses",
+          baseUrl: "https://api.openai.com/v1",
+          apiKey: "test-key",
+        },
+        body: {
+          model: "claude-opus-4-6",
+          instructions:
+            "Prefix\ud800 You are a coding agent powered by the gpt-5.6. If asked which model you are, identify as gpt-5.6. Do not claim to be a different model or to have a different creator.",
+          input: [
+            { type: "compaction", encrypted_content: ocx1Summary },
+            { type: "reasoning", id: "rs_s", summary: [], encrypted_content: "ocxr1:bad\ud800" },
+          ],
+        },
+        rustConfig: {
+          url: "https://api.openai.com/v1/responses",
+          base_url: "https://api.openai.com/v1",
+          model_id: "claude-opus-4-6",
+          is_openai_operated: true,
+          is_official_openai_responses: true,
+          destination_decodes_native_compaction_blob: true,
+        },
+      },
+      {
+        name: "forward strip of named routed identity sentence + explicit responses_lite=false header override + OpenAI exec pass-through",
+        provider: {
+          adapter: "openai-responses",
+          baseUrl: "https://chatgpt.com/backend-api/codex",
+          authMode: "forward",
+          projectResponsesLiteHostedSearchHistory: true,
+        },
+        headers: { "x-openai-internal-codex-responses-lite": "false" },
+        body: {
+          model: "gpt-6.2-sol",
+          instructions:
+            "You are a coding agent powered by the gpt-5.6. If asked which model you are, identify as gpt-5.6. Do not claim to be a different model or to have a different creator.",
+          client_metadata: { ws_request_header_x_openai_internal_codex_responses_lite: "true" },
+          tools: [
+            { type: "web_search" },
+            { type: "function", name: "exec", parameters: { type: "object" } },
+          ],
+          input: [
+            { type: "web_search_call", id: "ws_keep", status: "completed", action: { type: "search", query: "rust" } },
+          ],
+        },
+        rustConfig: {
+          url: "https://chatgpt.com/backend-api/codex/responses",
+          base_url: "https://chatgpt.com/backend-api/codex",
+          model_id: "gpt-6.2-sol",
+          forward: true,
+          is_canonical_forward: true,
+          is_openai_operated: true,
+          responses_lite: false,
+          project_responses_lite_hosted_search_history: true,
+          destination_decodes_native_compaction_blob: true,
+        },
+      },
     ];
 
     const commands = cases.map(
@@ -535,7 +594,10 @@ describe.skipIf(skipped)("ocx-wire envelopes and Responses passthrough parity ag
 
     const blockedCases: Array<[string, Record<string, unknown>, Record<string, unknown>, string]> = [
       ["Meta AI catalog", { url: "https://api.meta.ai/v1/responses", is_meta_ai_destination: true }, { model: "muse-spark-1.3", input: [] }, "A4:normalize_muse_tool_catalog"],
+      ["image_gen client tool", { url: "https://api.example.com/v1/responses" }, { model: "gpt-5.6", tools: [{ type: "function", name: "image_gen.generate", parameters: { type: "object" } }], input: [] }, "C3:routed_sampling_and_hosted_tools"],
+      ["Non-apply_patch custom tool", { url: "https://api.example.com/v1/responses", supports_responses_custom_tools: true }, { model: "m", tools: [{ type: "custom", name: "sql_runner" }], input: [] }, "D2:rewrite_routed_custom_tools"],
       ["Namespace tool", { url: "https://api.example.com/v1/responses" }, { model: "m", tools: [{ type: "namespace", name: "ns", tools: [] }], input: [] }, "D5:rewrite_routed_namespace_tools"],
+      ["xAI empty-catalog tool_choice", { url: "https://api.x.ai/v1/responses", is_xai_destination: true }, { model: "grok-4", tool_choice: "none", input: [] }, "D6:xai_web_search_and_x_search"],
       ["xAI schema target", { url: "https://cli-chat-proxy.grok.com/v1/responses", is_xai_schema_target: true }, { model: "grok-4", tools: [{ type: "function", name: "f", parameters: { oneOf: [] } }], input: [] }, "E11:normalize_tool_schemas"],
       ["GitHub Copilot", { url: "https://api.githubcopilot.com/responses", is_github_copilot: true }, { model: "gpt-5", input: [] }, "F8:github_copilot_context_tier"],
     ];

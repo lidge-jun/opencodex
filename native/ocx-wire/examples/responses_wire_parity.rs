@@ -367,7 +367,7 @@ fn parse_pipeline_config(o: &JsonObject) -> PipelineConfig {
         portable_compaction: b("portable_compaction"),
         supports_native_compaction_trigger: b("supports_native_compaction_trigger"),
         routed_compaction_prompt: os("routed_compaction_prompt"),
-        responses_lite: b("responses_lite"),
+        responses_lite: ob("responses_lite"),
         project_responses_lite_hosted_search_history: b(
             "project_responses_lite_hosted_search_history",
         ),

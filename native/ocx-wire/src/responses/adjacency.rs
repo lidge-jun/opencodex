@@ -10,8 +10,8 @@ pub(crate) fn merge_repeated_responses_tool_outputs(doc: &mut JsonDoc, state: &m
     let Some(input) = doc.get("input").and_then(JsonValue::as_array) else {
         return;
     };
-    let mut calls: HashMap<String, Vec<usize>> = HashMap::new();
-    let mut outputs: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut calls: HashMap<(u8, JsString), Vec<usize>> = HashMap::new();
+    let mut outputs: HashMap<(u8, JsString), Vec<usize>> = HashMap::new();
     for (i, item) in input.iter().enumerate() {
         let Some(obj) = item.as_object() else {
             continue;
@@ -25,28 +25,16 @@ pub(crate) fn merge_repeated_responses_tool_outputs(doc: &mut JsonDoc, state: &m
         };
         match obj.get("type").and_then(JsonValue::as_str) {
             Some("function_call" | "local_shell_call") => {
-                calls
-                    .entry(format!("function:{}", id.to_string_lossy()))
-                    .or_default()
-                    .push(i);
+                calls.entry((0u8, id.clone())).or_default().push(i);
             }
             Some("custom_tool_call") => {
-                calls
-                    .entry(format!("custom:{}", id.to_string_lossy()))
-                    .or_default()
-                    .push(i);
+                calls.entry((1u8, id.clone())).or_default().push(i);
             }
             Some("function_call_output") => {
-                outputs
-                    .entry(format!("function:{}", id.to_string_lossy()))
-                    .or_default()
-                    .push(i);
+                outputs.entry((0u8, id.clone())).or_default().push(i);
             }
             Some("custom_tool_call_output") => {
-                outputs
-                    .entry(format!("custom:{}", id.to_string_lossy()))
-                    .or_default()
-                    .push(i);
+                outputs.entry((1u8, id.clone())).or_default().push(i);
             }
             _ => {}
         }
@@ -161,8 +149,8 @@ fn normalize_adjacent_tool_batches(doc: &mut JsonDoc, state: &mut PipelineState)
             _ => {}
         }
     }
-    let mut calls: HashMap<String, Vec<usize>> = HashMap::new();
-    let mut outputs: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut calls: HashMap<(u8, JsString), Vec<usize>> = HashMap::new();
+    let mut outputs: HashMap<(u8, JsString), Vec<usize>> = HashMap::new();
     for (i, item) in input.iter().enumerate() {
         let Some(obj) = item.as_object() else {
             continue;
@@ -176,31 +164,19 @@ fn normalize_adjacent_tool_batches(doc: &mut JsonDoc, state: &mut PipelineState)
         };
         match obj.get("type").and_then(JsonValue::as_str) {
             Some("function_call" | "local_shell_call") => {
-                calls
-                    .entry(format!("function:{}", id.to_string_lossy()))
-                    .or_default()
-                    .push(i);
+                calls.entry((0u8, id.clone())).or_default().push(i);
             }
             Some("custom_tool_call") => {
-                calls
-                    .entry(format!("custom:{}", id.to_string_lossy()))
-                    .or_default()
-                    .push(i);
+                calls.entry((1u8, id.clone())).or_default().push(i);
             }
             Some("function_call_output" | "local_shell_call_output") => {
                 if shell_ids.contains(id) && !fn_ids.contains(id) {
                     continue;
                 }
-                outputs
-                    .entry(format!("function:{}", id.to_string_lossy()))
-                    .or_default()
-                    .push(i);
+                outputs.entry((0u8, id.clone())).or_default().push(i);
             }
             Some("custom_tool_call_output") => {
-                outputs
-                    .entry(format!("custom:{}", id.to_string_lossy()))
-                    .or_default()
-                    .push(i);
+                outputs.entry((1u8, id.clone())).or_default().push(i);
             }
             _ => {}
         }

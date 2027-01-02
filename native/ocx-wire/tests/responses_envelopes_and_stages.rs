@@ -449,3 +449,162 @@ fn unsupported_stages_explicitly_block_and_never_silently_skip() {
         PipelineOutcome::Error(PipelineError::ContinuationReplayRequired)
     );
 }
+
+#[test]
+fn round1_regressions_identity_checkpoints_lone_surrogates_and_blocked_surfaces() {
+    // P0-1: named routed identity sentence with dot-bearing model id rewrites & strips cleanly
+    let named_sentence = "You are a coding agent powered by the gpt-5.6. If asked which model you are, identify as gpt-5.6. Do not claim to be a different model or to have a different creator.";
+    let mut routed = JsonDoc::parse_str(&format!(
+        r#"{{"model":"claude-opus-4-6","instructions":"{named_sentence}","input":[]}}"#
+    ))
+    .unwrap();
+    let routed_cfg = PipelineConfig {
+        url: "https://api.example.com/v1/responses".to_owned(),
+        model_id: "claude-opus-4-6".to_owned(),
+        ..Default::default()
+    };
+    assert!(matches!(
+        run_passthrough_pipeline(&mut routed, &routed_cfg),
+        PipelineOutcome::Applied(_)
+    ));
+    assert!(
+        routed
+            .get("instructions")
+            .and_then(JsonValue::as_str)
+            .unwrap()
+            .contains("powered by the claude-opus-4-6.")
+    );
+
+    let mut fwd = JsonDoc::parse_str(&format!(
+        r#"{{"model":"gpt-6.2-sol","instructions":"{named_sentence}","input":[]}}"#
+    ))
+    .unwrap();
+    let fwd_cfg = PipelineConfig {
+        url: "https://chatgpt.com/backend-api/codex/responses".to_owned(),
+        model_id: "gpt-6.2-sol".to_owned(),
+        forward: true,
+        is_canonical_forward: true,
+        is_openai_operated: true,
+        ..Default::default()
+    };
+    assert!(matches!(
+        run_passthrough_pipeline(&mut fwd, &fwd_cfg),
+        PipelineOutcome::Applied(_)
+    ));
+    assert!(fwd.get("instructions").is_none());
+
+    // P0-2: plaintext SUMMARY_PREFIX user message checkpoint triggers Blocked on B3/C11
+    let mut v1_cp = JsonDoc::parse_str(&format!(
+        r#"{{"model":"m","input":[{{"role":"user","content":"Original"}},{{"role":"user","content":"{SUMMARY_PREFIX}\nDid step 1."}},{{"role":"user","content":"Continue"}}]}}"#
+    ))
+    .unwrap();
+    match run_passthrough_pipeline(&mut v1_cp, &routed_cfg) {
+        PipelineOutcome::Blocked(b) => assert_eq!(b.stage, "C11:non_canonical_destination_strips"),
+        other => panic!("expected Blocked for plaintext SUMMARY_PREFIX checkpoint, got {other:?}"),
+    }
+
+    // P0-3: xAI tool_choice with empty catalog blocks at D6 instead of silently skipping
+    let mut xai_tc =
+        JsonDoc::parse_str(r#"{"model":"grok-4","tool_choice":"none","input":[]}"#).unwrap();
+    let xai_cfg = PipelineConfig {
+        url: "https://api.x.ai/v1/responses".to_owned(),
+        is_xai_destination: true,
+        ..Default::default()
+    };
+    match run_passthrough_pipeline(&mut xai_tc, &xai_cfg) {
+        PipelineOutcome::Blocked(b) => assert_eq!(b.stage, "D6:xai_web_search_and_x_search"),
+        other => panic!("expected D6 Blocked for xAI tool_choice, got {other:?}"),
+    }
+
+    // P0-4: image_gen.generate client function tool blocks at C3
+    let mut img_doc = JsonDoc::parse_str(
+        r#"{"model":"gpt-5.6","tools":[{"type":"function","name":"image_gen.generate","parameters":{"type":"object"}}],"input":[]}"#,
+    )
+    .unwrap();
+    match run_passthrough_pipeline(&mut img_doc, &routed_cfg) {
+        PipelineOutcome::Blocked(b) => assert_eq!(b.stage, "C3:routed_sampling_and_hosted_tools"),
+        other => panic!("expected C3 Blocked for image_gen.generate, got {other:?}"),
+    }
+
+    // P0-5: non-apply_patch custom tool blocks at D2 even when supports_responses_custom_tools == Some(true)
+    let mut custom_doc = JsonDoc::parse_str(
+        r#"{"model":"m","tools":[{"type":"custom","name":"sql_runner"}],"input":[]}"#,
+    )
+    .unwrap();
+    let custom_cfg = PipelineConfig {
+        supports_responses_custom_tools: Some(true),
+        ..routed_cfg.clone()
+    };
+    match run_passthrough_pipeline(&mut custom_doc, &custom_cfg) {
+        PipelineOutcome::Blocked(b) => assert_eq!(b.stage, "D2:rewrite_routed_custom_tools"),
+        other => panic!("expected D2 Blocked for non-apply_patch custom tool, got {other:?}"),
+    }
+
+    // P0-6: lone surrogate in ocx2 fails closed, lone surrogate in instructions is preserved, lone surrogate ocxr1 is scrubbed
+    let bad_ocx2 =
+        JsonDoc::parse_str(r#"[{"type":"compaction","encrypted_content":"ocx2:bad\ud800"}]"#)
+            .unwrap();
+    assert_eq!(
+        expand_retained_compaction_input(bad_ocx2.root().as_array().unwrap()),
+        Err(EnvelopeError::InvalidRetainedCompaction)
+    );
+
+    let ocx1 = encode_compaction_summary("saved");
+    let mut surr_instr = JsonDoc::parse_str(&format!(
+        r#"{{"model":"gpt-5.6","instructions":"keep\ud800prompt","input":[{{"type":"compaction","encrypted_content":"{ocx1}"}},{{"type":"reasoning","summary":[],"encrypted_content":"ocxr1:bad\ud800"}}]}}"#
+    ))
+    .unwrap();
+    let openai_cfg = PipelineConfig {
+        url: "https://api.openai.com/v1/responses".to_owned(),
+        model_id: "gpt-5.6".to_owned(),
+        is_openai_operated: true,
+        destination_decodes_native_compaction_blob: true,
+        ..Default::default()
+    };
+    assert!(matches!(
+        run_passthrough_pipeline(&mut surr_instr, &openai_cfg),
+        PipelineOutcome::Applied(_)
+    ));
+    let out_json = surr_instr.to_json_string();
+    assert!(out_json.contains(r"keep\ud800prompt"));
+    assert!(out_json.contains(CHECKPOINT_CONTINUATION_NOTE));
+    assert!(!out_json.contains("ocxr1:"));
+
+    // P1-2: explicit responses_lite: Some(false) overrides client_metadata ws flag
+    let mut lite_doc = JsonDoc::parse_str(
+        r#"{"model":"gpt-6.2-sol","client_metadata":{"ws_request_header_x_openai_internal_codex_responses_lite":"true"},"tools":[{"type":"web_search"}],"input":[{"type":"web_search_call","id":"ws_1","status":"completed","action":{"type":"search","query":"hi"}}]}"#,
+    )
+    .unwrap();
+    let lite_cfg = PipelineConfig {
+        url: "https://chatgpt.com/backend-api/codex/responses".to_owned(),
+        model_id: "gpt-6.2-sol".to_owned(),
+        forward: true,
+        is_canonical_forward: true,
+        is_openai_operated: true,
+        responses_lite: Some(false),
+        project_responses_lite_hosted_search_history: true,
+        ..Default::default()
+    };
+    assert!(matches!(
+        run_passthrough_pipeline(&mut lite_doc, &lite_cfg),
+        PipelineOutcome::Applied(_)
+    ));
+    assert_eq!(
+        lite_doc.get("input").unwrap().as_array().unwrap()[0]
+            .as_object()
+            .unwrap()
+            .get("type")
+            .and_then(JsonValue::as_str),
+        Some("web_search_call")
+    );
+
+    // P1-3: OpenAI-operated request carrying `exec` tool is NOT blocked at D12
+    let mut exec_doc = JsonDoc::parse_str(
+        r#"{"model":"gpt-6.2-sol","tools":[{"type":"function","name":"exec","parameters":{"type":"object"}}],"input":[]}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        run_passthrough_pipeline(&mut exec_doc, &openai_cfg),
+        PipelineOutcome::Applied(_)
+    ));
+}

@@ -4,7 +4,8 @@
 use std::collections::HashSet;
 
 use crate::envelopes::{
-    OCX_REASONING_PREFIX, decode_reasoning_envelope, is_reasoning_display_copy,
+    OCX_REASONING_PREFIX, decode_reasoning_envelope_js, is_reasoning_display_copy,
+    js_starts_with_ascii,
 };
 use crate::json_doc::{JsonDoc, JsonObject, JsonValue};
 use crate::responses::PipelineState;
@@ -171,13 +172,13 @@ pub(crate) fn sanitize_reasoning_input_content(
             continue;
         }
         let mut rec = orig.clone();
-        if let Some(enc) = orig.get("encrypted_content").and_then(JsonValue::as_str)
-            && enc.starts_with(OCX_REASONING_PREFIX)
+        if let Some(enc) = orig.get("encrypted_content").and_then(JsonValue::as_js_str)
+            && js_starts_with_ascii(enc, OCX_REASONING_PREFIX)
             && orig
                 .get("summary")
                 .and_then(JsonValue::as_array)
                 .is_some_and(|s| !s.is_empty())
-            && let Some(env) = decode_reasoning_envelope(enc)
+            && let Some(env) = decode_reasoning_envelope_js(enc)
             && let Some(txt) = &env.txt
             && is_reasoning_display_copy(orig, Some(Some(&env)))
         {
@@ -195,8 +196,8 @@ pub(crate) fn sanitize_reasoning_input_content(
             .is_some_and(|a| !a.is_empty());
         let has_ocx_envelope = rec
             .get("encrypted_content")
-            .and_then(JsonValue::as_str)
-            .is_some_and(|s| s.starts_with(OCX_REASONING_PREFIX));
+            .and_then(JsonValue::as_js_str)
+            .is_some_and(|s| js_starts_with_ascii(s, OCX_REASONING_PREFIX));
         let has_output_status = rec.contains_key("status");
         let has_encrypted = rec.contains_key("encrypted_content");
         let missing_summary = !rec.contains_key("summary");

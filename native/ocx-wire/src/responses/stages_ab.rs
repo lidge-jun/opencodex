@@ -189,6 +189,23 @@ fn is_routed_id_char(b: u8) -> bool {
         )
 }
 
+fn match_id_before_boundary(rest: &str, boundary: &str) -> Option<usize> {
+    if rest.starts_with("configured model")
+        && rest["configured model".len()..].starts_with(boundary)
+    {
+        return Some("configured model".len());
+    }
+    let max_len = rest.bytes().take_while(|&b| is_routed_id_char(b)).count();
+    let mut len = max_len;
+    while len > 0 {
+        if rest[len..].starts_with(boundary) {
+            return Some(len);
+        }
+        len -= 1;
+    }
+    None
+}
+
 fn match_routed_identity_at(text: &str, start: usize) -> Option<usize> {
     const P1: &str = "You are a coding agent powered by the ";
     const P2: &str = ". If asked which model you are, identify as ";
@@ -200,34 +217,12 @@ fn match_routed_identity_at(text: &str, start: usize) -> Option<usize> {
     let after_p1 = rest.strip_prefix(P1)?;
     let mut pos = P1.len();
 
-    if after_p1.starts_with("configured model") {
-        pos += "configured model".len();
-    } else {
-        let len = after_p1
-            .bytes()
-            .take_while(|&b| is_routed_id_char(b))
-            .count();
-        if len == 0 {
-            return None;
-        }
-        pos += len;
-    }
+    pos += match_id_before_boundary(after_p1, P2)?;
 
     let after_id1 = rest.get(pos..)?.strip_prefix(P2)?;
     pos += P2.len();
 
-    if after_id1.starts_with("configured model") {
-        pos += "configured model".len();
-    } else {
-        let len = after_id1
-            .bytes()
-            .take_while(|&b| is_routed_id_char(b))
-            .count();
-        if len == 0 {
-            return None;
-        }
-        pos += len;
-    }
+    pos += match_id_before_boundary(after_id1, P3)?;
 
     let after_p3 = rest.get(pos..)?.strip_prefix(P3)?;
     pos += P3.len();
@@ -313,6 +308,91 @@ fn is_empty_text_part(part: &JsonValue) -> bool {
         .is_some_and(JsString::is_empty)
 }
 
+fn repair_identity_js_string(value: &JsString, forward: bool, model_id: &str) -> Option<JsString> {
+    if let Some(utf8) = value.as_str() {
+        return repair_identity_text(utf8, forward, model_id).map(JsString::from);
+    }
+    let units = value.as_utf16()?;
+    let mut chunks: Vec<Result<String, u16>> = Vec::new();
+    let mut cur = String::new();
+    let mut i = 0;
+    while i < units.len() {
+        let u = units[i];
+        if (0xD800..=0xDBFF).contains(&u) {
+            if let Some(&next) = units.get(i + 1)
+                && (0xDC00..=0xDFFF).contains(&next)
+            {
+                let scalar = 0x10000 + ((u32::from(u) - 0xD800) << 10) + (u32::from(next) - 0xDC00);
+                if let Some(ch) = char::from_u32(scalar) {
+                    cur.push(ch);
+                }
+                i += 2;
+                continue;
+            }
+            if !cur.is_empty() {
+                chunks.push(Ok(std::mem::take(&mut cur)));
+            }
+            chunks.push(Err(u));
+            i += 1;
+        } else if (0xDC00..=0xDFFF).contains(&u) {
+            if !cur.is_empty() {
+                chunks.push(Ok(std::mem::take(&mut cur)));
+            }
+            chunks.push(Err(u));
+            i += 1;
+        } else {
+            if let Some(ch) = char::from_u32(u32::from(u)) {
+                cur.push(ch);
+            }
+            i += 1;
+        }
+    }
+    if !cur.is_empty() {
+        chunks.push(Ok(cur));
+    }
+    if !chunks
+        .iter()
+        .any(|c| matches!(c, Ok(s) if has_routed_identity(s)))
+    {
+        return None;
+    }
+    let mut out_units: Vec<u16> = Vec::with_capacity(units.len());
+    for chunk in chunks {
+        match chunk {
+            Err(surr) => out_units.push(surr),
+            Ok(seg) => {
+                let replaced = if forward {
+                    let s = replace_routed_identity(&seg, "").replace(NEUTRAL_IDENTITY_LINE, "");
+                    collapse_triple_newlines(&s)
+                } else {
+                    let rep = routed_identity_line(model_id);
+                    let named = seg.replace(NEUTRAL_IDENTITY_LINE, &rep);
+                    replace_routed_identity(&named, &rep)
+                };
+                out_units.extend(replaced.encode_utf16());
+            }
+        }
+    }
+    if forward {
+        while out_units
+            .first()
+            .and_then(|&u| char::from_u32(u32::from(u)))
+            .is_some_and(crate::envelopes::is_js_whitespace)
+        {
+            out_units.remove(0);
+        }
+        while out_units
+            .last()
+            .and_then(|&u| char::from_u32(u32::from(u)))
+            .is_some_and(crate::envelopes::is_js_whitespace)
+        {
+            out_units.pop();
+        }
+    }
+    let next = JsString::from_utf16(out_units);
+    if &next == value { None } else { Some(next) }
+}
+
 fn repair_identity_in_responses_body(
     doc: &mut JsonDoc,
     forward: bool,
@@ -323,13 +403,13 @@ fn repair_identity_in_responses_body(
         return;
     };
     let mut drop_instructions = false;
-    if let Some(instr) = root.get("instructions").and_then(JsonValue::as_str)
-        && let Some(next) = repair_identity_text(instr, forward, model_id)
+    if let Some(instr) = root.get("instructions").and_then(JsonValue::as_js_str)
+        && let Some(next) = repair_identity_js_string(instr, forward, model_id)
     {
         if next.is_empty() {
             drop_instructions = true;
         } else {
-            root.set("instructions", JsonValue::from(next));
+            root.set("instructions", JsonValue::String(next));
         }
     }
     if drop_instructions {
@@ -357,12 +437,12 @@ fn repair_identity_in_responses_body(
                 next_prov.push(hist);
                 continue;
             }
-            if let Some(content_str) = msg.get("content").and_then(JsonValue::as_str) {
-                if let Some(next) = repair_identity_text(content_str, forward, model_id) {
+            if let Some(content_js) = msg.get("content").and_then(JsonValue::as_js_str) {
+                if let Some(next) = repair_identity_js_string(content_js, forward, model_id) {
                     input_changed = true;
                     if !next.is_empty() {
                         let mut updated = msg.clone();
-                        updated.set("content", JsonValue::from(next));
+                        updated.set("content", JsonValue::String(next));
                         next_input.push(JsonValue::Object(updated));
                         next_prov.push(hist);
                     }
@@ -381,12 +461,12 @@ fn repair_identity_in_responses_body(
             let mut next_parts = Vec::with_capacity(parts.len());
             for part in parts {
                 if let Some(pobj) = part.as_object()
-                    && let Some(text) = pobj.get("text").and_then(JsonValue::as_str)
-                    && let Some(next) = repair_identity_text(text, forward, model_id)
+                    && let Some(text) = pobj.get("text").and_then(JsonValue::as_js_str)
+                    && let Some(next) = repair_identity_js_string(text, forward, model_id)
                 {
                     part_changed = true;
                     let mut p = pobj.clone();
-                    p.set("text", JsonValue::from(next));
+                    p.set("text", JsonValue::String(next));
                     next_parts.push(JsonValue::Object(p));
                 } else {
                     next_parts.push(part.clone());

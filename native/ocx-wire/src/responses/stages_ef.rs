@@ -4,8 +4,9 @@
 use std::collections::HashSet;
 
 use crate::envelopes::{
-    append_checkpoint_continuation_note, compaction_item_to_text, decode_compaction_summary,
-    expand_retained_compaction_input, is_compaction_item_type, is_js_whitespace,
+    append_checkpoint_continuation_note_js, compaction_item_to_text_js,
+    decode_compaction_summary_js, expand_retained_compaction_input, is_compaction_item_type,
+    is_js_whitespace,
 };
 use crate::json_doc::{JsString, JsonDoc, JsonObject, JsonValue};
 use crate::responses::destination_strips::{
@@ -19,6 +20,7 @@ use crate::responses::reasoning_sanitize::{
     normalize_configured_reasoning_summary_delivery, sanitize_reasoning_input_content,
     strip_disabled_reasoning_summaries, strip_disabled_verbosity, strip_internal_reasoning_enabled,
 };
+use crate::responses::surface_guards::has_custom_tool_surface;
 use crate::responses::tool_catalog::{normalize_tool_schemas, strip_unsupported_hosted_tools};
 use crate::responses::wire_projection::{
     declares_hosted_web_search, normalize_opengateway_responses_input,
@@ -64,7 +66,7 @@ pub fn run_group_e(
             .routed_compaction_prompt
             .as_deref()
             .unwrap_or(COMPACT_PROMPT);
-        build_routed_compaction_body(doc, config.responses_lite, prompt);
+        build_routed_compaction_body(doc, config.responses_lite == Some(true), prompt);
     }
 
     // E3: repairUnidentifiedToolOutputItems
@@ -193,7 +195,9 @@ pub fn run_group_f(
 
     // F5: projectHostedSearchHistory
     if doc.root().is_object() {
-        let lite_selected = config.responses_lite || client_metadata_responses_lite(doc);
+        let lite_selected = config
+            .responses_lite
+            .unwrap_or_else(|| client_metadata_responses_lite(doc));
         let project_lite = config.project_responses_lite_hosted_search_history
             && config.url == CODEX_FORWARD_RESPONSES_URL
             && !config.portable_compaction
@@ -212,17 +216,7 @@ pub fn run_group_f(
     // F7: validateFinalCustomToolCompatibility
     if !config.is_canonical_forward
         && config.supports_responses_custom_tools == Some(false)
-        && doc
-            .get("tools")
-            .and_then(JsonValue::as_array)
-            .is_some_and(|tools| {
-                tools.iter().any(|t| {
-                    t.as_object()
-                        .and_then(|o| o.get("type"))
-                        .and_then(JsonValue::as_str)
-                        == Some("custom")
-                })
-            })
+        && has_custom_tool_surface(doc)
     {
         return blocked(
             "F7:validate_final_custom_tool_compat",
@@ -259,7 +253,7 @@ pub fn run_group_f(
         && config.is_xai_destination
         && doc
             .get("previous_response_id")
-            .and_then(JsonValue::as_str)
+            .and_then(JsonValue::as_js_str)
             .is_some()
         && doc.get("instructions").is_some()
     {
@@ -277,23 +271,38 @@ pub fn run_group_f(
     StageControl::Continue
 }
 
-fn strip_input_images_deep(val: &JsonValue) -> JsonValue {
-    match val {
-        JsonValue::Array(items) => {
-            JsonValue::Array(items.iter().map(strip_input_images_deep).collect())
+/// Iterative replacement of every `input_image` object with a compaction placeholder (stack-safe).
+fn strip_input_images_deep(root: &JsonValue) -> JsonValue {
+    let mut cloned = root.clone();
+    let mut stack: Vec<&mut JsonValue> = vec![&mut cloned];
+    while let Some(val) = stack.pop() {
+        let is_image = val
+            .as_object()
+            .and_then(|obj| obj.get("type"))
+            .and_then(JsonValue::as_str)
+            == Some("input_image");
+        if is_image {
+            *val = make_input_text_part("[image omitted for compaction]");
+            continue;
         }
-        JsonValue::Object(obj) => {
-            if obj.get("type").and_then(JsonValue::as_str) == Some("input_image") {
-                return make_input_text_part("[image omitted for compaction]");
+        match val {
+            JsonValue::Array(items) => {
+                for item in items.iter_mut().rev() {
+                    stack.push(item);
+                }
             }
-            let mut out = JsonObject::new();
-            for (k, v) in obj.iter() {
-                out.set(k.into_owned(), strip_input_images_deep(v));
+            JsonValue::Object(obj) => {
+                for (_, v) in obj.entries.iter_mut().rev() {
+                    stack.push(v);
+                }
+                for (_, v) in obj.indices.iter_mut().rev() {
+                    stack.push(v);
+                }
             }
-            JsonValue::Object(out)
+            _ => {}
         }
-        other => other.clone(),
     }
+    cloned
 }
 
 fn build_routed_compaction_body(doc: &mut JsonDoc, responses_lite: bool, prompt: &str) {
@@ -481,11 +490,11 @@ fn scrub_ocx_compaction_items(
             next_input.push(item);
             continue;
         }
-        let Some(encrypted) = obj.get("encrypted_content").and_then(JsonValue::as_str) else {
+        let Some(encrypted) = obj.get("encrypted_content").and_then(JsonValue::as_js_str) else {
             next_input.push(item);
             continue;
         };
-        let decoded = decode_compaction_summary(encrypted);
+        let decoded = decode_compaction_summary_js(encrypted);
         if decoded.is_none() && destination_decodes_native_blob && !thread_serving_identity_changed
         {
             next_input.push(item);
@@ -495,7 +504,7 @@ fn scrub_ocx_compaction_items(
         if decoded.is_some() {
             decoded_checkpoint = true;
         }
-        let text = compaction_item_to_text(Some(encrypted));
+        let text = compaction_item_to_text_js(Some(encrypted));
         next_input.push(make_user_message(vec![make_input_text_part(text)]));
     }
     if !changed {
@@ -503,9 +512,9 @@ fn scrub_ocx_compaction_items(
     }
     let _ = doc.set("input", JsonValue::Array(next_input));
     if add_continuation_note && decoded_checkpoint {
-        let existing = doc.get("instructions").and_then(JsonValue::as_str);
-        let note = append_checkpoint_continuation_note(existing);
-        let _ = doc.set("instructions", JsonValue::from(note));
+        let existing = doc.get("instructions").and_then(JsonValue::as_js_str);
+        let note = append_checkpoint_continuation_note_js(existing);
+        let _ = doc.set("instructions", JsonValue::String(note));
     }
     Ok(())
 }

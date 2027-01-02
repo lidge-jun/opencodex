@@ -12,6 +12,11 @@ use crate::responses::destination_strips::{
     strip_muse_spark_unsupported_web_search_fields, strip_openai_only_web_search_fields,
     strip_provider_input_item_metadata, strip_unsupported_output_include,
 };
+use crate::responses::surface_guards::{
+    has_additional_tools_item, has_code_mode_surface, has_image_gen_client_tools,
+    has_namespace_tool_surface, has_tool_search_surface, has_web_search_call_with_id,
+    has_xai_web_search_surface, is_xai_responses_url, needs_routed_custom_tool_rewrite,
+};
 use crate::responses::tool_catalog::{
     promote_client_loaded_tools, repair_legacy_dotted_tool_call_names,
 };
@@ -134,7 +139,7 @@ pub fn run_group_d(
         strip_canonical_only_chatgpt_top_level_fields(doc);
 
         // D2: rewriteRoutedCustomToolsForUpstream
-        if config.supports_responses_custom_tools != Some(true) && has_custom_tool_surface(doc) {
+        if needs_routed_custom_tool_rewrite(doc, config.supports_responses_custom_tools) {
             return blocked(
                 "D2:rewrite_routed_custom_tools",
                 StageGroup::D,
@@ -174,12 +179,12 @@ pub fn run_group_d(
 
         // D6: normalizeXaiResponsesWebSearch + injectXaiResponsesXSearch
         if (config.is_xai_destination || config.is_opencode_go_responses)
-            && has_xai_web_search_surface(doc)
+            && (has_xai_web_search_surface(doc) || doc.get("tool_choice").is_some())
         {
             return blocked(
                 "D6:xai_web_search_and_x_search",
                 StageGroup::D,
-                "xAI web_search/x_search normalization requires Layer-2 xAI dialect adapter",
+                "xAI web_search/x_search or tool_choice normalization requires Layer-2 xAI dialect adapter",
             );
         }
 
@@ -222,7 +227,10 @@ pub fn run_group_d(
 
     // D11: promoteResponsesAdditionalTools
     let should_promote_additional = config.promote_additional_tools
-        || (!config.forward && (config.is_opencode_go_responses || config.is_xai_destination));
+        || (!config.forward
+            && (config.is_opencode_go_responses
+                || config.is_xai_destination
+                || is_xai_responses_url(&config.url)));
     if should_promote_additional && has_additional_tools_item(doc) {
         return blocked(
             "D11:promote_additional_tools",
@@ -231,8 +239,11 @@ pub fn run_group_d(
         );
     }
 
-    // D12: normalizeResponsesCodeMode
-    if has_code_mode_surface(doc) {
+    // D12: normalizeResponsesCodeMode (no-op for OpenAI-operated or portable/non-native compaction)
+    let skip_code_mode = config.is_openai_operated
+        || (config.compaction_request
+            && (config.portable_compaction || !config.supports_native_compaction_trigger));
+    if !skip_code_mode && has_code_mode_surface(doc) {
         return blocked(
             "D12:normalize_responses_code_mode",
             StageGroup::D,
@@ -393,27 +404,27 @@ fn strip_prompt_cache_breakpoints_rec(
             ))
         }
         JsonValue::Object(obj) => {
-            let mut changed = obj.contains_key("prompt_cache_breakpoint");
-            let mut next = obj.clone();
-            next.remove("prompt_cache_breakpoint");
+            let has_marker = obj.contains_key("prompt_cache_breakpoint");
+            let mut next: Option<JsonObject> = None;
+            if has_marker {
+                let mut cloned = obj.clone();
+                cloned.remove("prompt_cache_breakpoint");
+                next = Some(cloned);
+            }
             for (k, v) in obj.iter() {
                 if k.as_str() == Some("prompt_cache_breakpoint") {
                     continue;
                 }
                 let (nv, c) = strip_prompt_cache_breakpoints_rec(v, nodes, depth + 1)?;
                 if c {
-                    changed = true;
-                    next.set(k.into_owned(), nv);
+                    let target = next.get_or_insert_with(|| obj.clone());
+                    target.set(k.into_owned(), nv);
                 }
             }
-            Some((
-                if changed {
-                    JsonValue::Object(next)
-                } else {
-                    value.clone()
-                },
-                changed,
-            ))
+            match next {
+                Some(updated) => Some((JsonValue::Object(updated), true)),
+                None => Some((value.clone(), false)),
+            }
         }
         _ => Some((value.clone(), false)),
     }
@@ -477,7 +488,7 @@ fn repair_oversized_replay_call_ids(doc: &mut JsonDoc) {
     let Some(input) = doc.get_mut("input").and_then(JsonValue::as_array_mut) else {
         return;
     };
-    let mut occupied: HashSet<String> = HashSet::new();
+    let mut occupied: HashSet<JsString> = HashSet::new();
     for item in input.iter() {
         if let Some(id) = item
             .as_object()
@@ -485,10 +496,10 @@ fn repair_oversized_replay_call_ids(doc: &mut JsonDoc) {
             .and_then(JsonValue::as_js_str)
             && id.utf16_len() <= MAX_RESPONSES_CALL_ID_LENGTH
         {
-            occupied.insert(id.to_string_lossy().into_owned());
+            occupied.insert(id.clone());
         }
     }
-    let mut aliases: HashMap<String, String> = HashMap::new();
+    let mut aliases: HashMap<JsString, JsString> = HashMap::new();
     for item in input.iter_mut() {
         let Some(obj) = item.as_object_mut() else {
             continue;
@@ -499,32 +510,32 @@ fn repair_oversized_replay_call_ids(doc: &mut JsonDoc) {
         if original_js.utf16_len() <= MAX_RESPONSES_CALL_ID_LENGTH {
             continue;
         }
-        let original = original_js.to_string_lossy().into_owned();
-        let alias = if let Some(existing) = aliases.get(&original) {
+        let alias = if let Some(existing) = aliases.get(original_js) {
             existing.clone()
         } else {
+            let original_utf8 = original_js.to_string_lossy();
             let mut salt = 0u64;
             let computed = loop {
                 let hash_input = if salt == 0 {
-                    original.clone()
+                    original_utf8.as_ref().to_owned()
                 } else {
-                    format!("{original}\0{salt}")
+                    format!("{original_utf8}\0{salt}")
                 };
                 let digest = sha256_hex(hash_input.as_bytes());
-                let candidate = format!(
+                let candidate = JsString::from(format!(
                     "{REPAIRED_CALL_ID_PREFIX}{}",
                     &digest[..REPAIRED_CALL_ID_DIGEST_LENGTH]
-                );
+                ));
                 salt += 1;
                 if !occupied.contains(&candidate) {
                     break candidate;
                 }
             };
             occupied.insert(computed.clone());
-            aliases.insert(original, computed.clone());
+            aliases.insert(original_js.clone(), computed.clone());
             computed
         };
-        obj.set("call_id", JsonValue::from(alias));
+        obj.set("call_id", JsonValue::String(alias));
     }
 }
 
@@ -594,143 +605,4 @@ fn backfill_web_search_queries(doc: &mut JsonDoc) {
             action.set("queries", JsonValue::Array(vec![JsonValue::String(q)]));
         }
     }
-}
-
-fn has_web_search_call_with_id(doc: &JsonDoc) -> bool {
-    doc.get("input")
-        .and_then(JsonValue::as_array)
-        .is_some_and(|input| {
-            input.iter().any(|item| {
-                item.as_object().is_some_and(|o| {
-                    o.get("type").and_then(JsonValue::as_str) == Some("web_search_call")
-                        && o.get("id").and_then(JsonValue::as_js_str).is_some()
-                })
-            })
-        })
-}
-
-fn any_tool_matching(doc: &JsonDoc, pred: impl Fn(&JsonObject) -> bool) -> bool {
-    if let Some(tools) = doc.get("tools").and_then(JsonValue::as_array)
-        && tools.iter().any(|t| t.as_object().is_some_and(&pred))
-    {
-        return true;
-    }
-    doc.get("input")
-        .and_then(JsonValue::as_array)
-        .is_some_and(|input| {
-            input.iter().any(|item| {
-                item.as_object().is_some_and(|o| {
-                    o.get("type").and_then(JsonValue::as_str) == Some("additional_tools")
-                        && o.get("tools")
-                            .and_then(JsonValue::as_array)
-                            .is_some_and(|tools| {
-                                tools.iter().any(|t| t.as_object().is_some_and(&pred))
-                            })
-                })
-            })
-        })
-}
-
-fn has_image_gen_client_tools(doc: &JsonDoc) -> bool {
-    any_tool_matching(doc, |t| {
-        matches!(
-            t.get("type").and_then(JsonValue::as_str),
-            Some("image_generation" | "image_gen")
-        )
-    })
-}
-
-fn has_custom_tool_surface(doc: &JsonDoc) -> bool {
-    if any_tool_matching(doc, |t| {
-        t.get("type").and_then(JsonValue::as_str) == Some("custom")
-            || (t.get("type").and_then(JsonValue::as_str) == Some("namespace")
-                && t.get("tools")
-                    .and_then(JsonValue::as_array)
-                    .is_some_and(|arr| {
-                        arr.iter().any(|c| {
-                            c.as_object()
-                                .and_then(|o| o.get("type"))
-                                .and_then(JsonValue::as_str)
-                                == Some("custom")
-                        })
-                    }))
-    }) {
-        return true;
-    }
-    doc.get("input")
-        .and_then(JsonValue::as_array)
-        .is_some_and(|input| {
-            input.iter().any(|item| {
-                matches!(
-                    item.as_object()
-                        .and_then(|o| o.get("type"))
-                        .and_then(JsonValue::as_str),
-                    Some("custom_tool_call" | "custom_tool_call_output")
-                )
-            })
-        })
-}
-
-fn has_tool_search_surface(doc: &JsonDoc) -> bool {
-    if any_tool_matching(doc, |t| {
-        t.get("type").and_then(JsonValue::as_str) == Some("tool_search")
-    }) {
-        return true;
-    }
-    doc.get("input")
-        .and_then(JsonValue::as_array)
-        .is_some_and(|input| {
-            input.iter().any(|item| {
-                matches!(
-                    item.as_object()
-                        .and_then(|o| o.get("type"))
-                        .and_then(JsonValue::as_str),
-                    Some("tool_search_call" | "tool_search_output")
-                )
-            })
-        })
-}
-
-fn has_namespace_tool_surface(doc: &JsonDoc) -> bool {
-    if any_tool_matching(doc, |t| {
-        t.get("type").and_then(JsonValue::as_str) == Some("namespace")
-    }) {
-        return true;
-    }
-    doc.get("input")
-        .and_then(JsonValue::as_array)
-        .is_some_and(|input| {
-            input.iter().any(|item| {
-                item.as_object()
-                    .is_some_and(|o| o.get("namespace").and_then(JsonValue::as_str).is_some())
-            })
-        })
-}
-
-fn has_xai_web_search_surface(doc: &JsonDoc) -> bool {
-    any_tool_matching(doc, |t| {
-        t.get("type")
-            .and_then(JsonValue::as_str)
-            .is_some_and(|ty| ty.starts_with("web_search") || ty == "x_search")
-    })
-}
-
-fn has_additional_tools_item(doc: &JsonDoc) -> bool {
-    doc.get("input")
-        .and_then(JsonValue::as_array)
-        .is_some_and(|input| {
-            input.iter().any(|item| {
-                item.as_object()
-                    .and_then(|o| o.get("type"))
-                    .and_then(JsonValue::as_str)
-                    == Some("additional_tools")
-            })
-        })
-}
-
-fn has_code_mode_surface(doc: &JsonDoc) -> bool {
-    any_tool_matching(doc, |t| {
-        matches!(t.get("type").and_then(JsonValue::as_str), Some("code_mode"))
-            || t.get("name").and_then(JsonValue::as_str) == Some("exec")
-    })
 }

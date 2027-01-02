@@ -72,14 +72,12 @@ fn non_blank_js(val: Option<&JsonValue>) -> Option<&JsString> {
 }
 
 fn is_fco_uuid(s: &str) -> bool {
-    let Some(uuid) = s.strip_prefix("fco_") else {
-        return false;
-    };
-    let bytes = uuid.as_bytes();
-    if bytes.len() != 36 {
+    let bytes = s.as_bytes();
+    if bytes.len() != 40 || !bytes[..4].eq_ignore_ascii_case(b"fco_") {
         return false;
     }
-    for (i, &b) in bytes.iter().enumerate() {
+    let uuid = &bytes[4..];
+    for (i, &b) in uuid.iter().enumerate() {
         if matches!(i, 8 | 13 | 18 | 23) {
             if b != b'-' {
                 return false;
@@ -375,7 +373,7 @@ pub(crate) fn repair_orphaned_input_items(
 
     let mut changed = false;
     let mut repaired: Vec<(JsonValue, bool)> = Vec::with_capacity(input.len());
-    let mut synthetic_keys: HashSet<String> = HashSet::new();
+    let mut synthetic_keys: HashSet<(u8, JsString)> = HashSet::new();
     let mut pending_synthetic: Vec<(JsonValue, bool)> = Vec::new();
     let prov_in = state.historical_provenance.as_deref();
 
@@ -469,12 +467,8 @@ pub(crate) fn repair_orphaned_input_items(
                         "[ocx] no tool result was recorded for \"{}\"; execution status unknown — do not treat this as success, failure, or user-provided input.",
                         name.to_string_lossy()
                     );
-                    let key = format!(
-                        "{}:{}",
-                        if is_fn_call { "function" } else { "custom" },
-                        call_id.to_string_lossy()
-                    );
-                    synthetic_keys.insert(key);
+                    let kind_tag = if is_fn_call { 0u8 } else { 1u8 };
+                    synthetic_keys.insert((kind_tag, call_id.clone()));
                     let mut syn = JsonObject::new();
                     syn.set(
                         "type",
@@ -511,43 +505,37 @@ pub(crate) fn repair_orphaned_input_items(
 fn reorder_batch_outputs(
     repaired: Vec<(JsonValue, bool)>,
     mixed_owners: &HashMap<JsString, (usize, u8, bool)>,
-    synthetic_keys: &HashSet<String>,
+    synthetic_keys: &HashSet<(u8, JsString)>,
 ) -> Vec<(JsonValue, bool)> {
     let has_complete_mixed = |id: &JsString| -> bool {
         mixed_owners
             .get(id)
             .is_some_and(|&(_, kinds, amb)| !amb && kinds == (1 | 2 | 4 | 8))
     };
-    let call_key_of = |item: &JsonValue| -> Option<String> {
+    let call_key_of = |item: &JsonValue| -> Option<(u8, JsString)> {
         let obj = item.as_object()?;
         let id = obj.get("call_id")?.as_js_str()?;
         match obj.get("type")?.as_str()? {
-            "shell_call" if has_complete_mixed(id) => {
-                Some(format!("hosted-shell:{}", id.to_string_lossy()))
-            }
-            "function_call" | "local_shell_call" | "shell_call" => {
-                Some(format!("function:{}", id.to_string_lossy()))
-            }
-            "custom_tool_call" => Some(format!("custom:{}", id.to_string_lossy())),
+            "shell_call" if has_complete_mixed(id) => Some((2u8, id.clone())),
+            "function_call" | "local_shell_call" | "shell_call" => Some((0u8, id.clone())),
+            "custom_tool_call" => Some((1u8, id.clone())),
             _ => None,
         }
     };
-    let output_key_of = |item: &JsonValue| -> Option<String> {
+    let output_key_of = |item: &JsonValue| -> Option<(u8, JsString)> {
         let obj = item.as_object()?;
         let id = obj.get("call_id")?.as_js_str()?;
         match obj.get("type")?.as_str()? {
-            "shell_call_output" if has_complete_mixed(id) => {
-                Some(format!("hosted-shell:{}", id.to_string_lossy()))
-            }
+            "shell_call_output" if has_complete_mixed(id) => Some((2u8, id.clone())),
             "function_call_output" | "shell_call_output" | "local_shell_call_output" => {
-                Some(format!("function:{}", id.to_string_lossy()))
+                Some((0u8, id.clone()))
             }
-            "custom_tool_call_output" => Some(format!("custom:{}", id.to_string_lossy())),
+            "custom_tool_call_output" => Some((1u8, id.clone())),
             _ => None,
         }
     };
 
-    let mut output_buckets: HashMap<String, (Vec<usize>, usize)> = HashMap::new();
+    let mut output_buckets: HashMap<(u8, JsString), (Vec<usize>, usize)> = HashMap::new();
     for (i, (item, _)) in repaired.iter().enumerate() {
         if let Some(k) = output_key_of(item) {
             output_buckets

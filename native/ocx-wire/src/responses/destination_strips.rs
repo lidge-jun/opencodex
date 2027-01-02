@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use crate::envelopes::js_trim;
+use crate::envelopes::{js_starts_with_ascii, js_trim};
 use crate::json_doc::{JsString, JsonDoc, JsonObject, JsonValue};
 use crate::responses::{PipelineState, parse_http_url_parts, sha256_hex};
 
@@ -408,8 +408,8 @@ pub(crate) fn strip_invalid_item_ids(doc: &mut JsonDoc) {
         }
         let valid = obj
             .get("id")
-            .and_then(JsonValue::as_str)
-            .is_some_and(|id| id.starts_with(prefix));
+            .and_then(JsonValue::as_js_str)
+            .is_some_and(|id| js_starts_with_ascii(id, prefix));
         if !valid {
             obj.remove("id");
         }
@@ -436,8 +436,8 @@ pub(crate) fn strip_item_ids_when_unstored(
         if require_custom_call_ids && ty == Some("custom_tool_call") {
             let has_valid_ctc = obj
                 .get("id")
-                .and_then(JsonValue::as_str)
-                .is_some_and(|id| id.starts_with("ctc_"));
+                .and_then(JsonValue::as_js_str)
+                .is_some_and(|id| js_starts_with_ascii(id, "ctc_"));
             if has_valid_ctc {
                 continue;
             }

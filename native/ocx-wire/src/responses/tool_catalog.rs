@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::json_doc::{JsonDoc, JsonObject, JsonValue};
+use crate::json_doc::{JsString, JsonDoc, JsonObject, JsonValue};
 use crate::responses::{PipelineState, StageControl, StageGroup, blocked, parse_http_url_parts};
 
 const LEGACY_INVENTED_NAMESPACE_PREFIX: &str = "default.";
@@ -500,20 +500,24 @@ pub(crate) fn strip_unsupported_hosted_tools(
     }
 }
 
-fn uses_unicode_property_escape(pattern: &str) -> bool {
-    let bytes = pattern.as_bytes();
+fn uses_unicode_property_escape_units(units: &[u16]) -> bool {
     let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] != b'\\' {
+    while i < units.len() {
+        if units[i] != u16::from(b'\\') {
             i += 1;
             continue;
         }
-        match bytes.get(i + 1) {
-            Some(b'\\') => {
+        match units.get(i + 1).copied() {
+            Some(c) if c == u16::from(b'\\') => {
                 i += 2;
                 continue;
             }
-            Some(b'p' | b'P') if bytes.get(i + 2) == Some(&b'{') => return true,
+            Some(c)
+                if (c == u16::from(b'p') || c == u16::from(b'P'))
+                    && units.get(i + 2).copied() == Some(u16::from(b'{')) =>
+            {
+                return true;
+            }
             _ => {
                 i += 1;
             }
@@ -522,31 +526,41 @@ fn uses_unicode_property_escape(pattern: &str) -> bool {
     false
 }
 
-fn rewrite_nul_escapes(pattern: &str) -> Option<String> {
-    let bytes = pattern.as_bytes();
-    let mut out: Option<String> = None;
+fn rewrite_nul_escapes_units(units: &[u16]) -> Option<Vec<u16>> {
+    let mut out: Option<Vec<u16>> = None;
     let mut copied = 0;
     let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] != b'\\' {
+    while i < units.len() {
+        if units[i] != u16::from(b'\\') {
             i += 1;
             continue;
         }
-        if bytes.get(i + 1) == Some(&b'0') && !bytes.get(i + 2).is_some_and(u8::is_ascii_digit) {
-            let buf = out.get_or_insert_with(|| String::with_capacity(pattern.len() + 8));
-            buf.push_str(&pattern[copied..i]);
-            buf.push_str("\\x00");
+        let next_is_zero = units.get(i + 1).copied() == Some(u16::from(b'0'));
+        let after_is_digit = units
+            .get(i + 2)
+            .copied()
+            .is_some_and(|c| (u16::from(b'0')..=u16::from(b'9')).contains(&c));
+        if next_is_zero && !after_is_digit {
+            let buf = out.get_or_insert_with(|| Vec::with_capacity(units.len() + 8));
+            buf.extend_from_slice(&units[copied..i]);
+            buf.extend_from_slice(&[
+                u16::from(b'\\'),
+                u16::from(b'x'),
+                u16::from(b'0'),
+                u16::from(b'0'),
+            ]);
             copied = i + 2;
         }
         i += 2;
     }
     out.map(|mut buf| {
-        buf.push_str(&pattern[copied..]);
+        buf.extend_from_slice(&units[copied..]);
         buf
     })
 }
 
-fn strip_unicode_property_patterns(value: &mut JsonValue, in_name_bag: bool) {
+/// Iterative walk (stack-safe on deeply nested schemas) preserving lone surrogates in `pattern`.
+fn strip_unicode_property_patterns(root: &mut JsonValue, initial_in_name_bag: bool) {
     const NAME_BAGS: [&str; 7] = [
         "properties",
         "patternProperties",
@@ -567,45 +581,50 @@ fn strip_unicode_property_patterns(value: &mut JsonValue, in_name_bag: bool) {
     ];
     const LITERALS: [&str; 4] = ["const", "default", "enum", "examples"];
 
-    match value {
-        JsonValue::Array(items) => {
-            for item in items.iter_mut() {
-                strip_unicode_property_patterns(item, false);
-            }
-        }
-        JsonValue::Object(obj) => {
-            let mut drop_pattern = false;
-            let mut rewritten_pattern: Option<String> = None;
-            if !in_name_bag && let Some(pat) = obj.get("pattern").and_then(JsonValue::as_str) {
-                if uses_unicode_property_escape(pat) {
-                    drop_pattern = true;
-                } else if let Some(rw) = rewrite_nul_escapes(pat) {
-                    rewritten_pattern = Some(rw);
+    let mut work: Vec<(&mut JsonValue, bool)> = vec![(root, initial_in_name_bag)];
+    while let Some((val, in_name_bag)) = work.pop() {
+        match val {
+            JsonValue::Array(items) => {
+                for item in items.iter_mut().rev() {
+                    work.push((item, false));
                 }
             }
-            if drop_pattern {
-                obj.remove("pattern");
-            } else if let Some(rw) = rewritten_pattern {
-                obj.set("pattern", JsonValue::from(rw));
-            }
-            for (_, v) in obj.indices.iter_mut() {
-                strip_unicode_property_patterns(v, false);
-            }
-            for (k, v) in obj.entries.iter_mut() {
-                let kstr = k.as_str();
-                if !in_name_bag && kstr == Some("pattern") {
-                    continue;
-                }
-                if !in_name_bag
-                    && kstr.is_some_and(|ks| PRESERVED.contains(&ks) || LITERALS.contains(&ks))
+            JsonValue::Object(obj) => {
+                let mut drop_pattern = false;
+                let mut rewritten_pattern: Option<JsString> = None;
+                if !in_name_bag && let Some(pat) = obj.get("pattern").and_then(JsonValue::as_js_str)
                 {
-                    continue;
+                    let units = pat.to_utf16();
+                    if uses_unicode_property_escape_units(&units) {
+                        drop_pattern = true;
+                    } else if let Some(rw) = rewrite_nul_escapes_units(&units) {
+                        rewritten_pattern = Some(JsString::from_utf16(rw));
+                    }
                 }
-                let child_bag = !in_name_bag && kstr.is_some_and(|ks| NAME_BAGS.contains(&ks));
-                strip_unicode_property_patterns(v, child_bag);
+                if drop_pattern {
+                    obj.remove("pattern");
+                } else if let Some(rw) = rewritten_pattern {
+                    obj.set("pattern", JsonValue::String(rw));
+                }
+                for (k, v) in obj.entries.iter_mut().rev() {
+                    let kstr = k.as_str();
+                    if !in_name_bag && kstr == Some("pattern") {
+                        continue;
+                    }
+                    if !in_name_bag
+                        && kstr.is_some_and(|ks| PRESERVED.contains(&ks) || LITERALS.contains(&ks))
+                    {
+                        continue;
+                    }
+                    let child_bag = !in_name_bag && kstr.is_some_and(|ks| NAME_BAGS.contains(&ks));
+                    work.push((v, child_bag));
+                }
+                for (_, v) in obj.indices.iter_mut().rev() {
+                    work.push((v, false));
+                }
             }
+            _ => {}
         }
-        _ => {}
     }
 }
 

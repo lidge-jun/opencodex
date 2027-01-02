@@ -141,6 +141,55 @@ pub(crate) fn js_trim(s: &str) -> &str {
     s.trim_matches(is_js_whitespace)
 }
 
+pub(crate) fn js_starts_with_ascii(s: &JsString, prefix: &str) -> bool {
+    if let Some(utf8) = s.as_str() {
+        return utf8.starts_with(prefix);
+    }
+    let Some(units) = s.as_utf16() else {
+        return false;
+    };
+    let pb = prefix.as_bytes();
+    units.len() >= pb.len()
+        && units[..pb.len()]
+            .iter()
+            .zip(pb.iter())
+            .all(|(&u, &b)| u == u16::from(b))
+}
+
+pub(crate) fn js_strip_ascii_prefix(s: &JsString, prefix: &str) -> Option<JsString> {
+    if !js_starts_with_ascii(s, prefix) {
+        return None;
+    }
+    if let Some(utf8) = s.as_str() {
+        return Some(JsString::from(&utf8[prefix.len()..]));
+    }
+    s.as_utf16()
+        .map(|units| JsString::from_utf16(units[prefix.len()..].to_vec()))
+}
+
+pub(crate) fn js_contains_ascii(s: &JsString, needle: &str) -> bool {
+    if let Some(utf8) = s.as_str() {
+        return utf8.contains(needle);
+    }
+    let Some(units) = s.as_utf16() else {
+        return false;
+    };
+    let nb: Vec<u16> = needle.bytes().map(u16::from).collect();
+    if nb.is_empty() {
+        return true;
+    }
+    units.windows(nb.len()).any(|w| w == nb.as_slice())
+}
+
+pub(crate) fn js_concat_utf16(parts: &[&[u16]]) -> JsString {
+    let total: usize = parts.iter().map(|p| p.len()).sum();
+    let mut out = Vec::with_capacity(total);
+    for p in parts {
+        out.extend_from_slice(p);
+    }
+    JsString::from_utf16(out)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeReasoning {
     pub enc: JsString,
@@ -274,8 +323,17 @@ fn decode_native_reasoning(value: Option<&JsonValue>) -> Option<NativeReasoning>
 /// Decodes an `ocxr1:` envelope; returns `None` for native blobs, future versions, or malformed payloads.
 pub fn decode_reasoning_envelope(encrypted_content: &str) -> Option<ReasoningEnvelope> {
     let payload = encrypted_content.strip_prefix(OCX_REASONING_PREFIX)?;
-    let bytes = base64_decode_bun_tolerant(payload);
-    let text = String::from_utf8_lossy(&bytes);
+    decode_reasoning_envelope_bytes(&base64_decode_bun_tolerant(payload))
+}
+
+/// Same as [`decode_reasoning_envelope`] over a `JsString` (handles lone UTF-16 surrogates).
+pub fn decode_reasoning_envelope_js(encrypted_content: &JsString) -> Option<ReasoningEnvelope> {
+    let payload = js_strip_ascii_prefix(encrypted_content, OCX_REASONING_PREFIX)?;
+    decode_reasoning_envelope_bytes(&base64_decode_bun_tolerant_js(&payload))
+}
+
+fn decode_reasoning_envelope_bytes(bytes: &[u8]) -> Option<ReasoningEnvelope> {
+    let text = String::from_utf8_lossy(bytes);
     let doc = JsonDoc::parse_str(&text).ok()?;
     let obj = doc.root().as_object()?;
 
@@ -340,10 +398,13 @@ pub fn is_reasoning_display_copy(
     record: &JsonObject,
     predecoded: Option<Option<&ReasoningEnvelope>>,
 ) -> bool {
-    let Some(enc) = record.get("encrypted_content").and_then(JsonValue::as_str) else {
+    let Some(enc) = record
+        .get("encrypted_content")
+        .and_then(JsonValue::as_js_str)
+    else {
         return false;
     };
-    if !enc.starts_with(OCX_REASONING_PREFIX) {
+    if !js_starts_with_ascii(enc, OCX_REASONING_PREFIX) {
         return false;
     }
     let Some(summary) = record.get("summary").and_then(JsonValue::as_array) else {
@@ -356,7 +417,7 @@ pub fn is_reasoning_display_copy(
     let parsed = match predecoded {
         Some(opt) => opt,
         None => {
-            owned_decoded = decode_reasoning_envelope(enc);
+            owned_decoded = decode_reasoning_envelope_js(enc);
             owned_decoded.as_ref()
         }
     };
@@ -398,8 +459,12 @@ pub fn encode_compaction_summary(summary: &str) -> String {
 }
 
 pub fn decode_compaction_summary(encrypted_content: &str) -> Option<String> {
-    if encrypted_content.starts_with(RETAINED_COMPACTION_PREFIX) {
-        let retained = decode_retained_compaction(encrypted_content)?;
+    decode_compaction_summary_js(&JsString::from(encrypted_content))
+}
+
+pub fn decode_compaction_summary_js(encrypted_content: &JsString) -> Option<String> {
+    if js_starts_with_ascii(encrypted_content, RETAINED_COMPACTION_PREFIX) {
+        let retained = decode_retained_compaction_js(encrypted_content)?;
         let mut joined = retained.summary.to_string_lossy().into_owned();
         for item in &retained.reasoning {
             joined.push_str("\n\n");
@@ -407,13 +472,20 @@ pub fn decode_compaction_summary(encrypted_content: &str) -> Option<String> {
         }
         return Some(joined);
     }
-    let payload = encrypted_content.strip_prefix(OCX_COMPACTION_PREFIX)?;
-    let bytes = base64_decode_bun_tolerant(payload);
+    let payload = js_strip_ascii_prefix(encrypted_content, OCX_COMPACTION_PREFIX)?;
+    let bytes = base64_decode_bun_tolerant_js(&payload);
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 pub fn compaction_item_to_text(encrypted_content: Option<&str>) -> String {
     match encrypted_content.and_then(decode_compaction_summary) {
+        Some(decoded) if !decoded.is_empty() => format!("{SUMMARY_PREFIX}\n\n{decoded}"),
+        _ => OPAQUE_COMPACTION_NOTE.to_owned(),
+    }
+}
+
+pub fn compaction_item_to_text_js(encrypted_content: Option<&JsString>) -> String {
+    match encrypted_content.and_then(decode_compaction_summary_js) {
         Some(decoded) if !decoded.is_empty() => format!("{SUMMARY_PREFIX}\n\n{decoded}"),
         _ => OPAQUE_COMPACTION_NOTE.to_owned(),
     }
@@ -429,6 +501,22 @@ pub fn append_checkpoint_continuation_note(instructions: Option<&str>) -> String
     } else {
         CHECKPOINT_CONTINUATION_NOTE.to_owned()
     }
+}
+
+pub fn append_checkpoint_continuation_note_js(instructions: Option<&JsString>) -> JsString {
+    let Some(existing) = instructions else {
+        return JsString::from(CHECKPOINT_CONTINUATION_NOTE);
+    };
+    if let Some(utf8) = existing.as_str() {
+        return JsString::from(append_checkpoint_continuation_note(Some(utf8)));
+    }
+    if js_contains_ascii(existing, CHECKPOINT_CONTINUATION_NOTE) {
+        return existing.clone();
+    }
+    let units = existing.to_utf16();
+    let sep: [u16; 2] = [u16::from(b'\n'), u16::from(b'\n')];
+    let note_units: Vec<u16> = CHECKPOINT_CONTINUATION_NOTE.encode_utf16().collect();
+    js_concat_utf16(&[&units, &sep, &note_units])
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -471,10 +559,23 @@ fn retained_payload(value: &str) -> Option<JsonObject> {
     doc.root().as_object().cloned()
 }
 
+fn retained_payload_js(value: &JsString) -> Option<JsonObject> {
+    // Canonical base64 is pure ASCII, so any lone surrogate in the payload fails the canonical check.
+    let utf8 = value.as_str()?;
+    retained_payload(utf8)
+}
+
 /// Fail-closed decoder for `ocx2:`: refuses non-canonical base64, invalid UTF-8, wrong version,
 /// unknown keys, blank summary, or non-string reasoning elements.
 pub fn decode_retained_compaction(value: &str) -> Option<RetainedCompaction> {
-    let obj = retained_payload(value)?;
+    decode_retained_compaction_obj(retained_payload(value)?)
+}
+
+pub fn decode_retained_compaction_js(value: &JsString) -> Option<RetainedCompaction> {
+    decode_retained_compaction_obj(retained_payload_js(value)?)
+}
+
+fn decode_retained_compaction_obj(obj: JsonObject) -> Option<RetainedCompaction> {
     if !obj.indices.is_empty() {
         return None;
     }
@@ -504,7 +605,15 @@ pub fn decode_retained_compaction(value: &str) -> Option<RetainedCompaction> {
 }
 
 pub fn is_future_retained_compaction(value: &str) -> bool {
-    let Some(obj) = retained_payload(value) else {
+    is_future_retained_compaction_obj(retained_payload(value))
+}
+
+pub fn is_future_retained_compaction_js(value: &JsString) -> bool {
+    is_future_retained_compaction_obj(retained_payload_js(value))
+}
+
+fn is_future_retained_compaction_obj(obj: Option<JsonObject>) -> bool {
+    let Some(obj) = obj else {
         return false;
     };
     let Some(JsonValue::Number(version)) = obj.get("version") else {
@@ -527,8 +636,8 @@ pub fn is_retained_compaction_envelope_item(item: &JsonValue) -> bool {
         return false;
     }
     obj.get("encrypted_content")
-        .and_then(JsonValue::as_str)
-        .is_some_and(|enc| enc.starts_with(RETAINED_COMPACTION_PREFIX))
+        .and_then(JsonValue::as_js_str)
+        .is_some_and(|enc| js_starts_with_ascii(enc, RETAINED_COMPACTION_PREFIX))
 }
 
 /// Expands valid `ocx2:` items into an `ocx1:` item followed by user messages; preserves future
@@ -545,13 +654,15 @@ pub fn expand_retained_compaction_input(
             out.push(item.clone());
             continue;
         }
-        let enc = item
+        let Some(enc) = item
             .as_object()
             .and_then(|o| o.get("encrypted_content"))
-            .and_then(JsonValue::as_str)
-            .unwrap_or("");
-        let Some(data) = decode_retained_compaction(enc) else {
-            if is_future_retained_compaction(enc) {
+            .and_then(JsonValue::as_js_str)
+        else {
+            return Err(EnvelopeError::InvalidRetainedCompaction);
+        };
+        let Some(data) = decode_retained_compaction_js(enc) else {
+            if is_future_retained_compaction_js(enc) {
                 out.push(item.clone());
                 continue;
             }
