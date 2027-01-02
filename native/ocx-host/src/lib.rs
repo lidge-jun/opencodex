@@ -1,12 +1,15 @@
 #![forbid(unsafe_code)]
 
 pub mod attestation;
+pub mod auth;
 pub mod combo_cooldown;
 pub mod config;
 pub mod dashboard;
 pub mod diagnostics;
 pub mod drain;
 pub mod errors;
+pub mod health;
+pub mod http;
 pub mod listener;
 pub mod management;
 pub mod peer_scope;

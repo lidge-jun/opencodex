@@ -5,7 +5,7 @@ import { readRuntimePort } from "../config/process-state";
 import { directLocalHttpFetch } from "../server/direct-local-http";
 import { configuredAdminToken } from "./admin-secrets";
 import { holderPidMayBeAlive, startIdentityDiffers, startIdentityOf, type ProcessHolderIo } from "./process-holder.mjs";
-import { PROXY_STOP_EXIT_GRACE_MS } from "./shutdown-budget";
+import { parseServerShutdownBudgetMs, stopExitWaitMs } from "./shutdown-budget";
 
 export { startIdentityOf };
 
@@ -298,6 +298,7 @@ async function stopProxyGracefullyDetailed(
   if (token) headers["x-opencodex-api-key"] = token;
   const fetchFn = io.fetchFn ?? stopRequestFetch;
   let sharedTeardownConfirmed = false;
+  let serverDrainMs: number | undefined;
   try {
     // `ocx stop` asks the proxy NOT to restore shared client config: it does that itself,
     // after verifying a stopped Task Scheduler did not respawn the proxy (#3008). Letting
@@ -339,6 +340,7 @@ async function stopProxyGracefullyDetailed(
     }
     if (!res.ok) return done(false);
     const body: unknown = await res.json().catch(() => null);
+    serverDrainMs = parseServerShutdownBudgetMs(body);
     const expectedTeardown = io.deferSharedTeardownNonce ? "deferred" : "performed";
     // A sibling instance answers `not-owned`: it has no shared teardown to perform, so there is
     // nothing left over for this caller either. A deferral it was sent is still not confirmed.
@@ -358,16 +360,16 @@ async function stopProxyGracefullyDetailed(
   const waitExit = io.waitExit ?? waitForExit;
   // Honor the server's own drain window: /api/stop answers 200 first, then drains for
   // config.shutdownTimeoutMs. Waiting less than that hard-kills mid-drain.
-  const exitTimeoutMs = io.exitTimeoutMs ?? drainDeadlineMs();
+  const exitTimeoutMs = io.exitTimeoutMs ?? (serverDrainMs !== undefined ? stopExitWaitMs(serverDrainMs) : drainDeadlineMs());
   if (!waitExit(pid, exitTimeoutMs)) return done(false);
   return done(sharedTeardownConfirmed ? true : "teardown-unconfirmed");
 }
 
 function drainDeadlineMs(): number {
   try {
-    return Math.max(0, loadConfig().shutdownTimeoutMs ?? 5000) + PROXY_STOP_EXIT_GRACE_MS;
+    return stopExitWaitMs(loadConfig().shutdownTimeoutMs);
   } catch {
-    return 5000 + PROXY_STOP_EXIT_GRACE_MS;
+    return stopExitWaitMs();
   }
 }
 

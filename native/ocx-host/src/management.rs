@@ -1,13 +1,13 @@
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
-use hyper::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, HOST, HeaderValue, RETRY_AFTER};
+use hyper::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
 use hyper::{HeaderMap, Response, StatusCode, Uri};
 use serde::Serialize;
 use serde_json::json;
 
-use crate::attestation;
 use crate::errors::{HostError, RouteError};
+pub use crate::health::{handle_healthz, handle_readyz, handle_system_memory, readyz_path};
 use crate::state::{HostState, unix_now_ms};
 use crate::usage_store::UsageRange;
 
@@ -59,108 +59,26 @@ pub fn not_found_response(method: &str, path: &str) -> Response<RespBody> {
     )
 }
 
+pub fn unported_route_response(method: &str, path: &str) -> Response<RespBody> {
+    // Canonical 501 for routes registered in `contracts/management-routes.json` that are
+    // not yet ported to `ocx-host`. Never sets `Retry-After`.
+    json_response(
+        StatusCode::NOT_IMPLEMENTED,
+        &json!({
+            "error": {
+                "type": "not_implemented",
+                "code": "engine_route_unported",
+                "message": format!("Route {method} {path} is not yet ported to ocx-host"),
+            }
+        }),
+    )
+}
+
 pub const BUILD_SHA: &str = env!("OCX_BUILD_SHA");
 pub const BUILD_SHA_SOURCE: &str = env!("OCX_BUILD_SHA_SOURCE");
 
 pub fn build_dirty() -> bool {
     !matches!(option_env!("OCX_BUILD_DIRTY"), Some("false"))
-}
-
-/// `GET /healthz`. A valid `x-opencodex-attestation-challenge` adds
-/// `x-opencodex-attestation-proof`; an invalid one is ignored (`serve-options.ts:612-636`).
-pub fn handle_healthz(state: &HostState, headers: &HeaderMap) -> Response<RespBody> {
-    let mut resp = json_response(
-        StatusCode::OK,
-        &json!({
-            "status": "ok",
-            "service": "opencodex",
-            "version": VERSION,
-            "uptime": state.uptime_secs(),
-            "pid": std::process::id(),
-            "port": state.port(),
-            "engine": "rust-m1",
-            "buildSha": BUILD_SHA,
-            "buildShaSource": BUILD_SHA_SOURCE,
-            "buildDirty": build_dirty(),
-        }),
-    );
-    let challenge = headers
-        .get(attestation::CHALLENGE_HEADER)
-        .and_then(|v| v.to_str().ok());
-    if let (Some(secret), Some(challenge)) = (state.attestation_secret(), challenge)
-        && let Some(proof) = attestation::proof(secret, challenge, std::process::id(), state.port())
-        && let Ok(value) = HeaderValue::from_str(&proof)
-    {
-        resp.headers_mut().insert(attestation::PROOF_HEADER, value);
-    }
-    resp
-}
-
-/// The decoded readiness path (`/readyz` or `/readyz/`), compared after
-/// `decodeURIComponent` so `/readyz%2F` cannot reach another route. Malformed
-/// encoding is not a readiness path (`serve-options.ts:359-369`).
-pub fn readyz_path(raw_path: &str) -> Option<&'static str> {
-    let decoded = percent_decode_path(raw_path)?;
-    match decoded.as_str() {
-        "/readyz" => Some("/readyz"),
-        "/readyz/" => Some("/readyz/"),
-        _ => None,
-    }
-}
-
-fn percent_decode_path(raw: &str) -> Option<String> {
-    if !raw.contains('%') {
-        return Some(raw.to_owned());
-    }
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hi = hex_nibble(*bytes.get(i + 1)?)?;
-            let lo = hex_nibble(*bytes.get(i + 2)?)?;
-            out.push((hi << 4) | lo);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
-}
-
-/// `GET /readyz`: `ready` is 200; `pending` (draining) is 503 with `Retry-After: 1`.
-/// This host has no startup sync gate, so it is ready once it serves requests.
-pub fn handle_readyz(state: &HostState, headers: &HeaderMap) -> Response<RespBody> {
-    let draining = state.is_draining();
-    let management_url = headers
-        .get(HOST)
-        .and_then(|v| v.to_str().ok())
-        .map(|host| format!("http://{host}"));
-    let mut resp = json_response(
-        if draining {
-            StatusCode::SERVICE_UNAVAILABLE
-        } else {
-            StatusCode::OK
-        },
-        &json!({
-            "service": "opencodex",
-            "version": VERSION,
-            "uptime": state.uptime_secs(),
-            "pid": std::process::id(),
-            "port": state.port(),
-            "status": if draining { "pending" } else { "ready" },
-            "protocol": 1,
-            "minimumClientProtocol": 1,
-            "managementUrl": management_url,
-            "features": [],
-        }),
-    );
-    if draining {
-        resp.headers_mut()
-            .insert(RETRY_AFTER, HeaderValue::from_static("1"));
-    }
-    resp
 }
 
 pub fn is_authorized(headers: &HeaderMap, expected_token: &str) -> bool {
@@ -192,17 +110,6 @@ pub fn unauthorized_response() -> Response<RespBody> {
     json_response(
         StatusCode::UNAUTHORIZED,
         &json!({ "error": "opencodex admin token required" }),
-    )
-}
-
-pub fn handle_system_memory(state: &HostState) -> Response<RespBody> {
-    json_response(
-        StatusCode::OK,
-        &json!({
-            "activeTurnCount": state.active_turn_count(),
-            "pid": std::process::id(),
-            "isDraining": state.is_draining(),
-        }),
     )
 }
 

@@ -367,3 +367,54 @@ test("the check runs under Node, as the launcher needs", () => {
   expect(result.stderr.toString()).toBe("");
   expect(result.stdout.toString()).toContain("version 1.0.0 cannot read the data in this OpenCodex home: config is format 3 here");
 });
+
+describe("rollback floor enforcement (U-28)", () => {
+  test("rejects malformed or above-version rollbackFloor in update-contract.json", () => {
+    recordHome();
+    expectRefusal(JSON.stringify({ ...contractOf(), rollbackFloor: "not-a-version" }), "rollbackFloor");
+    expectRefusal(JSON.stringify({ ...contractOf(), rollbackFloor: "v2.0.0" }), "rollbackFloor");
+    expectRefusal(JSON.stringify({ ...contractOf(), rollbackFloor: "9.9.9" }), "rollbackFloor");
+  });
+
+  test("refuses downgrades below the home manifest or live package rollbackFloor", () => {
+    writeStateManifest({ version: "2.100.0", configDir: home });
+    const liveWithFloor = join(root, "live-with-floor");
+    writeTree(liveWithFloor, "2.100.0");
+    writeFileSync(join(liveWithFloor, UPDATE_CONTRACT_FILENAME), JSON.stringify(
+      buildUpdateContract({ version: "2.100.0", buildSha: SHA }),
+    ));
+    const targetOld = join(root, "target-old");
+    writeTree(targetOld, "2.96.9");
+    const targetPreview = join(root, "target-preview");
+    writeTree(targetPreview, "2.97.0-preview.1");
+    const targetAtFloor = join(root, "target-at-floor");
+    writeTree(targetAtFloor, "2.97.0");
+    writeFileSync(join(targetAtFloor, UPDATE_CONTRACT_FILENAME), JSON.stringify(
+      buildUpdateContract({ version: "2.97.0", buildSha: SHA }),
+    ));
+
+    expect(stateCompatibilityRefusal({ packageDir: targetOld, packageVersion: "2.96.9", stateHome: home }))
+      .toContain("rollback floor 2.97.0");
+    expect(stateCompatibilityRefusal({ packageDir: targetPreview, packageVersion: "2.97.0-preview.1", stateHome: home }))
+      .toContain("rollback floor 2.97.0");
+    expect(stateCompatibilityRefusal({ packageDir: targetAtFloor, packageVersion: "2.97.0", stateHome: home }))
+      .toBeUndefined();
+
+    // Even a home without a manifest respects the live package contract's rollbackFloor.
+    const freshHome = join(root, "fresh-home");
+    mkdirSync(freshHome);
+    expect(stateCompatibilityRefusal({
+      packageDir: targetOld,
+      packageVersion: "2.96.9",
+      stateHome: freshHome,
+      currentPackageDir: liveWithFloor,
+    })).toContain("rollback floor 2.97.0");
+
+    // Missing/unreadable targetVersion fails closed when an active rollbackFloor is set.
+    expect(stateCompatibilityRefusal({
+      packageDir: targetOld,
+      packageVersion: undefined,
+      stateHome: home,
+    })).toContain("rollback floor 2.97.0");
+  });
+});
