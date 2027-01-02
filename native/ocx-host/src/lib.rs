@@ -12,6 +12,7 @@ pub mod health;
 pub mod http;
 pub mod listener;
 pub mod management;
+pub mod mgmt_routes;
 pub mod peer_scope;
 pub mod preflight;
 pub mod relay;

@@ -650,6 +650,14 @@ pub(crate) fn sse_idle_timeout_from_env() -> Option<String> {
 
 #[expect(
     clippy::disallowed_methods,
+    reason = "Read operator feature kill switches from environment"
+)]
+pub(crate) fn disable_features_from_env() -> Option<String> {
+    env::var("OCX_DISABLE_FEATURES").ok()
+}
+
+#[expect(
+    clippy::disallowed_methods,
     reason = "Resolve the host's configured home directory"
 )]
 pub fn resolve_opencodex_home() -> PathBuf {

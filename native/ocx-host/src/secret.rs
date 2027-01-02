@@ -383,7 +383,22 @@ fn redact_kv_word(word: &str) -> Option<String> {
 }
 
 fn is_prefixed_api_key(token: &str) -> bool {
-    token.starts_with("sk-") && token.len() >= 9
+    const OCX_PREFIXES: [&str; 10] = [
+        "ocx_admin_",
+        "ocx_session_",
+        "ocx_device_",
+        "ocx_proof_",
+        "ocx_pair_",
+        "ocx_catalog_",
+        "ocx_data_",
+        "ocx_hub_relay_",
+        "ocx_gui_",
+        "ocxrw_",
+    ];
+    (token.starts_with("sk-") && token.len() >= 9)
+        || OCX_PREFIXES
+            .iter()
+            .any(|p| token.starts_with(p) && token.len() > p.len())
 }
 
 /// Format a panic notification with all secrets scrubbed.

@@ -51,10 +51,7 @@ use crate::auth::principal::{
 use crate::auth::session::session_bootstrap_response;
 use crate::auth::{RequestAdmission, resolve_request_admission};
 use crate::config::MAX_REQUEST_BODY_BYTES;
-use crate::dashboard::{
-    handle_combos, handle_config, handle_models, handle_providers, handle_settings,
-    handle_system_health,
-};
+use crate::dashboard::{handle_combos, handle_models, handle_providers, handle_settings};
 use crate::errors::{AuthError, HostError, RequestBodyError, RouteError};
 use crate::health::{
     handle_healthz, handle_package_replaced_response, handle_readyz, handle_system_memory,
@@ -600,13 +597,14 @@ async fn handle_management_plane_admitted(
     }
 
     let matched_contract = ManagementRouteTable::global().match_route(&method, path);
-    if let Some(route) = matched_contract {
-        let trusted_loopback = trusted_loopback_for_ingress(
-            &peer,
-            &state.config.hostname,
-            state.proxy_declaration(),
-            req_headers,
-        );
+    let trusted_loopback = trusted_loopback_for_ingress(
+        &peer,
+        &state.config.hostname,
+        state.proxy_declaration(),
+        req_headers,
+    );
+    if let Some(auth_class) = crate::mgmt_routes::route_auth_class(&method, path, matched_contract)
+    {
         let auth_ctx = RouteAuthContext {
             principal: admission.principal,
             gui_issuance: admission.gui_issuance,
@@ -615,16 +613,28 @@ async fn handle_management_plane_admitted(
             desktop_authorized: admission.desktop_authorized,
             has_origin_header: req_headers.contains_key(ORIGIN),
         };
-        if let Err(reason) = authorize_principal_for_route(&route.auth, auth_ctx) {
+        if let Err(reason) = authorize_principal_for_route(auth_class, auth_ctx) {
             return json_response(StatusCode::FORBIDDEN, &json!({ "error": reason }));
         }
     }
 
-    // STEP F: Handler dispatch -> Ported / 501 (`engine_route_unported`) / 404 (`not_found`).
+    // STEP F: Handler dispatch -> Batch 1 / Existing Ported / 501 / 404.
+    let mgmt_ctx = crate::mgmt_routes::MgmtRouteContext {
+        state: &state,
+        method: &method,
+        uri: &uri,
+        path,
+        headers: req_headers,
+        peer,
+        admission,
+        trusted_loopback,
+    };
+    if let Some(resp) = crate::mgmt_routes::try_dispatch(&mgmt_ctx).await {
+        return resp;
+    }
+
     match (method.clone(), path) {
-        (Method::GET, "/api/system/health") => handle_system_health(&state),
         (Method::GET, "/api/system/memory") => handle_system_memory(&state),
-        (Method::GET, "/api/config") => handle_config(&state),
         (Method::GET, "/api/providers") => handle_providers(&state),
         (Method::GET, "/api/models") => handle_models(&state),
         (Method::GET, "/api/combos") => handle_combos(&state),
