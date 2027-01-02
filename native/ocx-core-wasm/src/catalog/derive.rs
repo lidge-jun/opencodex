@@ -14,6 +14,7 @@ use super::metadata::{
     has_native_openai_capability_metadata, neutralize_identity, positive_u64_field,
     resolve_unknown_routed_context_window, upstream_native_entry,
 };
+use super::pinned::generated_model_metadata;
 use super::priority::{OCX_NATIVE_SOURCE_PRIORITY_FIELD, SPAWN_PRIORITY_FIELD};
 pub use super::strict_fields::{
     CATALOG_INACTIVE_REASON_FIELD, ROUTED_DESCRIPTION_PREFIX, StrictFieldOptions,
@@ -101,12 +102,8 @@ fn apply_catalog_metadata(
     provider: &str,
     model_id: &str,
     context_cap: Option<u64>,
-    env: &CatalogEnv,
 ) {
-    let Some(meta) = env
-        .generated_metadata
-        .get(&format!("{provider}/{model_id}"))
-    else {
+    let Some(meta) = generated_model_metadata(provider, model_id) else {
         return;
     };
     if let Some(cw) = meta.context_window.filter(|v| *v > 0) {
@@ -133,13 +130,11 @@ fn apply_catalog_metadata(
     }
 }
 
-fn stamp_capability_provenance(entry: &mut RawEntry, model: &CatalogModel, env: &CatalogEnv) {
+fn stamp_capability_provenance(entry: &mut RawEntry, model: &CatalogModel) {
     if model.provider == COMBO_NAMESPACE {
         return;
     }
-    let meta = env
-        .generated_metadata
-        .get(&format!("{}/{}", model.provider, model.id));
+    let meta = generated_model_metadata(&model.provider, &model.id);
     let meta_ctx = meta
         .and_then(|m| m.context_window.filter(|v| *v > 0))
         .map(|cw| apply_provider_context_cap(Some(cw), model.context_cap).unwrap_or(cw));
@@ -196,7 +191,7 @@ pub fn apply_catalog_model_metadata(
     entry: &mut RawEntry,
     model: &CatalogModel,
     exact_combo: bool,
-    env: &CatalogEnv,
+    _env: &CatalogEnv,
 ) {
     apply_client_reasoning_capabilities(entry, model);
     if model.agy_thought_levels.is_some() {
@@ -342,7 +337,7 @@ pub fn apply_catalog_model_metadata(
         entry.insert("default_service_tier".to_string(), Value::Null);
         apply_configured_ultra_fast(entry, None, true, false);
     }
-    stamp_capability_provenance(entry, model, env);
+    stamp_capability_provenance(entry, model);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -510,7 +505,7 @@ pub fn derive_entry(
         entry
     };
     if let Some(m) = model {
-        apply_catalog_metadata(&mut e, &m.provider, &m.id, m.context_cap, env);
+        apply_catalog_metadata(&mut e, &m.provider, &m.id, m.context_cap);
         apply_catalog_model_metadata(&mut e, m, preserve_exact, env);
         if m.configured_persistent_reasoning == Some(true)
             && m.provider != COMBO_NAMESPACE

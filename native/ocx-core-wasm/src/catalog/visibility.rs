@@ -432,12 +432,37 @@ pub fn filter_client_visible_models(
         .collect()
 }
 
+pub const MAX_CLIENT_VISIBILITY_ROUTES: usize = 5000;
+
+fn is_client_visibility_route(route: &str) -> bool {
+    route.contains('/')
+        && !route.starts_with('/')
+        && !route.ends_with('/')
+        && !route.chars().any(|c| c.is_whitespace() || c == '\u{FEFF}')
+}
+
+fn read_codex_model_visibility(
+    visibility: Option<&ClientModelVisibility>,
+) -> Option<&ClientModelVisibility> {
+    let vis = visibility?;
+    if vis.routes.len() > MAX_CLIENT_VISIBILITY_ROUTES {
+        return None;
+    }
+    if !vis.routes.iter().all(|r| is_client_visibility_route(r)) {
+        return None;
+    }
+    Some(vis)
+}
+
 pub fn filter_codex_catalog_visible_models(
     models: &[CatalogModel],
     config: &VisibilityConfig,
 ) -> Vec<CatalogModel> {
     let globally_visible = filter_catalog_visible_models(models, config);
-    filter_client_visible_models(globally_visible, config.codex_model_visibility.as_ref())
+    filter_client_visible_models(
+        globally_visible,
+        read_codex_model_visibility(config.codex_model_visibility.as_ref()),
+    )
 }
 
 pub fn apply_native_visibility(
@@ -479,7 +504,7 @@ pub fn apply_native_visibility(
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VisibilityRequest {
     #[serde(rename_all = "camelCase")]
     FilterCatalogVisible {

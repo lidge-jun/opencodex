@@ -256,28 +256,28 @@ export function readConfiguredDefaultModel(): string | null {
 /** Does this row already carry an `ultrafast` tier the operator put there themselves? */
 // `deriveEntry` and its call sites are pure `RawEntry -> RawEntry` transforms with no config
 // parameter, so the flag is resolved here rather than threaded through all of them.
+let ultraFastOptInOverride: boolean | null = null;
 let ultraFastOptInCache: { value: boolean; at: number } | null = null;
 const ULTRA_FAST_OPT_IN_TTL_MS = 5_000;
 
 function ultraFastTierOptIn(): boolean {
+  if (ultraFastOptInOverride !== null) return ultraFastOptInOverride;
   const now = Date.now();
-  if (ultraFastOptInCache && now - ultraFastOptInCache.at < ULTRA_FAST_OPT_IN_TTL_MS) {
-    return ultraFastOptInCache.value;
-  }
+  if (ultraFastOptInCache && now - ultraFastOptInCache.at < ULTRA_FAST_OPT_IN_TTL_MS) return ultraFastOptInCache.value;
   let value = false;
-  try {
-    value = ultraFastTierEnabled(loadConfig());
-  } catch {
-    value = false;
-  }
+  try { value = ultraFastTierEnabled(loadConfig()); } catch {}
   ultraFastOptInCache = { value, at: now };
   return value;
 }
 
-/** Test seam: drop the memoized opt-in so a config change is observed immediately. */
-export function resetUltraFastTierOptInCache(): void {
-  ultraFastOptInCache = null;
+export function withUltraFastTierOptIn<T>(value: boolean, run: () => T): T {
+  const prev = ultraFastOptInOverride;
+  ultraFastOptInOverride = value;
+  try { return run(); } finally { ultraFastOptInOverride = prev; }
 }
+
+/** Test seam: drop the memoized opt-in so a config change is observed immediately. */
+export function resetUltraFastTierOptInCache(): void { ultraFastOptInCache = null; }
 
 function entryDeclaresUltraFast(entry: RawEntry): boolean {
   const tiers = entry.service_tiers;

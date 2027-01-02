@@ -55,19 +55,15 @@ pub struct CatalogEnv {
     pub configured_native_models: Vec<String>,
     #[serde(default)]
     pub discovered_native_rows: Vec<RawEntry>,
-    #[serde(default)]
-    pub generated_metadata: BTreeMap<String, GeneratedModelMeta>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct GeneratedModelMeta {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context_window: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub input: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_tokens: Option<u64>,
+fn deserialize_double_option_string<'de, D>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,7 +106,11 @@ pub struct AntigravityEffortWireModelIds {
 pub struct CatalogModel {
     pub id: String,
     pub provider: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_double_option_string",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub provider_alias: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alias: Option<String>,

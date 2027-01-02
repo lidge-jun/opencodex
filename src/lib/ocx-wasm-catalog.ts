@@ -44,7 +44,7 @@ import {
   shouldExposeProviderModel,
 } from "../codex/catalog/model-visibility";
 import { applyNativePriority } from "../codex/catalog/native-priority";
-import type { CatalogModel, MultiAgentMode, RawEntry } from "../codex/catalog/parsing";
+import { withUltraFastTierOptIn, type CatalogModel, type MultiAgentMode, type RawEntry } from "../codex/catalog/parsing";
 import type { ModelPickerPreset } from "../codex/catalog/picker-order-policy";
 import { pinnedNativeModelRows } from "../codex/catalog/pinned-models";
 import { effectiveSubagentRoster, type SpawnAgentSurface } from "../codex/catalog/subagent-roster";
@@ -58,11 +58,19 @@ import {
   okEnvelope,
   type AbiResponse,
 } from "./ocx-wasm-contract";
+import {
+  validateBuildEntriesRequest,
+  validateDeriveEntryRequest,
+  validateEffortRequest,
+  validateMergeEntriesRequest,
+  validateNativeMetadataRequest,
+  validatePriorityRequest,
+  validateVisibilityRequest,
+} from "./ocx-wasm-catalog-validate";
 
 interface CatalogEnvInput {
   configuredNativeModels?: string[];
   discoveredNativeRows?: RawEntry[];
-  generatedMetadata?: Record<string, { contextWindow?: number; input?: string[]; maxTokens?: number }>;
 }
 
 export interface CatalogDeriveEntryRequest {
@@ -231,28 +239,27 @@ function recordToMap<T>(record?: Record<string, T>): Map<string, T> {
 }
 
 function handleDeriveEntry(raw: Record<string, unknown>): AbiResponse<{ entry: RawEntry }> {
+  validateDeriveEntryRequest(raw);
   const req = raw as unknown as CatalogDeriveEntryRequest;
-  if (typeof req.slug !== "string" || typeof req.desc !== "string" || typeof req.priority !== "number") {
-    return errEnvelope("invalid_json", "catalog_derive_entry requires slug, desc, and priority");
-  }
-  const entry = withCatalogEnv(req.env, () => deriveEntry(
+  const entry = withCatalogEnv(req.env, () => withUltraFastTierOptIn(req.ultraFastTierOptIn === true, () => deriveEntry(
     req.template ?? null,
     req.slug,
     req.desc,
     req.priority,
-    req.model,
+    req.model ?? undefined,
     new Set(req.exactComboSlugs ?? []),
-    req.contextCap,
-    req.routedDefaults,
-  ));
+    req.contextCap ?? undefined,
+    req.routedDefaults ?? undefined,
+  )));
   return okEnvelope({ entry });
 }
 
 function handleBuildEntries(raw: Record<string, unknown>): AbiResponse<{ entries: RawEntry[] }> {
+  validateBuildEntriesRequest(raw);
   const req = raw as unknown as CatalogBuildEntriesRequest;
   const goModels = req.goModels ?? [];
   const exactComboSlugs = new Set(req.exactComboSlugs ?? []);
-  const entries = withCatalogEnv(req.env, () => {
+  const entries = withCatalogEnv(req.env, () => withUltraFastTierOptIn(req.ultraFastTierOptIn === true, () => {
     const built = buildCatalogEntriesFromObservedState({
       template: req.template ?? null,
       gptSlugs: req.gptSlugs ?? [],
@@ -268,15 +275,15 @@ function handleBuildEntries(raw: Record<string, unknown>): AbiResponse<{ entries
       multiAgentV2Enabled: req.multiAgentV2Enabled === true,
       keepNativeChatGptOnV1: req.keepNativeChatGptOnV1 === true,
       multiAgentModeByModel: recordToMap(req.multiAgentModeByModel),
-      openaiContextCap: req.openaiContextCap,
-      accountNativeSlugs: req.accountNativeSlugs,
+      openaiContextCap: req.openaiContextCap ?? undefined,
+      accountNativeSlugs: req.accountNativeSlugs ?? undefined,
       accountNativeSlugsBySelector: req.accountNativeSlugsBySelector ? recordToMap(req.accountNativeSlugsBySelector) : undefined,
-      reserve: req.reserve,
+      reserve: req.reserve ?? undefined,
       nativeSource: req.nativeSource ? {
         baseline: recordToMap(req.nativeSource.baseline),
         retainedBySlug: recordToMap(req.nativeSource.retainedBySlug),
       } : undefined,
-      routedCatalogDefaults: req.routedCatalogDefaults,
+      routedCatalogDefaults: req.routedCatalogDefaults ?? undefined,
     });
     if (req.applyLivePostPasses === true) {
       const configured = configuredUltraFastSlugs(goModels);
@@ -286,16 +293,17 @@ function handleBuildEntries(raw: Record<string, unknown>): AbiResponse<{ entries
           || trustedAccountBoundNativeCatalogSlug(entry) !== undefined) continue;
         applyConfiguredUltraFast(entry, undefined, configured.has(entry.slug), false);
       }
-      if (!applyRoutedModelPickerPreset(built, req.modelPickerOrder ?? [], req.modelPickerOrderMode)) {
+      if (!applyRoutedModelPickerPreset(built, req.modelPickerOrder ?? [], req.modelPickerOrderMode ?? undefined)) {
         applyFullModelPickerOrder(built, req.modelPickerOrder ?? []);
       }
     }
     return built;
-  });
+  }));
   return okEnvelope({ entries });
 }
 
 function handleMergeEntries(raw: Record<string, unknown>): AbiResponse<{ entries: RawEntry[] }> {
+  validateMergeEntriesRequest(raw);
   const req = raw as unknown as CatalogMergeEntriesRequest;
   const selectedByProvider = new Map<string, Set<string>>(
     Object.entries(req.selectedModelsByProvider ?? {}).map(([k, v]) => [k, new Set(v)]),
@@ -345,6 +353,7 @@ function handleMergeEntries(raw: Record<string, unknown>): AbiResponse<{ entries
 }
 
 function handleResolveEffort(raw: Record<string, unknown>): AbiResponse<unknown> {
+  validateEffortRequest(raw);
   const req = raw as unknown as CatalogEffortRequest;
   if (req.action === "native_effort_clamp") {
     return okEnvelope({
@@ -376,6 +385,7 @@ function handleResolveEffort(raw: Record<string, unknown>): AbiResponse<unknown>
 }
 
 function handleFilterVisibility(raw: Record<string, unknown>): AbiResponse<unknown> {
+  validateVisibilityRequest(raw);
   const req = raw as unknown as CatalogVisibilityRequest;
   if (req.action === "filter_catalog_visible") {
     const cfg = {
@@ -405,6 +415,7 @@ function handleFilterVisibility(raw: Record<string, unknown>): AbiResponse<unkno
 }
 
 function handleOrderPriority(raw: Record<string, unknown>): AbiResponse<unknown> {
+  validatePriorityRequest(raw);
   const req = raw as unknown as CatalogPriorityRequest;
   if (req.action === "apply_native_priority") {
     const entry = structuredClone(req.entry);
@@ -427,6 +438,7 @@ function handleOrderPriority(raw: Record<string, unknown>): AbiResponse<unknown>
 }
 
 function handleNativeMetadata(raw: Record<string, unknown>): AbiResponse<unknown> {
+  validateNativeMetadataRequest(raw);
   const req = raw as unknown as CatalogNativeMetadataRequest;
   if (req.action === "pinned_slugs") {
     return okEnvelope({ slugs: pinnedNativeModelRows().flatMap(r => typeof r.slug === "string" ? [r.slug] : []) });

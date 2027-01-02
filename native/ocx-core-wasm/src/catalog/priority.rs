@@ -111,17 +111,21 @@ pub fn apply_native_priority(
     );
 }
 
+const ICU_EN_ASCII_PUNCT: &[u8] = b" _-,;:!?'\"()[]{}@*/\\&#%`^+<=>|~$";
+
 fn primary_weight(ch: char) -> u32 {
+    if let Some(pos) = ch
+        .is_ascii()
+        .then(|| ICU_EN_ASCII_PUNCT.iter().position(|&b| b == ch as u8))
+        .flatten()
+    {
+        return 1 + (pos as u32);
+    }
     match ch {
-        '_' => 1,
-        '-' => 2,
-        ':' => 3,
-        '.' => 4,
-        '/' => 5,
         '0'..='9' => 100 + (ch as u32 - '0' as u32),
         'a'..='z' => 200 + (ch as u32 - 'a' as u32),
         'A'..='Z' => 200 + (ch.to_ascii_lowercase() as u32 - 'a' as u32),
-        c if c.is_ascii() => 10 + (c as u32),
+        c if c.is_ascii() => 60 + (c as u32),
         c => 1_000 + (c as u32),
     }
 }
@@ -415,7 +419,7 @@ pub fn order_for_model_picker(
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PriorityRequest {
     #[serde(rename_all = "camelCase")]
     ApplyNativePriority {

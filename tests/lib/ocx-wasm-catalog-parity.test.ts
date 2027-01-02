@@ -15,6 +15,7 @@ import { repoPath } from "../helpers/repo-root";
 const EXE = process.platform === "win32" ? "ocx-core-wasm-wasi.exe" : "ocx-core-wasm-wasi";
 const RUST_BIN = repoPath("native", "target", "debug", EXE);
 const HAS_RUST_BIN = existsSync(RUST_BIN);
+const REQUIRE_RUST_BIN = process.env.OCX_REQUIRE_RUST_WASM_PARITY === "1";
 
 function canonicalizeJson(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalizeJson);
@@ -50,6 +51,9 @@ function dispatchTs(op: string, payload: unknown): AbiResponse<unknown> {
 }
 
 function assertByteIdenticalParity(op: string, payload: unknown, label: string): AbiResponse<unknown> {
+  if (REQUIRE_RUST_BIN && !HAS_RUST_BIN) {
+    throw new Error(`OCX_REQUIRE_RUST_WASM_PARITY=1 requires compiled Rust binary at ${RUST_BIN}`);
+  }
   const tsResp = dispatchTs(op, payload);
   expect(tsResp.abiVersion, `${label}: ts abiVersion`).toBe(OCX_CORE_ABI_VERSION);
   if (HAS_RUST_BIN) {
@@ -118,13 +122,38 @@ describe("ocx-core-wasm <-> TS byte-identical model catalog parity (P16-27a)", (
       ["unknown-partial", { id: "m3", pricing: { prompt: "0" } }, undefined],
       ["free-go", { id: "m4", cost: { text: { input: { price: 0 }, output: { price: 0 } } } }, "opencode-go"],
       ["non-go-cost", { id: "m5", cost: { text: { input: { price: 0 }, output: { price: 0 } } } }, "openrouter"],
+      ["go-empty-cache", { id: "m6", cost: { text: { input: { price: 0, cache: {} }, output: { price: 0 } } } }, "opencode-go"],
+      ["go-numeric-cache", { id: "m7", cost: { text: { input: { price: 0, cache: 0 }, output: { price: 0 } } } }, "opencode-go"],
+      ["go-unknown-cache-key", { id: "m8", cost: { text: { input: { price: 0, cache: { other: 0 } }, output: { price: 0 } } } }, "opencode-go"],
+      ["plus-zero-str", { id: "m9", pricing: { prompt: "+0", completion: "0" } }, undefined],
+      ["leading-dot-zero", { id: "m10", pricing: { prompt: ".0", completion: "0" } }, undefined],
+      ["trailing-dot-zero", { id: "m11", pricing: { prompt: "0.", completion: "0" } }, undefined],
     ] as const) {
-      assertByteIdenticalParity(
+      const resp = assertByteIdenticalParity(
         "catalog_native_metadata",
         { action: "pricing_status", item, ...(providerName ? { providerName } : {}) },
         `pricing_status:${label}`,
       );
+      if (label.startsWith("go-") || label.endsWith("-zero") || label === "plus-zero-str") {
+        expect((resp.data as { pricingStatus: string }).pricingStatus, label).toBe("unknown");
+      }
     }
+
+    const dupDiscovered = assertByteIdenticalParity(
+      "catalog_native_metadata",
+      {
+        action: "upstream_entry",
+        slug: "gpt-7.1-dup",
+        env: {
+          discoveredNativeRows: [
+            { slug: "gpt-7.1-dup", display_name: "First Row", context_window: 200_000, visibility: "list" },
+            { slug: "gpt-7.1-dup", display_name: "Last Row Wins", context_window: 500_000, visibility: "list" },
+          ],
+        },
+      },
+      "discovered_native_rows:last-wins",
+    );
+    expect((dupDiscovered.data as { entry: Record<string, unknown> }).entry.display_name).toBe("Last Row Wins");
   });
 
   test("effort clamping, version gating, and downloaded-catalog compatibility match byte-for-byte", () => {
@@ -303,6 +332,39 @@ describe("ocx-core-wasm <-> TS byte-identical model catalog parity (P16-27a)", (
         `should_expose:${providerName}/${modelId}`,
       );
     }
+
+    const bareRouteVis = assertByteIdenticalParity(
+      "catalog_filter_visibility",
+      {
+        action: "filter_catalog_visible",
+        codexClient: true,
+        models: [
+          { id: "claude-sonnet-4", provider: "anthropic" },
+          { id: "fast-combo", provider: "combo", alias: "my-combo" },
+        ],
+        config: { codexModelVisibility: { mode: "include", routes: ["my-combo"] } },
+      },
+      "codex_visibility:invalid-bare-route-dropped",
+    );
+    expect((bareRouteVis.data as { models: unknown[] }).models).toHaveLength(2);
+    assertByteIdenticalParity(
+      "catalog_filter_visibility",
+      {
+        action: "filter_catalog_visible",
+        codexClient: true,
+        models: [
+          { id: "claude-sonnet-4", provider: "anthropic" },
+          { id: "fast-combo", provider: "combo", alias: "my-combo" },
+        ],
+        config: {
+          codexModelVisibility: {
+            mode: "include",
+            routes: Array.from({ length: 5001 }, (_, i) => `anthropic/m-${i}`),
+          },
+        },
+      },
+      "codex_visibility:over-5000-routes-dropped",
+    );
   });
 
   test("native priority, picker presets, subagent ordering, and effective roster match byte-for-byte", () => {
@@ -320,6 +382,9 @@ describe("ocx-core-wasm <-> TS byte-identical model catalog parity (P16-27a)", (
 
     const pickerModels = [
       { id: "claude-opus-4", provider: "anthropic" },
+      { id: "claude-opus-4[1m]", provider: "anthropic" },
+      { id: "claude-opus-4@v1", provider: "anthropic" },
+      { id: "claude-opus-4+fast", provider: "anthropic" },
       { id: "gemini-3-pro", provider: "google" },
       { id: "vendor/alpha-1", provider: "openrouter" },
       { id: "combo-fast", provider: "combo", alias: "gpt-6.2-sol", nativeAlias: true },
@@ -408,6 +473,56 @@ describe("ocx-core-wasm <-> TS byte-identical model catalog parity (P16-27a)", (
       },
       "derive_entry:templated-routed",
     );
+
+    const agyNoAlias = assertByteIdenticalParity(
+      "catalog_derive_entry",
+      {
+        template,
+        slug: "google-antigravity/gemini-4-argon",
+        desc: "Routed via opencodex → google-antigravity (google).",
+        priority: 5,
+        model: { id: "gemini-4-argon", provider: "google-antigravity", providerAlias: null },
+      },
+      "derive_entry:agy-provider-alias-null",
+    );
+    expect((agyNoAlias.data as { entry: Record<string, unknown> }).entry.display_name).toBe("google-antigravity/gemini-4-argon");
+
+    const builtinMeta = assertByteIdenticalParity(
+      "catalog_derive_entry",
+      {
+        template,
+        slug: "anthropic/claude-sonnet-4-20250514",
+        desc: "Routed via opencodex → anthropic (anthropic).",
+        priority: 5,
+        model: { id: "claude-sonnet-4-20250514", provider: "anthropic" },
+      },
+      "derive_entry:builtin-generated-model-metadata",
+    );
+    expect((builtinMeta.data as { entry: Record<string, unknown> }).entry.context_window).toBe(200_000);
+    expect((builtinMeta.data as { entry: Record<string, unknown> }).entry.input_modalities).toEqual(["text", "image"]);
+
+    const ufTemplate = {
+      ...template,
+      service_tiers: [
+        { id: "priority", name: "Fast", description: "Fast" },
+        { id: "ultrafast", name: "Ultra", description: "Ultra" },
+      ],
+      additional_speed_tiers: ["fast", "ultrafast"],
+    };
+    for (const ultraFastTierOptIn of [false, true]) {
+      assertByteIdenticalParity(
+        "catalog_derive_entry",
+        {
+          template: ufTemplate,
+          slug: "openai/custom-uf",
+          desc: "Routed via opencodex → openai (openai).",
+          priority: 5,
+          model: { id: "custom-uf", provider: "openai" },
+          ultraFastTierOptIn,
+        },
+        `derive_entry:ultraFastTierOptIn=${ultraFastTierOptIn}`,
+      );
+    }
 
     assertByteIdenticalParity(
       "catalog_derive_entry",
@@ -537,6 +652,13 @@ describe("ocx-core-wasm <-> TS byte-identical model catalog parity (P16-27a)", (
             visibility: "list",
             priority: 5,
           },
+          {
+            slug: "degraded/no-levels-max",
+            description: "Routed via opencodex → degraded (degraded).",
+            visibility: "list",
+            priority: 5,
+            default_reasoning_level: "max",
+          },
         ],
         baselineCatalogModels: [
           {
@@ -570,7 +692,7 @@ describe("ocx-core-wasm <-> TS byte-identical model catalog parity (P16-27a)", (
         includeNativeOpenai: true,
         accountBoundEntries: accountBound,
         suppressedBareNativeSlugs: ["gpt-5.6-luna"],
-        suppressedSyntheticMaxSlugs: ["degraded/retained-flex"],
+        suppressedSyntheticMaxSlugs: ["degraded/retained-flex", "degraded/no-levels-max"],
         policy: { nativeBackfillSlugs: ["gpt-6.3-astra", "gpt-6.2-sol"], unsupportedNativeEntries: "drop" },
         openaiContextCap: { cap: 400_000 },
         nativeDisplayNames: { "gpt-6.3-astra": "Astra Custom Label" },
@@ -582,6 +704,8 @@ describe("ocx-core-wasm <-> TS byte-identical model catalog parity (P16-27a)", (
     expect(restoredShadow?.description).toBe("Foreign baseline row");
     const hiddenClone = mergedEntries.find(e => e.slug === "acct-b/gpt-6.3-astra");
     expect(hiddenClone?.visibility).toBe("hide");
+    const clampedNoLevels = mergedEntries.find(e => e.slug === "degraded/no-levels-max");
+    expect(clampedNoLevels?.default_reasoning_level).toBe("medium");
   });
 
   test("negative malformed requests fail closed identically with zero outbound network calls", () => {
@@ -610,7 +734,13 @@ describe("ocx-core-wasm <-> TS byte-identical model catalog parity (P16-27a)", (
     for (const [op, payload] of [
       ["catalog_derive_entry", "not-an-object"],
       ["catalog_derive_entry", { slug: 42 }],
+      ["catalog_derive_entry", { slug: "a/b", desc: "d", priority: 1, unknownField: true }],
       ["catalog_resolve_effort", { action: "nonexistent" }],
+      ["catalog_resolve_effort", { action: "native_effort_clamp", extra: 1 }],
+      ["catalog_filter_visibility", { action: "is_dated_variant", liveId: "a", configuredId: "b", extra: 1 }],
+      ["catalog_order_priority", { action: "effective_subagent_roster", configuredModels: [], surface: "v99", entries: [] }],
+      ["catalog_native_metadata", { action: "pinned_slugs", extra: 1 }],
+      ["catalog_native_metadata", { action: "upstream_entry" }],
       ["catalog_unknown_op", {}],
     ] as const) {
       const tsResp = dispatchTs(op, payload);

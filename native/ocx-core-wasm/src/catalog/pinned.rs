@@ -10,6 +10,88 @@ use super::types::RawEntry;
 const UPSTREAM_MODELS_JSON: &str = include_str!("../../../../src/codex/data/upstream-models.json");
 const ROSTER_PINNED_MODELS_JSON: &str =
     include_str!("../../../../src/codex/data/roster-pinned-models.json");
+const GENERATED_MODEL_METADATA_TS: &str =
+    include_str!("../../../../src/generated/model-metadata.ts");
+
+#[derive(Debug, Clone)]
+pub struct BuiltinGeneratedMeta {
+    pub context_window: Option<u64>,
+    pub input: Option<Vec<String>>,
+}
+
+struct GeneratedMetadataTable {
+    aliases: BTreeMap<String, String>,
+    rows: BTreeMap<String, BTreeMap<String, BuiltinGeneratedMeta>>,
+}
+
+fn parse_generated_metadata_table() -> GeneratedMetadataTable {
+    let mut aliases = BTreeMap::new();
+    let alias_marker = "const PROVIDER_ALIASES: Record<string, string> = ";
+    if let Some(start) = GENERATED_MODEL_METADATA_TS.find(alias_marker) {
+        let rest = &GENERATED_MODEL_METADATA_TS[start + alias_marker.len()..];
+        if let Some(end) = rest.find(" as const;")
+            && let Ok(parsed) = serde_json::from_str::<BTreeMap<String, String>>(&rest[..end])
+        {
+            aliases = parsed;
+        }
+    }
+    let mut rows: BTreeMap<String, BTreeMap<String, BuiltinGeneratedMeta>> = BTreeMap::new();
+    let data_marker = "const DATA: Record<string, readonly Row[]> = {";
+    if let Some(start) = GENERATED_MODEL_METADATA_TS.find(data_marker) {
+        let rest = &GENERATED_MODEL_METADATA_TS[start + data_marker.len()..];
+        let body = rest.split("\n};").next().unwrap_or("");
+        for line in body.lines() {
+            let trimmed = line.trim();
+            if !trimmed.starts_with('"') {
+                continue;
+            }
+            let Some((provider_json, array_part)) = trimmed.split_once(": ") else {
+                continue;
+            };
+            let Ok(provider) = serde_json::from_str::<String>(provider_json) else {
+                continue;
+            };
+            let array_json = array_part.trim_end_matches(',');
+            let Ok(entries) = serde_json::from_str::<Vec<Vec<Value>>>(array_json) else {
+                continue;
+            };
+            let mut by_id = BTreeMap::new();
+            for row in entries {
+                let Some(id) = row.first().and_then(Value::as_str) else {
+                    continue;
+                };
+                let context_window = row.get(1).and_then(Value::as_u64);
+                let input = row
+                    .get(3)
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.split(',').map(str::to_string).collect());
+                by_id.insert(
+                    id.to_string(),
+                    BuiltinGeneratedMeta {
+                        context_window,
+                        input,
+                    },
+                );
+            }
+            rows.insert(provider, by_id);
+        }
+    }
+    GeneratedMetadataTable { aliases, rows }
+}
+
+pub fn generated_model_metadata(
+    provider: &str,
+    model_id: &str,
+) -> Option<&'static BuiltinGeneratedMeta> {
+    static TABLE: OnceLock<GeneratedMetadataTable> = OnceLock::new();
+    let table = TABLE.get_or_init(parse_generated_metadata_table);
+    let resolved = table
+        .aliases
+        .get(provider)
+        .or_else(|| table.aliases.get(&provider.to_ascii_lowercase()))?;
+    table.rows.get(resolved)?.get(model_id)
+}
 
 pub const NEUTRAL_IDENTITY_LINE: &str =
     "You are a coding agent. Do not claim to be GPT-5 or to be made by OpenAI.";

@@ -208,7 +208,7 @@ fn visibility_filtering_handles_dated_variants_antigravity_and_codex_rules() {
                 },
                 "codexModelVisibility": {
                     "mode": "include",
-                    "routes": ["google-antigravity/gemini-4-argon", "my-combo"]
+                    "routes": ["google-antigravity/gemini-4-argon", "combo/fast-combo"]
                 }
             }
         }),
@@ -221,6 +221,40 @@ fn visibility_filtering_handles_dated_variants_antigravity_and_codex_rules() {
         .filter_map(|m| m["id"].as_str())
         .collect();
     assert_eq!(kept, vec!["gemini-4-argon", "fast-combo"]);
+
+    // Invalid bare route in codexModelVisibility is dropped like TS readCodexModelVisibility.
+    let invalid_vis = call(
+        "catalog_filter_visibility",
+        json!({
+            "action": "filter_catalog_visible",
+            "codexClient": true,
+            "models": [
+                { "id": "claude-sonnet-4", "provider": "anthropic" },
+                { "id": "fast-combo", "provider": "combo", "alias": "my-combo" }
+            ],
+            "config": {
+                "codexModelVisibility": {
+                    "mode": "include",
+                    "routes": ["my-combo"]
+                }
+            }
+        }),
+    );
+    assert_eq!(invalid_vis["ok"], json!(true));
+    assert_eq!(invalid_vis["data"]["models"].as_array().unwrap().len(), 2);
+
+    // Unknown fields on tagged enum variants fail closed.
+    let rejected = call(
+        "catalog_filter_visibility",
+        json!({
+            "action": "is_dated_variant",
+            "liveId": "claude-opus-4-20260228",
+            "configuredId": "claude-opus-4",
+            "unexpectedField": true
+        }),
+    );
+    assert_eq!(rejected["ok"], json!(false));
+    assert_eq!(rejected["error"]["code"], json!("invalid_json"));
 }
 
 #[test]

@@ -72,9 +72,9 @@ pub use tiers::{
 pub use types::{
     AntigravityEffortWireModelIds, CatalogEffortCompatibility, CatalogEnv, CatalogError,
     CatalogErrorCode, CatalogModel, ClientModelVisibility, ClientVisibilityMode,
-    DeriveEntryRequest, EffectiveSubagentModel, EffectiveSubagentRoster, GeneratedModelMeta,
-    InitialModelSelection, KnownModelsBaseline, ModelDiscoverySnapshot, ModelPickerPreset,
-    MultiAgentMode, MultiAgentModelMode, NativeContextLimits, NativeModelRow, NativePrioritySource,
+    DeriveEntryRequest, EffectiveSubagentModel, EffectiveSubagentRoster, InitialModelSelection,
+    KnownModelsBaseline, ModelDiscoverySnapshot, ModelPickerPreset, MultiAgentMode,
+    MultiAgentModelMode, NativeContextLimits, NativeModelRow, NativePrioritySource,
     ObservedCatalogEffortClamp, ObservedCatalogEntryBuildInput, ObservedCatalogMergeInput,
     ObservedCatalogMergePolicy, RawEntry, ReserveCatalogProjection, RoutedCatalogDefaults,
     SpawnAgentSurface, SubagentRosterExclusion, UnsupportedNativePolicy, VendorContextInference,

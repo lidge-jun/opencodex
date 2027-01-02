@@ -329,13 +329,52 @@ pub fn apply_native_openai_context_override(
     }
 }
 
+fn is_valid_pricing_rate_str(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    if bytes.get(i) == Some(&b'-') {
+        i += 1;
+    }
+    let int_start = i;
+    while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+        i += 1;
+    }
+    if i == int_start {
+        return false;
+    }
+    if bytes.get(i) == Some(&b'.') {
+        i += 1;
+        let frac_start = i;
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        if i == frac_start {
+            return false;
+        }
+    }
+    if matches!(bytes.get(i), Some(b'e' | b'E')) {
+        i += 1;
+        if matches!(bytes.get(i), Some(b'+' | b'-')) {
+            i += 1;
+        }
+        let exp_start = i;
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        if i == exp_start {
+            return false;
+        }
+    }
+    i == bytes.len()
+}
+
 fn pricing_rate(value: Option<&Value>) -> Option<f64> {
     let v = value?;
     if let Some(n) = v.as_f64() {
         return (n.is_finite() && n >= 0.0).then_some(n);
     }
     let trimmed = v.as_str()?.trim();
-    if trimmed.is_empty() {
+    if !is_valid_pricing_rate_str(trimmed) {
         return None;
     }
     let parsed = trimmed.parse::<f64>().ok()?;
@@ -391,10 +430,16 @@ fn go_text_pricing_status(value: &Value) -> &'static str {
             rates.push(None);
         }
         if let Some(cache) = side.get("cache") {
-            if let Some(cache_obj) = cache.as_object() {
-                rates.extend(cache_obj.values().map(|v| pricing_rate(Some(v))));
+            if let Some(cache_obj) = cache.as_object().filter(|m| !m.is_empty()) {
+                for (key, rate) in cache_obj {
+                    if key == "read" || key == "write" {
+                        rates.push(pricing_rate(Some(rate)));
+                    } else {
+                        rates.push(None);
+                    }
+                }
             } else {
-                rates.push(pricing_rate(Some(cache)));
+                rates.push(None);
             }
         }
     }

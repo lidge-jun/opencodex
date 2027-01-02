@@ -419,7 +419,7 @@ pub fn clamp_catalog_models_to_observed_codex_support(
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EffortRequest {
     #[serde(rename_all = "camelCase")]
     NativeEffortClamp {

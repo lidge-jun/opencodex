@@ -333,11 +333,11 @@ pub fn finalize_merged_entry(
         && !reserve_proj
         && m.get("opencodex_acp_thought_levels") != Some(&Value::Bool(true))
         && !slug.starts_with("opencode-go/")
-        && let Some(levels) = m
+    {
+        if let Some(levels) = m
             .get_mut("supported_reasoning_levels")
             .and_then(Value::as_array_mut)
-    {
-        if !levels.is_empty()
+            && !levels.is_empty()
             && !input.suppressed_synthetic_max_slugs.contains(&slug)
             && !levels
                 .iter()
@@ -345,10 +345,16 @@ pub fn finalize_merged_entry(
         {
             levels.push(codex_reasoning_level_object("max"));
         }
-        let level_names: Vec<String> = levels
-            .iter()
-            .filter_map(|l| l.get("effort").and_then(Value::as_str).map(str::to_string))
-            .collect();
+        let level_names: Vec<String> = m
+            .get("supported_reasoning_levels")
+            .and_then(Value::as_array)
+            .map(|levels| {
+                levels
+                    .iter()
+                    .filter_map(|l| l.get("effort").and_then(Value::as_str).map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
         if input.suppressed_synthetic_max_slugs.contains(&slug)
             && let Some(def) = m
                 .get("default_reasoning_level")

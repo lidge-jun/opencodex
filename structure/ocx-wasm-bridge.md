@@ -46,12 +46,13 @@ multi-account pool selection, and a sans-IO circuit breaker.
 - `native/ocx-core-wasm/src/catalog/` provides pure, zero-I/O, deterministic model-catalog calculation
   (`mod.rs`, `types.rs`, `metadata.rs`, `effort.rs`, `visibility.rs`, `priority.rs`, `derive.rs`,
   `build.rs`, `merge.rs`, and focused internal submodules) embedding the built-in pinned snapshots from
-  `src/codex/data/upstream-models.json` and `src/codex/data/roster-pinned-models.json`. It exposes
+  `src/codex/data/upstream-models.json`, `src/codex/data/roster-pinned-models.json`, and
+  `src/generated/model-metadata.ts`. It exposes
   seven versioned JSON ABI operations on `abiVersion: 1` (`catalog_derive_entry`,
   `catalog_build_entries`, `catalog_merge_entries`, `catalog_resolve_effort`,
   `catalog_filter_visibility`, `catalog_order_priority`, and `catalog_native_metadata`), paired with
-  the typed TypeScript bridge/fallback helper `src/lib/ocx-wasm-catalog.ts` while keeping Bun TS as
-  the default shipping runtime.
+  the typed TypeScript bridge/fallback helper `src/lib/ocx-wasm-catalog.ts` and strict ABI validator
+  `src/lib/ocx-wasm-catalog-validate.ts` while keeping Bun TS as the default shipping runtime.
 - `native/ocx-core-wasm/src/input.rs` reads ABI requests as the TypeScript mirror does: every number is
   a double, and objects and enum strings are not accepted in any other form.
 - `native/ocx-core-wasm/src/abi.rs` exposes versioned JSON-in / JSON-out operations

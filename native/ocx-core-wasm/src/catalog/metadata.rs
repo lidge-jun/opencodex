@@ -113,7 +113,7 @@ pub fn is_eligible_configured_native_openai_model(id: &str) -> bool {
 }
 
 pub fn discovered_native_row<'a>(slug: &str, env: &'a CatalogEnv) -> Option<&'a RawEntry> {
-    env.discovered_native_rows.iter().find(|row| {
+    env.discovered_native_rows.iter().rfind(|row| {
         row.get("slug")
             .and_then(Value::as_str)
             .is_some_and(|s| s == slug && is_eligible_configured_native_openai_model(s))
@@ -448,10 +448,10 @@ pub fn native_model_rows(
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum NativeMetadataRequest {
     #[serde(rename_all = "camelCase")]
-    PinnedSlugs,
+    PinnedSlugs {},
     #[serde(rename_all = "camelCase")]
     UpstreamEntry {
         slug: String,
@@ -507,7 +507,7 @@ pub struct NativeCapabilitiesResponse {
 
 pub fn handle_native_metadata_request(req: &NativeMetadataRequest) -> Result<Value, CatalogError> {
     match req {
-        NativeMetadataRequest::PinnedSlugs => {
+        NativeMetadataRequest::PinnedSlugs {} => {
             let slugs: Vec<String> = pinned_native_model_rows()
                 .iter()
                 .filter_map(|row| row.get("slug").and_then(Value::as_str).map(str::to_string))
