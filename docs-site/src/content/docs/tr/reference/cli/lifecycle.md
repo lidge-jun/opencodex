@@ -220,6 +220,11 @@ istek içeriğini, e-postaları ve hesap kimliklerini kasıtlı olarak hariç tu
 Canlı okuma, süre sınırı olan servis probunun tamamlanmasını bekler: tanılama
 önbelleği boşsa veya süresi dolmuşsa macOS/Linux'ta en fazla 6,5 saniye,
 Windows'ta en fazla 16,5 saniye. Önbellekten yapılan okumalar hızla sonuç döndürür.
+Bir tanılama yeni bir sonuç vermeden biterse veya bu bekleme süresini aşarsa, sonraki beş
+dakika içindeki okumalar yeniden beklemez: tanılama arka planda çalışmayı sürdürürken son
+sonucu eski olarak işaretleyip hemen döndürür; bu nedenle yerel yönlendirmeye bağımlı bir
+ana makine, yeni bir sonuç gelene kadar kısa süreliğine `at-risk` bildirebilir. Yeni bir sonuç
+beklemeyi geri getirir; ayarları kaydetmek getirmez.
 Zaman aşımında yine yerel tanılamalara dönülür; yalnızca `/healthz` sağlıklı diye
 yeniden başlatma korumasının etkin olduğu doğrulanamaz.
 
