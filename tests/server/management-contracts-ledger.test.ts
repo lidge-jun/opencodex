@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { MANAGEMENT_ROUTES } from "../../src/server/management/route-registry";
 import {
   scanBackgroundLifecycleStarters,
@@ -13,6 +15,7 @@ import {
   validateManagementRouteLedger,
   type ManagementRouteLedger,
 } from "../../scripts/lib/management-route-ledger";
+import { scanPathConstantRoutes } from "../helpers/management-route-scan";
 import { repoPath, repoRoot } from "../helpers/repo-root";
 
 function readRouteLedger(): ManagementRouteLedger {
@@ -54,6 +57,33 @@ describe("management route ledger contract", () => {
       scannedPairs: new Set(["GET /api/probe/unregistered-scan"]),
     });
     expect(scanErrors).toContain("scanned route missing from ledger: GET /api/probe/unregistered-scan");
+
+    const dir = mkdtempSync(join(tmpdir(), "ocx-path-const-scope-"));
+    try {
+      const probeFile = join(dir, "reauth-probe.ts");
+      writeFileSync(probeFile, [
+        'const ROUTE = "/api/codex-auth/main/reauth-device";',
+        "export function handleProbe(req: Request, url: URL) {",
+        "  if (url.pathname !== ROUTE) return null;",
+        '  if (req.method === "POST") { const a = 1; const b = 2; return a + b; }',
+        '  if (req.method === "PATCH") return 200;',
+        '  if (req.method === "GET") return 200;',
+        '  if (req.method === "DELETE") return 200;',
+        "  return 405;",
+        "}",
+      ].join("\n"));
+      const methods = scanPathConstantRoutes(probeFile).map(hit => `${hit.method} ${hit.path}`).sort();
+      expect(methods).toEqual([
+        "DELETE /api/codex-auth/main/reauth-device",
+        "GET /api/codex-auth/main/reauth-device",
+        "PATCH /api/codex-auth/main/reauth-device",
+        "POST /api/codex-auth/main/reauth-device",
+      ]);
+      const laterBranchErrors = validateManagementRouteLedger(ledger, MANAGEMENT_ROUTES, { scannedPairs: new Set(methods) });
+      expect(laterBranchErrors).toContain("scanned route missing from ledger: PATCH /api/codex-auth/main/reauth-device");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("enforces phase, auth, engine, partial pending[], and mandatory blockerId on blocked routes", () => {
@@ -127,23 +157,39 @@ describe("background jobs ledger contract", () => {
     expect(validateBackgroundJobsLedger(validLedger, validSource)).toEqual([]);
 
     const sourceWithUnowned = [
+      'import { setInterval as repeat, startAliasedLoop as runAliased } from "./probe-timers";',
       validSource,
-      "async function addExtra(mod: Record<string, () => void>) {",
+      "async function addExtra(mod: Record<string, () => void>, p: Promise<void>) {",
       "  startUnownedScheduler();",
-      "  setTimeout(() => {}, 500);",
+      "  const refAlias = startConstAliasedLoop; refAlias();",
+      "  runAliased();",
+      "  p.then(startCallbackLoop);",
+      "  const aliasedTimer = repeat(() => {}, 1000);",
+      "  setTimeout(() => {}, 500); setTimeout(() => {}, 600);",
       "  globalThis.setInterval(() => {}, 1000);",
       "  setImmediate(() => {});",
       "  await Bun.sleep(100);",
       "  mod['startComputedLoop']();",
       "  const stray = new globalThis.Worker('./job.ts');",
-      "  return stray;",
+      "  const knownTimer = setInterval(() => {}, 2000);",
+      "  return [aliasedTimer, stray, knownTimer];",
       "}",
     ].join("\n");
     const starters = scanBackgroundLifecycleStarters(sourceWithUnowned);
     expect(starters).toContain("startUnownedScheduler");
+    expect(starters).toContain("startAliasedLoop");
+    expect(starters).toContain("startConstAliasedLoop");
+    expect(starters).toContain("startCallbackLoop");
+    expect(starters).toContain("timer:aliasedTimer");
     expect(starters).toContain("startComputedLoop");
+    expect(starters.filter(s => s.startsWith("timer:setTimeout@L"))).toHaveLength(2);
     const addedErrors = validateBackgroundJobsLedger(validLedger, sourceWithUnowned);
     expect(addedErrors.some(err => err.includes("startUnownedScheduler"))).toBe(true);
+    expect(addedErrors.some(err => err.includes("startAliasedLoop"))).toBe(true);
+    expect(addedErrors.some(err => err.includes("startConstAliasedLoop"))).toBe(true);
+    expect(addedErrors.some(err => err.includes("startCallbackLoop"))).toBe(true);
+    expect(addedErrors.some(err => err.includes("timer:aliasedTimer"))).toBe(true);
+    expect(addedErrors.some(err => err.includes("multiple timer/worker call sites share symbol: timer:knownTimer (2 call sites)"))).toBe(true);
     expect(addedErrors.some(err => err.includes("timer:setTimeout@L"))).toBe(true);
     expect(addedErrors.some(err => err.includes("timer:setInterval@L"))).toBe(true);
     expect(addedErrors.some(err => err.includes("timer:setImmediate@L"))).toBe(true);

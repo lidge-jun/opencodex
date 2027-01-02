@@ -43,8 +43,17 @@ interface AstNode {
   left?: AstNode;
   right?: AstNode;
   init?: AstNode | null;
+  imported?: AstNode;
+  local?: AstNode;
+  specifiers?: AstNode[];
+  arguments?: AstNode[];
   computed?: boolean;
   [key: string]: unknown;
+}
+
+interface ScanReport {
+  readonly starters: string[];
+  readonly duplicateResourceSites: string[];
 }
 
 const STARTER_NAME_RE = /^(?:(?:start|register|install|schedule)[A-Z]|create[A-Z]\w*Maintenance$|sync[A-Z]\w*Activation$)/;
@@ -55,12 +64,18 @@ const JOB_NAME_RE = /^[a-z][a-z0-9-]*$/;
 const OWNER_TASK_RE = /^P\d+-\d+[a-z]?$/;
 const BLOCKER_ID_RE = /^[a-z][a-z0-9-]*$/;
 
-function lineAtOffset(source: string, offset: number): number {
+function locationAtOffset(source: string, offset: number): string {
   let line = 1;
+  let col = 1;
   for (let i = 0; i < offset && i < source.length; i += 1) {
-    if (source.charCodeAt(i) === 10) line += 1;
+    if (source.charCodeAt(i) === 10) {
+      line += 1;
+      col = 1;
+    } else {
+      col += 1;
+    }
   }
-  return line;
+  return `L${line}:${col}`;
 }
 
 function collectLocalFunctions(body: readonly AstNode[]): Set<string> {
@@ -71,17 +86,6 @@ function collectLocalFunctions(body: readonly AstNode[]): Set<string> {
     }
   }
   return locals;
-}
-
-function assignedName(parent: AstNode | null): string | null {
-  if (!parent) return null;
-  if (parent.type === "AssignmentExpression" && parent.left?.type === "Identifier" && parent.left.name) {
-    return parent.left.name;
-  }
-  if (parent.type === "VariableDeclarator" && parent.id?.type === "Identifier" && parent.id.name) {
-    return parent.id.name;
-  }
-  return null;
 }
 
 function memberPropertyName(callee: AstNode): string | null {
@@ -95,43 +99,118 @@ function memberPropertyName(callee: AstNode): string | null {
   return null;
 }
 
+function collectAliases(program: AstNode): Map<string, string> {
+  const aliases = new Map<string, string>();
+  walkAst(program, null, node => {
+    if (node.type === "ImportDeclaration" && Array.isArray(node.specifiers)) {
+      for (const spec of node.specifiers) {
+        if (spec.type === "ImportSpecifier" && spec.imported?.name && spec.local?.name && spec.imported.name !== spec.local.name) {
+          aliases.set(spec.local.name, spec.imported.name);
+        }
+      }
+      return;
+    }
+    if (node.type === "VariableDeclarator" && node.id?.type === "Identifier" && node.id.name && node.init) {
+      if (node.init.type === "Identifier" && node.init.name) {
+        aliases.set(node.id.name, node.init.name);
+      } else {
+        const prop = memberPropertyName(node.init);
+        if (prop) aliases.set(node.id.name, prop);
+      }
+    }
+  });
+  return aliases;
+}
+
+function resolveAlias(name: string, aliases: ReadonlyMap<string, string>): string {
+  let current = name;
+  const visited = new Set<string>();
+  while (aliases.has(current) && !visited.has(current)) {
+    visited.add(current);
+    current = aliases.get(current)!;
+  }
+  return current;
+}
+
+function assignedName(parent: AstNode | null): string | null {
+  if (!parent) return null;
+  if (parent.type === "AssignmentExpression" && parent.left?.type === "Identifier" && parent.left.name) {
+    return parent.left.name;
+  }
+  if (parent.type === "VariableDeclarator" && parent.id?.type === "Identifier" && parent.id.name) {
+    return parent.id.name;
+  }
+  return null;
+}
+
+function isResourceSymbol(symbol: string): boolean {
+  return symbol.startsWith("timer:") || symbol.startsWith("worker:");
+}
+
 function starterSymbolForCall(
   node: AstNode,
   parent: AstNode | null,
   localFunctions: ReadonlySet<string>,
+  aliases: ReadonlyMap<string, string>,
   source: string,
 ): string | null {
   const callee = node.callee;
   if (!callee) return null;
+  const loc = locationAtOffset(source, node.start ?? 0);
   const propName = memberPropertyName(callee);
   if (node.type === "NewExpression") {
-    const isWorker = (callee.type === "Identifier" && callee.name === "Worker") || propName === "Worker";
-    if (!isWorker) return null;
+    const resolvedId = callee.type === "Identifier" && callee.name ? resolveAlias(callee.name, aliases) : null;
+    if (resolvedId !== "Worker" && propName !== "Worker") return null;
     const target = assignedName(parent);
-    return target ? `worker:${target}` : `worker:<anonymous>@L${lineAtOffset(source, node.start ?? 0)}`;
+    return target ? `worker:${target}` : `worker:<anonymous>@${loc}`;
   }
   if (node.type !== "CallExpression") return null;
   if (callee.type === "Identifier" && callee.name) {
-    if (TIMER_CALLEES.has(callee.name)) {
+    const resolved = resolveAlias(callee.name, aliases);
+    if (TIMER_CALLEES.has(resolved)) {
       const target = assignedName(parent);
-      return target ? `timer:${target}` : `timer:${callee.name}@L${lineAtOffset(source, node.start ?? 0)}`;
+      return target ? `timer:${target}` : `timer:${resolved}@${loc}`;
     }
-    if (STARTER_NAME_RE.test(callee.name) && !localFunctions.has(callee.name)) {
-      return callee.name;
+    if (STARTER_NAME_RE.test(resolved) && !localFunctions.has(resolved)) {
+      return resolved;
     }
     return null;
   }
   if (propName) {
     if (TIMER_CALLEES.has(propName)) {
       const target = assignedName(parent);
-      return target ? `timer:${target}` : `timer:${propName}@L${lineAtOffset(source, node.start ?? 0)}`;
+      return target ? `timer:${target}` : `timer:${propName}@${loc}`;
     }
     if (callee.object?.type === "Identifier" && callee.object.name === "Bun" && propName === "sleep") {
-      return `timer:Bun.sleep@L${lineAtOffset(source, node.start ?? 0)}`;
+      return `timer:Bun.sleep@${loc}`;
     }
     if (STARTER_NAME_RE.test(propName)) return propName;
   }
   return null;
+}
+
+function starterSymbolsFromArguments(
+  node: AstNode,
+  localFunctions: ReadonlySet<string>,
+  aliases: ReadonlyMap<string, string>,
+  source: string,
+): string[] {
+  if (node.type !== "CallExpression" || !Array.isArray(node.arguments)) return [];
+  const results: string[] = [];
+  for (const arg of node.arguments) {
+    if (arg.type === "Identifier" && arg.name) {
+      const resolved = resolveAlias(arg.name, aliases);
+      if (TIMER_CALLEES.has(resolved)) {
+        results.push(`timer:${resolved}@${locationAtOffset(source, arg.start ?? node.start ?? 0)}`);
+      } else if (STARTER_NAME_RE.test(resolved) && !localFunctions.has(resolved)) {
+        results.push(resolved);
+      }
+      continue;
+    }
+    const prop = memberPropertyName(arg);
+    if (prop && STARTER_NAME_RE.test(prop)) results.push(prop);
+  }
+  return results;
 }
 
 function walkAst(
@@ -153,20 +232,39 @@ function walkAst(
   }
 }
 
-export function scanBackgroundLifecycleStarters(source: string, filename = "background-lifecycle.ts"): string[] {
+function scanBackgroundLifecycleReport(source: string, filename = "background-lifecycle.ts"): ScanReport {
   const parsed = parseSync(filename, source);
   if (parsed.errors.length > 0) {
     throw new Error(`failed to parse ${filename}: ${parsed.errors[0]?.message ?? "syntax error"}`);
   }
-  const program = parsed.program as unknown as { body: AstNode[] };
+  const program = parsed.program as unknown as AstNode & { body: AstNode[] };
   const localFunctions = collectLocalFunctions(program.body);
+  const aliases = collectAliases(program);
   const found = new Set<string>();
+  const resourceCounts = new Map<string, number>();
+  const record = (symbol: string): void => {
+    found.add(symbol);
+    if (isResourceSymbol(symbol)) {
+      resourceCounts.set(symbol, (resourceCounts.get(symbol) ?? 0) + 1);
+    }
+  };
   walkAst(program, null, (node, parent) => {
     if (node.type !== "CallExpression" && node.type !== "NewExpression") return;
-    const symbol = starterSymbolForCall(node, parent, localFunctions, source);
-    if (symbol) found.add(symbol);
+    const direct = starterSymbolForCall(node, parent, localFunctions, aliases, source);
+    if (direct) record(direct);
+    for (const argSymbol of starterSymbolsFromArguments(node, localFunctions, aliases, source)) {
+      record(argSymbol);
+    }
   });
-  return [...found].sort();
+  const duplicateResourceSites = [...resourceCounts.entries()]
+    .filter(([, count]) => count > 1)
+    .map(([symbol, count]) => `${symbol} (${count} call sites)`)
+    .sort();
+  return { starters: [...found].sort(), duplicateResourceSites };
+}
+
+export function scanBackgroundLifecycleStarters(source: string, filename = "background-lifecycle.ts"): string[] {
+  return scanBackgroundLifecycleReport(source, filename).starters;
 }
 
 function validateJobEntry(
@@ -233,7 +331,7 @@ export function validateBackgroundJobsLedger(raw: unknown, lifecycleSource: stri
     errors.push(`unsupported schemaVersion: ${String(ledger.schemaVersion)}`);
   }
   if (ledger.sourceFile !== "src/server/background-lifecycle.ts") {
-    errors.push(`sourceFile must be src/server/background-lifecycle.ts`);
+    errors.push("sourceFile must be src/server/background-lifecycle.ts");
   }
   if (!Array.isArray(ledger.jobs) || ledger.jobs.length === 0) {
     errors.push("jobs must be a non-empty array");
@@ -244,7 +342,11 @@ export function validateBackgroundJobsLedger(raw: unknown, lifecycleSource: stri
   for (let i = 0; i < ledger.jobs.length; i += 1) {
     validateJobEntry(ledger.jobs[i]!, i, seenNames, claimedSymbols, errors);
   }
-  const detected = new Set(scanBackgroundLifecycleStarters(lifecycleSource));
+  const report = scanBackgroundLifecycleReport(lifecycleSource);
+  for (const dup of report.duplicateResourceSites) {
+    errors.push(`multiple timer/worker call sites share symbol: ${dup}`);
+  }
+  const detected = new Set(report.starters);
   for (const symbol of detected) {
     if (!claimedSymbols.has(symbol)) {
       errors.push(`unowned background job starter in src/server/background-lifecycle.ts: ${symbol}`);
