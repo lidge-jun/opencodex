@@ -18,7 +18,8 @@ import { contextPrincipalIdOf } from "../auth-cors";
 import { isThreadSpawnRequest } from "../effort-policy";
 import { parseSyntheticRowId } from "../fast-row";
 import { providerCapabilityRefusal } from "../provider-capability-refusal";
-import { admitParsedJsonRequestBody, readJsonRequestBody, resolveInboundBodyLimitBytes, takeParsedRequestBody } from "../request-decompress";
+import { readIngressJsonBody } from "../internal-json-request";
+import { resolveInboundBodyLimitBytes } from "../request-decompress";
 import { observeCacheDiagnosticInbound, type RequestLogContext } from "../request-log";
 import { promotePromptCacheKeySession, sessionLaneIdFromRequest } from "../request-log-conversation";
 import { redactHostedImageDisplayPaths } from "../responses-hosted-image-display";
@@ -86,9 +87,7 @@ async function readIngressBodyAndProvenance(
   const { options, config, req, logCtx } = requestContext;
   let body: unknown;
   try {
-    const limit = resolveInboundBodyLimitBytes(config.maxInboundBodyBytes);
-    const attached = takeParsedRequestBody(req);
-    body = attached ? admitParsedJsonRequestBody(attached.body, limit, options.translatorBudget) : await readJsonRequestBody(req, options.translatorBudget, limit);
+    body = await readIngressJsonBody(req, options.translatorBudget, resolveInboundBodyLimitBytes(config.maxInboundBodyBytes));
   } catch (err) {
     if (options.abortSignal?.aborted || req.signal.aborted) return clientCancelledResponse();
     return decodeRequestErrorResponse(err, "responses");

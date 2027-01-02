@@ -268,6 +268,13 @@ function createDelegate(provider: OcxProviderConfig, zedProvider: ZedProvider, c
   return createOpenAIChatAdapter(config);
 }
 
+function zedDelegateLogFields(built: AdapterRequest): Pick<AdapterRequest, "reasoningLog" | "tierLog"> {
+  return {
+    ...(built.reasoningLog ? { reasoningLog: built.reasoningLog } : {}),
+    ...(built.tierLog ? { tierLog: built.tierLog } : {}),
+  };
+}
+
 export function createZedAdapter(provider: OcxProviderConfig, cacheRetention?: AnthropicCacheRetention): ProviderAdapter {
   let delegate: ZedDelegate | undefined;
   let credentials: ZedCredentials | undefined;
@@ -388,7 +395,7 @@ export function createZedAdapter(provider: OcxProviderConfig, cacheRetention?: A
         model: parsed.modelId,
         provider_request: providerRequest,
       }),
-      ...(built.tierLog ? { tierLog: built.tierLog } : {}),
+      ...zedDelegateLogFields(built),
     };
   };
 

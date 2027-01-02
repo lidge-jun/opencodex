@@ -1,7 +1,7 @@
 // MiniMax Code config export.
 import type { ExportContext } from "./contracts";
 import { exportModelRecord } from "./model-metadata";
-import { sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
+import { keepReasoningLevels } from "../../reasoning-effort";
 import { OPENCODE_PROVIDER_ID, LOOPBACK_API_KEY_PLACEHOLDER } from "./constants";
 import { providerExport } from "./provider-exports";
 
@@ -36,7 +36,7 @@ export function buildMcodeClientConfig(ctx: ExportContext): McodeGeneratedConfig
     const entry: McodeModelEntry = {};
     if (context !== undefined) entry.limit = { context };
     // `none` is an internal Codex catalog sentinel, not an MCode effort.
-    const efforts = sanitizeCodexReasoningEfforts(model.reasoningEfforts)
+    const efforts = keepReasoningLevels(model.reasoningEfforts)
       ?.filter(effort => effort !== "none");
     if (efforts && efforts.length > 0) entry.thinking = { effortOptions: efforts };
     return entry;

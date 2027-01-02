@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { chatCompletionsToResponsesBody } from "../../src/chat/inbound";
+import { effortFromOutputConfig } from "../../src/claude/inbound-model-options";
 import { responsesRequestSchema } from "../../src/responses/schema";
+import {
+  extractLatestConfigurationUpdateEffort,
+  normalizeConfigurationUpdateEffort,
+} from "../../src/server/responses/configuration-update-effort";
 
 function chat(extra: Record<string, unknown>): Record<string, unknown> {
   return { model: "m", messages: [{ role: "user", content: "hi" }], ...extra };
@@ -43,12 +48,29 @@ describe("F7 explicit reasoning disable survives the Chat boundary", () => {
   });
 
   test("an unknown effort is still ignored rather than forwarded", () => {
-    const body = chatCompletionsToResponsesBody(chat({ reasoning_effort: "turbo" }));
-    expect(reasoningOf(body)?.effort).toBeUndefined();
+    for (const invalid of ["Bad Name", "auto", "enabled"]) {
+      const body = chatCompletionsToResponsesBody(chat({ reasoning_effort: invalid }));
+      expect(reasoningOf(body)?.effort).toBeUndefined();
+    }
   });
 
   test("omitting an effort entirely still produces no effort", () => {
     const body = chatCompletionsToResponsesBody(chat({}));
     expect(reasoningOf(body)?.effort).toBeUndefined();
+  });
+
+  test("new reasoning levels survive Chat inbound, Claude output_config, and configuration_update normalization", () => {
+    expect(reasoningOf(chatCompletionsToResponsesBody(chat({ reasoning_effort: "future" })))?.effort).toBe("future");
+    expect(reasoningOf(chatCompletionsToResponsesBody(chat({ reasoning: { effort: "turbo" } })))?.effort).toBe("turbo");
+    expect(reasoningOf(chatCompletionsToResponsesBody(chat({ reasoning_effort: "Bad Name", reasoning: { effort: "future" } })))?.effort).toBe("future");
+    expect(effortFromOutputConfig({ effort: "future" })).toBe("future");
+    expect(effortFromOutputConfig({ effort: "auto" })).toBeUndefined();
+    expect(effortFromOutputConfig({ effort: "Bad Name" })).toBeUndefined();
+    expect(normalizeConfigurationUpdateEffort("future")).toBe("future");
+    expect(normalizeConfigurationUpdateEffort("  FUTURE ")).toBe("future");
+    expect(normalizeConfigurationUpdateEffort("auto")).toBeUndefined();
+    expect(extractLatestConfigurationUpdateEffort({
+      input: [{ type: "configuration_update", reasoning: { effort: "future" } }],
+    })).toBe("future");
   });
 });

@@ -105,10 +105,9 @@ export function localInferenceDestination(
     return { origin: `http://127.0.0.1:${listenerPort}`, port: listenerPort, requiresAdmissionToken: false };
   }
   const hostname = config?.hostname;
-  // A loopback bind keeps the byte-identical string every call site wrote before this module
-  // existed, including the `localhost`/`::1` spellings that `probeHostname` would preserve.
   if (isLoopbackHostname(hostname)) {
-    return { origin: `http://127.0.0.1:${publicPort}`, port: publicPort, requiresAdmissionToken: false };
+    const host = hostname?.includes(":") ? probeHostname(hostname) : "127.0.0.1";
+    return { origin: `http://${host}:${publicPort}`, port: publicPort, requiresAdmissionToken: false };
   }
   // `probeHostname` turns every all-zero spelling into 127.0.0.1 and brackets a bare IPv6
   // literal; `shouldInjectApiAuthHeader` is the existing encoding of "this bind demands a

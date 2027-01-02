@@ -331,4 +331,24 @@ describe("kiro native reasoning effort — probed Claude models", () => {
       expect(content(body)).toContain("<thinking_mode>enabled</thinking_mode>");
     }
   });
+
+  test("emulated Kiro models record default reasoningLog when a new level emits no thinking tags", async () => {
+    const { createKiroAdapter } = await import("../../../src/adapters/kiro/adapter");
+    const adapter = createKiroAdapter({
+      adapter: "kiro", baseUrl: "https://q.us-east-1.amazonaws.com", apiKey: "ksk_fixture",
+      modelReasoningEfforts: { "claude-sonnet-4.5": ["high", "future"], "claude-opus-5": ["high", "future"] },
+    });
+    const req = (modelId: string, reasoning: string) => adapter.buildRequest({
+      modelId, stream: true, options: { reasoning, maxOutputTokens: 1000 },
+      context: { messages: [{ role: "user", content: "solve", timestamp: 0 }] },
+    }, { headers: new Headers(), translatorBudget: {} as never });
+    const emulated = await req("claude-sonnet-4.5", "future");
+    expect(emulated.reasoningLog).toEqual({ effectiveEffort: "default" });
+    expect(content(JSON.parse(emulated.body))).toBe("solve");
+    const emulatedKnown = await req("claude-sonnet-4.5", "high");
+    expect(emulatedKnown.reasoningLog).toBeUndefined();
+    const native = await req("claude-opus-5", "future");
+    expect(native.reasoningLog).toBeUndefined();
+    expect(JSON.parse(native.body).additionalModelRequestFields).toEqual({ output_config: { effort: "future" } });
+  });
 });

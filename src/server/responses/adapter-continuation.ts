@@ -69,6 +69,7 @@ import {
 } from "../../lib/response-body-inactivity";
 import { providerStallTimeoutSec, resolveStallTimeoutMs } from "../../stall-timeout";
 import { guardTerminalEventStream } from "./terminal-guard";
+import { releaseSettledRequestBody } from "./adapter-send";
 
 /** One responsibility of the Responses request pipeline; state owners are explicit. */
 export function createAdapterContinuations(
@@ -264,9 +265,7 @@ export function createAdapterContinuations(
       // const for the fetch callback and finally below — a `let` read inside a nested
       // function keeps its undefined half, which would break the byte-identical replay.
       const builtContinuationRequest = continuationRequest;
-      const continuationEstimate = typeof builtContinuationRequest.usageLog?.inputTokens === "number"
-        ? builtContinuationRequest.usageLog.inputTokens
-        : undefined;
+      const continuationEstimate = builtContinuationRequest.usageLog?.inputTokens;
       const commit = (physicalRecovery?: AttemptRecoveryKind): void => {
         const adapter = transportState.activeAdapter.name;
         if (replay) replay(builtContinuationRequest, adapter, physicalRecovery);
@@ -893,6 +892,7 @@ export function createAdapterContinuations(
             guarded => transportState.activeAdapter.parseResponse!(guarded, translatorBudget, logCtx.activeTierMetadata));
         for await (const event of events) {
           observeSpend?.(event);
+          releaseSettledRequestBody(transportState, event);
           yield projectFailure(event, current);
         }
       };

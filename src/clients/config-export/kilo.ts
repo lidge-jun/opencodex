@@ -5,7 +5,7 @@ import type { ExportContext, OpencodeLaunchEnv } from "./contracts";
 import {
   KILO_API_KEY_ENV_REF,
   KILO_CONFIG_SCHEMA,
-  OPENCODE_PROVIDER_BLOCK_DEFAULT_CONFIG,
+  LOOPBACK_API_KEY_PLACEHOLDER,
   OPENCODE_PROVIDER_ID,
 } from "./constants";
 import {
@@ -79,7 +79,6 @@ export function kiloConfigPath(env: OpencodeLaunchEnv = process.env, home: strin
 }
 
 function kiloProviderBlock(ctx: ExportContext): KiloProviderBlock {
-  const config = ctx.config ?? OPENCODE_PROVIDER_BLOCK_DEFAULT_CONFIG;
   const models = exportModelRecord<KiloModelEntry>(ctx.models, (model, context) => {
     const entry: KiloModelEntry = { name: exportModelLabel(model), ...legacyReasoningMetadata(model) };
     const limit = opencodeModelLimit(model, context);
@@ -89,11 +88,11 @@ function kiloProviderBlock(ctx: ExportContext): KiloProviderBlock {
     if (capabilities) Object.assign(entry, capabilities);
     return entry;
   });
-  const headers = proxyAdmissionHeaders(config, KILO_API_KEY_ENV_REF);
+  const headers = proxyAdmissionHeaders(ctx, KILO_API_KEY_ENV_REF);
   return {
     npm: "@ai-sdk/openai-compatible",
     name: "OpenCodex",
-    options: headers ? { baseURL: ctx.baseUrl, headers } : { baseURL: ctx.baseUrl, apiKey: KILO_API_KEY_ENV_REF },
+    options: headers ? { baseURL: ctx.baseUrl, headers } : { baseURL: ctx.baseUrl, apiKey: ctx.keylessInference ? LOOPBACK_API_KEY_PLACEHOLDER : KILO_API_KEY_ENV_REF },
     models,
   };
 }

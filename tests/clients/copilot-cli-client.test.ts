@@ -53,9 +53,15 @@ describe("GitHub Copilot client integration", () => {
     // Sorted by the proxy selector, which is both the row id and the name the CLI
     // sends upstream: the one value unique per routed model.
     expect(doc.models).toEqual([
-      { id: "mock/alpha", provider: "opencodex", wireModel: "mock/alpha", maxPromptTokens: 200000 },
+      { id: "mock/alpha", provider: "opencodex", wireModel: "mock/alpha", maxContextWindowTokens: 200000 },
       { id: "mock/beta", provider: "opencodex", wireModel: "mock/beta" },
     ]);
+    const bounded = buildGithubCopilotClientConfig({ ...context, models: [150000, 198000].map(maxInputTokens => ({
+      ...context.models[1]!, namespaced: "mock/" + maxInputTokens, maxInputTokens, maxTokens: 32000, inputModalities: ["text", "image"],
+    })) });
+    expect(bounded.models).toMatchObject([150000, 168000].map(maxPromptTokens => ({
+      maxPromptTokens, maxOutputTokens: 32000, capabilities: { supports: { vision: true } },
+    })));
     const exported = buildClientConfigText("github-copilot", context);
     expect(exported.format).toBe("json");
     expect(exported.mediaType).toContain("application/json");

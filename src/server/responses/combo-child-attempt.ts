@@ -17,7 +17,7 @@ import { AdmissionModelDeniedError, admissionModelDeniedResponse, earliestReopen
 import { applyDroidResponsesReasoningDefault } from "../droid-reasoning-default";
 import { supportedLadderFor } from "../effort-policy";
 import { bindLinkTurnChild } from "../link-turn";
-import { markInternalRequestBody } from "../request-decompress";
+import { createInternalJsonRequest } from "../internal-json-request";
 import { beginRequestAttempt, finishRequestAttempt, recordAttemptRequestedEffort, sealRequestAttemptIdentity, type RequestLogContext } from "../request-log";
 import { sealedCredentialRefusals } from "../request-log-attempt-recovery";
 import { linkRequestSessionLane } from "../request-log-conversation";
@@ -256,8 +256,8 @@ function buildComboChildRequest(args: { admitted: ComboAdmittedState; pick: Comb
       delete childBody.reasoning_effort; delete childBody.thinking_budget; delete childBody.thinking;
     }
   }
-  const childRequest = new Request(req.url, { method: req.method, headers: buildComboChildHeaders(req.headers), body: JSON.stringify(childBody) });
-  linkRequestSessionLane(req, markInternalRequestBody(childRequest));
+  const childRequest = createInternalJsonRequest(req.url, { method: req.method, headers: buildComboChildHeaders(req.headers) }, childBody);
+  linkRequestSessionLane(req, childRequest);
   return childRequest;
 }
 

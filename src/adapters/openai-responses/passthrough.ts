@@ -1,5 +1,6 @@
 import { preSend } from "../../server/responses/pre-send";
 import { ContinuationReplayRequiredError } from "../../responses/continuation-replay-required";
+import { captureOutboundBodyFacts } from "../../responses/outbound-body-facts";
 import { truncationReasonFor } from "../../responses/truncated-stop-reason";
 import { normalizeRoutedAgentMessages } from "../routed-agent-messages";
 import { frameCompactionHistory } from "../../responses/compaction-history-framing";
@@ -43,11 +44,7 @@ import {
   normalizeXaiToolParameters,
   XaiToolSchemaCompatibilityError,
 } from "../xai-tool-schema";
-import {
-  captureServiceTier,
-  createAdapterTierMetadata,
-  emittedFastWire,
-} from "../../providers/fastwire";
+import { captureServiceTier, createAdapterTierMetadata, emittedFastWire } from "../../providers/fastwire";
 import { dropResponsesReasoningInputItems, mapRoutedResponsesReasoningEffort, normalizeConfiguredReasoningSummaryDelivery, sanitizeReasoningInputContent, stripDisabledReasoningSummaries, stripDisabledVerbosity, stripInternalReasoningEnabled, stripNoneReasoningSummary, stripUnsupportedReasoningSummaryDelivery } from "./reasoning";
 import { repairUrlCitationAnnotations, scrubOcxCompactionItems, stripUnsupportedOutputInclude, stripArkKimiOrphanCipher, stripCanonicalOnlyChatgptTopLevelFields, stripCanonicalOnlyInputItems, stripCanonicalOnlyToolFields, stripCanonicalOnlyTopLevelFields, stripInternalChatMessageMetadataPassthrough, stripInvalidItemIds, stripItemIdsWhenUnstored, stripProviderInputItemMetadata, stripRejectedSamplingParams } from "./request-strips";
 import { notePlaintextReasoningDropped } from "./plaintext-reasoning-notice";
@@ -571,7 +568,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         method: "POST",
         headers,
         body,
-        outboundServiceTier: captureServiceTier(body, wireBody),
+        outboundServiceTier: captureServiceTier(body, wireBody), outboundBodyFacts: captureOutboundBodyFacts(body, wireBody),
         hostedToolSubstitutions,
         ...(isPlainObject(wireBody) && typeof wireBody.model === "string" ? { outboundModelId: wireBody.model } : {}),
         ...(outboundPreviousResponseId ? { outboundPreviousResponseId } : {}),

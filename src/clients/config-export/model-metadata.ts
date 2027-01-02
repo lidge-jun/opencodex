@@ -2,9 +2,8 @@
 import { getModelMetadata, resolveMetadataProvider } from "../../generated/model-metadata";
 import { SCHEMA_REQUIRED_OUTPUT_BUDGET } from "./constants";
 import { expandFastExportModels } from "./fast-models";
-import { sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
-import type { OpencodeCatalogModel, ExportModel, ExportClientId, ManagedContribution } from "./contracts";
-import type { OcxConfig } from "../../types";
+import { keepReasoningLevels } from "../../reasoning-effort";
+import type { ExportContext, OpencodeCatalogModel, ExportModel, ExportClientId, ManagedContribution } from "./contracts";
 import { shouldInjectApiAuthHeader } from "../../codex/inject";
 
 
@@ -27,18 +26,27 @@ export function outputBudgetFor(context: number, model: OpencodeCatalogModel): n
 }
 
 /** Known model output limit without the schema stand-in, clamped to context. */
-export function knownOutputBudget(context: number, model: OpencodeCatalogModel): number | undefined {
+export function knownOutputBudget(context: number | undefined, model: OpencodeCatalogModel): number | undefined {
   const provider = model.provider ?? "";
   const metadata = getModelMetadata(resolveMetadataProvider(provider) ?? provider, model.id ?? model.namespaced);
   const limit = authoritativeContextWindow(model.maxTokens)
     ?? authoritativeContextWindow(metadata?.maxTokens);
-  return limit === undefined ? undefined : Math.min(limit, context);
+  return limit === undefined || context === undefined ? limit : Math.min(limit, context);
 }
 
 /** Input limits are optional: unlike output, a missing limit needs no schema fallback. */
 export function inputBudgetFor(context: number, model: OpencodeCatalogModel): number | undefined {
   const limit = authoritativeContextWindow(model.maxInputTokens);
-  return limit === undefined ? undefined : Math.min(limit, context);
+  return limit === undefined || context === undefined ? limit : Math.min(limit, context);
+}
+
+export function copilotTokenLimits(model: ExportModel, context: number | undefined) {
+  const output = knownOutputBudget(context, model);
+  const input = authoritativeContextWindow(model.maxInputTokens);
+  if (context !== undefined && output === context) return { prompt: undefined, output };
+  const remaining = context !== undefined && output !== undefined ? context - output : undefined;
+  const prompt = input === undefined ? remaining : Math.min(input, remaining ?? context ?? input);
+  return { prompt, output };
 }
 
 export function opencodeModelLimit(model: OpencodeCatalogModel, context: number | undefined) {
@@ -70,7 +78,7 @@ export function inputModalitiesForClient(
 
 /** Effort ladder a ZCode surface can offer as picker values, or undefined when the row has nothing selectable. */
 export function zcodeSelectableEfforts(efforts: readonly string[] | undefined): string[] | undefined {
-  const selectable = sanitizeCodexReasoningEfforts(efforts)?.filter(effort => effort !== "none");
+  const selectable = keepReasoningLevels(efforts)?.filter(effort => effort !== "none");
   return selectable && selectable.length > 0 ? selectable : undefined;
 }
 
@@ -134,8 +142,9 @@ export function exportModelList<T>(models: readonly ExportModel[], project: Mode
 }
 
 /** Extra headers a non-loopback bind needs, or nothing on loopback. */
-export function proxyAdmissionHeaders(config: OcxConfig | undefined, envRef: string): Record<string, string> | undefined {
-  return shouldInjectApiAuthHeader(config) ? { "x-opencodex-api-key": envRef } : undefined;
+export function proxyAdmissionHeaders({ config, keylessInference }: Pick<ExportContext, "config" | "keylessInference">, envRef: string): Record<string, string> | undefined {
+  const required = keylessInference === undefined ? shouldInjectApiAuthHeader(config) : !keylessInference;
+  return required ? { "x-opencodex-api-key": envRef } : undefined;
 }
 
 /** One fragment at `path`, built from this client's own document. */

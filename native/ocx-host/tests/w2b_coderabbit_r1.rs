@@ -388,8 +388,15 @@ async fn r1_08_final_target_pre_output_sse_failure_cools_it() {
     let p2 = sse_overload(Arc::clone(&h2), None).await;
     let server = spawn_host(&home, make_host_config(p1, p2)).await;
 
-    let (st, _, _) = post_turn(server.port(), "combo-fast", true).await;
-    assert_eq!(st, StatusCode::OK); // live SSE relay of p2's failure
+    let (st, headers, body) = post_turn(server.port(), "combo-fast", true).await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(headers["content-type"], "application/json");
+    let error = &serde_json::from_slice::<Value>(&body).unwrap()["error"];
+    assert_eq!(error["code"], "server_is_overloaded");
+    assert_eq!(error["type"], "server_error");
+    assert!(error["message"].as_str().unwrap().contains("busy"));
+    let logs = get_admin_json(server.port(), "/api/logs").await;
+    assert_eq!(logs["logs"][0]["terminalSource"], "synthetic");
     assert_eq!(hits(&h1, &h2), (1, 1));
 
     // Both pre-output failures cooled: refused locally with no upstream send.

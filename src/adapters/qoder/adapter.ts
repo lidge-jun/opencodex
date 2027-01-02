@@ -1,6 +1,7 @@
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../types";
 import { fileURLToPath } from "node:url";
 import type { AdapterRequest, ProviderAdapter } from "../base";
+import { mappedReasoningLogForNewLevel } from "../reasoning-controls";
 import { mapReasoningEffort } from "../../reasoning-effort";
 import { buildSystemPrompt, MAX_TOOL_BLOCK_STARTS } from "../coding-agent/protocol";
 import { buildCodingAgentToolCatalog, CodingAgentToolCatalogError } from "../coding-agent/tool-catalog";
@@ -503,6 +504,11 @@ export function createQoderAdapter(provider: OcxProviderConfig, deps: QoderAdapt
       let classifiedFailureReason: QoderRecoverableNoticeReason | undefined;
       const turnAbort = new AbortController();
       const abortSignal = incoming.abortSignal ? AbortSignal.any([incoming.abortSignal, turnAbort.signal]) : turnAbort.signal;
+      const reasoningLog = mappedReasoningLogForNewLevel(
+        prepared.options.reasoning,
+        mapReasoningEffort(provider, prepared.modelId, prepared.options.reasoning),
+        "reasoning_effort",
+      );
       await runCodingAgentTurn({
           profiles: QODER_PROFILES,
           conversationInput: (request, options) => {
@@ -517,7 +523,13 @@ export function createQoderAdapter(provider: OcxProviderConfig, deps: QoderAdapt
           }),
           provider,
           parsed: prepared,
-          incoming: { ...incoming, abortSignal },
+          incoming: {
+            ...incoming,
+            abortSignal,
+            ...(incoming.onReasoningLog ? {
+              onPhysicalSend(send) { incoming.onReasoningLog?.(reasoningLog); incoming.onPhysicalSend?.(send); },
+            } : {}),
+          },
           emit: guardQoderScaffolding(suppressQoderErrorPreamble(emit, () => classifiedFailureReason), () => turnAbort.abort()),
           buildArgs: (_profile, req, prov) => buildQoderArgs(req, prov),
           buildEnv: (profile, apiKey) => buildQoderChildEnv(profile as QoderProfile, apiKey, system),

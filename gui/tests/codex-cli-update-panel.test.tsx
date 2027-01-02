@@ -66,6 +66,26 @@ test("nothing is read until Check, and a refused plan never offers Apply", async
   expect(host.textContent).toContain("OpenCodex does not manage this installation");
   expect(host.textContent).toContain("A version manager");
   expect(button(host, "Update Codex CLI")).toBeUndefined();
+
+  serve(() => Response.json(plan({
+    applicable: false, planId: null, refusal: "blocked_active_session", command: null,
+    session: { state: "active", matches: 2 },
+  })));
+  await click(button(host, "Check for update"));
+  expect(host.textContent).toContain("Codex processes");
+  expect(host.textContent).toContain("2 running");
+  expect(host.textContent).toContain("quit the Codex desktop app");
+  expect(host.textContent).not.toContain("using this installation");
+  expect(button(host, "Update Codex CLI")).toBeUndefined();
+  expect(requests.map(r => r.method)).toEqual(["GET", "GET"]);
+
+  serve(() => Response.json(plan({
+    applicable: false, planId: null, refusal: "blocked_active_session", command: null,
+    session: { state: "active", matches: null },
+  })));
+  await click(button(host, "Check for update"));
+  expect(host.textContent).toContain("quit the Codex desktop app");
+  expect(host.textContent).not.toContain("1 running");
 });
 
 test("Apply stays disabled until the operator confirms, then posts the shown plan and polls to the result", async () => {
@@ -281,7 +301,7 @@ test("a connected dashboard shows where to run the update and reads nothing", as
 });
 
 test("a permission check that took too long invites another try only when nothing was installed", async () => {
-  for (const [status, retry] of [["refused", true], ["ambiguous", false]] as const) {
+  for (const [status, retry] of [["refused", true], ["not_applied", false], ["ambiguous", false]] as const) {
     serve((url) => url.endsWith("/plan") ? Response.json(plan())
       : Response.json({ job: job({ status, ownerState: "finished", outcome: status, reason: "permission_check_timeout" }) }, { status: 202 }));
     const host = await mount();
@@ -296,10 +316,18 @@ test("a permission check that took too long invites another try only when nothin
 });
 
 test("an update that ends with one of these reasons says the same, and shows the command only where it helps", async () => {
-  for (const [reason, shown, command] of [["target_unresolved", "make sure that no update is running, close Codex", true], ["node_unsupported", "make sure that no update is running, close Codex", true],
-    ["node_not_trusted", "Codex was not updated", false], ["target_unverified", "Do not install it by hand", false]] as const) {
+  for (const [status, reason, shown, command] of [
+    ["refused", "target_unresolved", "make sure that no update is running, close Codex", true],
+    ["refused", "node_unsupported", "make sure that no update is running, close Codex", true],
+    ["refused", "node_not_trusted", "Codex was not updated", false],
+    ["refused", "target_unverified", "Do not install it by hand", false],
+    ["refused", "blocked_active_session", "quit the Codex desktop app", false],
+    ["refused", "blocked_process_state_unknown", "could not be checked", false],
+    ["not_applied", "blocked_active_session", "quit the Codex desktop app", false],
+    ["not_applied", "blocked_process_state_unknown", "could not be checked", false],
+  ] as const) {
     serve((url) => url.endsWith("/plan") ? Response.json(plan())
-      : Response.json({ job: job({ status: "refused", ownerState: "finished", outcome: "refused", reason }) }, { status: 202 }));
+      : Response.json({ job: job({ status, ownerState: "finished", outcome: status, reason }) }, { status: 202 }));
     const host = await mount();
     await click(button(host, "Check for update"));
     expect(host.textContent).toContain("npm install -g");
@@ -307,6 +335,11 @@ test("an update that ends with one of these reasons says the same, and shows the
     await click(button(host, "Update Codex CLI"));
     expect(host.textContent).toContain(shown);
     expect(host.textContent?.includes("npm install -g")).toBe(command);
+    if (reason === "blocked_active_session" || reason === "blocked_process_state_unknown") {
+      expect(host.textContent).not.toContain("None running");
+      expect(host.textContent).toContain(reason);
+      expect(button(host, "Check for update")!.disabled).toBe(false);
+    }
     await act(async () => { root!.unmount(); });
     root = undefined;
   }

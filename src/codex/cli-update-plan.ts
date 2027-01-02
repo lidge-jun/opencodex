@@ -11,8 +11,8 @@ import { CODEX_CLI_TRANSPORT_ENV_KEYS } from "../update/codex-cli-update-launch-
 import { CODEX_CLI_REGISTRY, isSha512Integrity, codexCliArtifactSetAsync, codexCliArtifactSetDigest, type CodexCliArtifactSet } from "./cli-update-artifacts";
 export { CODEX_CLI_REGISTRY } from "./cli-update-artifacts";
 import { windowsCodexCliPlanEvidence, windowsCodexCliToolchainDigest, withWindowsCodexCliPlanToolchain } from "./cli-windows-plan-provenance";
-import { windowsCliApplyPrefixSupported } from "./cli-update-job-store-windows";
-import { checkWindowsInstallNamespace, type WindowsInstallNamespaceCheck } from "./cli-update-windows-observation";
+import { evaluateWindowsApplyRefusal } from "./cli-update-windows-toolchain";
+import { measureWindowsUpdateStepAsync, withWindowsCodexUpdateTiming } from "./cli-update-windows-timing";
 import { mayLackImportOption, nodeWithoutImportOption, npmNodeUnsupported, windowsNpmExecutionArgs } from "./windows-npm-execution";
 import { redactUserPath } from "../lib/redact";
 import {
@@ -347,19 +347,21 @@ export async function removeNpmConfigIsolation(dir: string, options: {
   sleep?: (milliseconds: number) => Promise<void>;
   backoffMs?: readonly number[];
 } = {}): Promise<boolean> {
-  const remove = options.remove ?? (path => rmSync(path, { recursive: true, force: true }));
-  const sleep = options.sleep ?? (milliseconds => Bun.sleep(milliseconds));
-  const backoff = options.backoffMs ?? NPM_ISOLATION_REMOVE_BACKOFF_MS;
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      remove(dir);
-      return true;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException | null)?.code;
-      if (attempt >= backoff.length || code === undefined || !NPM_ISOLATION_TRANSIENT_REMOVE_CODES.has(code)) return false;
-      await sleep(backoff[attempt]!);
+  return measureWindowsUpdateStepAsync("isolation_rm", async () => {
+    const remove = options.remove ?? (path => rmSync(path, { recursive: true, force: true }));
+    const sleep = options.sleep ?? (milliseconds => Bun.sleep(milliseconds));
+    const backoff = options.backoffMs ?? NPM_ISOLATION_REMOVE_BACKOFF_MS;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        remove(dir);
+        return true;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException | null)?.code;
+        if (attempt >= backoff.length || code === undefined || !NPM_ISOLATION_TRANSIENT_REMOVE_CODES.has(code)) return false;
+        await sleep(backoff[attempt]!);
+      }
     }
-  }
+  });
 }
 
 /** Registry-pinned, config-isolated argv for one npm call. */
@@ -628,7 +630,7 @@ const NOT_EVALUATED: CodexCliUpdateSession = Object.freeze({ state: "not-evaluat
 // never be updated by this workflow does not pay for an enumeration, and the reported refusal is the
 // decisive one rather than whichever check happened to run first.
 export async function createCodexCliUpdatePlan(deps: CodexCliUpdatePlanDeps = {}): Promise<CodexCliUpdatePlan> {
-  return withWindowsOwnerAclTimeouts(() => createPlan(deps));
+  return withWindowsCodexUpdateTiming("plan", () => withWindowsOwnerAclTimeouts(() => createPlan(deps)));
 }
 async function createPlan(deps: CodexCliUpdatePlanDeps): Promise<CodexCliUpdatePlan> {
   const channel: CodexCliUpdateChannel = deps.channel ?? "latest";
@@ -765,20 +767,4 @@ async function createPlan(deps: CodexCliUpdatePlanDeps): Promise<CodexCliUpdateP
     installContentDigest: report.installContentDigest,
     command: codexCliUpdateCommand(target.version),
   });
-}
-
-/** Decide whether a verified Windows x64 prefix can apply, surfacing readback-limit and timeout refusals distinctly. */
-export async function evaluateWindowsApplyRefusal(
-  prefix: string,
-  deps: {
-    readonly checkNamespace?: (prefix: string) => WindowsInstallNamespaceCheck;
-    readonly prefixSupported?: (prefix: string) => Promise<boolean>;
-    readonly timedOut?: () => boolean;
-  } = {},
-): Promise<CodexCliUpdateRefusal | null> {
-  const namespace = (deps.checkNamespace ?? checkWindowsInstallNamespace)(prefix);
-  if (namespace === "installation_readback_limit") return "installation_readback_limit";
-  if (namespace !== "supported") return "windows_apply_disabled";
-  if (await (deps.prefixSupported ?? windowsCliApplyPrefixSupported)(prefix)) return null;
-  return (deps.timedOut ?? windowsOwnerAclTimedOut)() ? "permission_check_timeout" : "windows_apply_disabled";
 }

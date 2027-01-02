@@ -78,6 +78,15 @@ test.each(["hermes", "commandcode"])("warm %s export uses alias keys without tou
   expect(witness()).toEqual(before); expect(JSON.stringify(config)).toBe(configBefore);
   expect(network).not.toHaveBeenCalled();
 });
+test("manual client exports reject every loopback-only writer on a wildcard bind before discovery", async () => {
+  config.hostname = "0.0.0.0";
+  for (const client of ["pi", "omp", "kimi", "gajae", "dsh", "dsh-tui", "mcode", "zcode", "commandcode", "prime", "aside", "omo", "cline", "gentle-shell"]) {
+    const response = await api("/api/client-config?client=" + client);
+    expect([client, response.status, (await response.json()).reason]).toEqual([client, 400, "non_loopback"]);
+  }
+  expect(network).not.toHaveBeenCalled();
+});
+
 test("stale passive export cannot refresh the snapshot", async () => {
   await warm(); config.providers.acme!.modelAliases = { "vendor/model-x": "renamed" };
   const before = witness();

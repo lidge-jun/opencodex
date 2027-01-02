@@ -18,6 +18,7 @@ import {
   withCors,
   withManagementCors,
 } from "../auth-cors";
+import { readBoundedResponseBytes } from "../../lib/bounded-body";
 
 // Header-safe by construction: a key id reaches a response header, so anything outside this
 // class could inject a header break or a control character into a response we control.
@@ -28,32 +29,8 @@ export const REMOTE_WORKSPACE_PAIRING_BODY_LIMIT = 32 * 1024;
 // `req.text()` cannot express that: it buffers to completion first, so a caller who omits
 // Content-Length or uses chunked framing decides how much memory the process spends.
 export async function readBoundedRequestText(req: Request, limit: number): Promise<string | null> {
-  const body = req.body;
-  if (!body) return "";
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value || value.byteLength === 0) continue;
-      total += value.byteLength;
-      if (total > limit) return null;
-      chunks.push(value);
-    }
-  } finally {
-    // Cancel rather than only releasing the lock: on the reject path the peer may still be
-    // sending, and an uncancelled body keeps that transfer alive.
-    await reader.cancel().catch(() => {});
-  }
-  const joined = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    joined.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(joined);
+  const { bytes, oversized } = await readBoundedResponseBytes(req, { maxBytes: limit });
+  return oversized ? null : new TextDecoder().decode(bytes);
 }
 
 /**

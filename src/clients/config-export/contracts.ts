@@ -1,7 +1,7 @@
 // Shared client export contracts.
 import type { ExportClientId } from "../client-ids";
 export type { ExportClientId } from "../client-ids";
-import { canonicalizeReasoningEfforts } from "../../reasoning-effort";
+import { canonicalizeListedReasoningLevels } from "../../reasoning-effort";
 import { providerCodexAccountMode } from "../../providers/registry";
 import type { OcxConfig } from "../../types";
 import type { ConfigFormat } from "../../integrations/serialize";
@@ -150,7 +150,7 @@ export function knownReasoningSupport(evidence: ExportCapabilityEvidence): boole
   if (evidence.supportsThinkingToggle === true || evidence.supportsReasoningEffort === true) return true;
   if (evidence.supportsReasoningSummaries === true) return true;
   if (evidence.supportsReasoningEffort !== false && evidence.reasoningEfforts !== undefined
-    && canonicalizeReasoningEfforts(evidence.reasoningEfforts).some(effort => effort !== "none")) {
+    && canonicalizeListedReasoningLevels(evidence.reasoningEfforts).some(effort => effort !== "none")) {
     return true;
   }
   return undefined;

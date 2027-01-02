@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { readIngressJsonBody } from "../../src/server/internal-json-request";
 import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
 import type { ServerWebSocket } from "bun";
 import { saveConfig } from "../../src/config";
@@ -234,7 +235,7 @@ test.each([
     const result = await executeComboResponses(req, body, "fixture", config, log, { translatorBudget: budget }, {
       async handleComboResponses() { throw new Error("Unexpected nested combo"); },
       async handleResponses(childReq, _config, childLog, options) {
-        const { model } = await childReq.json() as { model: string };
+        const { model } = await readIngressJsonBody(childReq, undefined, Number.MAX_SAFE_INTEGER) as { model: string };
         dispatched.push(model);
         noteAttemptSend(childLog.activeAttempt, undefined);
         const primary = model === "primary/model-a";

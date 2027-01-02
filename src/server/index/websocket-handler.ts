@@ -105,7 +105,8 @@ import {
 } from "../live";
 import type { ServeOptionsContext } from "./serve-options";
 import type { RequestMetricsRecorder } from "../request-metrics";
-import { attachParsedRequestBody, markInternalRequestBody, resolveInboundBodyLimitBytes } from "../request-decompress";
+import { createInternalJsonRequest } from "../internal-json-request";
+import { resolveInboundBodyLimitBytes } from "../request-decompress";
 import { countJsonContainers, jsonContainerLimitMessage } from "../../lib/json-container-count";
 import { detachJson } from "../../lib/detached-json";
 import { noteSettledRequestBytes } from "../memory-watchdog";
@@ -398,12 +399,7 @@ export function createWebsocketHandler(
             });
             const turnBody = { ...payload, stream: true };
             const linkSocket = ws.data.link !== undefined;
-            const req = new Request("http://localhost/v1/responses", {
-              method: "POST",
-              headers: fwd,
-            });
-            markInternalRequestBody(req);
-            attachParsedRequestBody(req, linkSocket ? turnBody : detachJson(turnBody));
+            const req = createInternalJsonRequest("http://localhost/v1/responses", { headers: fwd }, linkSocket ? turnBody : detachJson(turnBody));
             requestBuilt = true;
             // Before any refusal below: the frame is parsed by now, whether or not the turn runs.
             const bodyHolder = requestBodyFactsHolder(req);

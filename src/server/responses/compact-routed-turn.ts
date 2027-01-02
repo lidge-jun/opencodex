@@ -19,7 +19,8 @@ import type { OcxConfig } from "../../types";
 import type { CapturedAdmissionPolicy } from "../../types/admission-policy";
 import { resolveContextPrincipal, type DataPlaneAdmission } from "../auth-cors";
 import { consumeForInspection } from "../relay";
-import { markInternalRequestBody } from "../request-decompress";
+import { detachJson } from "../../lib/detached-json";
+import { createInternalJsonRequest } from "../internal-json-request";
 import type { RequestLogContext } from "../request-log";
 import { linkRequestSessionLane } from "../request-log-conversation";
 import { rememberCompactHandoffRoute } from "./compact-handoff-route";
@@ -100,16 +101,12 @@ function buildRoutedCompactionRequest(
     if (value || (value !== null && (name === "x-codex-installation-id" || name === "x-codex-turn-metadata"))) internalHeaders.set(name, value);
   }
   copyResponsesClientMetadata(internalHeaders, req.headers, route.provider);
-  const internalReq = new Request("http://localhost/v1/responses", {
-    method: "POST",
-    headers: internalHeaders,
-    body: JSON.stringify({
-      ...raw,
-      stream: isCanonicalOpenAiForwardProvider(route.provider) || daybreakCompact || route.combo ? true : false,
-      input: [...inputItems, { type: "compaction_trigger" }],
-    }),
-  });
-  linkRequestSessionLane(req, markInternalRequestBody(internalReq));
+  const internalReq = createInternalJsonRequest("http://localhost/v1/responses", { headers: internalHeaders }, detachJson({
+    ...raw,
+    stream: isCanonicalOpenAiForwardProvider(route.provider) || daybreakCompact || route.combo ? true : false,
+    input: [...inputItems, { type: "compaction_trigger" }],
+  }));
+  linkRequestSessionLane(req, internalReq);
   return internalReq;
 }
 

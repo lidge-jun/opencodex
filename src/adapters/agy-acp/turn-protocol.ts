@@ -8,6 +8,7 @@ import { SendBudgetExhaustedError } from "../../lib/upstream-retry";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig, OcxUsage } from "../../types";
 import type { AttemptRecoveryKind } from "../../usage/telemetry-contract";
 import type { IncomingMeta } from "../base";
+import { defaultReasoningLogForNewLevel } from "../reasoning-controls";
 import type { AcpAccountSwitchGuard } from "../acp-core/account-switch";
 import { acpAgentSupportsHttpMcp, openAcpToolBridge, type AcpToolBridge } from "../acp-core/parked-mcp";
 import { agyToolPermission, parkAgyTools } from "./parked-tools";
@@ -246,6 +247,9 @@ function sendAgyPrompt(ctx: AgyTurnCtx): void {
         if (permit && !permit.use()) return refuse(new SendBudgetExhaustedError());
         ctx.prompting = true;
         const ordinal = ++turn.sent.count;
+        turn.incoming.onReasoningLog?.(
+          ctx.fixedThinking || !ctx.turn.thoughtWanted ? defaultReasoningLogForNewLevel(turn.parsed.options.reasoning) : undefined,
+        );
         turn.incoming.onPhysicalSend?.(ordinal > 1 && turn.recovery ? { ordinal, recovery: turn.recovery } : { ordinal });
         ctx.outstanding.set(promptId, "prompt");
         ctx.bridge?.failPending("The previous prompt has finished.");

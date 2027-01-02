@@ -36,6 +36,8 @@ import { responsesSpendTarget } from "./request-spend-target";
 import type { ResponsesTransport } from "./request-transport";
 import { ambiguousResendAllowanceFor, selfContainedResponsesBody } from "./reset-replay";
 import type { ResponsesEffects } from "./response-effects";
+import type { AdapterEvent } from "../../types";
+import { isContentEvent } from "./empty-completion-guard";
 
 export type AdapterDispatchRequestState = Pick<PreparedResponsesRequest, "parsed" | "toolBridgeMaps" | "translatorBudget" | "completedToolBlocks" | "selectedForwardHeaders" | "route" | "inboundWire" | "clientRequestedStream" | "subagentQuotaFailureModel" | "subagentFallbackAccountId">;
 
@@ -84,6 +86,17 @@ export async function buildInitialAdapterRequest(
   } catch (err) {
     return onBuildError(err, initialRequest);
   }
+}
+
+/**
+ * After text or a tool call no recovery resends this exact request, so a long stream must not hold its body.
+ * The URL stays for the local-upstream check; a later leg rebuilds from the parsed request.
+ */
+export function releaseSettledRequestBody(transportState: Pick<ResponsesTransport, "sameTargetRequest" | "sameTargetParsed">, event: AdapterEvent): void {
+  const settled = transportState.sameTargetRequest;
+  if (!settled || !transportState.sameTargetParsed || !isContentEvent(event)) return;
+  transportState.sameTargetParsed = undefined;
+  transportState.sameTargetRequest = { url: settled.url, method: settled.method, headers: settled.headers, body: "" };
 }
 
 export async function buildRetryAdapterRequest(

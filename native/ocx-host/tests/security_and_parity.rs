@@ -425,6 +425,25 @@ async fn retryable_503_with_truncated_body_still_fails_over_to_p2() {
     .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(p2_hits.load(Ordering::SeqCst), 1);
+    let logs = get_admin_json(server.port(), "/api/logs").await;
+    assert_eq!(
+        logs["logs"][0]["attempts"][0]["errorCode"],
+        "upstream_body_read_error"
+    );
+    let (st, headers, body) = send_http(
+        server.port(),
+        Method::POST,
+        "/v1/responses",
+        None,
+        Some(Bytes::from_static(br#"{"model":"p1/m1"}"#)),
+    )
+    .await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(headers[CONTENT_TYPE], "application/json");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["error"]["code"],
+        "upstream_body_read_error"
+    );
     server.shutdown().await;
 }
 
@@ -594,5 +613,115 @@ async fn p1_host_4_and_5_incomplete_status_and_gate_reset_across_failover() {
     assert_eq!(logs["logs"][0]["terminalStatus"], "incomplete");
     assert_eq!(logs["logs"][1]["status"], 400);
     assert_eq!(logs["logs"][1]["terminalStatus"], "failed");
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn retries_preserve_original_bytes_and_rewrite_only_the_model() {
+    let home = TestHome::new("payload_reuse");
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let p1 = start_raw_upstream(move |mut sock, req| {
+        tx.send(req.body).unwrap();
+        async move {
+            sock.write_all(b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n")
+                .await
+                .unwrap();
+        }
+    })
+    .await;
+    let mut config = make_host_config(p1, 1);
+    config
+        .providers
+        .get_mut("p1")
+        .unwrap()
+        .transient_retry_on_5xx = Some(ocx_host::config::TransientRetryConfig {
+        enabled: true,
+        attempts: 2,
+    });
+    let server = spawn_host(&home, config).await;
+    for model in ["m1", " p1/m1 "] {
+        let raw = format!(r#"{{ "model": "{model}", "input": [1.00, "m1"] }}"#);
+        let (status, _, _) = send_http(
+            server.port(),
+            Method::POST,
+            "/v1/responses",
+            None,
+            Some(Bytes::from(raw.clone())),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        let first = rx.try_recv().unwrap();
+        assert_eq!(rx.try_recv().unwrap(), first);
+        if model == "m1" {
+            assert_eq!(first, raw.as_bytes());
+        } else {
+            assert_eq!(
+                serde_json::from_slice::<Value>(&first).unwrap(),
+                json!({"model":"m1","input":[1.0,"m1"]})
+            );
+        }
+    }
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn body_budget_covers_partial_and_chunked_uploads() {
+    use tokio::io::AsyncReadExt;
+    let home = TestHome::new("body_budget");
+    let server = spawn_host(&home, make_host_config(1, 1)).await;
+    let port = server.port();
+    let request = |framing: String| async move {
+        let mut sock = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let headers = format!(
+            "POST /v1/responses HTTP/1.1\r\nHost: localhost:{port}\r\nContent-Type: application/json\r\nConnection: close\r\n{framing}"
+        );
+        sock.write_all(headers.as_bytes()).await.unwrap();
+        sock
+    };
+    let mut held = Vec::new();
+    let mut remaining = ocx_host::config::request_body_budget() - 1;
+    while remaining > 0 {
+        let len = remaining.min(32 * 1024 * 1024);
+        remaining -= len;
+        let mut sock = request(format!(
+            "Content-Length: {len}\r\nExpect: 100-continue\r\n\r\n"
+        ))
+        .await;
+        let mut interim = [0; 25];
+        sock.read_exact(&mut interim).await.unwrap();
+        assert_eq!(&interim, b"HTTP/1.1 100 Continue\r\n\r\n");
+        held.push(sock);
+    }
+    let mut chunked =
+        request("Transfer-Encoding: chunked\r\n\r\n1\r\n{\r\n1\r\n}\r\n0\r\n\r\n".to_owned()).await;
+    let mut response = String::new();
+    chunked.read_to_string(&mut response).await.unwrap();
+    assert!(response.starts_with("HTTP/1.1 503"), "{response}");
+    assert!(response.contains("x-opencodex-request-id"));
+    assert!(response.contains("access-control-allow-origin"));
+    let mut oversized =
+        request("Content-Length: 33554433\r\nExpect: 100-continue\r\n\r\n".to_owned()).await;
+    let mut status = [0; 12];
+    oversized.read_exact(&mut status).await.unwrap();
+    assert_eq!(&status, b"HTTP/1.1 413");
+    drop(held);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let (st, _, _) = send_http(
+                port,
+                Method::POST,
+                "/v1/responses",
+                None,
+                Some(Bytes::from_static(b"{}")),
+            )
+            .await;
+            if st == StatusCode::BAD_REQUEST {
+                break;
+            }
+            assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+        }
+    })
+    .await
+    .unwrap();
     server.shutdown().await;
 }

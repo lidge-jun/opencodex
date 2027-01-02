@@ -28,6 +28,8 @@ pub struct PreOutputSseError {
     pub status: u16,
     pub code: Option<String>,
     pub retryable: bool,
+    pub detail: Option<String>,
+    pub is_bare: bool,
 }
 
 pub fn is_retryable_http_status(status: u16) -> bool {
@@ -334,7 +336,15 @@ pub fn classify_pre_output_sse_error(
         }
     });
 
+    let detail = parsed
+        .pointer("/response/error/message")
+        .or_else(|| parsed.pointer("/error/message"))
+        .or_else(|| parsed.get("message"))
+        .and_then(Value::as_str)
+        .and_then(sanitize_reset_detail);
     Some(PreOutputSseError {
+        is_bare: is_error_event,
+        detail,
         status,
         code,
         retryable,

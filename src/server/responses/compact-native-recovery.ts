@@ -14,7 +14,8 @@ import { wasAccountAutoPaused, wasPermanentAccountRefusal } from "../../oauth/ac
 import { commitReasoningReplayServingIdentity } from "../../responses/reasoning-replay-cache";
 import { nativeCompactResponseSchema } from "../../responses/schema";
 import { sealCredentialRefusal } from "../credential-recovery-attempt";
-import { markInternalRequestBody } from "../request-decompress";
+import { detachJson } from "../../lib/detached-json";
+import { createInternalJsonRequest } from "../internal-json-request";
 import { inspectResponseLogJson } from "../request-log";
 import { applyAccountChangeConversationStateScrub, compactAlternateAffinityKey, conversationStateBindingFromAuth, rememberServingConversationStateIssuer } from "./account-change-state";
 import { compactHandoffRoute, forgetCompactHandoffRoute } from "./compact-handoff-route";
@@ -250,11 +251,10 @@ async function tryRememberedCompactHandoff(
 ): Promise<Response | undefined> {
   const fallbackModel = compactHandoffRoute(ctx.req, ctx.admission, raw.model);
   if (!fallbackModel || ctx.req.signal.aborted) return undefined;
-  const fallbackReq = new Request(ctx.req.url, {
-    method: "POST", headers: ctx.req.headers, body: JSON.stringify({ ...raw, model: fallbackModel }), signal: ctx.req.signal,
-  });
+  const fallbackReq = createInternalJsonRequest(ctx.req.url, { headers: ctx.req.headers, signal: ctx.req.signal },
+    detachJson({ ...raw, model: fallbackModel }));
   try {
-    const fallback = await retryHandoffCompact(markInternalRequestBody(fallbackReq), ctx.sendBudget);
+    const fallback = await retryHandoffCompact(fallbackReq, ctx.sendBudget);
     if (fallback.ok || fallback.status === 499 || isAutomaticReplayBlocked(fallback)) {
       void buffered.body?.cancel().catch(() => undefined);
       return fallback;

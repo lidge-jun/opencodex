@@ -136,7 +136,7 @@ test("static Xiaomi MiMo capability truth, client exports and endpoint thinking 
       port: 0, hostname: "127.0.0.1", defaultProvider: "xiaomi-mimo", fastRows: false,
       providers: { "xiaomi-mimo": {
         adapter: "openai-chat", baseUrl: "https://api.xiaomimimo.com/v1",
-        apiKey: "test-only-mimo-key", authMode: "key", liveModels: false, models: ids,
+        apiKey: "test-only-mimo-key", authMode: "key", liveModels: false, models: ids, modelMaxInputTokens: { "mimo-v2.6-pro": 65536 },
       } },
     } as OcxConfig);
     const { startServer } = await import("../../src/server");
@@ -147,6 +147,9 @@ test("static Xiaomi MiMo capability truth, client exports and endpoint thinking 
       data: Array<{ id: string; capabilities?: { supports_reasoning?: boolean; supports_thinking_toggle?: boolean;
         supports_reasoning_effort?: boolean; default_thinking_enabled?: boolean; reasoning_effort?: string[] } }>;
     };
+    expect(publicList.data.find(row => row.id === "xiaomi-mimo/mimo-v2.6-pro")).toMatchObject({
+      max_input_tokens: 65536, capabilities: { max_input_tokens: 65536, supports_tool_use: true },
+    });
     for (const id of ids) {
       const capabilities = publicList.data.find(row => row.id === `xiaomi-mimo/${id}`)?.capabilities;
       expect(capabilities).toMatchObject({

@@ -4,12 +4,11 @@ import { chatToolCallGoogleMetadata } from "./openai-chat/google-thought-signatu
 import { withRequiredChatToolResult } from "./openai-chat/required-tool-result";
 import { prepareOpenAIChatImages } from "./openai-chat-images";
 import { registryEntryForProviderDestination } from "../providers/registry";
-import { protectGlmSummaryBudget, resolveMaxTokens } from "./openai-chat/summary-budget";
+import { resolveMaxTokens } from "./openai-chat/summary-budget";
 import { chatParallelToolCallsWireValue } from "./openai-chat/parallel-tool-calls";
-import { applyExplicitChatReasoningWirePolicy, declaresIndependentChatReasoningEffort } from "./openai-chat/reasoning-wire";
+import { applyChatReasoningToBody } from "./openai-chat/reasoning-wire";
 import type { AdapterRequest, IncomingMeta, ProviderAdapter } from "./base";
 import { modelInList, type AdapterEvent, type OcxParsedRequest, type OcxProviderConfig, type OcxUsage } from "../types";
-import { mapReasoningEffort } from "../reasoning-effort";
 import { debugProviderDiagnostic } from "../lib/debug";
 import { sseFieldValue } from "../lib/sse-decoder";
 import { isDebugEnabled } from "../lib/debug-settings";
@@ -58,19 +57,6 @@ import { observeChatResponseFacts, observeChatResponseProvider } from "./openai-
 
 export { stripBracketedModelSuffix } from "./openai-chat/wire";
 export { buildOpenAIChatPassthroughRequest } from "./openai-chat/passthrough";
-function thinkingBudgetForEffort(parsed: OcxParsedRequest, reasoningEffort: string, maxOutputTokens?: number): number | undefined {
-  if (parsed.options.reasoning === "minimal") return 0;
-  const maxBudget = maxOutputTokens ?? 32768;
-  const fractions: Record<string, number> = {
-    low: 0.20,
-    medium: 0.50,
-    high: 0.75,
-    xhigh: 0.90,
-    max: 1.0,
-  };
-  const fraction = fractions[reasoningEffort];
-  return fraction === undefined ? undefined : Math.max(1, Math.floor(maxBudget * fraction));
-}
 
 function canSerializeOpenAIChatServiceTier(
   provider: OcxProviderConfig,
@@ -146,51 +132,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
         if (parsed.options.temperature !== undefined && !modelInList(provider.noTemperatureModels, parsed.modelId)) body.temperature = parsed.options.temperature;
         if (parsed.options.topP !== undefined && !modelInList(provider.noTopPModels, parsed.modelId)) body.top_p = parsed.options.topP;
         if (parsed.options.stopSequences !== undefined && !modelInList(provider.noStopModels, parsed.modelId)) body.stop = parsed.options.stopSequences;
-        const reasoningDisabled = modelInList(provider.noReasoningModels, parsed.modelId);
-        const requestedEffort = protectGlmSummaryBudget(body, provider.baseUrl, parsed.options.reasoning)
-          ? "low" : parsed.options.reasoning;
-        const reasoningEffort = mapReasoningEffort(provider, parsed.modelId, requestedEffort);
-        const explicitReasoning = applyExplicitChatReasoningWirePolicy({
-          provider,
-          modelId: parsed.modelId,
-          hasTools: !!tools, thinkingEnabled: parsed.options.thinkingEnabled,
-          requestedEffort,
-          wireEffort: reasoningEffort,
-          reasoningDisabled,
-          body,
-        });
-        let reasoningLog: AdapterRequest["reasoningLog"];
-        if (explicitReasoning.handled) {
-          reasoningLog = explicitReasoning.reasoningLog;
-        } else if (reasoningEffort !== undefined) {
-          if (modelInList(provider.thinkingBudgetModels, parsed.modelId)) {
-            const budget = thinkingBudgetForEffort(parsed, reasoningEffort, maxTokens);
-            if (budget !== undefined) {
-              body.thinking_budget = budget;
-              reasoningLog = {
-                effectiveEffort: parsed.options.reasoning === "minimal" ? "minimal" : reasoningEffort,
-                wireField: "thinking_budget",
-                wireValue: budget,
-              };
-            }
-          } else if (modelInList(provider.thinkingToggleModels, parsed.modelId) && !declaresIndependentChatReasoningEffort(provider, parsed.modelId)) {
-            if (reasoningEffort === "enabled" || reasoningEffort === "disabled" || reasoningEffort === "adaptive") {
-              body.thinking = { type: reasoningEffort };
-              reasoningLog = {
-                effectiveEffort: reasoningEffort,
-                wireField: "thinking.type",
-                wireValue: reasoningEffort,
-              };
-            }
-          } else {
-            body.reasoning_effort = reasoningEffort;
-            reasoningLog = {
-              effectiveEffort: reasoningEffort,
-              wireField: "reasoning_effort",
-              wireValue: reasoningEffort,
-            };
-          }
-        }
+        const reasoningLog = applyChatReasoningToBody({ provider, parsed, hasTools: !!tools, maxTokens, body });
         stripOpenAIReasoningSampling(body, provider, parsed.modelId, body.reasoning_effort);
         if (parsed.options.presencePenalty !== undefined && !modelInList(provider.noPenaltyModels, parsed.modelId)) {
           body.presence_penalty = parsed.options.presencePenalty;

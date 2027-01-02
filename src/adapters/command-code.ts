@@ -18,6 +18,7 @@ import { buildNonOpenAIToolCatalogNudgeForTools } from "./tool-catalog-nudge";
 import { createAnthropicInputSchemaNormalizer } from "./anthropic-input-schema";
 import { parseDataUrl } from "./image";
 import { createAdapterPhysicalSend } from "./physical-send";
+import { defaultReasoningLogForNewLevel } from "./reasoning-controls";
 import { hasExplicitClientReplayVeto, replayRefusalProviderErrorVerdict, SendBudgetExhaustedError, UPSTREAM_RESPONSE_REFUSED_CODE } from "../lib/upstream-retry";
 import {
   isVerifiedModelNotInPlanResponse,
@@ -512,11 +513,10 @@ function requestWithoutReasoningEffort(request: AdapterRequest): AdapterRequest 
   try {
     const body = JSON.parse(request.body) as { params?: Record<string, unknown> };
     if (!body.params?.reasoning_effort) return undefined;
+    const stripped = body.params.reasoning_effort;
     delete body.params.reasoning_effort;
-    return { ...request, body: JSON.stringify(body), reasoningLog: undefined };
-  } catch {
-    return undefined;
-  }
+    return { ...request, body: JSON.stringify(body), reasoningLog: defaultReasoningLogForNewLevel(typeof stripped === "string" ? stripped : undefined) };
+  } catch { return undefined; }
 }
 
 /** The upstream's plan refusal prefix; `MODEL_NOT_IN_PLAN_OTHER` and later mentions do not count. */
@@ -733,32 +733,32 @@ export function createCommandCodeAdapter(provider: OcxProviderConfig): ProviderA
         },
       };
       const headers: Record<string, string> = {
-        Authorization: `Bearer ${provider.apiKey}`,
-        "Content-Type": "application/json",
-        ...commandCodeClientHeaders(provider.commandCodeVersion),
-        "x-taste-learning": "false",
-        "x-session-id": sessionId,
+        Authorization: `Bearer ${provider.apiKey}`, "Content-Type": "application/json",
+        ...commandCodeClientHeaders(provider.commandCodeVersion), "x-taste-learning": "false", "x-session-id": sessionId,
+        ...(cwd ? { "x-project-slug": projectSlug(cwd) } : {}),
       };
-      if (cwd) headers["x-project-slug"] = projectSlug(cwd);
       lastDeclaredTools = preparedTools.declared;
+      const reasoningLog = reasoningEffort
+        ? { effectiveEffort: reasoningEffort, wireField: "reasoning_effort" as const, wireValue: reasoningEffort }
+        : defaultReasoningLogForNewLevel(parsed.options.reasoning);
       return {
-        url: `${provider.baseUrl.replace(/\/$/, "")}${COMMAND_CODE_GENERATE_PATH}`, method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        ...(reasoningEffort ? { reasoningLog: { effectiveEffort: reasoningEffort, wireField: "reasoning_effort" as const, wireValue: reasoningEffort } } : {}),
+        url: `${provider.baseUrl.replace(/\/$/, "")}${COMMAND_CODE_GENERATE_PATH}`, method: "POST", headers, body: JSON.stringify(body),
+        ...(reasoningLog ? { reasoningLog } : {}),
       };
     },
     async fetchResponse(request: AdapterRequest, ctx?: AdapterFetchContext): Promise<Response> {
-      const send = createAdapterPhysicalSend(ctx, executor);
+      let activeReasoningLog = request.reasoningLog;
+      const send = createAdapterPhysicalSend({
+        ...ctx,
+        onPhysicalSend(s) { ctx?.onPhysicalSend?.(s); if (s.ordinal > 1) ctx?.onReasoningLog?.(activeReasoningLog); },
+      }, executor);
       const modelId = requestModelId(request);
       const response = await normalizeCommandCodeRefusal(
         await send({ url: request.url, dispatch: physical => fetchCommandCode(request, ctx, physical) }), creditRefusalRotates, modelId, ctx?.abortSignal,
       );
       // Plan and CLI-version refusals are final: no effort downgrade can resolve them.
       if (response.ok || isVerifiedModelNotInPlanResponse(response) || verifiedUpgradeRefusals.has(response)) return response;
-      const currentEffort = (() => {
-        try { return (JSON.parse(request.body) as { params?: { reasoning_effort?: unknown } }).params?.reasoning_effort; } catch { return undefined; }
-      })();
+      const currentEffort = (() => { try { return (JSON.parse(request.body) as { params?: { reasoning_effort?: unknown } }).params?.reasoning_effort; } catch { return undefined; } })();
       if (typeof currentEffort !== "string") return response;
       let body = "";
       try {
@@ -766,14 +766,14 @@ export function createCommandCodeAdapter(provider: OcxProviderConfig): ProviderA
         if (!observed.displaySafe) return response;
         body = observed.text;
       } catch { return response; }
-      if (!isReasoningEffortRejection(response.status, body)) return response;
-      if (typeof modelId !== "string") return response;
+      if (!isReasoningEffortRejection(response.status, body) || typeof modelId !== "string") return response;
       // An operator who wrote this ladder authorized the rung deliberately.
       if (operatorChoseCommandCodeLadder(provider, canonicalCommandCodeModelId(modelId))) return response;
       const refreshed = await refreshCommandCodeReasoningEfforts(modelId, executor, currentEffort, provider.baseUrl);
       if (!refreshed || refreshed.includes(currentEffort)) return response;
       const retry = requestWithoutReasoningEffort(request);
       if (!retry) return response;
+      activeReasoningLog = retry.reasoningLog;
       try {
         return await normalizeCommandCodeRefusal(await send({ url: retry.url, sendClass: "repair", recovery: "reasoning-effort-downgrade",
           beforeDispatch: () => { try { void response.body?.cancel().catch(() => {}); } catch { /* already closed */ } },
