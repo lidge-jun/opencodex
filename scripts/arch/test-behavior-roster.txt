@@ -4767,6 +4767,9 @@
 1	a startup save that fails only because the filesystem cannot lock keeps the migrated mode in memory
 1	a startup split keeps an independently reduced parent intact across a child retry
 1	a startup split with one failed child leaves no unowned parent copy
+1	a startup-health diagnostic overtaken by a settings save still stops the next reader waiting
+1	a startup-health read does not wait again for a diagnostic that just went unanswered
+1	a startup-health read that outlasted its wait is not repeated by the next reader
 1	a state change during the unattended inspection is unknown
 1	a steering failure cannot close an already submitted explicit continuation
 1	a step that fails after settings.json was replaced does not lose or bring back the receipt
