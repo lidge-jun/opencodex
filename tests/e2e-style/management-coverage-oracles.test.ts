@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { getConfigDir } from "../../src/config/paths";
 import { accountPauseEvidenceSchema } from "../../src/config/schema/account-auto-pause";
@@ -26,7 +27,12 @@ const RETIRED_SCHEMA_FIELDS = new Set([
 ]);
 
 function hydratePlaceholders(value: unknown, configDir: string): unknown {
-  if (typeof value === "string") return value.replaceAll("$OPENCODEX_HOME", configDir);
+  if (typeof value === "string") {
+    if (value.startsWith("$OPENCODEX_HOME/")) {
+      return join(configDir, ...value.slice("$OPENCODEX_HOME/".length).split("/"));
+    }
+    return value.replaceAll("$OPENCODEX_HOME", configDir);
+  }
   if (Array.isArray(value)) return value.map(item => hydratePlaceholders(item, configDir));
   if (value && typeof value === "object") {
     return Object.fromEntries(

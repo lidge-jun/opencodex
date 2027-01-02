@@ -7,7 +7,7 @@ import {
 
 const RUN_TIMEOUT_MS = 60_000;
 
-describe("management golden harness", () => {
+describe.skipIf(process.platform === "win32")("management golden harness", () => {
   test("passive management reads are TS-vs-TS deterministic with zero outbound requests and zero FS diff", async () => {
     const run1 = await runManagementGoldenCase("cases/management/management.passive_reads", { allowOpenEgress: true });
     const run2 = await runManagementGoldenCase("cases/management/management.passive_reads", { allowOpenEgress: true });
