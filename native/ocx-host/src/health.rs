@@ -468,9 +468,10 @@ pub fn handle_system_memory(state: &HostState) -> Response<RespBody> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    use super::read_process_memory_metrics;
     use super::{
         PackageGuardStatus, PackageReplacementGuard, parse_proc_self_statm, parse_proc_self_status,
-        read_process_memory_metrics,
     };
 
     #[test]
