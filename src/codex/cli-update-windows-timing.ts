@@ -153,7 +153,9 @@ async function runWithWindowsCodexUpdateTiming<T>(phase: WindowsUpdateTimingPhas
           try {
             if (recordDebugBuffer) appendDebugLogLine(line);
             console.error(line);
-          } catch {}
+          } catch {
+            /* diagnostics must never affect update handling */
+          }
         }
         sink?.(record, line);
       }
