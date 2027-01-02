@@ -220,13 +220,17 @@ fn cr10_cr11_admin_token_rejects_header_unsafe_chars_and_broad_unix_mode() {
     {
         use std::os::unix::fs::PermissionsExt;
         let tok_path = home.dir.join("admin-api-token");
-        fs::write(&tok_path, "valid-token\n").unwrap();
+        let valid_tok = ocx_host::security::generate_admin_token().unwrap();
+        fs::write(&tok_path, format!("{valid_tok}\n")).unwrap();
         fs::set_permissions(&tok_path, fs::Permissions::from_mode(0o644)).unwrap();
         assert_eq!(
-            load_or_create_admin_token(&home.dir, None)
-                .unwrap_err()
-                .kind(),
-            std::io::ErrorKind::PermissionDenied
+            load_or_create_admin_token(&home.dir, None).unwrap(),
+            valid_tok.as_str()
+        );
+        let repaired_mode = fs::metadata(&tok_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            repaired_mode, 0o600,
+            "0644 permissions must be repaired to 0600"
         );
 
         fs::write(&tok_path, "line1\nline2\n").unwrap();
@@ -238,11 +242,11 @@ fn cr10_cr11_admin_token_rejects_header_unsafe_chars_and_broad_unix_mode() {
             std::io::ErrorKind::InvalidData
         );
 
-        fs::write(&tok_path, "valid-token\n").unwrap();
+        fs::write(&tok_path, format!("{valid_tok}\n")).unwrap();
         fs::set_permissions(&tok_path, fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(
             load_or_create_admin_token(&home.dir, None).unwrap(),
-            "valid-token"
+            valid_tok.as_str()
         );
     }
 }

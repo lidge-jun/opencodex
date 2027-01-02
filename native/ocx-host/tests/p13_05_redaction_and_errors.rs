@@ -74,10 +74,11 @@ fn secret_sentinels_never_leak_in_debug_display_errors_diagnostics_or_panic() {
             "origin": format!("https://dash:{TRUSTED_PROXY_PASS_SENTINEL}@dash.example.test"),
             "proxyAddresses": ["127.0.0.1"],
         })),
+        shutdown_timeout_ms: None,
     };
 
     let plan = cfg.resolve_model("p1/m1").expect("resolve plan");
-    let state = HostState::new(cfg.clone(), home.dir.clone(), ADMIN_TOKEN_SENTINEL, 0);
+    let state = HostState::new(cfg.clone(), home.dir.clone(), ADMIN_TOKEN_SENTINEL, 10100);
     state.publish_attestation_secret();
     let att_secret = state
         .attestation_secret()

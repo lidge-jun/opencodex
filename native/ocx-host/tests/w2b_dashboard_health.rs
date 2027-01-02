@@ -53,15 +53,22 @@ async fn request(
 async fn healthz_signs_a_valid_attestation_challenge_only() {
     let home = TestHome::new("w2b_healthz");
     let server = spawn_host(&home, HostConfig::default()).await;
-    let secret = fs::read_to_string(home.dir.join(attestation::SECRET_FILE)).unwrap();
+    assert!(
+        !home.dir.join("attestation-secret").exists(),
+        "legacy attestation-secret file must not be created"
+    );
+    assert!(
+        !home.dir.join("ocx-host.lock").exists(),
+        "legacy ocx-host.lock file must not be created"
+    );
+    let runtime_path = home.dir.join(ocx_host::identity::RUNTIME_PORT_FILE);
+    let runtime = ocx_host::identity::read_runtime_port(&home.dir).expect("runtime-port.json");
+    let secret = runtime.attestation_secret;
     assert!(attestation::is_base64url_256(&secret));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(home.dir.join(attestation::SECRET_FILE))
-            .unwrap()
-            .permissions()
-            .mode();
+        let mode = fs::metadata(&runtime_path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
     let challenge = attestation::create_secret().unwrap();

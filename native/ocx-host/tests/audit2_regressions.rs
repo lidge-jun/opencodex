@@ -241,6 +241,7 @@ async fn p1_h4_combo_budget_allows_five_plus_targets() {
         providers,
         combos,
         dashboard_trusted_proxy: None,
+        shutdown_timeout_ms: None,
     };
     let server = spawn_host(&home, cfg).await;
     let (st, _, _) = send_http(

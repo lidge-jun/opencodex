@@ -191,6 +191,7 @@ pub fn make_host_config(p1_port: u16, p2_port: u16) -> HostConfig {
         providers,
         combos,
         dashboard_trusted_proxy: None,
+        shutdown_timeout_ms: None,
     }
 }
 
@@ -272,4 +273,25 @@ pub mod process {
     pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
         std::process::Command::new(program)
     }
+}
+
+pub fn find_bun() -> Option<PathBuf> {
+    let candidates = [
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".bun/bin/bun")),
+        Some(PathBuf::from("/usr/local/bin/bun")),
+        Some(PathBuf::from("/usr/bin/bun")),
+    ];
+    for cand in candidates.into_iter().flatten() {
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    let out = process::command("which").arg("bun").output().ok()?;
+    if out.status.success() {
+        let p = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        if !p.is_empty() {
+            return Some(PathBuf::from(p));
+        }
+    }
+    None
 }

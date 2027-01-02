@@ -4,9 +4,13 @@ use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 
+use crate::attestation::{base64url_encode, is_base64url_256};
+use crate::errors::AuthError;
 use crate::secret::SecretString;
 
 const MAX_ADMIN_TOKEN_FILE_BYTES: u64 = 512;
+pub const ADMIN_TOKEN_PREFIX: &str = "ocx_admin_";
+pub const ADMIN_TOKEN_LEN: usize = ADMIN_TOKEN_PREFIX.len() + 43;
 
 /// P0-SEC-1: Normalize `localhost` -> `127.0.0.1` and reject every non-loopback
 /// bind target (`0.0.0.0`, `::`, LAN IPs, arbitrary hostnames) before binding.
@@ -30,17 +34,32 @@ pub fn resolve_loopback_bind_ip(hostname: &str) -> io::Result<IpAddr> {
     ))
 }
 
-/// P0-SEC-2: Generate a 256-bit hex token strictly via the OS CSPRNG.
-/// Fails closed on OS CSPRNG error — never falls back to time/PID/LCG.
-pub fn generate_csprng_hex_token() -> io::Result<String> {
+/// Generate a TS-exact management token (`ocx_admin_` + 43-char unpadded base64url
+/// from 32 OS CSPRNG bytes), matching `src/server/management-auth.ts`.
+pub fn generate_admin_token() -> io::Result<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes)
         .map_err(|err| io::Error::other(format!("OS CSPRNG failure: {err}")))?;
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        let _ = write!(&mut out, "{b:02x}");
-    }
-    Ok(out)
+    Ok(format!("{ADMIN_TOKEN_PREFIX}{}", base64url_encode(&bytes)))
+}
+
+/// Matches TS `/^ocx_admin_[A-Za-z0-9_-]{43}$/`.
+pub fn is_valid_admin_token(token: &str) -> bool {
+    token
+        .strip_prefix(ADMIN_TOKEN_PREFIX)
+        .is_some_and(is_base64url_256)
+}
+
+/// Detects legacy 64-character hex tokens previously minted by early `ocx-host` builds.
+pub fn is_legacy_hex_token(token: &str) -> bool {
+    token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn generate_random_suffix() -> io::Result<String> {
+    let mut bytes = [0u8; 12];
+    getrandom::fill(&mut bytes)
+        .map_err(|err| io::Error::other(format!("OS CSPRNG failure: {err}")))?;
+    Ok(base64url_encode(&bytes))
 }
 
 /// A random version 4 UUID from the OS CSPRNG, written like `crypto.randomUUID()`.
@@ -60,27 +79,133 @@ pub fn generate_uuid_v4() -> io::Result<String> {
     Ok(out)
 }
 
-/// CR#10: Ensure an admin token can be carried unchanged in HTTP headers
+/// Ensure an admin token can be carried unchanged in HTTP headers
 /// (`Authorization: Bearer <token>` and `x-opencodex-api-key: <token>`).
 pub fn validate_header_token(trimmed: &str) -> io::Result<()> {
     if trimmed.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "admin token must not be empty",
+            AuthError::EmptyToken.to_string(),
         ));
     }
     if !trimmed.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "admin token must contain only visible ASCII HTTP header characters",
+            AuthError::InvalidHeaderChars.to_string(),
         ));
     }
     Ok(())
 }
 
-/// P1-SEC-2 & CR#10/#11: Load or atomically create `$OPENCODEX_HOME/admin-api-token`
-/// with symlink rejection, `(dev, ino)` TOCTOU verification, 512-byte cap, `0600`
-/// mode enforcement on existing files, and HTTP-header character validation.
+fn read_existing_admin_token(token_path: &Path) -> io::Result<SecretString> {
+    let meta = fs::symlink_metadata(token_path)?;
+    if meta.file_type().is_symlink() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            AuthError::TokenSymlink.to_string(),
+        ));
+    }
+    if !meta.file_type().is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            AuthError::TokenNotRegularFile.to_string(),
+        ));
+    }
+    if meta.len() > MAX_ADMIN_TOKEN_FILE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            AuthError::TokenTooLarge {
+                max_bytes: MAX_ADMIN_TOKEN_FILE_BYTES,
+            }
+            .to_string(),
+        ));
+    }
+    let file = File::open(token_path)?;
+    let fd_meta = file.metadata()?;
+    if !fd_meta.file_type().is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            AuthError::TokenNotRegularFile.to_string(),
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if fd_meta.dev() != meta.dev() || fd_meta.ino() != meta.ino() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                AuthError::TokenSymlinkRace.to_string(),
+            ));
+        }
+        if fd_meta.nlink() != 1 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                AuthError::TokenNotRegularFile.to_string(),
+            ));
+        }
+        #[cfg(target_os = "linux")]
+        if let Ok(self_meta) = fs::metadata("/proc/self")
+            && fd_meta.uid() != self_meta.uid()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                AuthError::TokenInsecurePermissions.to_string(),
+            ));
+        }
+        // Repair loose permissions (e.g. 0644) to 0600 on the verified fd, matching TS chmodSync.
+        if (fd_meta.mode() & 0o777) != 0o600 {
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    if fd_meta.len() > MAX_ADMIN_TOKEN_FILE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            AuthError::TokenTooLarge {
+                max_bytes: MAX_ADMIN_TOKEN_FILE_BYTES,
+            }
+            .to_string(),
+        ));
+    }
+    let mut raw = Vec::new();
+    file.take(MAX_ADMIN_TOKEN_FILE_BYTES + 1)
+        .read_to_end(&mut raw)?;
+    if raw.len() as u64 > MAX_ADMIN_TOKEN_FILE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            AuthError::TokenTooLarge {
+                max_bytes: MAX_ADMIN_TOKEN_FILE_BYTES,
+            }
+            .to_string(),
+        ));
+    }
+    let existing = String::from_utf8(raw).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            AuthError::TokenInvalidUtf8.to_string(),
+        )
+    })?;
+    let trimmed = existing.trim();
+    if is_valid_admin_token(trimmed) {
+        return Ok(SecretString::new(trimmed));
+    }
+    if is_legacy_hex_token(trimmed) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            AuthError::TokenLegacyHexFormat.to_string(),
+        ));
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        AuthError::TokenInvalidFormat.to_string(),
+    ))
+}
+
+/// Load or atomically create `$OPENCODEX_HOME/admin-api-token` matching TS
+/// `src/server/management-auth.ts`:
+/// - Honors `OPENCODEX_ADMIN_AUTH_TOKEN` without reading or overwriting the disk file.
+/// - Repairs loose Unix permissions (such as `0644`) to `0600` on the verified fd.
+/// - Generates and validates `ocx_admin_<43 base64url chars>` tokens.
+/// - Refuses legacy 64-char hex or malformed tokens with an actionable error without clobbering.
 pub fn load_or_create_admin_token(
     home: &Path,
     env_override: Option<&str>,
@@ -92,103 +217,87 @@ pub fn load_or_create_admin_token(
             return Ok(SecretString::new(trimmed));
         }
     }
+    ensure_private_home_dir(home)?;
     let token_path = home.join("admin-api-token");
-    match fs::symlink_metadata(&token_path) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "admin-api-token must not be a symlink",
-                ));
-            }
-            if !meta.file_type().is_file() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "admin-api-token must be a regular file",
-                ));
-            }
-            if meta.len() > MAX_ADMIN_TOKEN_FILE_BYTES {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("admin-api-token exceeds {MAX_ADMIN_TOKEN_FILE_BYTES} byte limit"),
-                ));
-            }
-            let file = File::open(&token_path)?;
-            let fd_meta = file.metadata()?;
-            if !fd_meta.file_type().is_file() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "admin-api-token must be a regular file",
-                ));
-            }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                if fd_meta.dev() != meta.dev() || fd_meta.ino() != meta.ino() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "admin-api-token changed during open (possible symlink race)",
-                    ));
-                }
-                // CR#11 (CWE-732): Reject existing token files accessible to group/others.
-                if (fd_meta.mode() & 0o077) != 0 {
-                    return Err(io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        "admin-api-token has insecure permissions (must not be group/world accessible); replace token file",
-                    ));
-                }
-            }
-            if fd_meta.len() > MAX_ADMIN_TOKEN_FILE_BYTES {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("admin-api-token exceeds {MAX_ADMIN_TOKEN_FILE_BYTES} byte limit"),
-                ));
-            }
-            let mut raw = Vec::new();
-            file.take(MAX_ADMIN_TOKEN_FILE_BYTES + 1)
-                .read_to_end(&mut raw)?;
-            if raw.len() as u64 > MAX_ADMIN_TOKEN_FILE_BYTES {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("admin-api-token exceeds {MAX_ADMIN_TOKEN_FILE_BYTES} byte limit"),
-                ));
-            }
-            let existing = String::from_utf8(raw).map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "admin-api-token is not valid UTF-8",
-                )
-            })?;
-            let trimmed = existing.trim();
-            if !trimmed.is_empty() {
-                validate_header_token(trimmed)?;
-                return Ok(SecretString::new(trimmed));
-            }
-        }
+    match read_existing_admin_token(&token_path) {
+        Ok(token) => return Ok(token),
         Err(err) if err.kind() == io::ErrorKind::NotFound => {}
         Err(err) => return Err(err),
     }
 
-    fs::create_dir_all(home)?;
-    let token = generate_csprng_hex_token()?;
-    write_secret_file_atomic(home, &token_path, &token)?;
+    let token = generate_admin_token()?;
+    let payload = format!("{token}\n");
+    let created = create_secret_file_exclusive(home, &token_path, &payload)?;
+    if !created {
+        return read_existing_admin_token(&token_path);
+    }
     Ok(SecretString::new(token))
 }
 
-pub(crate) fn write_secret_file_atomic(
-    home: &Path,
-    target: &Path,
-    content: &str,
-) -> io::Result<()> {
-    let suffix = generate_csprng_hex_token()?;
+pub(crate) fn ensure_private_home_dir(home: &Path) -> io::Result<()> {
+    if let Ok(meta) = fs::symlink_metadata(home)
+        && (meta.file_type().is_symlink() || !meta.file_type().is_dir())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "OPENCODEX_HOME must be a regular directory",
+        ));
+    }
+    fs::create_dir_all(home)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let meta = fs::symlink_metadata(home)?;
+        if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "OPENCODEX_HOME must be a regular directory",
+            ));
+        }
+        if (meta.permissions().mode() & 0o777) != 0o700 {
+            fs::set_permissions(home, fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    Ok(())
+}
+
+/// Publish a new secret file without clobbering a concurrent creator (mirrors TS `linkSync`).
+/// Returns `Ok(true)` if we created `target`, or `Ok(false)` if `target` already existed.
+fn create_secret_file_exclusive(home: &Path, target: &Path, content: &str) -> io::Result<bool> {
+    let suffix = generate_random_suffix()?;
     let tmp_path = {
         let name = target
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("secret");
-        home.join(format!(".{name}.tmp.{}", &suffix[..16]))
+        home.join(format!(".{name}.tmp.{suffix}"))
     };
+    write_temp_secret_file(&tmp_path, content)?;
+    let link_res = fs::hard_link(&tmp_path, target);
+    match link_res {
+        Ok(()) => {
+            let _ = fs::remove_file(&tmp_path);
+            Ok(true)
+        }
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+            let _ = fs::remove_file(&tmp_path);
+            Ok(false)
+        }
+        Err(err) if err.kind() == io::ErrorKind::Unsupported => {
+            if let Err(rename_err) = fs::rename(&tmp_path, target) {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(rename_err);
+            }
+            Ok(true)
+        }
+        Err(err) => {
+            let _ = fs::remove_file(&tmp_path);
+            Err(err)
+        }
+    }
+}
 
+fn write_temp_secret_file(tmp_path: &Path, content: &str) -> io::Result<()> {
     let write_res: io::Result<()> = (|| {
         #[cfg(unix)]
         {
@@ -197,7 +306,7 @@ pub(crate) fn write_secret_file_atomic(
                 .create_new(true)
                 .write(true)
                 .mode(0o600)
-                .open(&tmp_path)?;
+                .open(tmp_path)?;
             file.write_all(content.as_bytes())?;
             file.set_permissions(fs::Permissions::from_mode(0o600))?;
             file.sync_all()?;
@@ -208,17 +317,33 @@ pub(crate) fn write_secret_file_atomic(
             let mut file = OpenOptions::new()
                 .create_new(true)
                 .write(true)
-                .open(&tmp_path)?;
+                .open(tmp_path)?;
             file.write_all(content.as_bytes())?;
             file.sync_all()?;
             Ok(())
         }
     })();
-
     if let Err(err) = write_res {
-        let _ = fs::remove_file(&tmp_path);
+        let _ = fs::remove_file(tmp_path);
         return Err(err);
     }
+    Ok(())
+}
+
+pub(crate) fn write_secret_file_atomic(
+    home: &Path,
+    target: &Path,
+    content: &str,
+) -> io::Result<()> {
+    let suffix = generate_random_suffix()?;
+    let tmp_path = {
+        let name = target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("secret");
+        home.join(format!(".{name}.tmp.{suffix}"))
+    };
+    write_temp_secret_file(&tmp_path, content)?;
     if let Err(err) = fs::rename(&tmp_path, target) {
         let _ = fs::remove_file(&tmp_path);
         return Err(err);
@@ -391,9 +516,9 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
     use super::{
-        generate_csprng_hex_token, is_json_content_type, is_loopback_host_header,
-        is_loopback_origin_header, is_restricted_hostname, is_restricted_ip,
-        resolve_loopback_bind_ip,
+        ADMIN_TOKEN_LEN, ADMIN_TOKEN_PREFIX, generate_admin_token, is_json_content_type,
+        is_legacy_hex_token, is_loopback_host_header, is_loopback_origin_header,
+        is_restricted_hostname, is_restricted_ip, is_valid_admin_token, resolve_loopback_bind_ip,
     };
 
     #[test]
@@ -430,13 +555,17 @@ mod tests {
     }
 
     #[test]
-    fn generates_distinct_csprng_hex_tokens() {
-        let t1 = generate_csprng_hex_token().unwrap();
-        let t2 = generate_csprng_hex_token().unwrap();
-        assert_eq!(t1.len(), 64);
-        assert_eq!(t2.len(), 64);
+    fn generates_distinct_ts_exact_admin_tokens() {
+        let t1 = generate_admin_token().unwrap();
+        let t2 = generate_admin_token().unwrap();
+        assert_eq!(t1.len(), ADMIN_TOKEN_LEN);
+        assert_eq!(t2.len(), ADMIN_TOKEN_LEN);
+        assert!(t1.starts_with(ADMIN_TOKEN_PREFIX));
+        assert!(is_valid_admin_token(&t1));
+        assert!(is_valid_admin_token(&t2));
         assert_ne!(t1, t2);
-        assert!(t1.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert!(!is_valid_admin_token(&"a".repeat(64)));
+        assert!(is_legacy_hex_token(&"a".repeat(64)));
     }
 
     #[test]

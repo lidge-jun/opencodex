@@ -4,18 +4,15 @@
 //! `x-opencodex-attestation-proof = base64url(HMAC-SHA256(secret,
 //! "opencodex-local-management-v1\n{challenge}\n{pid}\n{port}"))`. The secret is the
 //! 43-character base64url text itself (Node `createHmac("sha256", secret)` keys on its
-//! UTF-8 bytes). It is created per process, written `0600` under the home directory
-//! for local verifiers only after this process owns its listener, and never served.
+//! UTF-8 bytes). It is created per process, published `0600` in `runtime-port.json`
+//! only after this process holds the home lease and owns its listener, and never served.
 
 use std::io;
-use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
 pub const CHALLENGE_HEADER: &str = "x-opencodex-attestation-challenge";
 pub const PROOF_HEADER: &str = "x-opencodex-attestation-proof";
-/// File under the home directory holding this process's secret.
-pub const SECRET_FILE: &str = "attestation-secret";
 
 const PAYLOAD_PREFIX: &str = "opencodex-local-management-v1";
 const B64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -75,13 +72,6 @@ pub fn create_secret() -> io::Result<String> {
     getrandom::fill(&mut bytes)
         .map_err(|err| io::Error::other(format!("OS CSPRNG failure: {err}")))?;
     Ok(base64url_encode(&bytes))
-}
-
-/// Write `secret` `0600` (atomic replace) for local verifiers. Call only after the
-/// listener is bound: a host that fails to start must not replace a running host's file.
-pub fn store_secret(home: &Path, secret: &str) -> io::Result<()> {
-    std::fs::create_dir_all(home)?;
-    crate::security::write_secret_file_atomic(home, &home.join(SECRET_FILE), secret)
 }
 
 /// `createLocalAttestationProof`: `None` for a malformed secret, challenge, pid or port.

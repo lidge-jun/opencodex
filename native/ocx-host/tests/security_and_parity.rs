@@ -67,7 +67,10 @@ fn p1_sec_2_admin_token_rejects_symlink_and_oversized_file() {
     }
 
     let created = load_or_create_admin_token(&home.dir, None).unwrap();
-    assert_eq!(created.len(), 64);
+    assert_eq!(created.len(), ocx_host::security::ADMIN_TOKEN_LEN);
+    assert!(ocx_host::security::is_valid_admin_token(
+        created.expose_secret()
+    ));
     assert_eq!(
         load_or_create_admin_token(&home.dir, None).unwrap(),
         created
@@ -116,6 +119,7 @@ async fn p1_sec_3_ssrf_default_deny_blocks_loopback_when_allow_private_omitted()
         providers,
         combos: BTreeMap::new(),
         dashboard_trusted_proxy: None,
+        shutdown_timeout_ms: None,
     };
     let server = spawn_host(&home, cfg).await;
     let (st, _, body) = send_http(

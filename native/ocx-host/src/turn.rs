@@ -83,7 +83,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
             "Server is shutting down",
         );
     };
-    let cancel = CancellationToken::new();
+    let cancel = state.conn_cancel().child_token();
     let guard = PreResponseGuard::new(
         Arc::clone(&state),
         turn_guard,
