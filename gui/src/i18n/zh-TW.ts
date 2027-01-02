@@ -28,6 +28,9 @@ import { subagentsV2Copy } from "./v2-pages/subagents-copy";
 import { usageV2Copy } from "./v2-pages/usage-copy";
 import { logsV2Copy } from "./v2-pages/logs-copy";
 import { connectV2Copy } from "./v2-pages/connect-copy";
+import { clientHubCopy } from "./v2-pages/client-hub-copy";
+import { clientHubPlanCopy } from "./v2-pages/client-hub-plan-copy";
+import { clientHubImportCopy } from "./v2-pages/client-hub-import-copy";
 import { startupV2Copy } from "./v2-pages/startup-copy";
 import { proxyV2Copy } from "./v2-pages/proxy-copy";
 import { proxyTelemetryCopy } from "./v2-pages/proxy-telemetry-copy";
@@ -89,6 +92,9 @@ export const zhTW: Record<TKey, string> = {
   ...usageV2Copy("zh-TW"),
   ...logsV2Copy("zh-TW"),
   ...connectV2Copy("zh-TW"),
+  ...clientHubCopy("zh-TW"),
+  ...clientHubPlanCopy("zh-TW"),
+  ...clientHubImportCopy("zh-TW"),
   ...startupV2Copy("zh-TW"),
   ...proxyV2Copy("zh-TW"),
   ...proxyTelemetryCopy("zh-TW"),
