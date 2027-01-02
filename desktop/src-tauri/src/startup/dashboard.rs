@@ -55,7 +55,7 @@ pub(super) fn navigate_once(
     false
 }
 
-pub(super) fn navigate_dashboard(window: &tauri::WebviewWindow, dashboard: &str) -> bool {
+pub(crate) fn navigate_dashboard(window: &tauri::WebviewWindow, dashboard: &str) -> bool {
     // URL is resolved locally by this process, never supplied by page content.
     window
         .eval(format!("window.location.replace({dashboard:?})"))

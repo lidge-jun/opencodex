@@ -121,6 +121,30 @@ pub fn announce_update_status(app: &AppHandle) {
     }
 }
 
+pub fn is_resolved_dashboard_url(url: &Url, endpoint: crate::endpoint::ProxyEndpoint) -> bool {
+    url.scheme() == "http"
+        && url.host_str() == Some(endpoint.host)
+        && url.port_or_known_default() == Some(endpoint.port)
+}
+
+pub fn require_main_trusted_origin(window: &WebviewWindow, app: &AppHandle) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("import draft unavailable".into());
+    }
+    let url = window.url().map_err(|_| "import draft unavailable")?;
+    if is_app_origin(&url) {
+        return Ok(());
+    }
+    let endpoint = app
+        .try_state::<AppState>()
+        .and_then(|state| state.proxy())
+        .map(|proxy| proxy.endpoint());
+    if endpoint.is_some_and(|endpoint| is_resolved_dashboard_url(&url, endpoint)) {
+        return Ok(());
+    }
+    Err("import draft unavailable".into())
+}
+
 pub fn require_update_page(window: &WebviewWindow) -> Result<(), String> {
     if window.label() != "main" {
         return Err("update page unavailable".into());

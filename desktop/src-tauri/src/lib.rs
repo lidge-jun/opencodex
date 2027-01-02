@@ -16,6 +16,7 @@ mod exit;
 mod first_run;
 mod formatting;
 mod identity;
+mod import_link;
 mod installer_telemetry;
 mod logging;
 mod login_autostart;
@@ -317,11 +318,22 @@ fn return_to_dashboard(window: tauri::WebviewWindow, app: tauri::AppHandle) -> R
     startup::return_to_dashboard(&app)
 }
 
+#[tauri::command]
+fn take_pending_import_draft(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<Option<import_link::ImportDraftHandoff>, String> {
+    window::require_main_trusted_origin(&window, &app)?;
+    Ok(import_link::take_pending_for_command(&app))
+}
+
 pub fn run() {
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             popup::hide(app);
-            startup::open_dashboard(app);
+            if !import_link::handle_single_instance_args(app, &args) {
+                startup::open_dashboard(app);
+            }
         }))
         // Links are opened by the webviews' own new-window handler (`window.rs`), not by the
         // plugin's injected click interceptor, which calls an IPC command the loopback dashboard
@@ -364,10 +376,12 @@ pub fn run() {
             update_status,
             update_check,
             update_install,
-            return_to_dashboard
+            return_to_dashboard,
+            take_pending_import_draft
         ])
         .setup(|app| {
             app.manage(AppState::new());
+            app.manage(import_link::ImportLinkQueue::new());
             app.manage(cli_command::State::default());
             app.manage(updater::PendingUpdate(Mutex::new(None)));
             app.manage(updater::DesktopUpdateState::new(
@@ -415,6 +429,7 @@ pub fn run() {
                                 &window,
                                 window.is_visible().unwrap_or(false),
                             );
+                            import_link::deliver_pending_to_window(&window);
                         }
                     });
             // The integrated title bar: macOS keeps its traffic lights but draws them over the
@@ -444,6 +459,9 @@ pub fn run() {
                 window::set_webview_visible(&window, false);
                 window::refresh_tray_policy(app.handle());
             }
+            if import_link::ingest_launch_args(app.handle()) {
+                window::show(&window);
+            }
 
             recovery::register(app.handle());
             startup::begin(app.handle());
@@ -462,6 +480,10 @@ pub fn run() {
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Reopen { .. } = event {
             show_dashboard(app.clone());
+        }
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Opened { ref urls } = event {
+            import_link::handle_opened_urls(app, urls);
         }
         // Window close and the platform quit gesture arrive here as an exit request, and until
         // this handler existed they went straight through to a SIGKILL of the runtime. D2 makes

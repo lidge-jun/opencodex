@@ -29,10 +29,11 @@ mod state;
 
 pub(crate) use attachment::declined_plan;
 use attachment::{attach_plan, resume_service, AttachPlan};
+pub(crate) use dashboard::navigate_dashboard;
 #[cfg(test)]
 use dashboard::return_ready_dashboard;
 pub use dashboard::return_to_dashboard;
-use dashboard::{keeps_update_page, loads_dashboard_on_ready, navigate_dashboard, navigate_once};
+use dashboard::{keeps_update_page, loads_dashboard_on_ready, navigate_once};
 use state::Live;
 pub use state::{Phase, Startup};
 
@@ -171,6 +172,9 @@ pub fn begin_with(app: &AppHandle, mode: Mode) -> bool {
         .recovering
         .store(mode == Mode::Recover, Ordering::Release);
     startup.restart();
+    if let Some(queue) = app.try_state::<crate::import_link::ImportLinkQueue>() {
+        queue.mark_not_ready();
+    }
     let generation = startup.generation.fetch_add(1, Ordering::AcqRel) + 1;
     crate::recovery::begin_run(app, generation, mode == Mode::Recover);
     let started = Instant::now();
@@ -641,6 +645,9 @@ fn finish(app: &AppHandle, started: Instant, endpoint: ProxyEndpoint) {
         return;
     }
     app.state::<crate::updater::DesktopUpdateState>().wake();
+    if crate::import_link::mark_ready_and_deliver_cold_links(app, endpoint) {
+        return;
+    }
     if let Some(window) = app.get_webview_window("main") {
         let visible = window.is_visible().unwrap_or(true);
         let startup = app.try_state::<Startup>();
@@ -665,6 +672,19 @@ fn finish(app: &AppHandle, started: Instant, endpoint: ProxyEndpoint) {
                 }
             }
         }
+    }
+}
+
+/// Claim the one-shot dashboard navigation flag for an explicit deep-link handoff so a concurrent
+/// or later `open_dashboard` (Dock/tray/bare reopen) cannot clobber the active review route.
+pub(crate) fn mark_dashboard_loaded(app: &AppHandle) -> bool {
+    app.try_state::<Startup>()
+        .is_some_and(|startup| startup.should_navigate_dashboard())
+}
+
+pub(crate) fn release_dashboard_loaded(app: &AppHandle) {
+    if let Some(startup) = app.try_state::<Startup>() {
+        startup.navigation_failed();
     }
 }
 
