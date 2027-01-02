@@ -197,7 +197,7 @@ export const shell: Record<keyof typeof source, string> = {
   "time.expiredOn": "Abgelaufen am {date}",
   "nav.codexAuth": "Codex-Auth",
   "nav.codexSet": "Codex",
-  "nav.connect": "Route",
+  "nav.connect": "Clients & Synchronisierung",
   "nav.usageLogs": "Nutzung & Protokolle",
   "nav.sectionNavigation": "Bereichsseiten",
   "nav.api": "API",

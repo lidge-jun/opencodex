@@ -199,7 +199,7 @@ export const shell: Record<keyof typeof source, string> = {
   "time.expiredOn": "{date}에 만료됨",
   "nav.codexAuth": "Codex 인증",
   "nav.codexSet": "Codex",
-  "nav.connect": "라우트",
+  "nav.connect": "클라이언트 및 동기화",
   "nav.usageLogs": "사용량 & 로그",
   "nav.sectionNavigation": "섹션 페이지",
   "nav.api": "API",

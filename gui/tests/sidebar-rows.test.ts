@@ -18,43 +18,50 @@ const raw = await Bun.file(new URL("../src/App.tsx", import.meta.url)).text();
  */
 const src = raw.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
 
-test("the sidebar is twelve group rows in two tiers, owning every sidebar page once", async () => {
-  const { NAV_GROUPS, NAV_TIERS, groupForPage } = await import("../src/nav-groups");
+test("the sidebar is twelve group rows in the 3-axis layout, owning every sidebar page once", async () => {
+  const navGroups = await import("../src/nav-groups");
+  const { NAV_GROUPS, NAV_SECTIONS, PRIMARY_SHORTCUT_GROUPS, groupForPage } = navGroups;
   const { VALID_PAGES } = await import("../src/app-routing");
 
-  // Design system v2 sorts rows by how often people touch them. The tiers print in this
-  // order, and every row belongs to exactly one of them.
-  expect(NAV_TIERS.map(entry => entry.tier)).toEqual(["daily", "advanced"]);
-  // The exact rows, in order. A count alone would pass if a row were swapped for another.
-  expect(NAV_GROUPS.map(group => [group.id, group.tier])).toEqual([
-    ["home", "daily"], ["connect", "daily"], ["providers", "daily"], ["models", "daily"], ["accounts", "daily"], ["subagents", "daily"], ["usage-logs", "daily"], ["remote", "daily"],
-    ["proxy", "advanced"], ["engine", "advanced"], ["advisor", "advanced"], ["advanced", "advanced"],
+  expect("NAV_TIERS" in navGroups).toBe(false);
+  expect(NAV_SECTIONS.map(entry => [entry.id, entry.tkey])).toEqual([
+    ["pinned", null],
+    ["providers-accounts", "shellV2.axisProvidersAccounts"],
+    ["routes-models", "shellV2.axisRoutesModels"],
+    ["clients-usage", "shellV2.axisClientsUsage"],
+    ["system", "shellV2.axisSystem"],
+  ]);
+  expect(NAV_GROUPS.map(group => [group.id, group.section])).toEqual([
+    ["home", "pinned"],
+    ["providers", "providers-accounts"], ["accounts", "providers-accounts"],
+    ["models", "routes-models"], ["subagents", "routes-models"], ["advisor", "routes-models"],
+    ["connect", "clients-usage"], ["usage-logs", "clients-usage"], ["remote", "clients-usage"],
+    ["engine", "system"], ["proxy", "system"], ["advanced", "system"],
+  ]);
+  expect(PRIMARY_SHORTCUT_GROUPS.map(group => group.id)).toEqual([
+    "home", "providers", "accounts", "models", "subagents", "advisor", "connect", "usage-logs", "remote",
   ]);
   expect(Object.fromEntries(NAV_GROUPS.map(group => [group.id, [...group.pages]]))).toEqual({
-    // Startup is a Home tab.
-    home: ["home", "startup"],
-    models: ["models"],
-    accounts: ["codex-set"],
-    // Providers sits on its own row under Route.
+    home: ["home"],
     providers: ["providers"],
+    accounts: ["codex-set"],
+    models: ["models"],
     subagents: ["subagents"],
-    // Usage leads, so the row opens Usage first.
-    "usage-logs": ["usage", "logs", "sessions", "storage"],
-    // Claude is a tab inside the Route page, owned through `embedded`.
-    connect: ["integrations", "setup"],
-    remote: ["remote", "remote-workspace"],
-    // Fine-tuning surfaces stay one click away instead of hiding behind the hub.
-    proxy: ["dashboard"],
-    engine: ["engine"],
     advisor: ["advisor"],
+    connect: ["integrations", "setup"],
+    "usage-logs": ["usage", "logs", "sessions", "storage"],
+    remote: ["remote", "remote-workspace"],
+    engine: ["engine"],
+    proxy: ["dashboard", "startup"],
     advanced: ["advanced"],
   });
   expect(NAV_GROUPS.find(group => group.id === "connect")?.embedded).toEqual(["claude"]);
 
-  // Every routable page belongs to exactly one row; a page in two rows would light both up.
   const owned = NAV_GROUPS.flatMap(group => [...group.pages, ...(group.embedded ?? [])]);
   expect(new Set(owned).size).toBe(owned.length);
   expect(new Set(owned)).toEqual(new Set(VALID_PAGES));
+  expect(groupForPage("home")?.id).toBe("home");
+  expect(groupForPage("startup")?.id).toBe("proxy");
   expect(groupForPage("setup")?.id).toBe("connect");
   expect(groupForPage("sessions")?.id).toBe("usage-logs");
   expect(groupForPage("storage")?.id).toBe("usage-logs");
@@ -63,11 +70,12 @@ test("the sidebar is twelve group rows in two tiers, owning every sidebar page o
   expect(groupForPage("claude")?.id).toBe("connect");
   expect(groupForPage("remote-workspace")?.id).toBe("remote");
 
-  // The sidebar renders the table, one tier at a time, rather than a copy of it.
   const nav = await Bun.file(new URL("../src/components/sidebar-nav.tsx", import.meta.url)).text();
   expect(src).toContain("<SidebarNav");
-  expect(nav).toContain("NAV_TIERS.map(");
-  expect(nav).toContain("NAV_GROUPS.filter(group => group.tier === tier)");
+  expect(nav).toContain("NAV_SECTIONS.map(");
+  expect(nav).toContain("NAV_GROUPS.filter(group => group.section === sectionId)");
+  expect(nav).not.toContain("NAV_TIERS");
+  expect(nav).not.toContain("ocx-nav-advanced-open");
   expect(src).not.toContain("const NAV: NavEntry[]");
 });
 

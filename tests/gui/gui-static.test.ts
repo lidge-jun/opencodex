@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -316,4 +316,18 @@ test("legacy classic routes redirect to the modern dashboard", () => {
     expect(response!.status).toBe(302);
     expect(response!.headers.get("Location")).toBe("/");
   }
+});
+
+test("classic dashboard tree and build configs remain removed while index.html keeps ocx-ui cleanup (Trap T1)", () => {
+  for (const retiredPath of [
+    repoPath("gui", "classic"),
+    repoPath("gui", "vite.classic.config.ts"),
+    repoPath("gui", "tsconfig.classic.json"),
+    repoPath("gui", "classic-overlay.ts"),
+  ]) {
+    expect(existsSync(retiredPath)).toBe(false);
+  }
+  const indexHtml = readFileSync(repoPath("gui", "index.html"), "utf8");
+  expect(indexHtml).toContain('localStorage.removeItem("ocx-ui")');
+  expect(indexHtml).not.toContain("gui/classic");
 });

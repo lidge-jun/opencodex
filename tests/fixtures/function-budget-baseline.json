@@ -54,7 +54,6 @@
   "gui/src/components/session-inspector/markdown-parser.ts::parseMarkdownSegments": {"lines":248,"branches":84},
   "gui/src/components/session-inspector/syntax-highlight.tsx::resolveFamily": {"lines":85,"branches":67},
   "gui/src/components/session-inspector/syntax-highlight.tsx::tokenizeGenericCode": {"lines":82,"branches":41},
-  "gui/src/components/sidebar-nav.tsx::SidebarNav": {"lines":449,"branches":6},
   "gui/src/components/storage-workspace/StorageWorkspace.tsx::StorageWorkspace": {"lines":237,"branches":20},
   "gui/src/components/subagents-workspace/SubagentDelegationSection.tsx::SubagentDelegationSection": {"lines":401,"branches":46},
   "gui/src/components/telemetry-profile-card.tsx::TelemetryProfileCard": {"lines":292,"branches":49},

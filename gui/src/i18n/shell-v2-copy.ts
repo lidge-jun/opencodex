@@ -8,22 +8,17 @@ import { uiShellFixesCopy, type UiShellFixesKey } from "./ui-shell-fixes-copy";
 import { modelsTopbarCopy, type ModelsTopbarKey } from "./models-topbar-copy";
 import { runtimeCompatibilityCopy, type RuntimeCompatibilityKey } from "./runtime-compatibility-copy";
 
-/*
- * Copy for the v2 shell: the three-tier sidebar, Home and the Set up hub. The Advanced hub
- * is in advanced-hub-copy.ts.
- * One row per key, columns in the order of `locales`. Kept apart from the per-locale files
- * the same way desktop-compatibility-copy.ts is, so the new surface lands as one reviewable
- * table instead of scattered locale edits. Plain words first; the original term, where one
- * exists, is shown beside it by the page so docs and CLI names still connect.
- */
+/* Copy for the v2 shell (three-axis sidebar, Home, Setup hub); columns follow `locales`. */
 type Locale = "en" | "ko" | "de" | "fr" | "zh" | "zh-TW" | "ru" | "ja" | "tr" | "vi" | "pt" | "es";
 const locales: readonly Locale[] = ["en", "ko", "de", "fr", "zh", "zh-TW", "ru", "ja", "tr", "vi", "pt", "es"];
 type Row = readonly [string, string, string, string, string, string, string, string, string, string, string, string];
 
 const rows = {
   // ---- sidebar ----------------------------------------------------------------
-  tierDaily: ["Everyday", "매일", "Alltag", "Au quotidien", "日常", "日常", "Каждый день", "毎日", "Her gün", "Hằng ngày", "Dia a dia", "Uso diario"],
-  tierAdvanced: ["Fine-tuning", "세부 설정", "Feinabstimmung", "Réglages fins", "细节设置", "細節設定", "Тонкая настройка", "詳細設定", "İnce ayar", "Tinh chỉnh", "Ajustes finos", "Ajustes avanzados"],
+  axisProvidersAccounts: ["Providers & Accounts", "프로바이더 및 계정", "Anbieter & Konten", "Fournisseurs et comptes", "提供商与账号", "供應商與帳號", "Провайдеры и аккаунты", "プロバイダーとアカウント", "Sağlayıcılar ve hesaplar", "Nhà cung cấp & tài khoản", "Provedores e contas", "Proveedores y cuentas"],
+  axisRoutesModels: ["Routes & Models", "라우팅 및 모델", "Routen & Modelle", "Routes et modèles", "路由与模型", "路由與模型", "Маршруты и модели", "ルートとモデル", "Rotalar ve modeller", "Tuyến & mô hình", "Rotas e modelos", "Rutas y modelos"],
+  axisClientsUsage: ["Clients & Usage", "클라이언트 및 사용량", "Clients & Nutzung", "Clients et utilisation", "客户端与用量", "用戶端與用量", "Клиенты и использование", "クライアントと使用量", "İstemciler ve kullanım", "Ứng dụng & mức dùng", "Clientes e uso", "Clientes y uso"],
+  axisSystem: ["System & Settings", "시스템 및 설정", "System & Einstellungen", "Système et réglages", "系统与设置", "系統與設定", "Система и настройки", "システムと設定", "Sistem ve ayarlar", "Hệ thống & cài đặt", "Sistema e ajustes", "Sistema y ajustes"],
   navSearch: ["Search menu", "메뉴 검색", "Menü durchsuchen", "Rechercher dans le menu", "搜索菜单", "搜尋選單", "Поиск по меню", "メニューを検索", "Menüde ara", "Tìm trong menu", "Buscar no menu", "Buscar en el menú"],
   navSearchPlaceholder: ["Search menu", "메뉴 검색", "Menü durchsuchen", "Rechercher…", "搜索菜单", "搜尋選單", "Поиск по меню", "メニューを検索", "Menüde ara", "Tìm trong menu", "Buscar no menu", "Buscar en el menú"],
   navSearchEmpty: ["No menu matches", "맞는 메뉴가 없어요", "Kein Menüpunkt passt", "Aucun menu ne correspond", "没有匹配的菜单", "沒有符合的選單", "Ничего не найдено", "一致するメニューはありません", "Eşleşen menü yok", "Không có mục phù hợp", "Nenhum item corresponde", "No hay coincidencias en el menú"],
