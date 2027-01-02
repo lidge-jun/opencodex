@@ -100,6 +100,22 @@
         var stylesheetFailed = false;
         var stylesheetAlertShown = false;
         var pendingStylesheetDetail = null;
+        var bootStylesheetsSealed = false;
+        var bootStylesheets = [];
+
+        function sealBootStylesheets() {
+          if (bootStylesheetsSealed) return;
+          bootStylesheetsSealed = true;
+          var links = document.querySelectorAll ? document.querySelectorAll('link[rel="stylesheet"]') : [];
+          for (var i = 0; i < links.length; i++) {
+            if (isStylesheetElement(links[i])) bootStylesheets.push(links[i]);
+          }
+        }
+        function isTrackedBootStylesheet(el) {
+          if (!isStylesheetElement(el)) return false;
+          if (!bootStylesheetsSealed) return true;
+          return bootStylesheets.indexOf(el) !== -1;
+        }
 
         function isTrayRoute() {
           var hash = (window.location && window.location.hash) || "";
@@ -300,7 +316,7 @@
         }
         function onStylesheetError(event) {
           var target = event && event.target;
-          if (!target || target === window || !isStylesheetElement(target)) return;
+          if (!target || target === window || !isTrackedBootStylesheet(target)) return;
           attemptSingleBuildReload(copy[6], true);
         }
         function onError(event) {
@@ -380,20 +396,24 @@
         }
         window.__OCX_BOOT__ = {
           handOffToReact: function () {
+            sealBootStylesheets();
             if (phase === "html") phase = "react";
           },
           markFailed: function () {
+            sealBootStylesheets();
             if (phase === "ready") return;
             phase = "failed";
             cleanupBootListeners();
             if (!stylesheetAlertShown) hideFallback();
           },
           markReady: function () {
+            sealBootStylesheets();
             phase = "ready";
             cleanupBootListeners();
             if (!stylesheetAlertShown) hideFallback();
           },
         };
+        document.addEventListener("DOMContentLoaded", sealBootStylesheets, { once: true });
         window.addEventListener("error", onStylesheetError, true);
         window.addEventListener("error", onError, true);
         window.addEventListener("unhandledrejection", onRejection);

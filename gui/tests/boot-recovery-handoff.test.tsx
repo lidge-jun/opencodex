@@ -474,18 +474,31 @@ describe("gui/index.html boot failure handoff (P12-12)", () => {
     second.markReady();
     expect(second.window.document.querySelector('[role="alert"] a[href="/recovery"]')).not.toBeNull();
 
-    // Late stylesheet 404 arriving after handOffToReact/markReady is still caught and handled.
-    const late = track(mountIndexWatchdog({ storage: { [key]: "1" } }));
-    late.handOffToReact();
-    late.markReady();
-    const cssLink3 = late.window.document.createElement("link");
+    // Static boot stylesheet present before handOffToReact whose error arrives late after markReady is still caught.
+    const lateStatic = track(mountIndexWatchdog({ storage: { [key]: "1" } }));
+    const cssLink3 = lateStatic.window.document.createElement("link");
     cssLink3.rel = "stylesheet";
     cssLink3.href = "/assets/index-LATE4567.css";
-    late.window.document.head.appendChild(cssLink3);
-    dispatchResourceError(late.window, cssLink3);
+    lateStatic.window.document.head.appendChild(cssLink3);
+    lateStatic.handOffToReact();
+    lateStatic.markReady();
+    dispatchResourceError(lateStatic.window, cssLink3);
     await flushMicrotasks();
-    expect(late.reloads()).toBe(0);
-    expect(late.window.document.querySelector('[role="alert"] a[href="/recovery"]')).not.toBeNull();
+    expect(lateStatic.reloads()).toBe(0);
+    expect(lateStatic.window.document.querySelector('[role="alert"] a[href="/recovery"]')).not.toBeNull();
+
+    // Dynamically appended post-boot lazy-route CSS (Vite __vitePreload) is ignored so chunk-recovery.ts owns it + unsaved-input protection.
+    const postBootLazy = track(mountIndexWatchdog());
+    postBootLazy.handOffToReact();
+    postBootLazy.markReady();
+    const lazyCss = postBootLazy.window.document.createElement("link");
+    lazyCss.rel = "stylesheet";
+    lazyCss.href = "/assets/Models-LAZY9999.css";
+    postBootLazy.window.document.head.appendChild(lazyCss);
+    dispatchResourceError(postBootLazy.window, lazyCss);
+    await flushMicrotasks();
+    expect(postBootLazy.reloads()).toBe(0);
+    expect(postBootLazy.window.document.querySelector('[role="alert"]')).toBeNull();
   });
 });
 
