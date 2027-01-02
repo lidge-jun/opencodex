@@ -5,7 +5,7 @@ import { requireNamespace } from "../drive/network";
 import { REPO_ROOT } from "../verifier/engine-runner";
 import { runSoakNegativeControls } from "./controls";
 import { formatSoakJson, formatSoakMarkdown } from "./report";
-import { runDualEngineSoak } from "./runner";
+import { getGitHeadSha, runDualEngineSoak } from "./runner";
 import { DEFAULT_SOAK_THRESHOLDS, SOAK_WORKLOAD_PRESETS, type SoakProfileName, type SoakReport, type SoakRunMode } from "./types";
 
 export interface SoakCliArgs {
@@ -83,7 +83,7 @@ export async function runSoakCli(args: SoakCliArgs): Promise<{ exitCode: number;
       mode: "controls",
       verdict: result.passed ? "PASS" : "FAIL",
       platform: `${process.platform}/${process.arch}`,
-      commitSha: null,
+      commitSha: getGitHeadSha(),
       timestamp: new Date().toISOString(),
       workload: SOAK_WORKLOAD_PRESETS[args.profile],
       thresholds: DEFAULT_SOAK_THRESHOLDS[args.profile],

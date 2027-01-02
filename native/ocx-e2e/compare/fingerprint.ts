@@ -128,21 +128,22 @@ const PROTOCOL_KEYS: ReadonlySet<string> = new Set([
   "aborted", "abortedUploads", "activeResponses", "activeTurnCount", "after", "api", "arguments",
   "attempt", "attemptCount", "before", "body", "call_id", "choices", "client", "closeReason",
   "code", "completed", "connection", "content", "credential", "dashboard", "data", "delta",
-  "description", "dispatches", "dispatchesByTarget", "done", "effort", "encrypted_content",
-  "ends", "error", "events", "files", "finish_reason", "firstDeltaBeforeRelease", "format",
-  "function", "gates", "headers", "id", "incomplete_details", "input", "inputTokens",
-  "input_tokens", "instructions", "interim", "isDraining", "item", "item_id", "items",
-  "keyOrder", "last_error", "listening", "logs", "logsTotal", "management", "max_output_tokens",
-  "message", "method", "mode", "model", "name", "networkError", "otherRequests", "output",
-  "outputTokens", "output_index", "output_tokens", "p1", "p2", "parameters", "part", "path",
-  "processes", "progress", "properties", "provider", "reads", "reason", "reasoning",
-  "received", "receivedRequests", "releasedGates", "requestId", "requestedModel", "required",
-  "response", "role", "rstInjected", "scenario", "seq", "service_tier", "sockets",
-  "spendSettled", "spendSends", "spendUnresolved", "state", "status", "statusLine",
+  "description", "dispatches", "dispatchesByTarget", "done", "double-terminal", "effort",
+  "encrypted_content", "ends", "error", "events", "extra-dispatch", "files", "finish_reason",
+  "firstDeltaBeforeRelease", "format", "function", "gates", "headers", "id", "incomplete_details",
+  "ingress", "input", "inputTokens", "input_tokens", "instructions", "interim", "invariant",
+  "isDraining", "item", "item_id", "items", "key-order", "keyOrder", "last_error", "listening",
+  "logs", "logsTotal", "management", "max_output_tokens", "message", "method", "mode", "model",
+  "name", "networkError", "number-format", "otherRequests", "output", "outputTokens",
+  "output_index", "output_tokens", "p1", "p2", "parameters", "part", "path", "processes",
+  "progress", "properties", "provider", "reads", "reason", "reasoning", "received",
+  "receivedRequests", "releasedGates", "requestId", "requestedModel", "required", "response",
+  "role", "route", "rstInjected", "scenario", "seq", "service_tier", "sockets", "spendSettled",
+  "spendSends", "spendUnresolved", "sse-event-missing", "state", "status", "statusLine",
   "statusSent", "store", "stream", "summary", "target", "temperature", "terminalCount",
   "terminalSource", "text", "timeline", "tool_choice", "tools", "top_p", "totalTokens",
-  "total_tokens", "turnIndex", "type", "upstream", "usage", "usageMetadata", "usageTotals",
-  "value", "values",
+  "total_tokens", "turnIndex", "type", "upstream", "usage", "usage-missing", "usageMetadata",
+  "usageTotals", "value", "values",
 ]);
 
 const PROTOCOL_HEADERS: ReadonlySet<string> = new Set([
@@ -231,13 +232,34 @@ export interface ReplayClassification {
   code: string;
 }
 
+const UPSTREAM_META_KEYS = new Set([
+  "dispatches", "dispatchesByTarget", "receivedRequests", "otherRequests",
+  "abortedUploads", "releasedGates", "activeResponses", "scenario",
+]);
+
+function safeProtocolToken(raw: string, fallback: string): string {
+  return PROTOCOL_KEYS.has(raw) ? raw : fallback;
+}
+
+function isWithheldProblem(problem: string): boolean {
+  return /\bsecrets?\b|withheld|left out of this report|nested too deeply/i.test(problem);
+}
+
+function sanitizeCaseHandle(caseId: string): string {
+  if (/^R\d{2}[A-Z]?$/.test(caseId)) return caseId;
+  return "case_" + createHash("sha256").update(caseId).digest("hex").slice(0, 12);
+}
+
 function classifyUpstreamStage(parts: readonly string[], diff: Difference, kind: DiffClass): ReplayClassification {
   const [, second = "", third = "", fourth = ""] = parts;
+  if (parts.length === 2 && second !== "" && !UPSTREAM_META_KEYS.has(second)) {
+    if (kind === "extra") return { stage: "extra-dispatch", code: "extra_upstream_target" };
+    if (kind === "missing") return { stage: "route", code: "missing_upstream_target" };
+  }
   if (second === "dispatches" && parts.length === 3 && kind === "extra") {
     return { stage: "extra-dispatch", code: "extra_upstream_dispatch" };
   }
-  if (second !== "dispatches" && second !== "dispatchesByTarget" && second !== "receivedRequests"
-      && second !== "otherRequests" && parts.length === 3 && /^\d+$/.test(third) && kind === "extra") {
+  if (!UPSTREAM_META_KEYS.has(second) && parts.length === 3 && /^\d+$/.test(third) && kind === "extra") {
     return { stage: "extra-dispatch", code: "extra_upstream_dispatch" };
   }
   if (second === "otherRequests" && kind === "extra") {
@@ -254,11 +276,11 @@ function classifyUpstreamStage(parts: readonly string[], diff: Difference, kind:
   if (second === "dispatchesByTarget") {
     return { stage: "route", code: "dispatch_target_mismatch" };
   }
-  const field = fourth;
+  const field = safeProtocolToken(fourth, "payload");
   if (ROUTE_DISPATCH_FIELDS.has(field)) {
     return { stage: "route", code: "upstream_" + field + "_" + kind };
   }
-  return { stage: "ingress", code: "upstream_" + (field || "payload") + "_" + kind };
+  return { stage: "ingress", code: "upstream_" + field + "_" + kind };
 }
 
 function classifyClientStage(parts: readonly string[], diff: Difference, kind: DiffClass): ReplayClassification {
@@ -269,11 +291,14 @@ function classifyClientStage(parts: readonly string[], diff: Difference, kind: D
   if (parts.some((part) => USAGE_FIELDS.has(part)) && isMissingOrZeroUsage(diff.a, diff.b)) {
     return { stage: "usage-missing", code: "sse_usage_missing" };
   }
-  if ((third === "events" || third === "done") && kind === "missing") {
-    return { stage: "sse-event-missing", code: third === "done" ? "sse_done_missing" : "sse_event_missing" };
+  if (third === "done" && (kind === "missing" || (diff.a.type === "value" && diff.a.value !== null && diff.b.type === "value" && diff.b.value === null))) {
+    return { stage: "sse-event-missing", code: "sse_done_missing" };
+  }
+  if (third === "events" && kind === "missing") {
+    return { stage: "sse-event-missing", code: "sse_event_missing" };
   }
   if (third === "model") return { stage: "route", code: "client_model_" + kind };
-  return { stage: "ingress", code: "client_" + (third || "response") + "_" + kind };
+  return { stage: "ingress", code: "client_" + safeProtocolToken(third, "response") + "_" + kind };
 }
 
 export function classifyReplayStage(difference: Difference): ReplayClassification {
@@ -286,34 +311,36 @@ export function classifyReplayStage(difference: Difference): ReplayClassificatio
   if (top === "upstream") return classifyUpstreamStage(parts, difference, kind);
   if (top === "timeline") return { stage: "route", code: "dispatch_timeline_" + kind };
   if (top === "management") {
-    const field = second === "logs" ? fourth : second;
+    const rawField = second === "logs" ? fourth : second;
+    const field = safeProtocolToken(rawField, "state");
     if ((second === "usageTotals" || USAGE_FIELDS.has(field)) && isMissingOrZeroUsage(difference.a, difference.b)) {
       return { stage: "usage-missing", code: "management_usage_missing" };
     }
     if (second === "logs" && ROUTE_LOG_FIELDS.has(field)) {
       return { stage: "route", code: "management_" + field + "_" + kind };
     }
-    return { stage: "ingress", code: "management_" + (field || "state") + "_" + kind };
+    return { stage: "ingress", code: "management_" + field + "_" + kind };
   }
   if (top === "state" && third === "values" && difference.pointer.includes("usage.jsonl") && isMissingOrZeroUsage(difference.a, difference.b)) {
     return { stage: "usage-missing", code: "state_usage_missing" };
   }
-  return { stage: "ingress", code: (top || "payload") + "_" + kind };
+  return { stage: "ingress", code: safeProtocolToken(top, "payload") + "_" + kind };
 }
 
 export function classifyReplayProblem(problem: string): ReplayClassification | null {
+  if (isWithheldProblem(problem)) return null;
   const lower = problem.toLowerCase();
-  if (lower.includes("withheld") || lower.includes("left out of this report") || lower.includes("secret ")) {
-    return null;
-  }
   if (lower.includes("wrong terminalcount") || lower.includes("ends differently") || lower.includes("double terminal")) {
     return { stage: "double-terminal", code: "terminal_invariant" };
   }
   if (lower.includes("expected textconcat=") || lower.includes("missing [done]") || lower.includes("trailing truncated")) {
     return { stage: "sse-event-missing", code: "sse_stream_missing" };
   }
-  if (lower.includes("expected dispatches") || lower.includes("unexpected dispatch")) {
+  if (lower.includes("unexpected dispatch")) {
     return { stage: "extra-dispatch", code: "dispatch_count_invariant" };
+  }
+  if (lower.includes("expected dispatches")) {
+    return { stage: "route", code: "dispatch_route_invariant" };
   }
   if (lower.includes("usage") && (lower.includes("settlement") || lower.includes("missing") || lower.includes("mismatch"))) {
     return { stage: "usage-missing", code: "usage_invariant" };
@@ -388,21 +415,22 @@ const MAX_SAMPLE_CASES = 5;
 function pickPrimaryFingerprint(entry: ReplayComparisonInput): ReplayFingerprint | null {
   const candidates: ReplayFingerprint[] = [];
   for (const diff of entry.differences) {
-    if ("excusedBy" in diff && (diff as { excusedBy?: string | null }).excusedBy !== null) continue;
+    if ("excusedBy" in diff && (diff as { excusedBy?: string | null }).excusedBy != null) continue;
     candidates.push(replayFingerprint(diff));
   }
-  if (candidates.length === 0) {
-    for (const problem of entry.problems ?? []) {
-      const classified = classifyReplayProblem(problem);
-      if (classified) {
-        candidates.push(replayFingerprint({ ...classified, pointer: "/invariant/" + classified.stage }));
-      }
+  for (const problem of entry.problems ?? []) {
+    const classified = classifyReplayProblem(problem);
+    if (classified) {
+      candidates.push(replayFingerprint({ ...classified, pointer: "/invariant/" + classified.stage }));
     }
   }
   if (candidates.length === 0) return null;
   candidates.sort((left, right) => {
     const prio = STAGE_PRIORITY[left.stage] - STAGE_PRIORITY[right.stage];
     if (prio !== 0) return prio;
+    const leftInv = left.canonicalPointer.startsWith("/invariant/") ? 1 : 0;
+    const rightInv = right.canonicalPointer.startsWith("/invariant/") ? 1 : 0;
+    if (leftInv !== rightInv) return leftInv - rightInv;
     return left.key < right.key ? -1 : left.key > right.key ? 1 : 0;
   });
   return candidates[0]!;
@@ -418,14 +446,14 @@ export function deduplicateReplayMismatches(inputs: readonly ReplayComparisonInp
   let withheldComparisons = 0;
 
   for (const entry of inputs) {
-    if (entry.hasLeak) {
+    if (entry.hasLeak || (entry.problems ?? []).some(isWithheldProblem)) {
       withheldComparisons++;
       continue;
     }
     const primary = pickPrimaryFingerprint(entry);
     if (!primary) continue;
     totalMismatches++;
-    const safeCaseId = /^[A-Za-z0-9._-]{1,64}$/.test(entry.caseId) ? entry.caseId : "case";
+    const safeCaseId = sanitizeCaseHandle(entry.caseId);
     const existing = buckets.get(primary.key);
     if (existing) {
       existing.count++;

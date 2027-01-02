@@ -76,6 +76,7 @@ export interface MalformedFuzzOptions {
 }
 
 const CORPUS_PATH = join(dirname(import.meta.path), "fuzz-corpus.json");
+const HEADER_END = "\r\n\r\n";
 
 export function loadFuzzCorpus(): FuzzCorpus {
   return JSON.parse(readFileSync(CORPUS_PATH, "utf8")) as FuzzCorpus;
@@ -103,7 +104,7 @@ function rawHttpExchange(
 
     const timer = setTimeout(() => {
       // If headers already arrived on a keep-alive/upgraded socket, that is a bounded response, not a hang.
-      const hasHead = Buffer.concat(chunks).includes(Buffer.from("\r\n\r\n"));
+      const hasHead = Buffer.concat(chunks).includes(Buffer.from(HEADER_END));
       finish(!hasHead, hasHead ? null : `timed out after ${timeoutMs}ms`);
     }, timeoutMs);
 
@@ -209,184 +210,187 @@ export async function runMalformedFuzzCase(options: MalformedFuzzOptions): Promi
   const maxFdDelta = options.maxFdDelta ?? 24;
 
   const upstream = await startSoakUpstream({ chunksPerResponse: 2 });
-  const port = assertSafePort(await allocateLoopbackPort());
-  const adminToken = createEngineAdminToken();
-  const homes = createIsolatedHomes(`ocx-fuzz-${options.engine}`);
-
-  let argv: string[];
-  if (options.engine === "ts") {
-    argv = [process.execPath, "run", join(REPO_ROOT, "src", "cli", "index.ts"), "start", "--port", String(port)];
-  } else {
-    if (!options.rustBin || !existsSync(options.rustBin)) {
-      await upstream.close();
-      removeTemporaryFolder(homes.root);
-      throw new Error(`BLOCKED: rust binary not found at ${options.rustBin ?? "<unset>"}`);
-    }
-    argv = [resolve(options.rustBin), "--port", String(port)];
-  }
-
-  let proc: IsolatedProcess;
   try {
-    const config = buildIsolatedConfig(port, upstream.baseUrl);
-    if (options.engine === "ts") Object.assign(config, TS_CONFIG_ADDITIONS);
-    writeFileSync(join(homes.ocxHome, "config.json"), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-    proc = await launchIsolated({
-      argv,
-      homes,
-      env: { OPENCODEX_ADMIN_AUTH_TOKEN: adminToken },
-      listenPort: port,
-      allowOpenEgress: options.allowOpenEgress,
-    });
-  } catch (err) {
-    await upstream.close();
-    removeTemporaryFolder(homes.root);
-    throw err;
-  }
+    const port = assertSafePort(await allocateLoopbackPort());
+    const adminToken = createEngineAdminToken();
+    const homes = createIsolatedHomes(`ocx-fuzz-${options.engine}`);
 
-  const drain = async (stream: ReadableStream<Uint8Array>) => {
-    const reader = stream.getReader();
+    let argv: string[];
+    if (options.engine === "ts") {
+      argv = [process.execPath, "run", join(REPO_ROOT, "src", "cli", "index.ts"), "start", "--port", String(port)];
+    } else {
+      if (!options.rustBin || !existsSync(options.rustBin)) {
+        removeTemporaryFolder(homes.root);
+        throw new Error(`BLOCKED: rust binary not found at ${options.rustBin ?? "<unset>"}`);
+      }
+      argv = [resolve(options.rustBin), "--port", String(port)];
+    }
+
+    let proc: IsolatedProcess;
     try {
-      while (!(await reader.read()).done) { /* discard */ }
-    } catch { /* ignore */ }
-  };
-  void drain(proc.stdout);
-  void drain(proc.stderr);
-
-  const baseUrl = `http://127.0.0.1:${port}`;
-  let stopping = false;
-  let crashed = false;
-  void proc.exited.then(() => {
-    if (!stopping) crashed = true;
-  }, () => undefined);
-
-  const problems: string[] = [];
-  const results: FuzzCaseResult[] = [];
-  let teardown: TeardownReport;
-  let baselineRss = 0;
-  let postFuzzRss = 0;
-  let baselineFd: number | null = null;
-  let postFuzzFd: number | null = null;
-  let pidStable = true;
-  let postFuzzHealthy = false;
-
-  try {
-    const deadline = Date.now() + 30_000;
-    let ready = false;
-    while (Date.now() < deadline && !crashed) {
-      const health = await checkAlivePid(baseUrl);
-      if (health.ok) {
-        const readyRes = await httpRequestJson(`${baseUrl}/readyz`, { timeoutMs: 1_000 }).catch(() => null);
-        if (readyRes?.status === 200) {
-          ready = true;
-          break;
-        }
-      }
-      await Bun.sleep(60);
+      const config = buildIsolatedConfig(port, upstream.baseUrl);
+      if (options.engine === "ts") Object.assign(config, TS_CONFIG_ADDITIONS);
+      writeFileSync(join(homes.ocxHome, "config.json"), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+      proc = await launchIsolated({
+        argv,
+        homes,
+        env: { OPENCODEX_ADMIN_AUTH_TOKEN: adminToken },
+        listenPort: port,
+        allowOpenEgress: options.allowOpenEgress,
+      });
+    } catch (err) {
+      removeTemporaryFolder(homes.root);
+      throw err;
     }
-    if (!ready) throw new Error(`${options.engine} engine did not become ready for malformed fuzzing`);
 
-    // Warm-up valid turn before taking baseline RSS/FD sample.
-    const validBody = Buffer.from(JSON.stringify({ model: "p1/m1", stream: true, input: "warmup" }), "utf8");
-    await httpPostRaw(port, "/v1/responses", validBody, timeoutMs);
-    await Bun.sleep(100);
-    const baseline = await sampleEngineMetrics(proc.pid, baseUrl, adminToken);
-    baselineRss = baseline.rssBytes ?? 0;
-    baselineFd = baseline.fdCount;
-
-    const assertStillAlive = async (phase: string) => {
-      const alive = await checkAlivePid(baseUrl);
-      if (!alive.ok || crashed) {
-        crashed = true;
-        problems.push(`engine crashed or became unhealthy after ${phase}`);
-      } else if (alive.pid !== null && alive.pid !== proc.pid) {
-        pidStable = false;
-        problems.push(`engine PID changed from ${proc.pid} to ${alive.pid} after ${phase}`);
-      }
+    const drain = async (stream: ReadableStream<Uint8Array>) => {
+      const reader = stream.getReader();
+      try {
+        while (!(await reader.read()).done) { /* discard */ }
+      } catch { /* ignore */ }
     };
+    void drain(proc.stdout);
+    void drain(proc.stderr);
 
-    for (const item of corpus.malformedJson) {
-      const out = await httpPostRaw(port, "/v1/responses", buildJsonPayload(item), timeoutMs);
-      results.push({ category: "malformed-json", id: item.id, ...out });
-      if (out.hung) problems.push(`malformed-json/${item.id} hung`);
+    const baseUrl = `http://127.0.0.1:${port}`;
+    let stopping = false;
+    let crashed = false;
+    void proc.exited.then(() => {
+      if (!stopping) crashed = true;
+    }, () => undefined);
+
+    const problems: string[] = [];
+    const results: FuzzCaseResult[] = [];
+    let teardown: TeardownReport;
+    let baselineRss = 0;
+    let postFuzzRss = 0;
+    let baselineFd: number | null = null;
+    let postFuzzFd: number | null = null;
+    let pidStable = true;
+    let postFuzzHealthy = false;
+
+    try {
+      const deadline = Date.now() + 30_000;
+      let ready = false;
+      while (Date.now() < deadline && !crashed) {
+        const health = await checkAlivePid(baseUrl);
+        if (health.ok) {
+          const readyRes = await httpRequestJson(`${baseUrl}/readyz`, { timeoutMs: 1_000 }).catch(() => null);
+          if (readyRes?.status === 200) {
+            ready = true;
+            break;
+          }
+        }
+        await Bun.sleep(60);
+      }
+      if (!ready) throw new Error(`${options.engine} engine did not become ready for malformed fuzzing`);
+
+      // Warm-up valid turn before taking baseline RSS/FD sample.
+      const validBody = Buffer.from(JSON.stringify({ model: "p1/m1", stream: true, input: "warmup" }), "utf8");
+      await httpPostRaw(port, "/v1/responses", validBody, timeoutMs);
+      await Bun.sleep(100);
+      const baseline = await sampleEngineMetrics(proc.pid, baseUrl, adminToken);
+      baselineRss = baseline.rssBytes ?? 0;
+      baselineFd = baseline.fdCount;
+
+      const assertStillAlive = async (phase: string) => {
+        const alive = await checkAlivePid(baseUrl);
+        if (!alive.ok || crashed) {
+          crashed = true;
+          problems.push(`engine crashed or became unhealthy after ${phase}`);
+        } else if (alive.pid !== null && alive.pid !== proc.pid) {
+          pidStable = false;
+          problems.push(`engine PID changed from ${proc.pid} to ${alive.pid} after ${phase}`);
+        }
+      };
+
+      for (const item of corpus.malformedJson) {
+        const out = await httpPostRaw(port, "/v1/responses", buildJsonPayload(item), timeoutMs);
+        results.push({ category: "malformed-json", id: item.id, ...out });
+        if (out.hung) problems.push(`malformed-json/${item.id} hung`);
+      }
+      await assertStillAlive("malformed-json");
+
+      for (const mode of corpus.malformedSse) {
+        upstream.setBehavior({ malformedSseMode: mode });
+        const out = await httpPostRaw(port, "/v1/responses", validBody, timeoutMs);
+        results.push({ category: "malformed-sse", id: mode, ...out });
+        if (out.hung) problems.push(`malformed-sse/${mode} hung`);
+      }
+      upstream.setBehavior({ malformedSseMode: "none" });
+      await assertStillAlive("malformed-sse");
+
+      for (const item of corpus.malformedPath) {
+        const rawPath = item.overlongSegmentLength
+          ? `/v1/${"a".repeat(item.overlongSegmentLength)}`
+          : (item.rawPath ?? "/");
+        const raw = Buffer.from(`${item.method} ${rawPath} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`, "latin1");
+        const out = await rawHttpExchange(port, raw, timeoutMs);
+        results.push({ category: "malformed-path", id: item.id, ...out });
+        if (out.hung) problems.push(`malformed-path/${item.id} hung`);
+      }
+      await assertStillAlive("malformed-path");
+
+      for (const item of corpus.malformedWs) {
+        const reqBytes = Buffer.from(item.rawRequest, "latin1");
+        const frameBytes = item.trailingFrameHex ? Buffer.from(item.trailingFrameHex, "hex") : Buffer.alloc(0);
+        const out = await rawHttpExchange(port, Buffer.concat([reqBytes, frameBytes]), Math.min(timeoutMs, 1_500));
+        results.push({ category: "malformed-ws", id: item.id, ...out });
+        if (out.hung) problems.push(`malformed-ws/${item.id} hung`);
+      }
+      await assertStillAlive("malformed-ws");
+
+      // Verify the engine still cleanly serves a valid turn after surviving the entire fuzz corpus.
+      const recoveryTurn = await httpPostRaw(port, "/v1/responses", validBody, timeoutMs);
+      const finalHealth = await checkAlivePid(baseUrl);
+      postFuzzHealthy = finalHealth.ok && recoveryTurn.status === 200 && !crashed;
+      if (!postFuzzHealthy) {
+        problems.push(`engine failed post-fuzz recovery (health=${finalHealth.ok}, turnStatus=${recoveryTurn.status})`);
+      }
+
+      await Bun.sleep(200);
+      const after = await sampleEngineMetrics(proc.pid, baseUrl, adminToken);
+      postFuzzRss = after.rssBytes ?? baselineRss;
+      postFuzzFd = after.fdCount;
+    } finally {
+      stopping = true;
+      try {
+        teardown = await proc.stop();
+      } finally {
+        removeTemporaryFolder(homes.root);
+      }
     }
-    await assertStillAlive("malformed-json");
+    if (teardown.exitedBeforeStop) crashed = true;
 
-    for (const mode of corpus.malformedSse) {
-      upstream.setBehavior({ malformedSseMode: mode });
-      const out = await httpPostRaw(port, "/v1/responses", validBody, timeoutMs);
-      results.push({ category: "malformed-sse", id: mode, ...out });
-      if (out.hung) problems.push(`malformed-sse/${mode} hung`);
-    }
-    upstream.setBehavior({ malformedSseMode: "none" });
-    await assertStillAlive("malformed-sse");
+    const openUpstreamSockets = await upstream.drainSockets(1_000);
+    const rssDeltaBytes = postFuzzRss - baselineRss;
+    const fdDelta = baselineFd !== null && postFuzzFd !== null ? postFuzzFd - baselineFd : null;
+    const orphanChildCount = orphanCount(teardown);
+    const stopProblems = teardownProblems(teardown);
 
-    for (const item of corpus.malformedPath) {
-      const rawPath = item.overlongSegmentLength
-        ? `/v1/${"a".repeat(item.overlongSegmentLength)}`
-        : (item.rawPath ?? "/");
-      const raw = Buffer.from(`${item.method} ${rawPath} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`, "latin1");
-      const out = await rawHttpExchange(port, raw, timeoutMs);
-      results.push({ category: "malformed-path", id: item.id, ...out });
-      if (out.hung) problems.push(`malformed-path/${item.id} hung`);
-    }
-    await assertStillAlive("malformed-path");
+    if (rssDeltaBytes > maxRssDeltaBytes) problems.push(`post-fuzz RSS delta ${rssDeltaBytes}B exceeded ${maxRssDeltaBytes}B`);
+    if (fdDelta !== null && fdDelta > maxFdDelta) problems.push(`post-fuzz FD delta ${fdDelta} exceeded ${maxFdDelta}`);
+    if (orphanChildCount > 0) problems.push(`${orphanChildCount} orphan child process(es) survived SIGTERM`);
+    if (openUpstreamSockets > 0) problems.push(`${openUpstreamSockets} upstream sockets remained open`);
+    problems.push(...stopProblems);
 
-    for (const item of corpus.malformedWs) {
-      const reqBytes = Buffer.from(item.rawRequest, "latin1");
-      const frameBytes = item.trailingFrameHex ? Buffer.from(item.trailingFrameHex, "hex") : Buffer.alloc(0);
-      const out = await rawHttpExchange(port, Buffer.concat([reqBytes, frameBytes]), Math.min(timeoutMs, 1_500));
-      results.push({ category: "malformed-ws", id: item.id, ...out });
-      if (out.hung) problems.push(`malformed-ws/${item.id} hung`);
-    }
-    await assertStillAlive("malformed-ws");
-
-    // Verify the engine still cleanly serves a valid turn after surviving the entire fuzz corpus.
-    const recoveryTurn = await httpPostRaw(port, "/v1/responses", validBody, timeoutMs);
-    const finalHealth = await checkAlivePid(baseUrl);
-    postFuzzHealthy = finalHealth.ok && recoveryTurn.status === 200 && !crashed;
-    if (!postFuzzHealthy) {
-      problems.push(`engine failed post-fuzz recovery (health=${finalHealth.ok}, turnStatus=${recoveryTurn.status})`);
-    }
-
-    await Bun.sleep(200);
-    const after = await sampleEngineMetrics(proc.pid, baseUrl, adminToken);
-    postFuzzRss = after.rssBytes ?? baselineRss;
-    postFuzzFd = after.fdCount;
+    return {
+      passed: problems.length === 0 && !crashed && pidStable && postFuzzHealthy,
+      engine: options.engine,
+      pid: proc.pid,
+      pidStable,
+      crashed,
+      postFuzzHealthy,
+      baselineRssBytes: baselineRss,
+      postFuzzRssBytes: postFuzzRss,
+      rssDeltaBytes,
+      fdDelta,
+      orphanChildCount,
+      openUpstreamSockets,
+      cases: results,
+      problems,
+    };
   } finally {
-    stopping = true;
-    teardown = await proc.stop();
-    removeTemporaryFolder(homes.root);
+    await upstream.close();
   }
-  if (teardown.exitedBeforeStop) crashed = true;
-
-  const openUpstreamSockets = await upstream.drainSockets(1_000);
-  await upstream.close();
-
-  const rssDeltaBytes = postFuzzRss - baselineRss;
-  const fdDelta = baselineFd !== null && postFuzzFd !== null ? postFuzzFd - baselineFd : null;
-  const orphanChildCount = orphanCount(teardown);
-  const stopProblems = teardownProblems(teardown);
-
-  if (rssDeltaBytes > maxRssDeltaBytes) problems.push(`post-fuzz RSS delta ${rssDeltaBytes}B exceeded ${maxRssDeltaBytes}B`);
-  if (fdDelta !== null && fdDelta > maxFdDelta) problems.push(`post-fuzz FD delta ${fdDelta} exceeded ${maxFdDelta}`);
-  if (orphanChildCount > 0) problems.push(`${orphanChildCount} orphan child process(es) survived SIGTERM`);
-  if (openUpstreamSockets > 0) problems.push(`${openUpstreamSockets} upstream sockets remained open`);
-  problems.push(...stopProblems);
-
-  return {
-    passed: problems.length === 0 && !crashed && pidStable && postFuzzHealthy,
-    engine: options.engine,
-    pid: proc.pid,
-    pidStable,
-    crashed,
-    postFuzzHealthy,
-    baselineRssBytes: baselineRss,
-    postFuzzRssBytes: postFuzzRss,
-    rssDeltaBytes,
-    fdDelta,
-    orphanChildCount,
-    openUpstreamSockets,
-    cases: results,
-    problems,
-  };
 }

@@ -41,7 +41,7 @@ const PROMPT_SENTINELS = [
 ] as const;
 
 const SYNTHETIC_SECRETS: readonly Secret[] = [
-  { name: "synthetic-api-key", text: "sk-synth-secret-replay-9988776655" },
+  { name: "synthetic-api-key", text: "synth-secret-replay-9988776655" },
   { name: "synthetic-admin-token", text: "adm-synth-token-replay-1122334455" },
 ];
 

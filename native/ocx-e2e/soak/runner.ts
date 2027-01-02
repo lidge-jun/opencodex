@@ -56,7 +56,7 @@ interface TurnMeasurement {
   error?: string;
 }
 
-function getGitHeadSha(): string | null {
+export function getGitHeadSha(): string | null {
   try {
     const res = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: REPO_ROOT });
     if (res.exitCode === 0) return res.stdout.toString("utf8").trim() || null;
@@ -408,6 +408,9 @@ function evaluateOneEngine(metrics: EngineSoakMetrics, thresholds: SoakThreshold
 
   if (metrics.failedRequests > thresholds.maxErrors) {
     push("request_errors", `${metrics.failedRequests} failed requests exceed max ${thresholds.maxErrors}`);
+  }
+  if (metrics.memory.baselineRssBytes <= 0 || metrics.memory.postFloodRssBytes <= 0) {
+    push("memory_telemetry_missing", "RSS telemetry probe returned no valid sample");
   }
   if (metrics.memory.plateauDriftBytes > thresholds.maxPlateauDriftBytes) {
     push("memory_plateau_drift", `wave2-wave1 RSS drift ${metrics.memory.plateauDriftBytes}B exceeds ${thresholds.maxPlateauDriftBytes}B`);

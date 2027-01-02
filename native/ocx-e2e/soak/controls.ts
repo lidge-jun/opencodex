@@ -97,6 +97,10 @@ export async function runSoakNegativeControls(allowOpenEgress = true): Promise<{
       allowOpenEgress,
       graceMs: 1_500,
     }, upstream);
+    const cleanEval = evaluateSoakPair(clean, null, CONTROL_THRESHOLDS);
+    if (cleanEval.failures.length > 0) {
+      throw new Error(`Clean soak control baseline failed: ${cleanEval.failures.map((f) => `${f.code}: ${f.message}`).join("; ")}`);
+    }
 
     const leakMetrics = await runSingleEngineSoak({
       label: "synthetic-memory-leak",
@@ -109,7 +113,7 @@ export async function runSoakNegativeControls(allowOpenEgress = true): Promise<{
       graceMs: 1_500,
     }, upstream);
     const leakEval = evaluateSoakPair(clean, leakMetrics, CONTROL_THRESHOLDS);
-    const leakCodes = leakEval.failures.map((f) => f.code);
+    const leakCodes = leakEval.failures.filter((f) => f.engine === leakMetrics.label).map((f) => f.code);
     const leakDetected = leakCodes.includes("memory_plateau_drift") || leakCodes.includes("memory_recovery_exceeded");
 
     const orphanMetrics = await runSingleEngineSoak({
@@ -123,7 +127,7 @@ export async function runSoakNegativeControls(allowOpenEgress = true): Promise<{
       graceMs: 600,
     }, upstream);
     const orphanEval = evaluateSoakPair(clean, orphanMetrics, CONTROL_THRESHOLDS);
-    const orphanCodes = orphanEval.failures.map((f) => f.code);
+    const orphanCodes = orphanEval.failures.filter((f) => f.engine === orphanMetrics.label).map((f) => f.code);
     const orphanDetected = orphanCodes.includes("orphan_child_process");
 
     const latencyMetrics = await runSingleEngineSoak({
@@ -137,7 +141,7 @@ export async function runSoakNegativeControls(allowOpenEgress = true): Promise<{
       graceMs: 1_500,
     }, upstream);
     const latencyEval = evaluateSoakPair(clean, latencyMetrics, CONTROL_THRESHOLDS);
-    const latencyCodes = latencyEval.failures.map((f) => f.code);
+    const latencyCodes = latencyEval.failures.filter((f) => f.engine === latencyMetrics.label).map((f) => f.code);
     const latencyDetected = latencyCodes.includes("latency_regression_ratio") || latencyCodes.includes("latency_p95_ttft");
 
     const controls: SoakControlResult[] = [

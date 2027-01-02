@@ -43,9 +43,8 @@ function readLsofFdCount(pid: number): number | null {
   const res = Bun.spawnSync([lsofBin, "-nP", "-F", "f", "-p", String(pid)], {
     env: { PATH: "/usr/sbin:/usr/bin:/bin", LC_ALL: "C" },
   });
-  if (res.exitCode === 1) return 0;
   if (res.exitCode !== 0) return null;
-  const lines = res.stdout.toString("utf8").split("\n").filter((line) => line.startsWith("f"));
+  const lines = res.stdout.toString("utf8").split("\n").filter((line) => /^f\d+$/.test(line));
   return lines.length;
 }
 

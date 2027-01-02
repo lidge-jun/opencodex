@@ -100,6 +100,7 @@ export interface EngineSoakMetrics {
 
 export interface SoakFailure {
   code:
+    | "memory_telemetry_missing"
     | "memory_plateau_drift"
     | "memory_recovery_exceeded"
     | "latency_p95_ttft"
