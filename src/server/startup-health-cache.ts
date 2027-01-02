@@ -26,6 +26,12 @@ let cached: { timestamp: number; value: StartupHealth } | null = null;
  * fallback is kept for a process that has never completed a reading.
  */
 let lastReading: StartupHealth | null = null;
+/**
+ * When a diagnostic last ended without a fresh reading or outlasted a reader's wait. Until one
+ * answers, a reader within five minutes of that is answered at once instead of waiting again.
+ */
+let unansweredAt: number | null = null;
+const UNANSWERED_MEMORY_MS = 5 * 60_000;
 let inflight: Promise<StartupHealth> | null = null;
 let generation = 0;
 
@@ -156,6 +162,7 @@ function refreshInBackground(
       if (startedGeneration === generation) {
         cached = { timestamp: (deps.now ?? Date.now)(), value };
         if (!value.diagnosticStale) lastReading = value;
+        unansweredAt = value.diagnosticStale ? cached.timestamp : null;
       }
       return value;
     })
@@ -176,18 +183,21 @@ export async function getCachedStartupHealth(
   if (cached && now() - cached.timestamp < CACHE_TTL_MS) return cached.value;
   if (isPassiveRead()) return staleOrFallback(config);
   refreshInBackground(config, deps);
-  // An expired or empty read is an explicit protection check. Wait for the
-  // isolated probe instead of presenting a synthetic failure while that probe
-  // is still running. The probe remains child-process isolated and hard-capped
-  // by the platform-specific deadline; stale state is returned only if that
-  // bounded probe cannot settle.
-  if (inflight) {
+  // An expired or empty read is an explicit protection check. Wait for the isolated probe
+  // instead of presenting a synthetic failure while it is still running. The probe is
+  // hard-capped by the platform deadline. Stale state is returned when it cannot settle,
+  // and at once while the previous probe is remembered as unanswered.
+  if (inflight && (unansweredAt === null || now() - unansweredAt >= UNANSWERED_MEMORY_MS)) {
+    const readingBefore = lastReading;
     const settled = await (deps.waitForProbe
       ? deps.waitForProbe(inflight, INITIAL_PROBE_WAIT_MS)
       : Promise.race([
           inflight,
           new Promise<null>(resolve => setTimeout(() => resolve(null), INITIAL_PROBE_WAIT_MS)),
         ]));
+    if (settled && !settled.diagnosticStale) return settled;
+    // A fresh reading that landed during the wait already cleared the memory. Keep it cleared.
+    if (lastReading === readingBefore) unansweredAt = now();
     if (settled) return settled;
   }
   return staleOrFallback(config);
@@ -203,4 +213,5 @@ export function invalidateStartupHealthCache(): void {
 export function resetStartupHealthCacheForTests(): void {
   invalidateStartupHealthCache();
   lastReading = null;
+  unansweredAt = null;
 }

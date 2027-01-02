@@ -132,7 +132,7 @@ CLI status and doctor give the attested startup-health read the isolated probe b
 1.5 seconds (6.5 seconds on POSIX, 16.5 seconds on Windows), covering the endpoint's child
 settlement grace. The read client passes the same deadline to the direct local transport, so its
 default 10-second exchange bound does not cut the Windows read short. Identity/proof validation
-and local fallback on timeout remain mandatory.
+and local fallback on timeout remain mandatory. `src/server/startup-health-cache.ts` holds an expired read for the probe budget plus 0.5 seconds only while the previous diagnostic answered: after one ends without a fresh reading, or outlasts a reader's wait, a read within five minutes of that is answered at once with the last reading marked `diagnosticStale` (the conservative fallback when no reading ever completed) while a diagnostic keeps running in the background. Each diagnostic that again ends without a fresh reading restarts the five minutes, a fresh reading restores the wait, and a settings save does not.
 
 `src/service-manager-probe.ts` (`inspectServiceManagerInstallation`) reports what the platform
 service manager has installed for opencodex, read-only and fail-closed. It reads the service
