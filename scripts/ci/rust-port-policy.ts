@@ -4,7 +4,13 @@ import { createHash } from "node:crypto";
 const workflow = ".github/workflows/rust-crates.yml";
 const config = "native/clippy.toml";
 const platform = "native/ocx-child/src/platform.rs";
-export const PORT_INPUTS = [config, "scripts/ci/rust-port-policy.ts", "scripts/ci/check-port-lints.ts"];
+export const PORT_INPUTS = [
+  config,
+  "native/deny.toml",
+  "scripts/check-rust-layers.ts",
+  "scripts/ci/rust-port-policy.ts",
+  "scripts/ci/check-port-lints.ts",
+];
 const methods = [
   "tokio::spawn", "std::process::exit", "std::env::var", "std::process::Command::new",
   "std::os::unix::process::CommandExt::pre_exec",
@@ -51,11 +57,21 @@ export function checkPortPolicy(paths: readonly string[], owned: readonly string
       throw new Error(`${config} must disallow ${method}`);
     }
   }
+  let workspaceDisallowed: unknown;
+  if (paths.includes("native/Cargo.toml")) {
+    const root = Bun.TOML.parse(read("native/Cargo.toml")) as {
+      workspace?: { lints?: { clippy?: { disallowed_methods?: unknown } } };
+    };
+    workspaceDisallowed = root.workspace?.lints?.clippy?.disallowed_methods;
+  }
   for (const dir of owned) {
     const file = dir + "/Cargo.toml";
-    const { lints } = Bun.TOML.parse(read(file)) as { lints?: { clippy?: { disallowed_methods?: unknown } } };
-    if (lints?.clippy?.disallowed_methods !== "deny") {
-      throw new Error(`${file} must set [lints.clippy] disallowed_methods = "deny"`);
+    const { lints } = Bun.TOML.parse(read(file)) as {
+      lints?: { workspace?: unknown; clippy?: { disallowed_methods?: unknown } };
+    };
+    const effective = lints?.workspace === true ? workspaceDisallowed : lints?.clippy?.disallowed_methods;
+    if (effective !== "deny") {
+      throw new Error(`${file} must set [lints.clippy] disallowed_methods = "deny" or inherit workspace lints`);
     }
     const shadow = paths.find(path => path !== config && /\/\.?clippy\.toml$/.test(path) && (dir + "/").startsWith(path.slice(0, path.lastIndexOf("/") + 1)));
     if (shadow) throw new Error(`${shadow} shadows ${config}`);

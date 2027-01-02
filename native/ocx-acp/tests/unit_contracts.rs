@@ -30,8 +30,11 @@ fn cargo_and_source_invariants_hold() {
         "dev profile must disable incremental"
     );
     assert!(
-        manifest.contains("[lints.rust]") && manifest.contains("unsafe_code = \"forbid\""),
-        "Cargo.toml must enforce [lints.rust] unsafe_code = \"forbid\""
+        manifest.contains("[lints]")
+            && manifest.contains("workspace = true")
+            && workspace_manifest.contains("[workspace.lints.rust]")
+            && workspace_manifest.contains("unsafe_code = \"forbid\""),
+        "Cargo.toml must inherit [workspace.lints.rust] unsafe_code = \"forbid\""
     );
     assert!(
         !manifest.contains("preserve_order"),
