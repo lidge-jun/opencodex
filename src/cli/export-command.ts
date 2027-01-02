@@ -29,7 +29,7 @@
 import { writeFileSync } from "node:fs";
 import { loadConfig } from "../config";
 import { supportsAliasModelNames } from "../clients/config-export/model-names";
-import { captureCatalogInference } from "../clients/config-export/inference";
+import { captureCatalogInference, KEYLESS_EXPORT_HINT } from "../clients/config-export/inference";
 import { ClientPathError } from "../clients/client-path";
 import {
   EXPORT_CLIENTS,
@@ -202,12 +202,16 @@ export async function handleExportCommand(argv: string[], deps: ExportCommandDep
       const preview = modelNames === undefined ? "" : `&preview=1&modelNames=${modelNames}`;
       const query = `client=${client}${advisory ? "&advisoryDestination=1" : ""}${preview}`;
       const exported = await runtimeRequest<{
-        client: string; format: string; config: unknown; text: string;
+        client: string; format: string; config: unknown; text: string; keylessInference?: boolean;
       }>(`/api/client-config?${query}`, { redirect: "error" }, { ...deps, baseUrl: root });
       if (!exported || exported.client !== client || exported.format !== spec.format
         || typeof exported.text !== "string" || exported.config === undefined) {
         throw new RuntimeApiError(`Management API returned an unexpected ${client} export payload.`, 502, null);
       }
+      if (spec.loopbackOnly && exported.keylessInference !== true) {
+        throw new RuntimeApiError("The proxy did not confirm a keyless listener. Upgrade or restart the proxy before exporting.", 502, null);
+      }
+      if (exported.keylessInference === true && spec.apiKeyEnv) hint = KEYLESS_EXPORT_HINT;
       built = { document: exported.config, text: exported.text };
     } else {
       const listener = captureCatalogInference(deps.fetchImpl ?? fetch);
@@ -222,7 +226,7 @@ export async function handleExportCommand(argv: string[], deps: ExportCommandDep
       if (spec.loopbackOnly && !target.keylessInference) {
         throw new RuntimeApiError(`${client} requires a confirmed keyless listener (non_loopback).`, 400, null);
       }
-      if (target.keylessInference && spec.apiKeyEnv) hint = "The local inference listener needs no API key.";
+      if (target.keylessInference && spec.apiKeyEnv) hint = KEYLESS_EXPORT_HINT;
       built = buildClientConfigText(client, { ...target, models, config });
     }
     const clientConfig = built.document;

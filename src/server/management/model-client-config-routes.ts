@@ -3,6 +3,7 @@
 
 
 
+import { KEYLESS_EXPORT_HINT } from "../../clients/config-export/inference";
 import { shouldInjectApiAuthHeader } from "../../codex/loopback-target";
 import { isExportModelNames, supportsAliasModelNames } from "../../clients/config-export/model-names";
 
@@ -176,8 +177,9 @@ if (url.pathname === "/api/client-config" && req.method === "GET") {
       client: spec.id,
       filename: spec.filename,
       destination,
-      apiKeyEnv: spec.apiKeyEnv,
-      exportHint: spec.exportHint,
+      keylessInference: !requiresAdmission,
+      apiKeyEnv: requiresAdmission ? spec.apiKeyEnv : "",
+      exportHint: !requiresAdmission && spec.apiKeyEnv ? KEYLESS_EXPORT_HINT : spec.exportHint,
       format: built.format,
       mediaType: built.mediaType,
       text: built.text,

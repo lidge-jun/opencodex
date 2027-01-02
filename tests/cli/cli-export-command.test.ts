@@ -71,7 +71,7 @@ function fakeProxy(rows: unknown = ROWS) {
           models: exportModelsFromProxyRows(rows as Parameters<typeof exportModelsFromProxyRows>[0], config()),
           config: config(),
         });
-        return Response.json({ client, format: EXPORT_CLIENTS[client].format, config: built.document, text: built.text });
+        return Response.json({ client, format: EXPORT_CLIENTS[client].format, config: built.document, text: built.text, keylessInference: true });
       }
       return new Response("not found", { status: 404 });
     },

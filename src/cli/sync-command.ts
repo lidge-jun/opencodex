@@ -21,16 +21,21 @@ import { classifySyncResult, fanoutExitCode, renderFanoutHuman, renderFanoutJson
 
 function fileSyncCatalog(live: LiveProxy | null, readConfig: () => OcxConfig) {
   if (!live) return null;
-  const config = { ...readConfig(), port: live.port, hostname: live.hostname };
+  const readLiveConfig = () => ({ ...readConfig(), port: live.port, hostname: live.hostname });
+  const config = readLiveConfig();
   const load = async () => {
     const { loadLiveExportCatalog } = await import("./opencode");
     const { rows, target } = await loadLiveExportCatalog(live, config);
-    const expected = localInferenceDestination(config, live.port);
+    // Discovery can complete initial selection. The lazy writer already holds this private config object.
+    const current = readLiveConfig();
+    const expected = localInferenceDestination(current, live.port);
     if (target.keylessInference !== !expected.requiresAdmissionToken
       || (target.keylessInference && new URL(target.baseUrl).origin !== new URL(expected.origin).origin)) {
       throw new Error("The running proxy's inference listener does not match the saved settings. Restart the proxy before syncing clients.");
     }
     const { exportModelsFromProxyRows } = await import("./export-command");
+    for (const key of Object.keys(config)) if (!Object.hasOwn(current, key)) Reflect.deleteProperty(config, key);
+    Object.assign(config, current);
     return exportModelsFromProxyRows(rows, config);
   };
   let loaded: ReturnType<typeof load> | undefined;

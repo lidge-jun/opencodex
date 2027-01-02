@@ -1,5 +1,7 @@
 export const INFERENCE_HEADER = "x-opencodex-inference";
 
+export const KEYLESS_EXPORT_HINT = "The local inference listener needs no API key.";
+
 type CatalogFetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
 export function captureCatalogInference(request: CatalogFetch) {

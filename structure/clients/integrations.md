@@ -450,10 +450,10 @@ file or `apiKeys` in that order, or report that they cannot authenticate.
 `fetchClaudeCodeState` sends its local admin token there. Management always requires authentication.
 The dedicated inference listener serves no `/api/*` routes. Exported configurations never contain admin credentials.
 
-The management export route checks the registry's `loopbackOnly` flag. The CLI and OpenCode launcher
+The management export route checks `loopbackOnly` and reports `keylessInference`. Loopback-only exports require confirmation. The CLI and OpenCode launcher
 read `X-OpenCodex-Inference` from the authenticated catalog. A numeric loopback authority selects a keyless
 endpoint with the non-secret `opencodex-loopback` placeholder for OpenCode, Kilo, Hermes and OpenClaw.
-`admission` keeps the public endpoint and uses an environment reference for the header. Older servers
+`admission` keeps the public endpoint and uses an environment reference for the header. For clients that can authenticate, older servers
 without this metadata retain the public endpoint and credential references. Owned CLI refresh requires matching listener policy.
 
 ## Aside profile ownership

@@ -216,17 +216,16 @@ test("Antigravity restores lists edited between connects without replacing the o
   const app = GATEWAY_CLIENTS.antigravity;
   writeFileSync(settings(), JSON.stringify(originalSettings));
   expect(app.connect(ctx, target).ok).toBe(true);
-  const list = [{ modelId: "second" }];
   for (const path of [settings(), modernSettings()]) {
     const doc = JSON.parse(read(path));
-    doc.models.list = path === settings() ? list : [];
+    doc.models.list = path === settings() ? [{ modelId: "second" }] : [];
     writeFileSync(path, JSON.stringify(doc));
   }
   expect(app.connect(ctx, target).ok).toBe(true);
   expect(JSON.parse(read(settings())).models.list).toBeUndefined();
   expect(app.connect(ctx, target).ok).toBe(true);
   expect(app.disconnect(ctx)).toMatchObject({ ok: true, restore: "path-wise" });
-  expect(JSON.parse(read(settings()))).toEqual({ ...originalSettings, models: { ...originalSettings.models, list } });
+  expect(JSON.parse(read(settings()))).toEqual({ ...originalSettings, models: { ...originalSettings.models, list: [{ modelId: "second" }] } });
   expect(JSON.parse(read(modernSettings()))).toEqual({ models: { list: [] } });
 });
 

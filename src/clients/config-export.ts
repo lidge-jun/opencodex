@@ -69,7 +69,7 @@ export {
   opencodeV2ProviderBlock,
 } from "./config-export/opencode";
 import { OPENCODE_PROVIDER_ID, PI_API_DIALECT, LOOPBACK_API_KEY_PLACEHOLDER, HERMES_API_KEY_ENV_REF, OPENCLAW_API_KEY_ENV_REF, OPENCODE_API_KEY_ENV, HERMES_API_KEY_ENV, OPENCLAW_API_KEY_ENV, KILO_API_KEY_ENV } from "./config-export/constants";
-import { exportModelLabel, authoritativeContextWindow, outputBudgetFor, inputBudgetFor, normalizeExportModels, inputModalitiesForClient, proxyAdmissionHeaders, singleFragment } from "./config-export/model-metadata";
+import { exportModelLabel, authoritativeContextWindow, knownOutputBudget, outputBudgetFor, inputBudgetFor, normalizeExportModels, inputModalitiesForClient, proxyAdmissionHeaders, singleFragment } from "./config-export/model-metadata";
 import { buildOmpClientConfig, summarizeOmp, buildOmpContribution } from "./config-export/omp";
 import { dshExportSpec } from "./config-export/dsh-profiles";
 import { buildMcodeClientConfig, summarizeMcode, buildMcodeContribution } from "./config-export/mcode";
@@ -623,7 +623,7 @@ function buildOpenclawClientConfig(ctx: ExportContext): OpenclawGeneratedConfig 
     const context = authoritativeContextWindow(model.contextWindow);
     const reasoning = knownReasoningSupport(model);
     const efforts = exportReasoningEfforts(model);
-    const output = authoritativeContextWindow(model.maxTokens);
+    const output = knownOutputBudget(context, model);
     const input = [...new Set(model.inputModalities?.filter(value => ["text", "image", "video", "audio"].includes(value)))];
     return [{
       id: model.namespaced,
@@ -631,7 +631,7 @@ function buildOpenclawClientConfig(ctx: ExportContext): OpenclawGeneratedConfig 
       ...(context !== undefined ? { contextWindow: context } : {}),
       ...(reasoning !== undefined ? { reasoning } : {}),
       ...(reasoning && efforts?.length ? { thinkingLevelMap: thinkingLevelMap(efforts) } : {}),
-      ...(output !== undefined ? { maxTokens: Math.min(output, context ?? output) } : {}),
+      ...(output !== undefined ? { maxTokens: output } : {}),
       ...(input.length > 0 ? { input } : {}),
     }];
   });
