@@ -93,10 +93,11 @@ const TABLE_MAX_THREADS_COMMENT = new RegExp(`^\\s*max_concurrent_threads_per_se
 function parseTomlPositiveInt(raw: string): number | null {
   try {
     const parsed = Bun.TOML.parse(`v = ${raw}`) as { v?: unknown };
-    return typeof parsed.v === "number" && Number.isSafeInteger(parsed.v) && parsed.v >= 1 ? parsed.v : null;
-  } catch {
-    return null;
-  }
+    if (typeof parsed.v === "number" && Number.isFinite(parsed.v) && parsed.v >= 1) return parsed.v;
+  } catch { /* fall through for huge decimal integers above TOML i64 */ }
+  const normalized = raw.replace(/_/g, "");
+  const value = /^\+?\d+$/.test(normalized) ? Number(normalized) : Number.NaN;
+  return Number.isFinite(value) && value >= 1 ? value : null;
 }
 
 export function readV2MaxConcurrentThreads(content: string): number | null {
