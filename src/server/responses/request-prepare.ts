@@ -221,7 +221,10 @@ async function runInitialSubagentFallback(args: {
           route = captureInboundRoutePolicy(routeSelector(fallback.to));
           refreshConversationProvider(shadowConversation, route.providerName, options.abortSignal?.aborted || req.signal.aborted);
           leaveDirectLaneIfRerouted(options, route, parsed, logCtx);
-          credentialDomainWasRewritten = true; logCtx.routeDecision = route.routeDecision; logCtx.policyEligibility = route.policyEligibility;
+          credentialDomainWasRewritten = true;
+          if (route.routeDecision) route.routeDecision = { ...route.routeDecision, requestedModel: logCtx.requestedModel ?? route.routeDecision.requestedModel };
+          logCtx.routeDecision = route.routeDecision;
+          logCtx.policyEligibility = route.policyEligibility;
         } catch (err) { return mapRouteResolutionError(err, logCtx, inboundSelector); }
       }
     }
@@ -295,7 +298,10 @@ function runPostRecoverySubagentFallback(args: {
       route = captureInboundRoutePolicy(routeSelector(fallback.to));
       refreshConversationProvider(shadowConversation, route.providerName, options.abortSignal?.aborted || req.signal.aborted);
       leaveDirectLaneIfRerouted(options, route, parsed, logCtx);
-      credentialDomainWasRewritten = true; logCtx.routeDecision = route.routeDecision; logCtx.policyEligibility = route.policyEligibility;
+      credentialDomainWasRewritten = true;
+      if (route.routeDecision) route.routeDecision = { ...route.routeDecision, requestedModel: logCtx.requestedModel ?? route.routeDecision.requestedModel };
+      logCtx.routeDecision = route.routeDecision;
+      logCtx.policyEligibility = route.policyEligibility;
     } catch (err) { return mapRouteResolutionError(err, logCtx, inboundSelector); }
   }
   return { route, subagentFallbackSelected, credentialDomainWasRewritten, subagentQuotaFailureModel };

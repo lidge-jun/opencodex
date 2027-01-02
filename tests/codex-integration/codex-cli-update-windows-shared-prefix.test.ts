@@ -1,10 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { withVirtualPrefix, baseSharedPrefix } from "../helpers/windows-cli-prefix-fixture";
 import { win32 } from "node:path";
 import * as acl from "../../src/lib/windows-owner-acl";
 import { MAX_CODEX_MEMBER_BYTES } from "../../src/codex/cli-update-artifacts";
 import { CODEX_CLI_JOB_REASONS, normalizeCodexCliJobResult } from "../../src/codex/cli-update-job-execution";
-import { evaluateWindowsApplyRefusal } from "../../src/codex/cli-update-plan";
+import { createCodexCliUpdatePlan, removeNpmConfigIsolation } from "../../src/codex/cli-update-plan";
+import { applyWindowsCodexCliUpdate } from "../../src/codex/cli-update-windows-apply";
 import {
   checkWindowsInstallNamespace,
   observeWindowsInstall,
@@ -12,6 +13,14 @@ import {
   onlyWindowsImageChangeTime,
   windowsInstallNamespaceSupported,
 } from "../../src/codex/cli-update-windows-observation";
+import { evaluateWindowsApplyRefusal } from "../../src/codex/cli-update-windows-toolchain";
+import {
+  measureWindowsUpdateStep,
+  measureWindowsUpdateStepAsync,
+  recordWindowsUpdateCount,
+  recordWindowsUpdateDuration,
+  withWindowsCodexUpdateTiming,
+} from "../../src/codex/cli-update-windows-timing";
 
 describe("Windows shared npm prefix observation (#10093)", () => {
   const prefix = "C:\\Users\\alice\\AppData\\Roaming\\npm";
@@ -255,5 +264,191 @@ describe("Windows shared npm prefix observation (#10093)", () => {
     });
     expect(normalized.outcome).toBe("refused");
     expect(normalized.reason).toBe("installation_readback_limit");
+  });
+});
+
+describe("Windows Codex CLI update step timing", () => {
+  afterEach(() => {
+    withWindowsCodexUpdateTiming.setSinkForTests(null);
+    acl.setWindowsOwnerAclAsyncRunnerForTests(null);
+    acl.setWindowsNativeAclSourceForTests(null);
+  });
+
+  test("aggregates sync, async, explicit durations, call counts, counters, and unwinds on throw", async () => {
+    const events: { phase: string; totalMs: number; steps: Record<string, { ms: number; count: number }>; counters: Record<string, number>; line: string }[] = [];
+    withWindowsCodexUpdateTiming.setSinkForTests((record, line) => {
+      events.push({
+        phase: record.phase,
+        totalMs: record.totalMs,
+        steps: record.steps as Record<string, { ms: number; count: number }>,
+        counters: record.counters as Record<string, number>,
+        line,
+      });
+    });
+
+    await withWindowsCodexUpdateTiming("plan", async () => {
+      measureWindowsUpdateStep("prefix_namespace", () => "first");
+      measureWindowsUpdateStep("prefix_namespace", () => "second");
+      await measureWindowsUpdateStepAsync("prefix_acl", async () => { await Promise.resolve(); });
+      recordWindowsUpdateDuration("child_pack", 42);
+      recordWindowsUpdateCount("toolchain_entries", 120);
+      recordWindowsUpdateCount("toolchain_entries", 5);
+      recordWindowsUpdateCount("acl_ps_calls");
+      recordWindowsUpdateCount("version_retries", 0);
+    });
+
+    expect(events).toHaveLength(1);
+    const first = events[0]!;
+    expect(first.phase).toBe("plan");
+    expect(first.steps.prefix_namespace?.count).toBe(2);
+    expect(first.steps.prefix_acl?.count).toBe(1);
+    expect(first.steps.child_pack).toEqual({ ms: 42, count: 1 });
+    expect(first.counters).toEqual({ toolchain_entries: 125, acl_ps_calls: 1 });
+    expect(first.line).toContain("[opencodex] Codex CLI update timing (plan, total=");
+    expect(first.line).toContain("prefix_namespace=");
+    expect(first.line).toContain("(x2)");
+    expect(first.line).toContain("child_pack=42ms");
+    expect(first.line).toContain("toolchain_entries=125");
+    expect(first.line).toContain("acl_ps_calls=1");
+    expect(first.line).not.toContain("version_retries");
+    expect(first.line).not.toContain("staging_rm");
+
+    await expect(withWindowsCodexUpdateTiming("apply", async () => {
+      await measureWindowsUpdateStepAsync("cleanup", async () => {
+        throw new Error("C:\\Users\\alice\\secret\\failure");
+      });
+    })).rejects.toThrow("C:\\Users\\alice\\secret\\failure");
+
+    expect(events).toHaveLength(2);
+    expect(events[1]!.phase).toBe("apply");
+    expect(events[1]!.steps.cleanup?.count).toBe(1);
+    expect(events[1]!.line).not.toContain("Users");
+    expect(events[1]!.line).not.toContain("alice");
+    expect(events[1]!.line).not.toContain("\\");
+  });
+
+  test("nesting plan inside apply emits one apply summary and records nested plan step", async () => {
+    const emitted: { phase: string; steps: Record<string, { ms: number; count: number }>; counters: Record<string, number>; line: string }[] = [];
+    withWindowsCodexUpdateTiming.setSinkForTests((record, line) => {
+      emitted.push({
+        phase: record.phase,
+        steps: record.steps as Record<string, { ms: number; count: number }>,
+        counters: record.counters as Record<string, number>,
+        line,
+      });
+    });
+
+    await withWindowsCodexUpdateTiming("apply", async () => {
+      await withWindowsCodexUpdateTiming("plan", async () => {
+        measureWindowsUpdateStep("prefix_namespace", () => true);
+        recordWindowsUpdateCount("acl_native_entries", 7);
+      });
+      await withWindowsCodexUpdateTiming("plan", async () => {
+        recordWindowsUpdateCount("acl_native_entries", 3);
+      });
+    });
+
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]!.phase).toBe("apply");
+    expect(emitted[0]!.steps.plan?.count).toBe(2);
+    expect(emitted[0]!.steps.prefix_namespace?.count).toBe(1);
+    expect(emitted[0]!.counters.acl_native_entries).toBe(10);
+    expect(emitted[0]!.line).toContain("plan=");
+    expect(emitted[0]!.line).toContain("(x2)");
+  });
+
+  test("formatSummary sanitizes adversarial path or newline tokens to single-line path-free output", () => {
+    const line = withWindowsCodexUpdateTiming.formatSummary({
+      phase: "C:\\Users\\alice\nforged" as "plan",
+      totalMs: -5,
+      steps: {
+        ["/opt/fixture/node_modules"]: { ms: 12.6, count: 2 },
+      } as Record<string, { ms: number; count: number }>,
+      counters: {
+        ["D:\\private\\token\r\nline"]: 9,
+      } as Record<string, number>,
+    });
+
+    expect(line).toBe("[opencodex] Codex CLI update timing (unknown, total=0ms): unknown=13ms (x2), unknown=9");
+    expect(line).not.toMatch(/[\r\n\\/]/);
+    expect(line).not.toContain("D:");
+    expect(line).not.toContain("C:");
+  });
+
+  test("plan, apply, prefix check, isolation removal, and observation integrate with timing scope", async () => {
+    const prefix = "C:\\Users\\alice\\AppData\\Roaming\\npm";
+    const emitted: { phase: string; steps: Record<string, { ms: number; count: number }>; counters: Record<string, number>; line: string }[] = [];
+    withWindowsCodexUpdateTiming.setSinkForTests((record, line) => {
+      emitted.push({
+        phase: record.phase,
+        steps: record.steps as Record<string, { ms: number; count: number }>,
+        counters: record.counters as Record<string, number>,
+        line,
+      });
+    });
+
+    const plan = await createCodexCliUpdatePlan({
+      platform: "win32",
+      inspect: async () => ({
+        schemaVersion: 1,
+        managed: false,
+        selectionAttested: false,
+        provenance: "unknown",
+        reason: "windows_inspection_deferred",
+        packageVersion: null,
+        versionEvidence: { kind: "none" },
+        location: null,
+        installDigest: null,
+        installContentDigest: null,
+        shim: { status: "not-tracked", backingKind: null },
+        evidence: [],
+      }),
+    });
+    expect(plan.refusal).toBe("windows_inspection_deferred");
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]!.phase).toBe("plan");
+    expect(emitted[0]!.line).toContain("[opencodex] Codex CLI update timing (plan, total=");
+
+    const applyResult = await applyWindowsCodexCliUpdate("invalid-plan-id", {});
+    expect(applyResult.outcome).toBe("refused");
+    expect(emitted).toHaveLength(2);
+    expect(emitted[1]!.phase).toBe("apply");
+
+    const dirs = new Map<string, readonly string[]>([
+      [prefix, ["node_modules"]],
+      [win32.join(prefix, "node_modules"), ["@bitkyc08"]],
+      [win32.join(prefix, "node_modules", "@bitkyc08"), ["opencodex"]],
+      [win32.join(prefix, "node_modules", "@bitkyc08", "opencodex"), []],
+    ]);
+    const restore = withVirtualPrefix(prefix, dirs);
+    acl.setWindowsOwnerAclAsyncRunnerForTests(async entries => {
+      const user = "S-1-5-21-9-9-9-1001";
+      const body = entries.map((_, idx) => `E|${idx}|${user}|4|1\nA|${idx}|0|0|2032127|${user}|False`).join("\n");
+      return { success: true, timedOut: false, stdout: `U|${user}|${user}|False\n${body}\nEND` };
+    });
+    try {
+      await withWindowsCodexUpdateTiming("apply", async () => {
+        await evaluateWindowsApplyRefusal(prefix, {
+          checkNamespace: () => "supported",
+          prefixSupported: async () => true,
+          timedOut: () => false,
+        });
+        await observeWindowsInstall(prefix);
+        await removeNpmConfigIsolation("C:\\Users\\alice\\temp\\iso", { remove: () => {} });
+      });
+    } finally {
+      restore();
+    }
+
+    expect(emitted).toHaveLength(3);
+    const integrated = emitted[2]!;
+    expect(integrated.steps.prefix_namespace?.count).toBe(1);
+    expect(integrated.steps.prefix_acl?.count).toBe(1);
+    expect(integrated.steps.observe_prefix?.count).toBe(1);
+    expect(integrated.steps.isolation_rm?.count).toBe(1);
+    expect(integrated.counters.acl_ps_calls).toBe(1);
+    expect(integrated.line).not.toContain("alice");
+    expect(integrated.line).not.toContain("Users");
+    expect(integrated.line).not.toContain("\\");
   });
 });

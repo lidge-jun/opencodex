@@ -114,6 +114,30 @@ function components(path: string): { drive: string; names: string[] } | null {
   return { drive: `${path[0]!.toUpperCase()}:\\`, names };
 }
 
+interface NativeLibraries {
+  readonly ffi: typeof import("bun:ffi");
+  readonly kernel: Library<typeof KERNEL_SYMBOLS>;
+  readonly nt: Library<typeof NT_SYMBOLS>;
+}
+
+let nativeLibrariesPromise: Promise<NativeLibraries> | undefined;
+function loadNativeLibraries(): Promise<NativeLibraries> {
+  nativeLibrariesPromise ??= (async () => {
+    const ffi = await import("bun:ffi");
+    const kernel = ffi.dlopen("kernel32.dll", KERNEL_SYMBOLS);
+    try {
+      return { ffi, kernel, nt: ffi.dlopen("ntdll.dll", NT_SYMBOLS) };
+    } catch (error) {
+      kernel.close();
+      throw error;
+    }
+  })().catch(error => {
+    nativeLibrariesPromise = undefined;
+    throw error;
+  });
+  return nativeLibrariesPromise;
+}
+
 /**
  * An explicit, read-only snapshot; never installation authority or a runtime-selection proof.
  * All component opens are relative to held directory handles, not checked-then-reopened paths.
@@ -152,31 +176,25 @@ export async function inspectWindowsInstallationFiles(
   if (process.platform !== "win32" || process.arch !== "x64") {
     return { kind: "refused", reason: "unsupported-platform" };
   }
-  // Loading FFI is itself opt-in; importing this module performs no Windows inspection.
-  let ffi: typeof import("bun:ffi");
-  try { ffi = await import("bun:ffi"); } catch { return { kind: "refused", reason: "native-api-unavailable" }; }
-  return retryWindowsSharingViolations(() => inspectOnce(ffi, requests, parsed as NonNullable<(typeof parsed)[number]>[], finalize, staging));
+  let native: NativeLibraries;
+  try { native = await loadNativeLibraries(); } catch { return { kind: "refused", reason: "native-api-unavailable" }; }
+  return retryWindowsSharingViolations(() => inspectOnce(native, requests, parsed as NonNullable<(typeof parsed)[number]>[], finalize, staging));
 }
 
 // OBJECT_ATTRIBUTES holds raw addresses of the name and its UNICODE_STRING, which keep no buffer alive.
 // So every buffer of an open stays in here until the call is over.
 const activeOpenBuffers = new Set<Buffer>();
 async function inspectOnce(
-  ffi: typeof import("bun:ffi"),
+  native: NativeLibraries,
   requests: readonly WindowsInstallationFileRequest[],
   parsed: readonly { drive: string; names: string[] }[],
   finalize?: (files: Extract<WindowsInstallationFilesResult, { kind: "observed" }>["files"]) => boolean | Promise<boolean>,
   staging?: { path: string; handle: bigint },
 ): Promise<WindowsInstallationFilesAttempt> {
   let finalizeStarted = false;
-  let kernel: Library<typeof KERNEL_SYMBOLS> | undefined;
-  let nt: Library<typeof NT_SYMBOLS> | undefined;
+  const { ffi, kernel, nt } = native;
   const handles: bigint[] = [];
   try {
-    try {
-      kernel = ffi.dlopen("kernel32.dll", KERNEL_SYMBOLS);
-      nt = ffi.dlopen("ntdll.dll", NT_SYMBOLS);
-    } catch { throw new InspectionRefusal("native-api-unavailable"); }
     const k = kernel.symbols;
     const wide = (text: string): Buffer => Buffer.from(`${text}\0`, "utf16le");
     const keep = (handle: bigint): bigint => {
@@ -340,8 +358,6 @@ async function inspectOnce(
   } catch (error) {
     return { result: { kind: "refused", reason: error instanceof InspectionRefusal ? error.reason : "inspection-failed" }, finalizeStarted };
   } finally {
-    for (const handle of handles.reverse()) kernel?.symbols.CloseHandle?.(handle);
-    nt?.close();
-    kernel?.close();
+    for (const handle of handles.reverse()) kernel.symbols.CloseHandle?.(handle);
   }
 }

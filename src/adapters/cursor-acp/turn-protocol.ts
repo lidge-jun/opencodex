@@ -6,6 +6,7 @@
 import { SendBudgetExhaustedError } from "../../lib/upstream-retry";
 import type { AdapterEvent, OcxParsedRequest, OcxUsage } from "../../types";
 import type { IncomingMeta } from "../base";
+import { defaultReasoningLogForNewLevel } from "../reasoning-controls";
 import type { AcpToolBatcher } from "../acp-core/capture-turn";
 import { patchAcpConfigOptionValue, patchRawAcpConfigOptionValue } from "../acp-core/config-options";
 import { formatJsonRpcErrorCodeSuffix, parseAcpAgentCapabilities } from "../acp-core/framing";
@@ -211,6 +212,7 @@ async function prepareCursorPrompt(ctx: CursorTurnCtx): Promise<void> {
         turn.incoming.beforePhysicalSend?.();
         if (permit && !permit.use()) return refuse(new SendBudgetExhaustedError());
         ctx.prompting = true;
+        turn.incoming.onReasoningLog?.(defaultReasoningLogForNewLevel(turn.parsed.options.reasoning));
         turn.incoming.onPhysicalSend?.({ ordinal: 1 });
         ctx.outstanding.set(promptId, "prompt");
         stdin.write(promptLine);

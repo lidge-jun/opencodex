@@ -9,6 +9,7 @@ import { matchesWindowsCodexCliLayout, type WindowsCodexArchiveLayout } from "./
 import { desktopLayoutFiles, installDesktopPackages, publishedPackagesMatch } from "./cli-update-windows-publish";
 import { observeWindowsInstall, sameWindowsInstall, onlyWindowsImageChangeTime, sameWindowsPreservedEntries, windowsCodexOwnedPath,
   type WindowsInstallSnapshot } from "./cli-update-windows-observation";
+import { measureWindowsUpdateStepAsync, recordWindowsUpdateCount } from "./cli-update-windows-timing";
 
 type Authority = Awaited<ReturnType<typeof openWindowsCliApplyAuthority>>;
 export interface WindowsReadback {
@@ -48,6 +49,10 @@ function expectedDirectories(files: readonly { relativePath: string }[], snapsho
 }
 
 export async function publishDesktop(state: WindowsReadback, installPrefix: string) {
+  return measureWindowsUpdateStepAsync("desktop_publish", () => runPublishDesktop(state, installPrefix));
+}
+
+async function runPublishDesktop(state: WindowsReadback, installPrefix: string) {
   const { owner, first, before, original, layout, evidence, inspect, inspection, finish } = state;
   const payload = await observeWindowsInstall(installPrefix, owner.authority.inspectPayload);
   if (!expectedDirectories(layout.files, payload)
@@ -115,6 +120,10 @@ export async function publishDesktop(state: WindowsReadback, installPrefix: stri
 }
 
 export async function verifyInstallation(state: WindowsReadback) {
+  return measureWindowsUpdateStepAsync("verify_installation", () => runVerifyInstallation(state));
+}
+
+async function runVerifyInstallation(state: WindowsReadback) {
   const { first, original, layout, evidence, inspect, inspection, finish, targetVersion } = state;
   const observed = await observeWindowsInstall(evidence.prefix);
   const after = await inspect(), afterEvidence = windowsCodexCliPlanEvidence(after);
@@ -138,37 +147,40 @@ export async function verifyInstallation(state: WindowsReadback) {
 }
 
 async function verifyVersion(state: WindowsReadback, after: CodexCliInstallReport, observed: WindowsInstallSnapshot) {
-  const { owner, layout, evidence, inspect, inspection, finish, targetVersion, env, run } = state;
-  // A freshly installed PE may receive a Windows metadata stamp on first execution.
-  // Pin it across both probes. Never relax plan/recovery identity, retry npm, or
-  // accept anything short of a second fully stable readback after that one change.
-  const pinned = owner.pinned = owner.authority.pinVersionImage();
-  let previous = after, snapshot = observed;
-  let transition: ReturnType<typeof windowsImageTransition>;
-  for (;;) {
-    const version = await run({ executable: evidence.node, args: [win32.join(evidence.prefix, layout.mainRoot, "bin/codex.js"), "--version"],
-      cwd: owner.staging, env, policy: "version" });
-    state.setPid(version.terminal ? null : owner.child?.pid ?? null);
-    if (!version.terminal) return finish("ambiguous", "version_process_state_unknown");
-    if (state.cleanupPending()) return finish("ambiguous", "child_cleanup_unverified");
-    if (!version.failed && version.exitCode !== 0) explain("version", "version_exit_" + version.exitCode);
-    if (version.failed || version.overflow || version.exitCode !== 0 || version.stdout.trim() !== `codex-cli ${targetVersion}`) {
-      return finish("ambiguous", "version_readback_unverified");
+  return measureWindowsUpdateStepAsync("verify_version", async () => {
+    const { owner, layout, evidence, inspect, inspection, finish, targetVersion, env, run } = state;
+    // A freshly installed PE may receive a Windows metadata stamp on first execution.
+    // Pin it across both probes. Never relax plan/recovery identity, retry npm, or
+    // accept anything short of a second fully stable readback after that one change.
+    const pinned = owner.pinned = owner.authority.pinVersionImage();
+    let previous = after, snapshot = observed;
+    let transition: ReturnType<typeof windowsImageTransition>;
+    for (;;) {
+      const version = await run({ executable: evidence.node, args: [win32.join(evidence.prefix, layout.mainRoot, "bin/codex.js"), "--version"],
+        cwd: owner.staging, env, policy: "version" });
+      state.setPid(version.terminal ? null : owner.child?.pid ?? null);
+      if (!version.terminal) return finish("ambiguous", "version_process_state_unknown");
+      if (state.cleanupPending()) return finish("ambiguous", "child_cleanup_unverified");
+      if (!version.failed && version.exitCode !== 0) explain("version", "version_exit_" + version.exitCode);
+      if (version.failed || version.overflow || version.exitCode !== 0 || version.stdout.trim() !== `codex-cli ${targetVersion}`) {
+        return finish("ambiguous", "version_readback_unverified");
+      }
+      const final = await inspect(); await owner.authority.verify();
+      if (!windowsCodexCliSelectionMatches(previous, inspection())) return finish("ambiguous", "version_readback_unverified");
+      const current = await observeWindowsInstall(evidence.prefix);
+      if (final.installContentDigest === previous.installContentDigest && sameWindowsInstall(snapshot, current)
+        && (!transition || pinned(transition.before, transition.after))) {
+        state.preserve(false);
+        owner.rollback = undefined;
+        return finish("applied", "verified_target");
+      }
+      const change = windowsImageTransition(previous, final);
+      if (transition || !change || !onlyWindowsImageChangeTime(snapshot, current, change)
+        || !pinned(change.before, change.after)) return finish("ambiguous", "version_readback_unverified");
+      recordWindowsUpdateCount("version_retries");
+      transition = change;
+      previous = final;
+      snapshot = current;
     }
-    const final = await inspect(); await owner.authority.verify();
-    if (!windowsCodexCliSelectionMatches(previous, inspection())) return finish("ambiguous", "version_readback_unverified");
-    const current = await observeWindowsInstall(evidence.prefix);
-    if (final.installContentDigest === previous.installContentDigest && sameWindowsInstall(snapshot, current)
-      && (!transition || pinned(transition.before, transition.after))) {
-      state.preserve(false);
-      owner.rollback = undefined;
-      return finish("applied", "verified_target");
-    }
-    const change = windowsImageTransition(previous, final);
-    if (transition || !change || !onlyWindowsImageChangeTime(snapshot, current, change)
-      || !pinned(change.before, change.after)) return finish("ambiguous", "version_readback_unverified");
-    transition = change;
-    previous = final;
-    snapshot = current;
-  }
+  });
 }

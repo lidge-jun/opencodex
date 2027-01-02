@@ -128,12 +128,13 @@ rebuilds private evidence through the native inspector inside that realm before 
 owned fixture metadata. It does not establish compiled-worker or Windows ARM64 support.
 Metadata queries use the observed Node/npm paths under freshly matching held handles,
 the existing isolated npm configuration/cache, and the pinned registry. No installer runs.
-Before metadata executes, `openWindowsCliToolchainAuthority` in `src/codex/cli-update-job-store-windows.ts`
-opens the complete npm package tree with reparse-refusing relative handles and verifies every owner
-and ACL under the prefix's write-private policy. Node and module lookup directories are held too.
+Before metadata executes, `openWindowsCliToolchainAuthority` in `src/codex/cli-update-windows-toolchain.ts`
+opens the complete npm package tree with reparse-refusing relative handles, verifies every owner/ACL
+under the prefix's write-private policy (deduplicating identical `(path, directory, policy)` targets while
+preserving the 8,192-entry bound and observations digest), and holds Node plus module lookup directories.
 ACL reads use handle-normalized long paths, including for 8.3 input spellings. A bounded whole-tree
-content/identity digest enters the plan ID; post-approval module drift changes that ID. Apply retains
-the execution authority through pack, install and version verification, including unknown lifetimes.
+digest (streamed with reusable path/hash buffers) enters the plan ID; post-approval drift changes it.
+Apply retains the authority through pack, install and version verification, including unknown lifetimes, with `holdWindowsCodexCliPlanToolchain` passing `content = false`.
 The bounds are 8,192 entries, 128 MiB per file and 512 MiB total; unsupported authority refuses execution.
 `src/codex/windows-npm-execution.ts` installs an argv-bound synchronous Node resolution hook before
 npm's entrypoint. Both CommonJS and ESM may load only builtins and files within the held npm tree;
@@ -479,8 +480,7 @@ releases such a lock by itself. If the recovery record cannot be armed before a 
 exists, so the lock and the record are released; before npm the result is then refused. Removing the staging
 folder is tried three times with all checks repeated, and only then leaves the lock.
 `src/cli/doctor-codex-update.ts` lets `ocx doctor` name a leftover lock and open records with the steps to clear them. It
-removes nothing, because a lock without a record can belong to an update that is still preparing. A
-permission check that ran out of time is reported as `permission_check_timeout` once nothing is retained. The log names the step and a fixed code for each of these.
+removes nothing, because a lock without a record can belong to an update that is still preparing. A permission check that ran out of time is reported as `permission_check_timeout` once nothing is retained. The log names the step and a fixed code for each of these; `src/codex/cli-update-windows-timing.ts` also emits one single-line, path-free stderr timing summary per Windows plan/apply scope (nesting plan inside apply without duplicate lines).
 `src/codex/cli-update-recovery-cleanup.ts` removes the records of finished updates once, five seconds after OpenCodex starts, except for the newest five. It goes through the same private folder and file checks as the writer. A
 record goes only when all its files are of a known kind and were read, it says that it is finished, and the process that wrote it is gone; a reused process number keeps it, unless it is the own number and the record is older than this process. Each file is removed only while it is still the one that was read, and the
 deciding file goes last, so an interruption leaves a finished record. Nothing is removed while an update runs in this or another process. A check that meets a record which is being removed looks again and counts it as absent once

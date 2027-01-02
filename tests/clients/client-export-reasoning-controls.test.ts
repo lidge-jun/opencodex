@@ -211,7 +211,7 @@ describe("OpenCode and Kilo export real per-model controls", () => {
 
   test("unknown and malformed metadata cannot create ladders, defaults, prices or capability booleans", () => {
     const bare: ExportModel = { namespaced: "mock/bare", provider: "mock", id: "bare" };
-    for (const row of [bare, { ...bare, reasoningEfforts: ["turbo"], defaultReasoningEffort: "turbo" }]) {
+    for (const row of [bare, { ...bare, reasoningEfforts: ["Bad Name", "auto"], defaultReasoningEffort: "Bad Name" }]) {
       const { v1, v2, kilo } = configs(row);
       expect(v2).toEqual({ name: "bare (mock)", variants: [], package: "@opencode/ai/providers/openai-compatible" });
       expect(v1).toEqual({ name: "bare (mock)", provider: { npm: "@ai-sdk/openai-compatible" } });

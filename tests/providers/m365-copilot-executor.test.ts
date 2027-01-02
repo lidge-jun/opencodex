@@ -92,3 +92,26 @@ test("socket authority captures the request route and bypass list rather than th
     .toEqual({ headers: {}, proxy: "http://127.0.0.1:9/" });
   expect(m365SocketDialOptions({ providerFetch: executor }, "wss://bypass.invalid/fixture", {})).toEqual({ headers: {} });
 });
+
+test("m365-copilot emits default reasoningLog on physical send for a new reasoning level", async () => {
+  const logs: unknown[] = [];
+  let sends = 0;
+  const provider: OcxProviderConfig = {
+    adapter: "m365-copilot", baseUrl: M365_COPILOT_BASE_URL, apiKey: token, authMode: "oauth", proxy: "direct",
+  };
+  const parsed: OcxParsedRequest = {
+    modelId: "claude-sonnet", stream: true, options: { reasoning: "future" },
+    context: { messages: [{ role: "user", timestamp: 0, content: "hi" }] },
+  };
+  const adapter = createM365CopilotAdapter(provider, {
+    turn: async opts => { opts.beforeSend?.(); return "ok"; },
+  });
+  await adapter.runTurn!(parsed, {
+    headers: new Headers(), translatorBudget: createTranslatorBudget(),
+    onReasoningLog: log => logs.push(log),
+    onPhysicalSend: () => { sends++; },
+  }, () => {});
+  clearM365CopilotConversations();
+  expect(sends).toBe(1);
+  expect(logs).toEqual([{ effectiveEffort: "default" }]);
+});

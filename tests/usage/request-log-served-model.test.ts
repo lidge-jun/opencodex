@@ -618,3 +618,70 @@ test("a client-switched model and a native Astra turn keep their own identities 
     expect(sol.entry.servedModel).toBe(sol.entry.wireModel ?? sol.entry.model);
   });
 });
+
+test("request log model filter matches requestedModel and provider/requestedModel for rewritten requests", async () => {
+  const { filterRequestLogs } = await import("../../src/server/request-log-filter");
+  const rewritten = log({
+    requestId: "req-rewritten", provider: "openai", model: "gpt-5.6-sol", requestedModel: "gpt-6.3-astra",
+  });
+  const policyRewritten = log({
+    requestId: "req-policy", provider: "native", model: "gpt-6.1-sol", requestedModel: "policy/daily",
+  });
+  const unrelated = log({
+    requestId: "req-other", provider: "anthropic", model: "claude-sonnet-5", requestedModel: "claude-sonnet-5",
+  });
+  const rows = [rewritten, policyRewritten, unrelated];
+
+  expect(filterRequestLogs(rows, new URLSearchParams({ model: "gpt-6.3-astra" })).map(r => r.requestId)).toEqual(["req-rewritten"]);
+  expect(filterRequestLogs(rows, new URLSearchParams({ model: "openai/gpt-6.3-astra" })).map(r => r.requestId)).toEqual(["req-rewritten"]);
+  expect(filterRequestLogs(rows, new URLSearchParams({ model: "policy/daily" })).map(r => r.requestId)).toEqual(["req-policy"]);
+  expect(filterRequestLogs(rows, new URLSearchParams({ model: "gpt-5.6-sol" })).map(r => r.requestId)).toEqual(["req-rewritten"]);
+});
+
+test("subagentModelFallback preserves original requestedModel on logCtx.routeDecision", async () => {
+  const { noteSubagentModelFailure, resetSubagentModelFallbackStateForTests } = await import("../../src/codex/subagent-model-fallback");
+  const sent: string[] = [];
+  await withModelLogFixture((async (_input: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { model: string };
+    sent.push(body.model);
+    return modelFixtureResponse(body.model);
+  }) as typeof fetch, async () => {
+    resetSubagentModelFallbackStateForTests();
+    try {
+      const config: OcxConfig = {
+        ...getDefaultConfig(),
+        defaultProvider: "native",
+        subagentModelFallback: ["native/gpt-6.1-sol"],
+        providers: {
+          native: {
+            adapter: "openai-responses", authMode: "key", apiKey: "fixture-key",
+            baseUrl: "https://fixture.example/v1", liveModels: false,
+            models: ["gpt-6.3-astra", "gpt-6.1-sol"],
+          },
+        },
+      };
+      noteSubagentModelFailure("native/gpt-6.3-astra", "quota exhausted", config, null);
+      const logCtx: RequestLogContext = { model: "unknown", provider: "unknown" };
+      const response = await handleResponses(new Request("http://localhost/v1/responses", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-openai-subagent": "collab_spawn" },
+        body: JSON.stringify({ model: "native/gpt-6.3-astra", input: "hello", stream: false }),
+      }), config, logCtx);
+      const entries: RequestLogEntry[] = [];
+      const logged = responseWithDeferredRequestLog(response, "subagent-fallback-route-decision", Date.now(), logCtx, entry => entries.push(entry));
+      await logged.text();
+      expect(logged.status).toBe(200);
+      expect(sent).toEqual(["gpt-6.1-sol"]);
+      expect(entries[0]).toMatchObject({
+        requestedModel: "native/gpt-6.3-astra",
+        model: "gpt-6.1-sol",
+        routeDecision: {
+          requestedModel: "native/gpt-6.3-astra",
+          selected: { provider: "native", model: "gpt-6.1-sol" },
+        },
+      });
+    } finally {
+      resetSubagentModelFallbackStateForTests();
+    }
+  });
+});

@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { recordWindowsUpdateCount } from "../codex/cli-update-windows-timing";
 import { resolveWindowsCurrentSid } from "../codex/windows-current-sid";
 import { waitForSubprocessExit } from "./bounded-subprocess";
 import { resolveTrustedWindowsPowerShellExe } from "./windows-elevation";
@@ -404,6 +405,7 @@ function* nativeEntriesPass(source: WindowsNativeAclSource, entries: readonly Wi
     for (let i = 0; i < entries.length; i++) {
       if (i > 0 && i % NATIVE_BATCH === 0) { yield; source.forget?.(); }
       if (left() <= 0) return false;
+      recordWindowsUpdateCount("acl_native_entries");
       if (!entryMatchesPolicy(nativeEntry(source.read(entries[i]!.path, entries[i]!.directory)), entries[i]!, run)) return false;
     }
     return true;
@@ -460,6 +462,7 @@ export function verifyWindowsPrivateEntries(entries: readonly WindowsPrivateEntr
     entries.map(({ path, directory }) => ({ path, directory })), timeoutMs);
   if (native.answer !== "undecided") return native.answer === "pass";
   try {
+    recordWindowsUpdateCount("acl_ps_calls");
     const result = noted(ownerAclRunner(entries, native.leftMs));
     return result.success && !result.timedOut && windowsPrivateEntriesAclMatches(result.stdout, entries);
   } catch { return false; }
@@ -523,6 +526,7 @@ export async function verifyWindowsEntriesAclAsync(entries: readonly WindowsAclE
   const native = await nativeVerdictAsync(ownerAclAsyncRunner !== defaultWindowsOwnerAclAsyncRunner, entries, timeoutMs);
   if (native.answer !== "undecided") return native.answer === "pass";
   try {
+    recordWindowsUpdateCount("acl_ps_calls");
     const result = noted(await ownerAclAsyncRunner(entries, native.leftMs));
     return result.success && !result.timedOut && windowsEntriesAclMatches(result.stdout, entries);
   } catch { return false; }
@@ -542,6 +546,7 @@ export function refusedWindowsEntry(entries: readonly WindowsAclEntry[], timeout
   const native = nativeVerdict(ownerAclRunner !== defaultWindowsOwnerAclRunner, entries, timeoutMs);
   if (native.answer !== "undecided") return native.answer === "pass" ? null : undefined;
   try {
+    recordWindowsUpdateCount("acl_ps_calls");
     const result = noted(ownerAclRunner(entries, native.leftMs));
     return result.success && !result.timedOut ? firstRefusedWindowsEntry(result.stdout, entries) : undefined;
   } catch { return undefined; }

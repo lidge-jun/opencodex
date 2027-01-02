@@ -86,4 +86,45 @@ describe("qoder live model discovery", () => {
     expect(failed).toMatchObject({ ok: false, error: "auth" });
     expect(JSON.stringify(failed)).not.toContain("bad-secret");
   });
+
+  test("qoder adapter emits mappedReasoningLogForNewLevel on physical send", async () => {
+    const { EventEmitter } = await import("node:events");
+    const { PassThrough } = await import("node:stream");
+    const { createQoderAdapter } = await import("../../src/adapters/qoder/adapter");
+    const { createTranslatorBudget } = await import("../../src/lib/translator-budget");
+    const runCase = async (extra: Partial<OcxProviderConfig>) => {
+      const logs: unknown[] = [];
+      let sends = 0;
+      const adapter = createQoderAdapter({
+        adapter: "qoder", baseUrl: QODER_GLOBAL_PROFILE.canonicalBaseUrl, apiKey: "pat", ...extra,
+      }, {
+        which: () => "/bin/qoder",
+        spawn: () => {
+          const child = new EventEmitter() as EventEmitter & { stdin: InstanceType<typeof PassThrough>; stdout: InstanceType<typeof PassThrough>; stderr: InstanceType<typeof PassThrough>; pid: number; exitCode: number | null; killed: boolean; kill: () => boolean };
+          child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
+          child.pid = 7777; child.exitCode = null; child.killed = false; child.kill = () => true;
+          queueMicrotask(() => {
+            child.stdout.write(`${JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "ok" }] } })}\n`);
+            child.stdout.write(`${JSON.stringify({ type: "result", subtype: "success", is_error: false })}\n`);
+            child.stdout.end(); child.exitCode = 0; child.emit("close", 0);
+          });
+          return child as never;
+        },
+      });
+      await adapter.runTurn!({
+        modelId: "nova", stream: true, options: { reasoning: "future" },
+        context: { messages: [{ role: "user", content: "hi", timestamp: 0 }] },
+      }, {
+        headers: new Headers(), translatorBudget: createTranslatorBudget(),
+        onPhysicalSend: () => { sends++; },
+        onReasoningLog: log => logs.push(log),
+      }, () => {});
+      return { logs, sends };
+    };
+    expect(await runCase({ modelReasoningEfforts: { nova: ["low"] } })).toEqual({ logs: [{ effectiveEffort: "default" }], sends: 1 });
+    expect(await runCase({ modelReasoningEffortMap: { nova: { future: "high" } } })).toEqual({
+      logs: [{ effectiveEffort: "high", wireField: "reasoning_effort", wireValue: "high" }], sends: 1,
+    });
+    expect(await runCase({ modelReasoningEfforts: { nova: ["low", "future"] } })).toEqual({ logs: [undefined], sends: 1 });
+  });
 });
