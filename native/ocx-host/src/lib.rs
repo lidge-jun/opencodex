@@ -2,11 +2,13 @@
 
 pub mod attestation;
 pub mod combo_cooldown;
+pub mod combo_engine;
 pub mod config;
 pub mod dashboard;
 pub mod diagnostics;
 pub mod drain;
 pub mod errors;
+pub mod link_caps;
 pub mod listener;
 pub mod management;
 pub mod peer_scope;
