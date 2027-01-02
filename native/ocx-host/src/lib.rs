@@ -10,6 +10,7 @@ pub mod drain;
 pub mod errors;
 pub mod health;
 pub mod http;
+pub mod link_runtime;
 pub mod listener;
 pub mod management;
 pub mod peer_scope;
