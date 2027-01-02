@@ -201,6 +201,10 @@ function planConnect(ctx: GatewayClientContext, target: GatewayTarget, path: str
         ? pending.defaultModelId : base.written.defaultModelId,
     };
     stash = { ...stash!, resolvedPath, written, writtenSha256: base.writtenSha256, ...(stash!.pathWiseOnly || !onDisk ? { pathWiseOnly: true as const } : {}) };
+    if (models && Object.hasOwn(models, "list")) {
+      stash.prior = { ...stash.prior, list: prior(models, "list") };
+      stash.pathWiseOnly = true;
+    }
     delete stash.pending;
   }
   const gateway = { enabled: true, url: target.url, apiKey: target.apiKey, wireProtocol: "openai" };

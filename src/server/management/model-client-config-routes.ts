@@ -122,6 +122,13 @@ if (url.pathname === "/api/client-config" && req.method === "GET") {
       return jsonResponse({ error: "passive export preview requires Hermes or Command Code", code: "invalid_export_preview" }, 400, req, config);
     }
     const spec = EXPORT_CLIENTS[requested];
+    const requiresAdmission = shouldInjectApiAuthHeader(config);
+    if (spec.loopbackOnly && requiresAdmission) {
+      return jsonResponse({
+        error: `${requested === "github-copilot-app" ? "GitHub Copilot Desktop App" : requested === "github-copilot" ? "GitHub Copilot CLI" : requested === "gemini-cli" ? "Gemini CLI" : requested === "t3code" ? "T3 Code" : requested === "droid" ? "Factory Droid" : requested.startsWith("qoder") ? "Qoder" : requested.startsWith("workbuddy") ? "WorkBuddy" : requested === "raycast" ? "Raycast" : spec.id} export requires an unauthenticated loopback destination; this listener requires an admission header the client cannot supply.`,
+        reason: "non_loopback",
+      }, 400, req, config);
+    }
     let destination: string;
     try {
       destination = spec.destination(process.env);
@@ -129,13 +136,8 @@ if (url.pathname === "/api/client-config" && req.method === "GET") {
       // A client's own environment override can name a path the resolver refuses — a relative value,
       // which this process and the client would resolve against different working directories.
       if (!(error instanceof ClientPathError)) throw error;
-      return jsonResponse({ error: error.message }, 400, req, config);
-    }
-    if ((requested === "t3code" || requested === "github-copilot-app" || requested === "github-copilot" || requested === "gemini-cli" || requested === "raycast" || requested === "droid" || requested === "qoder" || requested === "qoder-cn" || requested === "workbuddy" || requested === "workbuddy-ai") && shouldInjectApiAuthHeader(config)) {
-      return jsonResponse({
-        error: `${requested === "github-copilot-app" ? "GitHub Copilot Desktop App" : requested === "github-copilot" ? "GitHub Copilot CLI" : requested === "gemini-cli" ? "Gemini CLI" : requested === "t3code" ? "T3 Code" : requested === "droid" ? "Factory Droid" : requested.startsWith("qoder") ? "Qoder" : requested.startsWith("workbuddy") ? "WorkBuddy" : "Raycast"} export requires an unauthenticated loopback destination; this listener requires an admission header the client cannot supply.`,
-        reason: "non_loopback",
-      }, 400, req, config);
+      if (url.searchParams.get("advisoryDestination") !== "1") return jsonResponse({ error: error.message }, 400, req, config);
+      destination = `unknown (${error.message})`;
     }
     const baseUrl = opencodeProxyBaseUrl(managementInferencePort(ctx), config.hostname, config);
     let models: readonly ExportModel[];
@@ -166,7 +168,7 @@ if (url.pathname === "/api/client-config" && req.method === "GET") {
       config,
       // `baseUrl` is this server's own keyless listener when it is enabled (#9069), or its
       // loopback bind, which checks no admission key either (#9293).
-      ...(!shouldInjectApiAuthHeader(config) ? { keylessInference: true } : {}),
+      keylessInference: !requiresAdmission,
       ...(modelNames === undefined ? {} : { modelNames }),
     });
     const document = built.document;
