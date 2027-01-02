@@ -9,6 +9,7 @@ pub mod drain;
 pub mod errors;
 pub mod listener;
 pub mod management;
+pub mod oauth_refresh;
 pub mod peer_scope;
 pub mod preflight;
 pub mod relay;
