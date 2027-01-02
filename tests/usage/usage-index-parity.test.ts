@@ -704,5 +704,39 @@ describe("unified usage-index schema, rebuild, and dual-index parity", () => {
       symlinkSync(victimPath, usageIndexPath(symDir));
       await expect(rebuildUsageIndex({ configDir: symDir })).rejects.toThrow(UnsafeSqlitePathError);
     }
+
+    const zeroDir = join(testDir, "zero-home");
+    mkdirSync(zeroDir, { recursive: true });
+    const zeroLedger = join(zeroDir, "usage.jsonl");
+    writeFileSync(zeroLedger, "", "utf8");
+    expect((await rebuildUsageIndex({ configDir: zeroDir })).indexedOffset).toBe(0);
+    const zeroBatch = Array.from({ length: 650 }, (_, i) => JSON.stringify(makeEntry(rand, 2_000 + i, { requestId: `z-${i}` }))).join("\n") + "\n";
+    appendFileSync(zeroLedger, zeroBatch, "utf8");
+    const zeroAbort = new AbortController();
+    await expect(
+      refreshUsageIndex({
+        configDir: zeroDir,
+        signal: zeroAbort.signal,
+        onProgress(position, end) {
+          if (position >= Math.floor(end * 0.85) && position < end) zeroAbort.abort(new Error("zero-offset abort"));
+        },
+      }),
+    ).rejects.toThrow("zero-offset abort");
+    const zeroMidDb = openUsageIndexForRead(usageIndexPath(zeroDir));
+    try {
+      expect((zeroMidDb.query("SELECT COUNT(*) AS n FROM usage_rows").get() as { n: number }).n).toBeGreaterThan(0);
+      expect(queryUsageHistoryRowById(zeroMidDb, "z-0")).toBeNull();
+    } finally {
+      zeroMidDb.close();
+    }
+    const zeroRecovered = await refreshUsageIndex({ configDir: zeroDir });
+    expect(zeroRecovered.filterIndexedRows).toBe(650);
+    expect(zeroRecovered.historyIndexedRows).toBe(650);
+    const zeroPostDb = openUsageIndexForRead(usageIndexPath(zeroDir));
+    try {
+      expect(queryUsageHistoryRowById(zeroPostDb, "z-0")?.request_id).toBe("z-0");
+    } finally {
+      zeroPostDb.close();
+    }
   });
 });

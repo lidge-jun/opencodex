@@ -121,6 +121,11 @@ function removeTargetSidecars(targetPath: string): void {
   }
 }
 
+function isCorruptDatabaseError(error: unknown): boolean {
+  if (error instanceof UsageIndexCorruptError) return true;
+  return error !== null && typeof error === "object" && "code" in error && (error as { code?: unknown }).code === "SQLITE_CORRUPT";
+}
+
 function swapBuildIntoPlace(buildPath: string, targetPath: string): void {
   assertPrivateSqliteEntryOrMissing(targetPath);
   assertPrivateSqliteSidecars(targetPath);
@@ -139,7 +144,7 @@ function swapBuildIntoPlace(buildPath: string, targetPath: string): void {
   try {
     existing = new Database(targetPath, { readwrite: true, create: false });
   } catch (error) {
-    if (isUsageIndexCorruptError(error)) {
+    if (isCorruptDatabaseError(error)) {
       removeTargetSidecars(targetPath);
       renameDurably(buildPath, targetPath, { replace: true });
       return;
@@ -182,7 +187,7 @@ function swapBuildIntoPlace(buildPath: string, targetPath: string): void {
     if (inExclusive) {
       try { existing.exec("ROLLBACK"); } catch { /* close releases lock */ }
     }
-    if (isUsageIndexCorruptError(error)) {
+    if (isCorruptDatabaseError(error)) {
       closeExisting();
       removeTargetSidecars(targetPath);
       renameDurably(buildPath, targetPath, { replace: true });

@@ -311,7 +311,7 @@ function validateScanBoundary(
 }
 
 function clearUncommittedTailRows(db: Database, startAtBytes: number): void {
-  if (startAtBytes <= 0) return;
+  if (db.query("SELECT 1 FROM usage_rows WHERE byte_offset >= ? LIMIT 1").get(startAtBytes) === null) return;
   withUsageIndexWriteTx(db, () => {
     db.query("DELETE FROM usage_attributions WHERE byte_offset >= ?").run(startAtBytes);
     db.query("DELETE FROM usage_attempts WHERE byte_offset >= ?").run(startAtBytes);
