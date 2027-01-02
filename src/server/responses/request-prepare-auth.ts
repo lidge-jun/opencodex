@@ -17,7 +17,11 @@ import { addProtocolEntryReason } from "../../protocols/trace";
 import { bindTurnTerminationScope, rememberDeliveredFinalAnswer } from "../../responses/turn-termination";
 import type { RouteResult } from "../../router";
 import type { OcxConfig, OcxParsedRequest } from "../../types";
-import { AdmissionModelDeniedError, admissionMayUseMeteredComboTargets, admissionModelDeniedResponse, intersectAdmissionModelScopes, projectAdmissionModelDeniedLog, resolveAdmissionModelScope, routeAllowedByScope, type AdmissionModelScope } from "../admission-model-scope";
+import {
+  AdmissionModelDeniedError, admissionMayUseMeteredComboTargets, admissionModelDeniedResponse,
+  intersectAdmissionModelScopes, projectAdmissionModelDeniedLog, providerReservationScope,
+  resolveAdmissionModelScope, routeAllowedByScope, type AdmissionModelScope,
+} from "../admission-model-scope";
 import { resolveContextPrincipal } from "../auth-cors";
 import { completeClaudeBridgePoolIdentity } from "../claude-bridge-pool-session";
 import { admitsHostedAdvisor, scopedAnthropicServerTools } from "../messages-native-scope";
@@ -89,6 +93,10 @@ export async function normalizeAndValidatePreparedRoute(args: {
   }
   if (!routeAllowedByScope(admissionScope, scopedDestination)) {
     return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, scopedDestination, admissionScope), logCtx));
+  }
+  const reservation = providerReservationScope(config, route.providerName, options.turnAdmissionLease);
+  if (reservation) {
+    return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, scopedDestination, reservation), logCtx));
   }
   const serverTools = parsed._anthropicServerTools;
   const scopedServerTools = scopedAnthropicServerTools(admissionScope, route, serverTools);

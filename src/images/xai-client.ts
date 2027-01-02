@@ -104,6 +104,7 @@ export async function callXaiImages(
   auth: { baseUrl: string; token: string },
   signal?: AbortSignal,
   timeoutMs: number = XAI_IMAGES_TIMEOUT_MS,
+  onDispatch?: () => void,
 ): Promise<XaiImageResult> {
   const sources = [...new Set([req.imageUrl, ...(req.imageUrls ?? [])].filter((url): url is string => typeof url === "string").map(url => url.trim()).filter(Boolean))];
   if (sources.length > XAI_MAX_EDIT_IMAGES) {
@@ -138,13 +139,15 @@ export async function callXaiImages(
   const linkedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
 
   const baseUrl = auth.baseUrl.replace(/\/+$/, "");
+  const serialized = JSON.stringify(body);
+  onDispatch?.();
   const resp = await fetch(`${baseUrl}${endpoint}`, {
     method: "POST",
     headers: {
       "Authorization": `Bearer ${auth.token}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify(body),
+    body: serialized,
     signal: linkedSignal,
     // Do not follow 3xx while carrying the xAI bearer. Bun may strip Authorization
     // cross-origin but still leave the request on the redirect target.

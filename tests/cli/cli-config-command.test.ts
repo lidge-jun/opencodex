@@ -57,6 +57,46 @@ function freshConfig() {
   return dir;
 }
 
+test.each(["set", "import", "unset"])("config %s repairs malformed provider limits on disk", async action => {
+  const dir = freshConfig();
+  try {
+    const file = join(dir, "config.json");
+    const config = JSON.parse(readFileSync(file, "utf8"));
+    const rule = { provider: "openai", period: "month", limitUsd: 10, reserveUsd: 1 };
+    const restored = join(dir, "restored.json");
+    writeFileSync(restored, JSON.stringify({ ...config, providerSpendLimits: [rule] }));
+    writeFileSync(file, JSON.stringify({ ...config, providerSpendLimits: [{ ...rule, limitUsd: 0 }] }));
+    const args = action === "import" ? [restored, "--yes"]
+      : action === "set" ? ["providerSpendLimits", JSON.stringify([rule])] : ["providerSpendLimits"];
+    const result = runCli(["config", action, ...args, "--json"], { OPENCODEX_HOME: dir });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(readFileSync(file, "utf8")).providerSpendLimits).toEqual(action === "unset" ? undefined : [rule]);
+  } finally {
+    await removeTreeWithRetry(dir);
+  }
+});
+
+test("config unset can remove a provider policy with unknown fields without allowing partial edits", async () => {
+  const dir = freshConfig();
+  try {
+    const file = join(dir, "config.json");
+    const config = JSON.parse(readFileSync(file, "utf8"));
+    const rule = { provider: "openai", period: "month", limitUsd: 10, reserveUsd: 1 };
+    const original = JSON.stringify({ ...config, providerSpendLimits: [{ ...rule, futureField: true }] });
+    writeFileSync(file, original);
+    const run = (...args: string[]) => runCli(["config", ...args, "--json"], { OPENCODEX_HOME: dir });
+    expect(run("unset", "providerSpendLimits.0.futureField").status).toBe(1);
+    expect(run("set", "providerSpendLimits", JSON.stringify([rule])).status).toBe(1);
+    expect(readFileSync(file, "utf8")).toBe(original);
+    expect(run("unset", "providerSpendLimits").status).toBe(0);
+    expect(JSON.parse(readFileSync(file, "utf8"))).not.toHaveProperty("providerSpendLimits");
+    expect(run("set", "providerSpendLimits", JSON.stringify([rule])).status).toBe(0);
+    expect(JSON.parse(readFileSync(file, "utf8")).providerSpendLimits).toEqual([rule]);
+  } finally {
+    await removeTreeWithRetry(dir);
+  }
+});
+
 describe("ocx config display redaction", () => {
   test.each([
     "providers.openai.proxy ",

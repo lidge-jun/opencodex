@@ -1,3 +1,6 @@
+import type { OcxConfig } from "../types";
+import { normalizeApiKeyIds } from "./load-degrade";
+import { spendFields } from "./schema/spend";
 import type { ConfigDiagnostics } from "./diagnostics";
 import { configFieldShape } from "./schema/unknown-field-shapes";
 import { assertReadableEdits, blockKey, formatFieldPath, hasUnknownFields, removedBlocks, restoreUnknownFields, stripUnknownFields, unknownFieldPaths } from "./unknown-fields";
@@ -5,6 +8,23 @@ import { assertReadableEdits, blockKey, formatFieldPath, hasUnknownFields, remov
 type ConfigRecord = Record<string, unknown>;
 
 const reported = new Set<string>();
+
+// Inspect rules before unknown-field cleanup can turn a typo into an absent hold.
+// Preserve the listener and credentials while keeping admission closed on every parse path.
+export function prepareConfigLoad(raw: Record<string, unknown>, warn?: (message: string) => void, repairs?: string[]) {
+  const invalid = !spendFields.providerSpendLimits.safeParse(raw?.providerSpendLimits).success;
+  if (invalid) {
+    delete raw.providerSpendLimits;
+    const message = "Invalid providerSpendLimits. Budgeted routes are blocked until the policy is corrected.";
+    if (repairs) repairs.push(message);
+    else console.warn("[config] " + message);
+  }
+  ignoreUnknownConfigFields(raw, warn);
+  return (candidate: OcxConfig) => {
+    if (invalid) candidate.providerSpendLimits = null;
+    return normalizeApiKeyIds(candidate);
+  };
+}
 
 export function ignoreUnknownConfigFields(parsed: unknown, warn?: (message: string) => void): void {
   const paths = unknownFieldPaths(configFieldShape(), parsed);

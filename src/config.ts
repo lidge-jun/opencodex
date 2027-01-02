@@ -164,8 +164,8 @@ import { persistConfigUnlocked, readRawConfigJson } from "./config/persist-unloc
 import { withConfigMutationLockSync, bumpGenerationForCooperatingConfigWrite } from "./config/mutation-lock";
 import { getDefaultConfig } from "./config/proxy-env";
 import { assertConfigSavable, ConfigNewerVersionError, newerConfigVersion } from "./config/newer-version";
+import { prepareConfigLoad } from "./config/unknown-config-fields";
 import { newerConfigView } from "./config/newer-config-view";
-import { ignoreUnknownConfigFields } from "./config/unknown-config-fields";
 import { configSchema } from "./config/schema/config-schema";
 import { adoptPersistedTelemetry } from "./config/live-reconcile";
 import { carryPersistedTelemetry } from "./config/telemetry-carry";
@@ -173,7 +173,6 @@ import { sanitizeOpenCodeOverridesForLoad } from "./config/opencode-wire-upgrade
 import { projectRemovedOpenCodeFreeSnapshot } from "./config/removed-opencode-free-backup";
 import {
   hardenExistingSecret,
-  normalizeApiKeyIds,
   normalizeClaudeSubagentEffort,
   normalizeNativeSubagentSync,
   sanitizeAliasesForLoad,
@@ -239,7 +238,7 @@ function loadConfigUnobserved(): OcxConfig {
     const parsed = JSON.parse(bytes.toString("utf-8").replace(/^\uFEFF/, ""));
     const newer = newerConfigVersion(parsed);
     if (newer) return newerConfigView(parsed, newer, configPath);
-    ignoreUnknownConfigFields(parsed);
+    const loadedConfig = prepareConfigLoad(parsed);
     projectRemovedOpenCodeFreeSnapshot(parsed, { path: configPath, bytes });
     sanitizeOpenCodeOverridesForLoad(parsed);
     sanitizeAliasesForLoad(parsed);
@@ -255,7 +254,7 @@ function loadConfigUnobserved(): OcxConfig {
     sanitizeCapabilityDeclarationsForLoad(parsed);
     const result = configSchema.safeParse(parsed);
     if (result.success) {
-      const config = normalizeApiKeyIds(result.data as OcxConfig);
+      const config = loadedConfig(result.data as OcxConfig);
       warnInheritedFastWireConflicts(configPath, config);
       warnDegradedTopLevelOptIns(parsed, config);
       warnDegradedHostname(parsed, config);
@@ -293,7 +292,7 @@ function loadConfigUnobserved(): OcxConfig {
     const retryResult = configSchema.safeParse(merged);
     if (retryResult.success) {
       warnConfigRepaired(configPath, result.error);
-      const config = normalizeApiKeyIds(retryResult.data as OcxConfig);
+      const config = loadedConfig(retryResult.data as OcxConfig);
       warnInheritedFastWireConflicts(configPath, config);
       warnDegradedTopLevelOptIns(parsed, config);
       warnDegradedHostname(parsed, config);
@@ -324,7 +323,7 @@ function loadConfigUnobserved(): OcxConfig {
     if (salvaged) {
       {
         warnDroppedConfigSections(configPath, salvaged.dropped, salvaged.issues);
-        const config = normalizeApiKeyIds(salvaged.parsed);
+        const config = loadedConfig(salvaged.parsed);
         warnInheritedFastWireConflicts(configPath, config);
         warnDegradedTopLevelOptIns(parsed, config);
         warnDegradedHostname(parsed, config);
@@ -410,7 +409,7 @@ export function initializePersistedConfigIfMissing(
 }
 
 /** Persist `config` to config.json under the config-mutation lock. */
-export function saveConfig(config: OcxConfig, { replaceEngine = false } = {}): void {
+export function saveConfig(config: OcxConfig, { replaceEngine = false, replaceProviderSpendLimits = false } = {}): void {
   const pinError = configReasoningPinsConfigError(config);
   if (pinError) throw new Error(pinError);
   assertConfigSavable(config);
@@ -424,7 +423,9 @@ export function saveConfig(config: OcxConfig, { replaceEngine = false } = {}): v
     );
     // Telemetry consent is owned by the file, as in the live save (see carryPersistedTelemetry).
     const telemetry = carryPersistedTelemetry(withProvenance, onDisk);
-    if (persistConfigUnlocked(withProvenance, { replaceEngine, deleted: pendingConfigDeletionKeys(config) })) bumpGenerationForCooperatingConfigWrite();
+    if (persistConfigUnlocked(withProvenance, {
+      replaceEngine, replaceProviderSpendLimits, deleted: pendingConfigDeletionKeys(config),
+    })) bumpGenerationForCooperatingConfigWrite();
     adoptPersistedConfigMigrations(config, withProvenance);
     if (telemetry.carried) adoptPersistedTelemetry(config, telemetry.value);
     if (withProvenance.configRebaseProvenance === undefined) delete config.configRebaseProvenance;

@@ -224,15 +224,17 @@ export async function handleSearch(
   const linkedSignal = signalWithTimeout(timeoutMs, req.signal);
   const sidecarExit = sidecarEnter("search");
   let upstreamResponse: Response | undefined;
+  let dispatched = false;
   try {
+    const requestBody = JSON.stringify(isolateCodexPoolClientMetadata(
+      relayBody, upstream.authContext.kind === "pool" ? upstream.authContext.chatgptAccountId : undefined,
+    ));
     upstream.beforeDispatch?.();
     const send = codexAccountFetch(codexLogAccountId(upstream.authContext), { config });
+    dispatched = true;
     upstreamResponse = await send(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(isolateCodexPoolClientMetadata(
-        relayBody, upstream.authContext.kind === "pool" ? upstream.authContext.chatgptAccountId : undefined,
-      )),
+      method: "POST", headers,
+      body: requestBody,
       signal: linkedSignal.signal,
       // Hosted search may send no headers until it finishes. Keep a longer configured deadline
       // from being cut short by the transport's idle timer. The linked signal owns total time.
@@ -244,8 +246,7 @@ export async function handleSearch(
     });
     noteArrivedRejection(upstream.authContext, upstreamResponse.status);
     const observed = await readBoundedResponseBytes(upstreamResponse, {
-      maxBytes: SEARCH_RESPONSE_MAX_BYTES,
-      signal: linkedSignal.signal,
+      maxBytes: SEARCH_RESPONSE_MAX_BYTES, signal: linkedSignal.signal,
     });
 
     // Search has its own rate limit. Only a named usage limit may cool the account down for model turns.
@@ -257,11 +258,8 @@ export async function handleSearch(
     }
 
     if (observed.oversized) {
-      return formatErrorResponse(
-        502,
-        "upstream_error",
-        `search response too large (exceeded ${SEARCH_RESPONSE_MAX_BYTES} bytes)`,
-      );
+      logCtx.standaloneSent = true;
+      return formatErrorResponse(502, "upstream_error", `search response too large (exceeded ${SEARCH_RESPONSE_MAX_BYTES} bytes)`);
     }
     const relayHeaders: Record<string, string> = {};
     const contentType = upstreamResponse.headers.get("content-type");
@@ -277,11 +275,13 @@ export async function handleSearch(
       return formatErrorResponse(503, "server_busy", err.message);
     }
     if (req.signal.aborted) {
+      logCtx.standaloneSent = dispatched;
       upstream.releaseProbeLease?.();
       return formatErrorResponse(499, "client_closed_request", "search request canceled by client");
     }
     const policyRefusal = openAiSidecarCreditRefusal(err);
     if (policyRefusal) return cooldownErrorResponse(policyRefusal, Date.now(), accountNamespace);
+    logCtx.standaloneSent = dispatched;
     if (linkedSignal.signal.aborted || (err instanceof Error && err.name === "TimeoutError")) {
       upstream.recordOutcome?.("timeout");
       return formatErrorResponse(504, "upstream_error", "search upstream timed out");

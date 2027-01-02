@@ -9,6 +9,7 @@ import { pendingConfigDeletionKeys, projectConfigRebaseProvenance } from "./reba
 export type PersistedConfigMutation<T> = {
   changed: boolean;
   value: T;
+  replaceProviderSpendLimits?: boolean;
 };
 
 export type PersistedConfigMutationOutcome<T> =
@@ -110,6 +111,7 @@ export function mutatePersistedConfig<T>(
       const changed = persistConfigUnlocked(projected, {
         deleted: pendingConfigDeletionKeys(confirmedConfig),
         replaceEngine: confirmedConfig.engine !== commitBase.diagnostics.config.engine,
+        replaceProviderSpendLimits: confirmed.replaceProviderSpendLimits,
       });
       published = true;
       if (changed) bumpGenerationForCooperatingConfigWrite();

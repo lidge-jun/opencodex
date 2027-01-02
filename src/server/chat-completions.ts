@@ -103,9 +103,9 @@ import type { AdmissionLease } from "../lib/admission";
 import {
   admissionModelDeniedResponse, projectAdmissionModelDeniedLog,
   AdmissionModelDeniedError,
-  MODEL_NOT_ALLOWED_FOR_KEY,
+  MODEL_NOT_ALLOWED_FOR_KEY, isBudgetRefusalCode,
   assertRouteAllowedByScope,
-  resolveAdmissionModelScope,
+  providerReservationScope, resolveAdmissionModelScope,
 } from "./admission-model-scope";
 import type { DataPlaneAdmission } from "./auth-cors";
 import { bridgedConversationScope } from "./responses/shadow-follow-conversation";
@@ -265,7 +265,7 @@ async function handleChatCompletionsWithBudget(
   const hostPolicy = selfFetchPolicy ? selfFetchHostPolicy(listenerPolicy, selfFetchPolicy, logIds?.admission) : listenerPolicy;
   const advisorAdmissionPolicy = callerPolicy ? intersectAdmissionPolicies(hostPolicy, callerPolicy) : hostPolicy;
   const admission = callerPolicy ? inheritAdmissionPolicy(logIds?.admission, advisorAdmissionPolicy) : logIds?.admission;
-  const inheritedAdmissionScope = callerPolicy ? advisorAdmissionPolicy.modelScope : undefined;
+  const inheritedAdmissionScope = callerPolicy ? resolveAdmissionModelScope(config, admission) : undefined;
   // An internal hop spends on behalf of the request that caused it, so its usage rows, and the
   // budgets of that request's key, name the originating admission instead of this listener's.
   const origin = callerPolicy?.usageAttribution;
@@ -321,6 +321,7 @@ async function handleChatCompletionsWithBudget(
   let routeMayChangeCredentialDomain = false;
   let settledRoute: ReturnType<typeof routeModel> | null = null;
   let chatNativeRoute: ReturnType<typeof routeModel> | null = null;
+  const turnAdmissionLease = logIds?.turnAdmissionLease;
   // Why the native Chat lane was not taken; stays `unknown-model` when routing threw.
   let nativeDecline: ProtocolReasonCode | undefined = "unknown-model";
   try {
@@ -333,7 +334,7 @@ async function handleChatCompletionsWithBudget(
     );
     // Native Chat must check its own destination; translated xAI OAuth turns
     // preview the billed Fast lane before their final Responses scope check.
-    assertRouteAllowedByScope(inheritedAdmissionScope ?? resolveAdmissionModelScope(config, logIds?.admission), clientFacingModelLabel(requestedModel), {
+    assertRouteAllowedByScope(inheritedAdmissionScope ?? resolveAdmissionModelScope(config, admission), clientFacingModelLabel(requestedModel), {
       providerName: route.providerName,
       modelId: previewXaiOauthWireModel({ options: {
         serviceTier: typeof chatBody.service_tier === "string" ? chatBody.service_tier : undefined,
@@ -374,6 +375,7 @@ async function handleChatCompletionsWithBudget(
       : effortRow ? "effort-row"
       : nativeChatDeclineReason(route, chatBody, config, { advisorInternal });
     if (nativeDecline === undefined) {
+      if (config.providerSpendLimits) assertRouteAllowedByScope(providerReservationScope(config, route.providerName, turnAdmissionLease), clientFacingModelLabel(requestedModel), route);
       chatNativeRoute = route;
       // Reserve an input estimate for spend without recording it as usage: native Chat attempts
       // keep the provider-reported counts, as they did before the reservation existed.
@@ -480,9 +482,7 @@ async function handleChatCompletionsWithBudget(
   recordProtocolShadowPlan(logCtx, config, { inbound: "chat", model: requestedModel });
   if (chatNativeRoute) {
     return handleNativeChatCompletions({
-      req,
-      config,
-      logCtx,
+      req, config, logCtx,
       ...(logIds ? { logIds } : {}),
       route: chatNativeRoute,
       chatBody,
@@ -612,7 +612,7 @@ async function handleChatCompletionsWithBudget(
     // selection while healthy pool/provider routes continue.
     const isCanonicalPool = settledRoute && isCanonicalOpenAiForwardProvider(settledRoute.provider)
       && settledRoute.codexAccountMode === "pool";
-    if (!isCanonicalPool && tryClaimNativeMainProfileForTurn(logIds?.turnAdmissionLease)) {
+    if (!isCanonicalPool && tryClaimNativeMainProfileForTurn(turnAdmissionLease)) {
       try {
         const { getMainAccountToken } = await import("../codex/main-account");
         const token = getMainAccountToken();
@@ -656,7 +656,7 @@ async function handleChatCompletionsWithBudget(
       && !isCanonicalOpenAiForwardProvider(settledRoute.provider)),
     nativeCallerAuth,
     callerDirectAuth,
-    ...(logIds?.turnAdmissionLease ? { turnAdmissionLease: logIds.turnAdmissionLease } : {}),
+    ...(turnAdmissionLease ? { turnAdmissionLease } : {}),
     // #1686: the Chat surface translates its body and replays here, so the admission fact has
     // to ride along or a bearer-admitted Chat caller would still be refused by Direct.
     ...(admission ? { admission } : {}),
@@ -808,8 +808,8 @@ async function handleChatCompletionsWithBudget(
       upstream.status === 403
       && isProxyError(upstream)
       && (
-        upstreamCode === AGY_ACP_INTERACTIVE_ONLY
-        || upstreamCode === AGY_ACP_LOCAL_ONLY
+        isBudgetRefusalCode(upstreamCode)
+        || upstreamCode === AGY_ACP_INTERACTIVE_ONLY || upstreamCode === AGY_ACP_LOCAL_ONLY
         || upstreamCode === CLAUDE_CLI_INTERACTIVE_ONLY
         || upstreamCode === CLAUDE_CLI_LOCAL_ONLY
       )

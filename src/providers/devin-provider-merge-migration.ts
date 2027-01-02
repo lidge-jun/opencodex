@@ -6,6 +6,7 @@ import { copyFileSync, existsSync, linkSync, readFileSync, rmSync } from "node:f
 import { getConfigPath, saveConfig } from "../config";
 import { codexAccountNamespaceProviderCollisionError } from "../codex/account-namespace-match";
 import { DEVIN_DEFAULT_API_SERVER } from "../oauth/devin/api-base";
+import { carryProviderSpend } from "../server/provider-spend-limits";
 import { carryApiKeyBudgetUsage, recordApiKeyBudgetMigrationIntent } from "../server/api-key-budgets/runtime";
 import {
   getAuthStorePath,
@@ -184,6 +185,7 @@ export function runDevinProviderMergeStartupMigration(
     if (hasSourceAuth) deps.backupAuth();
     deps.backupConfig();
     recordApiKeyBudgetMigrationIntent(config, projection.config);
+    carryProviderSpend(config.providerSpendLimits, projection.config.providerSpendLimits);
     deps.save(projection.config);
     carryApiKeyBudgetUsage(config, projection.config);
     result = projection.config;

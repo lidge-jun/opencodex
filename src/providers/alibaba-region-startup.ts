@@ -1,4 +1,5 @@
 import { saveConfig } from "../config";
+import { carryProviderSpend } from "../server/provider-spend-limits";
 import { carryApiKeyBudgetUsage, recordApiKeyBudgetMigrationIntent } from "../server/api-key-budgets/runtime";
 import { backupConfigBeforeAlibabaRegionMigration } from "./alibaba-region-backup";
 import { projectAlibabaRegionMigration } from "./alibaba-region-migration";
@@ -30,6 +31,7 @@ export function runAlibabaRegionStartupMigration(
   // Strictly before the save: the snapshot must describe the config as it was.
   deps.backup();
   recordApiKeyBudgetMigrationIntent(config, projection.config);
+  carryProviderSpend(config.providerSpendLimits, projection.config.providerSpendLimits);
   deps.save(projection.config);
   carryApiKeyBudgetUsage(config, projection.config);
   return projection.config;

@@ -32,8 +32,8 @@ import { UPSTREAM_HOST_CIRCUIT_MAX_THRESHOLD } from "../codex/upstream-host-heal
 import { MAX_APP_OWNED_MEMORY_BUDGET_MB, MIN_APP_OWNED_MEMORY_BUDGET_MB } from "../lib/app-owned-memory";
 import { isMissingPathError } from "./atomic-write";
 import { getConfigDir, getConfigPath } from "./paths";
+import { prepareConfigLoad } from "./unknown-config-fields";
 import { newerConfigVersion, newerConfigVersionReason, type NewerConfigVersion } from "./newer-version";
-import { ignoreUnknownConfigFields } from "./unknown-config-fields";
 import { getDefaultConfig } from "./proxy-env";
 import { salvageConfigCandidate } from "./salvage";
 import { projectRemovedOpenCodeFreeSnapshot } from "./removed-opencode-free-backup";
@@ -970,7 +970,7 @@ function configDiagnosticsFromText(raw: string, file?: { path: string; bytes: Ui
     const newer = newerConfigVersion(parsed);
     // `config` is only a placeholder here. Loading throws, and every write path refuses this file.
     if (newer) return { config: getDefaultConfig(), source: "fallback", error: newerConfigVersionReason(newer), newerVersion: newer };
-    ignoreUnknownConfigFields(parsed, warn);
+    const loaded = prepareConfigLoad(parsed, warn, repairs);
     const rawAllowlist = rawConfigRecord(parsed)?.ultraFastAccountIds;
     if (!ultraFastAccountIdsSchema.safeParse(rawAllowlist).success
       || JSON.stringify(rawAllowlist) !== JSON.stringify(salvageUltraFastAccountIds(rawAllowlist))) {
@@ -998,14 +998,14 @@ function configDiagnosticsFromText(raw: string, file?: { path: string; bytes: Ui
     sanitizeCapabilityDeclarationsForLoad(parsed, warn);
     const result = configSchema.safeParse(parsed);
     if (result.success) {
-      return validFileConfigDiagnostics(normalizeApiKeyIds(result.data as OcxConfig), parsed, repairs);
+      return validFileConfigDiagnostics(loaded(result.data as OcxConfig), parsed, repairs);
     }
 
     const merged = mergeConfigDefaults(parsed);
     sanitizeAgyAcpForLoad(merged, reportAgyRepair);
     const retryResult = configSchema.safeParse(merged);
     if (retryResult.success) {
-      return validFileConfigDiagnostics(normalizeApiKeyIds(retryResult.data as OcxConfig), parsed, repairs);
+      return validFileConfigDiagnostics(loaded(retryResult.data as OcxConfig), parsed, repairs);
     }
 
     // One invalid routing profile must not make diagnostics report the built-in defaults AS the
@@ -1013,7 +1013,7 @@ function configDiagnosticsFromText(raw: string, file?: { path: string; bytes: Ui
     // keys and prices.
     const salvaged = salvageConfigCandidate(merged, retryResult.error);
     if (salvaged) {
-      const config = normalizeApiKeyIds(salvaged.parsed);
+      const config = loaded(salvaged.parsed);
       const warnings = [...repairs, ...degradedListenerWarnings(parsed, config)];
       const chatgptDesktopIssue = chatgptDesktopConfigIssue(parsed);
       if (chatgptDesktopIssue) warnings.push(`${chatgptDesktopIssue}; the whole chatgptDesktop block is ignored, so the ChatGPT desktop integration reads as off`);

@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { MODEL_NOT_ALLOWED_FOR_KEY, UNNAMED_DESTINATION_MODEL } from "../../src/server/admission-model-scope";
 import type { DataPlaneAdmission } from "../../src/server/auth-cors";
 import { handleImages } from "../../src/server/images";
+import { closeProviderSpend } from "../../src/server/provider-spend-limits";
 import type { RequestLogContext } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -38,6 +39,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  closeProviderSpend();
   globalThis.fetch = originalFetch;
   if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
   else process.env.OPENCODEX_HOME = previousHome;
@@ -84,6 +86,28 @@ async function denial(response: Response): Promise<{ type: string; model: string
   const payload = await response.json() as { error: { type: string; model: string } };
   return payload.error;
 }
+
+test("a keyed image hold prevents another caller dispatching until release", async () => {
+  const settings = config({}, { providerSpendLimits: [
+    { provider: "openai-apikey", period: "month", limitUsd: 1, reserveUsd: 0.75 },
+  ] });
+  const send = async (principal: DataPlaneAdmission) => {
+    const cleanup: Array<{ release(): void }> = [];
+    const turn = { attach(lease: { release(): void }) { cleanup.push(lease); },
+      release() { for (const lease of cleanup) lease.release(); } };
+    const response = await handleImages(imagesRequest({ model: "gpt-image-1", prompt: "cat" }),
+      settings, "generations", logContext(), turn, principal);
+    return { response, turn };
+  };
+  const first = await send(SCOPED);
+  expect(first.response.status).toBe(200);
+  expect((await send(UNSCOPED)).response.status).toBe(403);
+  expect(upstreamCalls).toHaveLength(1);
+  first.turn.release();
+  const later = await send(UNSCOPED);
+  expect(later.response.status).toBe(200);
+  later.turn.release();
+});
 
 test("a scoped key cannot relay images through a provider it may not reach", async () => {
   const response = await handleImages(
@@ -143,6 +167,18 @@ test("naming the refusal marker in a scope grants nothing", async () => {
   );
   expect(response.status).toBe(403);
   expect(upstreamCalls).toEqual([]);
+});
+
+test("failed xAI sends retain the custom provider and dispatch marker", async () => {
+  globalThis.fetch = (async () => Response.json({ error: "upstream failure" }, { status: 502 })) as unknown as typeof fetch;
+  const ctx = logContext();
+  const response = await handleImages(imagesRequest({ model: "gpt-image-1", prompt: "cat" }),
+    config({}, { images: { bridgeEnabled: true }, providers: {
+      custom: { adapter: "openai-chat", baseUrl: "https://api.x.ai/v1", apiKey: "fixture-xai-key", authMode: "key" },
+    } } as Partial<OcxConfig>), "generations", ctx, undefined, UNSCOPED);
+  expect(response.status).toBeGreaterThanOrEqual(400);
+  expect(ctx.provider).toBe("custom");
+  expect(ctx.standaloneSent).toBeTrue();
 });
 
 test("the xAI image bridge is a destination the scope covers", async () => {

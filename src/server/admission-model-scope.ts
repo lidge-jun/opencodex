@@ -7,6 +7,8 @@ import type { OcxApiKeyEntry, OcxConfig } from "../types";
 import { markLocalRefusalNonReplayable } from "../lib/upstream-retry";
 import { budgetCoversDestination, type BudgetExclusion } from "./api-key-budgets/policy";
 import { apiKeyBudgetExclusions } from "./api-key-budgets/runtime";
+import { providerSpendExclusions, reserveProviderTurn } from "./provider-spend-limits";
+import type { AdmissionLease } from "../lib/admission";
 import { xaiOauthFastLogicalModel } from "../providers/xai-fast-model";
 
 /** Per-admission-key model and provider scope. */
@@ -78,14 +80,21 @@ export function admissionModelScopeOf(
  * policy carries the caller's own.
  */
 export function resolveAdmissionModelScope(
-  config: Pick<OcxConfig, "apiKeys">,
+  config: Pick<OcxConfig, "apiKeys" | "providerSpendLimits">,
   admission: DataPlaneAdmission | undefined,
   options: { budgets?: boolean } = {},
 ): AdmissionModelScope | undefined {
   const entry = admission?.kind === "configured"
     ? (config.apiKeys ?? []).find(key => key.id === admission.keyId) : undefined;
   const entryOptions = admission?.callerPolicy ? { ...options, budgets: false } : options;
-  return intersectAdmissionModelScopes(entry ? admissionModelScopeOf(entry, entryOptions) : undefined, admission?.callerPolicy?.modelScope);
+  const caller = intersectAdmissionModelScopes(entry ? admissionModelScopeOf(entry, entryOptions) : undefined, admission?.callerPolicy?.modelScope);
+  const excluded = options.budgets === false ? undefined : providerSpendExclusions(config.providerSpendLimits);
+  return excluded?.length ? intersectAdmissionModelScopes(caller, { providers: [], models: [], excluded }) : caller;
+}
+
+export function providerReservationScope(config: Pick<OcxConfig, "providerSpendLimits">, provider: string, turn?: AdmissionLease): AdmissionModelScope | undefined {
+  const refusal = reserveProviderTurn(config.providerSpendLimits, provider, turn);
+  return refusal && { providers: [], models: [], excluded: [refusal] };
 }
 
 export function intersectAdmissionModelScopes(a: AdmissionModelScope | undefined, b: AdmissionModelScope | undefined): AdmissionModelScope | undefined {
@@ -184,6 +193,9 @@ export const KEY_BUDGET_EXCEEDED = "key_budget_exceeded";
  * import is running, or budget storage cannot be read). Temporary: the client waits and retries.
  */
 export const KEY_BUDGET_USAGE_UNAVAILABLE = "key_budget_usage_unavailable";
+export function isBudgetRefusalCode(code: unknown): code is typeof KEY_BUDGET_EXCEEDED | typeof KEY_BUDGET_USAGE_UNAVAILABLE {
+  return code === KEY_BUDGET_EXCEEDED || code === KEY_BUDGET_USAGE_UNAVAILABLE;
+}
 
 /** A request that asked for a destination its key may not reach. */
 export class AdmissionModelDeniedError extends Error {
@@ -287,13 +299,18 @@ export function assertRouteAllowedByScope(
 // The refusal a non-routed data-plane surface returns, or undefined when the destination is
 // permitted.
 export function admissionScopeDenial(
-  config: Pick<OcxConfig, "apiKeys">,
+  config: Pick<OcxConfig, "apiKeys" | "providerSpendLimits">,
   admission: DataPlaneAdmission | undefined,
   requestedModel: string | undefined,
   destination: { readonly providerName: string; readonly modelId: string | undefined },
+  reservation?: { turn?: AdmissionLease },
 ): Response | undefined {
-  const scope = resolveAdmissionModelScope(config, admission);
-  if (destinationAllowedByScope(scope, destination)) return undefined;
+  let scope = resolveAdmissionModelScope(config, admission);
+  if (destinationAllowedByScope(scope, destination)) {
+    if (!reservation) return undefined;
+    scope = providerReservationScope(config, destination.providerName, reservation.turn);
+    if (!scope) return undefined;
+  }
   return admissionModelDeniedResponse(new AdmissionModelDeniedError(
     clientFacingModelLabel(requestedModel, requestedModel === undefined ? "unnamed" : "requested"),
     {
