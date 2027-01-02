@@ -15,12 +15,12 @@ export type CustomCaReport = {
   reason: string | null;
 };
 
-const opensslConfig = (subjectAltName: string) => [
+const opensslConfig = (subjectAltName: string, commonName: string) => [
   "[req]",
   "distinguished_name = name",
   "prompt = no",
   "[name]",
-  "CN = OpenCodex parity harness",
+  "CN = " + commonName,
   "[authority]",
   "basicConstraints = critical,CA:TRUE",
   "keyUsage = critical,keyCertSign",
@@ -40,10 +40,13 @@ function openssl(cwd: string, args: string[]): void {
 
 /** Writes a throwaway authority (ca.pem) and a server certificate of it (server.pem, server.key) for the given name. */
 export function createCertificates(folder: string, subjectAltName = "IP:127.0.0.1"): void {
-  writeFileSync(join(folder, "openssl.cnf"), opensslConfig(subjectAltName));
-  const newKey = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"];
+  const config = join(folder, "openssl.cnf");
+  writeFileSync(config, opensslConfig(subjectAltName, "OpenCodex parity harness"));
+  const newKey = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-pkeyopt", "ec_param_enc:named_curve", "-nodes"];
   openssl(folder, ["req", "-x509", ...newKey, "-extensions", "authority", "-days", "1", "-keyout", "ca.key", "-out", "ca.pem"]);
-  openssl(folder, ["req", "-new", ...newKey, "-subj", "/CN=127.0.0.1", "-keyout", "server.key", "-out", "server.csr"]);
+  // LibreSSL can ignore -subj with prompt=no, making the leaf appear self-signed.
+  writeFileSync(config, opensslConfig(subjectAltName, "127.0.0.1"));
+  openssl(folder, ["req", "-new", ...newKey, "-keyout", "server.key", "-out", "server.csr"]);
   openssl(folder, [
     "x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial",
     "-extfile", "openssl.cnf", "-extensions", "server", "-days", "1", "-out", "server.pem",

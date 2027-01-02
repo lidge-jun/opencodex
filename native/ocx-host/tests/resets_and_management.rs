@@ -312,6 +312,8 @@ async fn r08_usage_settlement_management_auth_and_usage_jsonl() {
     assert_eq!(logs["logs"][2]["attempts"].as_array().unwrap().len(), 2);
     assert!(logs["logs"][2]["attempts"][0].get("usage").is_none());
     assert_eq!(logs["logs"][2]["attempts"][1]["usage"]["totalTokens"], 9);
+    assert_eq!(logs["logs"][2]["usageStatus"], "unreported");
+    assert_eq!(logs["logs"][2]["totalTokens"], 9);
     assert_eq!(logs["logs"][2]["spend"]["sends"], 2);
     assert_eq!(logs["logs"][2]["spend"]["settled"], 2);
 
@@ -324,9 +326,9 @@ async fn r08_usage_settlement_management_auth_and_usage_jsonl() {
     assert_eq!(sum["sends"], 4);
     assert_eq!(sum["settledSends"], 4);
     assert_eq!(sum["unresolvedSends"], 0);
-    assert_eq!(sum["reportedRequests"], 2);
-    assert_eq!(sum["measuredRequests"], 2);
-    assert_eq!(sum["unreportedRequests"], 1);
+    assert_eq!(sum["reportedRequests"], 1);
+    assert_eq!(sum["measuredRequests"], 1);
+    assert_eq!(sum["unreportedRequests"], 2);
     assert_eq!(sum["inputTokens"], 25);
     assert_eq!(sum["outputTokens"], 14);
     assert_eq!(sum["totalTokens"], 39);
