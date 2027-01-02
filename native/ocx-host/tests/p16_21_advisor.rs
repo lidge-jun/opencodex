@@ -5,7 +5,8 @@ use std::sync::Arc;
 use ocx_host::advisor::budget::MemoryAdvisorTaskBudget;
 use ocx_host::advisor::consult::{
     ADVISOR_FAILURE_BACKOFF_MS, AdvisorConsultationResult, AdvisorUsage, MAX_ADVICE_CHARS,
-    MAX_ADVISOR_RESPONSE_BYTES, build_advisor_chat_request_body, parse_advisor_http_response,
+    MAX_ADVISOR_RESPONSE_BYTES, advisor_backoff_ms_at, build_advisor_chat_request_body,
+    parse_advisor_http_response,
 };
 use ocx_host::advisor::context::{
     ADVISOR_RESULT_TOOL_NAME, advisor_result_is_advice, advisor_transcript,
@@ -18,9 +19,9 @@ use ocx_host::advisor::evidence::{
 use ocx_host::advisor::{
     ADVISOR_CONTEXT_SHARING_CONSENT_VERSION, ADVISOR_FAILURE_COOLDOWN_MS, AdvisorBlockReason,
     AdvisorClaim, AdvisorContentPart, AdvisorContextMode, AdvisorConversationIds, AdvisorEffort,
-    AdvisorMessage, AdvisorParsedRequest, AdvisorPolicy, AdvisorPreflightLedger, AdvisorRole,
-    AdvisorRuntimePlan, AdvisorSettings, AdvisorToolDef, AdvisorTrigger,
-    MAX_ADVISOR_CONSULTATIONS_PER_REQUEST,
+    AdvisorFailureBackoffStore, AdvisorMessage, AdvisorParsedRequest, AdvisorPolicy,
+    AdvisorPreflightLedger, AdvisorRole, AdvisorRuntimePlan, AdvisorSettings, AdvisorToolDef,
+    AdvisorTrigger, MAX_ADVISOR_CONSULTATIONS_PER_REQUEST,
 };
 use serde_json::{Map, Value, json};
 
@@ -466,4 +467,75 @@ fn consult_http_sse_parser_enforces_bounds_terminal_and_backoff() {
     let res_huge = parse_advisor_http_response(200, None, None, None, &huge, "m1", 1);
     assert!(!res_huge.ok);
     assert!(res_huge.error.as_deref().unwrap().contains("byte bound"));
+
+    // HTTP-date Retry-After and saturating huge digit Retry-After.
+    let now_ms = 1_767_225_600_000i64; // 2026-01-01T00:00:00Z
+    let date_delay = advisor_backoff_ms_at(Some("Thu, 01 Jan 2026 03:00:00 GMT"), now_ms);
+    assert_eq!(date_delay, 3 * 60 * 60 * 1_000);
+    let overflow_delay = advisor_backoff_ms_at(Some("999999999999999999999999999"), now_ms);
+    assert!(overflow_delay > ADVISOR_FAILURE_BACKOFF_MS);
+}
+
+#[test]
+fn shared_backoff_persists_across_requests_and_clears_on_settings_change() {
+    let budget = Arc::new(MemoryAdvisorTaskBudget::new());
+    let ledger = Arc::new(AdvisorPreflightLedger::new());
+    let backoff = Arc::new(AdvisorFailureBackoffStore::new());
+    let parsed = sample_parsed_request("thread-backoff-shared");
+
+    let mut plan1 = AdvisorRuntimePlan::try_new_with_backoff(
+        enabled_adaptive_settings(),
+        "deepseek-chat",
+        None,
+        "deepseek-chat",
+        Arc::clone(&ledger),
+        budget.clone(),
+        Arc::clone(&backoff),
+    )
+    .unwrap();
+    let r1 = plan1.run_consultation(
+        &parsed,
+        AdvisorTrigger::Manual,
+        Some("Q1"),
+        None,
+        10_000,
+        |_, _| parse_advisor_http_response(429, None, None, None, b"", "claude-opus-4-6", 10),
+    );
+    assert_eq!(r1.blocked, Some(AdvisorBlockReason::Cooldown));
+
+    // Second request sharing the same backoff store stays paused without burning budget.
+    let mut plan2 = AdvisorRuntimePlan::try_new_with_backoff(
+        enabled_adaptive_settings(),
+        "deepseek-chat",
+        None,
+        "deepseek-chat",
+        Arc::clone(&ledger),
+        budget.clone(),
+        Arc::clone(&backoff),
+    )
+    .unwrap();
+    let r2 = plan2.run_consultation(
+        &parsed,
+        AdvisorTrigger::Manual,
+        Some("Q2"),
+        None,
+        20_000,
+        |_, _| unreachable!("backoff must stop dispatch on next request"),
+    );
+    assert_eq!(r2.blocked, Some(AdvisorBlockReason::Cooldown));
+    assert_eq!(plan2.consultations_used(), 0);
+
+    // Updating settings clears the backoff window so the operator's fix takes effect immediately.
+    let mut updated = enabled_adaptive_settings();
+    updated.model = "gpt-5.4".to_owned();
+    plan2.update_settings(updated);
+    let r3 = plan2.run_consultation(
+        &parsed,
+        AdvisorTrigger::Manual,
+        Some("Q2"),
+        None,
+        25_000,
+        |ctx, _| ok_consult(ctx.advisor_model, "Recovered on new model."),
+    );
+    assert!(r3.ok);
 }

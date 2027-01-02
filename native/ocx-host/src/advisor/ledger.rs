@@ -249,3 +249,81 @@ fn make_room(entries: &mut BTreeMap<String, LedgerEntry>, now_ms: i64) -> bool {
     }
     false
 }
+
+const MAX_BACKOFF_ENTRIES: usize = 512;
+
+/// Shared, bounded failure-backoff table keyed by task + effective advisor settings generation.
+/// Matches `src/advisor/failure-backoff.ts`: survives across requests for the same task,
+/// and automatically clears when the operator changes advisor settings.
+#[derive(Debug, Default)]
+pub struct AdvisorFailureBackoffStore {
+    inner: Mutex<BackoffInner>,
+}
+
+#[derive(Debug, Default)]
+struct BackoffInner {
+    deadlines: BTreeMap<String, (i64, u64)>,
+    seq: u64,
+}
+
+impl AdvisorFailureBackoffStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn scope_key(
+        task_key: Option<&str>,
+        advisor_model: &str,
+        effort: &str,
+        context_mode: &str,
+        policy: &str,
+    ) -> String {
+        let raw = format!(
+            "{}\0{advisor_model}\0{effort}\0{context_mode}\0{policy}",
+            task_key.unwrap_or("")
+        );
+        sha256_domain_hex("advisor-failure-backoff", &raw, 64)
+    }
+
+    pub fn is_paused(&self, scope_key: &str, now_ms: i64) -> bool {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match inner.deadlines.get(scope_key).copied() {
+            Some((until, _)) if until > now_ms => true,
+            Some(_) => {
+                inner.deadlines.remove(scope_key);
+                false
+            }
+            None => false,
+        }
+    }
+
+    pub fn pause(&self, scope_key: &str, now_ms: i64, duration_ms: i64) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let target = now_ms.saturating_add(duration_ms);
+        let until = inner
+            .deadlines
+            .get(scope_key)
+            .map_or(target, |(prev, _)| (*prev).max(target));
+        inner.deadlines.remove(scope_key);
+        if inner.deadlines.len() >= MAX_BACKOFF_ENTRIES {
+            inner.deadlines.retain(|_, (d, _)| *d > now_ms);
+            if inner.deadlines.len() >= MAX_BACKOFF_ENTRIES
+                && let Some(oldest) = inner
+                    .deadlines
+                    .iter()
+                    .min_by_key(|(_, (_, s))| *s)
+                    .map(|(k, _)| k.clone())
+            {
+                inner.deadlines.remove(&oldest);
+            }
+        }
+        inner.seq += 1;
+        let seq = inner.seq;
+        inner.deadlines.insert(scope_key.to_owned(), (until, seq));
+    }
+
+    pub fn clear(&self) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.deadlines.clear();
+    }
+}

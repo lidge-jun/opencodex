@@ -355,10 +355,23 @@ impl SseResponseAccumulator {
                     .into_iter()
                     .next()
             {
-                if !self.responses_items.contains_key(&key) {
+                if let Some(existing) = self.responses_items.get_mut(&key) {
+                    existing.kind = extracted.kind;
+                    if extracted.tool_name.is_some() {
+                        existing.tool_name = extracted.tool_name;
+                        existing.label = extracted.label;
+                    }
+                    if extracted.tool_call_id.is_some() {
+                        existing.tool_call_id = extracted.tool_call_id;
+                    }
+                    // Never overwrite longer accumulated deltas with an empty/shorter snapshot.
+                    if extracted.text.len() > existing.text.len() {
+                        existing.text = extracted.text;
+                    }
+                } else {
                     self.responses_item_order.push(key.clone());
+                    self.responses_items.insert(key, extracted);
                 }
-                self.responses_items.insert(key, extracted);
             }
             return;
         }

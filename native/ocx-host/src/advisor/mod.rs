@@ -16,8 +16,8 @@ use std::sync::Arc;
 
 pub use ledger::{
     ADVISOR_FAILURE_COOLDOWN_MS, ADVISOR_INFLIGHT_TTL_MS, ADVISOR_SUCCESS_TTL_MS, AdvisorClaim,
-    AdvisorPreflightLedger, advisor_conversation_identity, advisor_ledger_key,
-    advisor_task_boundary,
+    AdvisorFailureBackoffStore, AdvisorPreflightLedger, advisor_conversation_identity,
+    advisor_ledger_key, advisor_task_boundary,
 };
 pub use settings::{
     ADVISOR_CONTEXT_SHARING_CONSENT_VERSION, AdvisorContentPart, AdvisorContextMode,
@@ -78,10 +78,10 @@ pub struct AdvisorRuntimePlan {
     worker_model_id: String,
     ledger: Arc<AdvisorPreflightLedger>,
     budget: Arc<dyn AdvisorTaskBudget>,
+    backoff: Arc<AdvisorFailureBackoffStore>,
     fingerprints: HashSet<String>,
     preflight_used: bool,
     consultations: u32,
-    backoff_until_ms: Option<i64>,
     cached_preflight_key: Option<Option<String>>,
     cached_budget_key: Option<Option<String>>,
     activities: Vec<AdvisorActivity>,
@@ -98,6 +98,27 @@ impl AdvisorRuntimePlan {
         ledger: Arc<AdvisorPreflightLedger>,
         budget: Arc<dyn AdvisorTaskBudget>,
     ) -> Option<Self> {
+        Self::try_new_with_backoff(
+            settings,
+            worker_identity,
+            worker_provider,
+            worker_model_id,
+            ledger,
+            budget,
+            Arc::new(AdvisorFailureBackoffStore::new()),
+        )
+    }
+
+    /// Construct a plan sharing a process-wide `AdvisorFailureBackoffStore` across requests.
+    pub fn try_new_with_backoff(
+        settings: AdvisorSettings,
+        worker_identity: impl Into<String>,
+        worker_provider: Option<String>,
+        worker_model_id: impl Into<String>,
+        ledger: Arc<AdvisorPreflightLedger>,
+        budget: Arc<dyn AdvisorTaskBudget>,
+        backoff: Arc<AdvisorFailureBackoffStore>,
+    ) -> Option<Self> {
         if !settings.enabled || settings.model.trim().is_empty() {
             return None;
         }
@@ -110,10 +131,10 @@ impl AdvisorRuntimePlan {
             worker_model_id,
             ledger,
             budget,
+            backoff,
             fingerprints: HashSet::new(),
             preflight_used: false,
             consultations: 0,
-            backoff_until_ms: None,
             cached_preflight_key: None,
             cached_budget_key: None,
             activities: Vec::new(),
@@ -121,7 +142,31 @@ impl AdvisorRuntimePlan {
     }
 
     pub fn update_settings(&mut self, settings: AdvisorSettings) {
+        if self.settings != settings {
+            self.backoff.clear();
+        }
         self.settings = settings;
+    }
+
+    fn backoff_scope_key(&mut self, parsed: &AdvisorParsedRequest, advisor_model: &str) -> String {
+        let task_key = self.budget_key(parsed);
+        let mode = match self.settings.context_mode {
+            AdvisorContextMode::Context => "context",
+            AdvisorContextMode::Full => "full",
+            AdvisorContextMode::QuestionOnly => "question-only",
+        };
+        let policy = match self.settings.policy {
+            AdvisorPolicy::Manual => "manual",
+            AdvisorPolicy::Preflight => "preflight",
+            AdvisorPolicy::Adaptive => "adaptive",
+        };
+        AdvisorFailureBackoffStore::scope_key(
+            task_key.as_deref(),
+            advisor_model,
+            self.settings.effort.as_str(),
+            mode,
+            policy,
+        )
     }
 
     pub fn consultations_used(&self) -> u32 {
@@ -133,8 +178,17 @@ impl AdvisorRuntimePlan {
     }
 
     pub fn cooling_down(&mut self, parsed: &AdvisorParsedRequest, now_ms: i64) -> bool {
-        if self.backoff_until_ms.is_some_and(|until| until > now_ms) {
-            return true;
+        if let Some(advisor_model) = resolve_effective_advisor_model(
+            &self.settings,
+            self.worker_provider.as_deref(),
+            &self.worker_model_id,
+        )
+        .map(str::to_owned)
+        {
+            let scope = self.backoff_scope_key(parsed, &advisor_model);
+            if self.backoff.is_paused(&scope, now_ms) {
+                return true;
+            }
         }
         if self.settings.policy == AdvisorPolicy::Adaptive
             && let Some(key) = self.budget_key(parsed)
@@ -251,7 +305,8 @@ impl AdvisorRuntimePlan {
             }
         }
 
-        if self.backoff_until_ms.is_some_and(|until| until > now_ms) {
+        let backoff_scope = self.backoff_scope_key(parsed, &advisor_model);
+        if self.backoff.is_paused(&backoff_scope, now_ms) {
             return blocked_outcome(
                 AdvisorBlockReason::Cooldown,
                 ADVISOR_BACKOFF_NOTICE.to_owned(),
@@ -361,7 +416,7 @@ impl AdvisorRuntimePlan {
         if let Some(backoff_ms) = result.backoff_ms
             && !result.cancelled
         {
-            self.backoff_until_ms = Some(now_ms.saturating_add(backoff_ms));
+            self.backoff.pause(&backoff_scope, now_ms, backoff_ms);
             self.fingerprints.remove(&fp);
             let content = if reason == AdvisorTrigger::Manual {
                 format_advisor_unavailable(

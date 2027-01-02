@@ -106,29 +106,51 @@ fn process_budget_lock() -> &'static Mutex<()> {
 }
 
 struct LockFileGuard {
-    path: PathBuf,
+    _file: File,
 }
 
 impl LockFileGuard {
+    /// Acquire a kernel-managed non-blocking advisory lock so process crashes
+    /// (`SIGKILL`/OOM) release the lock automatically instead of leaving a stale lockfile.
     fn acquire(budget_path: &Path) -> io::Result<Self> {
         let mut lock_os = budget_path.as_os_str().to_os_string();
         lock_os.push(".lock");
         let lock_path = PathBuf::from(lock_os);
+        if let Ok(meta) = fs::symlink_metadata(&lock_path)
+            && !is_safe_regular_file(&meta)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "budget lock path is not an unlinked regular file",
+            ));
+        }
         let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
+        opts.read(true).write(true).create(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600);
         }
-        opts.open(&lock_path)?;
-        Ok(Self { path: lock_path })
-    }
-}
-
-impl Drop for LockFileGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        let file = opts.open(&lock_path)?;
+        let fd_meta = file.metadata()?;
+        if !is_safe_regular_file(&fd_meta) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "budget lock changed to unsafe type during open",
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+        file.try_lock().map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "budget lock is held by another process",
+            )
+        })?;
+        Ok(Self { _file: file })
     }
 }
 
@@ -410,6 +432,11 @@ fn write_atomic_private(path: &Path, ledger: &PersistedBudgetLedger) -> io::Resu
     }
     let write_res = (|| -> io::Result<()> {
         let mut file = opts.open(&tmp_path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
         file.write_all(&encoded)?;
         file.sync_all()?;
         Ok(())
@@ -433,11 +460,6 @@ fn write_atomic_private(path: &Path, ledger: &PersistedBudgetLedger) -> io::Resu
     if let Err(err) = fs::rename(&tmp_path, path) {
         let _ = fs::remove_file(&tmp_path);
         return Err(err);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
     }
     Ok(())
 }

@@ -54,6 +54,7 @@ impl RawResponseItem {
 /// Zero-copy-when-disabled wrapper around `SseResponseAccumulator`.
 pub struct ResponseCaptureTap {
     inner: Option<SseResponseAccumulator>,
+    utf8_carry: Vec<u8>,
 }
 
 impl ResponseCaptureTap {
@@ -61,6 +62,7 @@ impl ResponseCaptureTap {
     pub fn new(enabled: bool, protocol: ResponseCaptureProtocol) -> Self {
         Self {
             inner: enabled.then(|| SseResponseAccumulator::new(protocol)),
+            utf8_carry: Vec::new(),
         }
     }
 
@@ -68,10 +70,21 @@ impl ResponseCaptureTap {
         self.inner.is_some()
     }
 
-    /// Push raw SSE bytes; 0-byte copy no-op when disabled.
+    /// Push raw SSE bytes with streaming UTF-8 carry so split multi-byte characters
+    /// never corrupt into `U+FFFD`; 0-byte copy no-op when disabled.
     pub fn push_bytes(&mut self, chunk: &[u8]) {
-        if let Some(ref mut acc) = self.inner {
-            acc.push(&String::from_utf8_lossy(chunk));
+        let Some(ref mut acc) = self.inner else {
+            return;
+        };
+        if chunk.is_empty() {
+            return;
+        }
+        if self.utf8_carry.is_empty() {
+            push_streaming_utf8(acc, chunk, &mut self.utf8_carry);
+        } else {
+            let mut combined = std::mem::take(&mut self.utf8_carry);
+            combined.extend_from_slice(chunk);
+            push_streaming_utf8(acc, &combined, &mut self.utf8_carry);
         }
     }
 
@@ -79,10 +92,44 @@ impl ResponseCaptureTap {
         self.inner.as_ref()?.upstream_response_id()
     }
 
-    pub fn finish(self, redact: bool) -> Option<(Vec<PromptBlock>, Option<String>)> {
+    pub fn finish(mut self, redact: bool) -> Option<(Vec<PromptBlock>, Option<String>)> {
         let mut acc = self.inner?;
+        if !self.utf8_carry.is_empty() {
+            let trailing = String::from_utf8_lossy(&self.utf8_carry);
+            acc.push(&trailing);
+            self.utf8_carry.clear();
+        }
         let id = acc.upstream_response_id().map(str::to_owned);
         Some((acc.finish(redact), id))
+    }
+}
+
+fn push_streaming_utf8(acc: &mut SseResponseAccumulator, mut bytes: &[u8], carry: &mut Vec<u8>) {
+    while !bytes.is_empty() {
+        match std::str::from_utf8(bytes) {
+            Ok(valid) => {
+                acc.push(valid);
+                return;
+            }
+            Err(err) => {
+                let valid_len = err.valid_up_to();
+                if valid_len > 0
+                    && let Ok(valid) = std::str::from_utf8(&bytes[..valid_len])
+                {
+                    acc.push(valid);
+                }
+                match err.error_len() {
+                    Some(bad_len) => {
+                        acc.push("\u{FFFD}");
+                        bytes = &bytes[valid_len + bad_len..];
+                    }
+                    None => {
+                        carry.extend_from_slice(&bytes[valid_len..]);
+                        return;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -304,6 +351,21 @@ pub(crate) fn extract_responses_output_items(output: Option<&Value>) -> Vec<RawR
                     label: format!("Tool Call: {name}"),
                     text: format_tool_args(rec.get("arguments").or_else(|| rec.get("input"))),
                     tool_name: Some(name),
+                    tool_call_id: cid,
+                });
+            }
+            "web_search_call" | "file_search_call" | "code_interpreter_call" => {
+                let cid = rec.get("id").and_then(Value::as_str).map(str::to_owned);
+                let args = rec
+                    .get("action")
+                    .or_else(|| rec.get("queries"))
+                    .or_else(|| rec.get("code"))
+                    .or_else(|| rec.get("status"));
+                items.push(RawResponseItem {
+                    kind: PromptBlockKind::ToolCall,
+                    label: format!("Tool Call: {etype}"),
+                    text: format_tool_args(args),
+                    tool_name: Some(etype.to_owned()),
                     tool_call_id: cid,
                 });
             }

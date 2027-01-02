@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};
 
-use super::parser::{build_tools_block, prompt_hash, safe_json_pretty, text_block};
+use super::parser::{build_tools_block, other_block, prompt_hash, safe_json_pretty, text_block};
 use super::{PromptBlock, PromptBlockKind, PromptBlockSection, WireFormat};
 
 pub(crate) fn parse_responses_body(
@@ -181,20 +181,31 @@ fn parse_responses_item(
             )
         }
         "reasoning" => {
-            let summary = obj
+            let mut parts: Vec<String> = obj
                 .get("summary")
                 .and_then(Value::as_array)
                 .map(|arr| {
                     arr.iter()
                         .filter_map(|s| s.get("text").and_then(Value::as_str))
-                        .collect::<Vec<_>>()
-                        .join("\n\n")
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .collect()
                 })
                 .unwrap_or_default();
-            let txt = if summary.is_empty() {
+            if let Some(enc) = obj
+                .get("encrypted_content")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                parts.push(format!(
+                    "[Encrypted reasoning payload: {} chars]",
+                    enc.len()
+                ));
+            }
+            let txt = if parts.is_empty() {
                 "[Reasoning item]".to_owned()
             } else {
-                summary
+                parts.join("\n\n")
             };
             text_block(
                 PromptBlockSection::Messages,
@@ -213,32 +224,11 @@ fn parse_responses_item(
                 false,
             )
         }
-        _ => {
-            let role = obj.get("role").and_then(Value::as_str).unwrap_or("user");
-            let (kind, label) = role_to_kind_label(role);
-            let content = obj
-                .get("content")
-                .cloned()
-                .unwrap_or(Value::String(String::new()));
-            let txt = extract_openai_message_text(&content, redact);
-            let ch = prompt_hash(&json!({ "type": "message", "role": role, "content": content }));
-            text_block(
-                PromptBlockSection::Messages,
-                si,
-                kind,
-                Some(role),
-                label,
-                None,
-                None,
-                &txt,
-                model_id,
-                redact,
-                ch,
-                wh,
-                None,
-                false,
-            )
+        "message" => parse_responses_message(obj, si, model_id, redact, wh),
+        _ if obj.get("role").and_then(Value::as_str).is_some() => {
+            parse_responses_message(obj, si, model_id, redact, wh)
         }
+        _ => other_block(si, None, itype, item, model_id, redact, wh, None),
     }
 }
 
@@ -412,89 +402,37 @@ fn push_chat_msg(
     }
 }
 
-pub(crate) fn parse_google_body(
-    body: &Map<String, Value>,
+fn parse_responses_message(
+    obj: &Map<String, Value>,
+    si: usize,
     model_id: Option<&str>,
     redact: bool,
-) -> Vec<PromptBlock> {
-    let mut blocks = Vec::new();
-    if let Some(inst) = body
-        .get("systemInstruction")
-        .or_else(|| body.get("system_instruction"))
-        && let Some(parts) = inst.get("parts").and_then(Value::as_array)
-    {
-        let txt = parts
-            .iter()
-            .filter_map(|p| p.get("text").and_then(Value::as_str))
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        if !txt.is_empty() {
-            let h = prompt_hash(inst);
-            blocks.push(text_block(
-                PromptBlockSection::System,
-                0,
-                PromptBlockKind::System,
-                Some("system"),
-                "System Instruction",
-                None,
-                None,
-                &txt,
-                model_id,
-                redact,
-                h.clone(),
-                h,
-                None,
-                false,
-            ));
-        }
-    }
-    if let Some(tools) = body.get("tools").and_then(Value::as_array)
-        && let Some(b) = build_tools_block(tools, WireFormat::Google, model_id, redact)
-    {
-        blocks.push(b);
-    }
-    let Some(contents) = body.get("contents").and_then(Value::as_array) else {
-        return blocks;
-    };
-    let mut si = 0usize;
-    for content in contents {
-        let Some(parts) = content.get("parts").and_then(Value::as_array) else {
-            continue;
-        };
-        let role = if content.get("role").and_then(Value::as_str) == Some("model") {
-            "assistant"
-        } else {
-            "user"
-        };
-        for part in parts {
-            let wh = prompt_hash(&json!({ "role": role, "part": part }));
-            if let Some(txt) = part.get("text").and_then(Value::as_str) {
-                let (kind, label) = if part.get("thought").and_then(Value::as_bool) == Some(true) {
-                    (PromptBlockKind::Thinking, "Thinking")
-                } else {
-                    role_to_kind_label(role)
-                };
-                blocks.push(text_block(
-                    PromptBlockSection::Messages,
-                    si,
-                    kind,
-                    Some(role),
-                    label,
-                    None,
-                    None,
-                    txt,
-                    model_id,
-                    redact,
-                    wh.clone(),
-                    wh,
-                    None,
-                    false,
-                ));
-                si += 1;
-            }
-        }
-    }
-    blocks
+    wh: String,
+) -> PromptBlock {
+    let role = obj.get("role").and_then(Value::as_str).unwrap_or("user");
+    let (kind, label) = role_to_kind_label(role);
+    let content = obj
+        .get("content")
+        .cloned()
+        .unwrap_or(Value::String(String::new()));
+    let txt = extract_openai_message_text(&content, redact);
+    let ch = prompt_hash(&json!({ "type": "message", "role": role, "content": content }));
+    text_block(
+        PromptBlockSection::Messages,
+        si,
+        kind,
+        Some(role),
+        label,
+        None,
+        None,
+        &txt,
+        model_id,
+        redact,
+        ch,
+        wh,
+        None,
+        false,
+    )
 }
 
 fn role_to_kind_label(role: &str) -> (PromptBlockKind, &'static str) {

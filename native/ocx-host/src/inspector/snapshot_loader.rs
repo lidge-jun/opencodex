@@ -10,8 +10,8 @@ use serde_json::Value;
 use super::StoredSession;
 use super::codec::{deserialize_session, repair_turn_numbers_and_tree, serialize_session_v2};
 use super::memory_budget::{
-    MemoryLimits, fit_captured_turn, read_private_file_bounded, trim_session_raw_bodies,
-    write_private_file,
+    MemoryLimits, fit_captured_turn, is_safe_regular_file, read_private_file_bounded,
+    trim_session_raw_bodies, write_private_file,
 };
 use super::retained_size::{MAX_RAW_BODY_TURNS_PER_SESSION, retained_session_bytes};
 
@@ -32,7 +32,9 @@ pub(crate) fn load_sessions_from_dir(
     let Ok(read_dir) = fs::read_dir(dir) else {
         return;
     };
-    let max_file = (max_disk_mb * 1024 * 1024).min(limits.max_session_bytes) as u64;
+    let max_file = (max_disk_mb as u64)
+        .saturating_mul(1024 * 1024)
+        .min(limits.max_session_bytes as u64);
     let mut files: Vec<(PathBuf, std::time::SystemTime)> = read_dir
         .flatten()
         .filter_map(|entry| {
@@ -41,10 +43,7 @@ pub(crate) fn load_sessions_from_dir(
                 return None;
             }
             let fmeta = fs::symlink_metadata(&path).ok()?;
-            if !fmeta.file_type().is_file()
-                || fmeta.file_type().is_symlink()
-                || fmeta.len() > max_file
-            {
+            if !is_safe_regular_file(&fmeta) || fmeta.len() > max_file {
                 return None;
             }
             Some((path, fmeta.modified().unwrap_or(std::time::UNIX_EPOCH)))

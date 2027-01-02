@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use serde_json::{Map, Value, json};
 
 use super::parser::{
-    build_tools_block, other_block, prompt_hash, read_cache_control, safe_json_pretty,
+    build_tools_block, image_block, other_block, prompt_hash, read_cache_control, safe_json_pretty,
     strip_cache_control, text_block,
 };
 use super::{PromptBlock, PromptBlockKind, PromptBlockSection, WireFormat};
@@ -198,26 +198,38 @@ fn parse_part(
             cc,
             false,
         ),
-        "thinking" | "redacted_thinking" => text_block(
-            PromptBlockSection::Messages,
-            si,
-            PromptBlockKind::Thinking,
-            Some(role),
-            if ptype == "redacted_thinking" {
-                "Thinking (redacted)"
+        "thinking" | "redacted_thinking" => {
+            let txt = if let Some(t) = p.get("thinking").and_then(Value::as_str) {
+                t.to_owned()
+            } else if ptype == "redacted_thinking" {
+                match p.get("data").and_then(Value::as_str) {
+                    Some(d) => format!("[Redacted thinking block ({} chars)]", d.len()),
+                    None => "[Redacted thinking block]".to_owned(),
+                }
             } else {
-                "Thinking"
-            },
-            None,
-            None,
-            p.get("thinking").and_then(Value::as_str).unwrap_or(""),
-            model_id,
-            redact,
-            ch,
-            wh,
-            cc,
-            false,
-        ),
+                String::new()
+            };
+            text_block(
+                PromptBlockSection::Messages,
+                si,
+                PromptBlockKind::Thinking,
+                Some(role),
+                if ptype == "redacted_thinking" {
+                    "Thinking (redacted)"
+                } else {
+                    "Thinking"
+                },
+                None,
+                None,
+                &txt,
+                model_id,
+                redact,
+                ch,
+                wh,
+                cc,
+                false,
+            )
+        }
         "tool_use" | "server_tool_use" => {
             let name = p
                 .get("name")
@@ -284,6 +296,14 @@ fn parse_part(
                 cc,
                 false,
             )
+        }
+        "image" | "document" => {
+            let lbl = if ptype == "document" {
+                "Document"
+            } else {
+                "Image"
+            };
+            image_block(si, Some(role), lbl, p, ch, wh, cc)
         }
         _ => other_block(si, Some(role), ptype, part, model_id, redact, wh, cc),
     }

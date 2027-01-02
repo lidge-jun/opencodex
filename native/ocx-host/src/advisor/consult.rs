@@ -60,17 +60,67 @@ pub fn build_advisor_chat_request_body(
     })
 }
 
-/// Compute advisor backoff duration from `Retry-After` (delta seconds), floored at 1h.
+/// Compute advisor backoff duration from `Retry-After` (delta seconds or HTTP date), floored at 1h.
 pub fn advisor_backoff_ms(retry_after: Option<&str>) -> i64 {
+    advisor_backoff_ms_at(retry_after, crate::usage_store::unix_now_ms())
+}
+
+pub fn advisor_backoff_ms_at(retry_after: Option<&str>, now_ms: i64) -> i64 {
     let Some(raw) = retry_after.map(str::trim).filter(|s| !s.is_empty()) else {
         return ADVISOR_FAILURE_BACKOFF_MS;
     };
-    if raw.bytes().all(|b| b.is_ascii_digit())
-        && let Ok(secs) = raw.parse::<i64>()
-    {
-        return ADVISOR_FAILURE_BACKOFF_MS.max(secs.saturating_mul(1_000));
+    if raw.bytes().all(|b| b.is_ascii_digit()) {
+        let delay_ms = match raw.parse::<i64>() {
+            Ok(secs) => secs.saturating_mul(1_000),
+            Err(_) => i64::MAX.saturating_sub(now_ms.max(0)),
+        };
+        return ADVISOR_FAILURE_BACKOFF_MS.max(delay_ms);
+    }
+    if let Some(target_ms) = parse_http_date_ms(raw) {
+        return ADVISOR_FAILURE_BACKOFF_MS.max(target_ms.saturating_sub(now_ms));
     }
     ADVISOR_FAILURE_BACKOFF_MS
+}
+
+fn parse_http_date_ms(raw: &str) -> Option<i64> {
+    // IMF-fixdate: "Wed, 21 Oct 2015 07:28:00 GMT"
+    let (_, rest) = raw.split_once(',')?;
+    let parts: Vec<&str> = rest.split_whitespace().collect();
+    if parts.len() != 5 || !parts[4].eq_ignore_ascii_case("GMT") {
+        return None;
+    }
+    let day: i64 = parts[0].parse().ok()?;
+    let month: i64 = match parts[1].to_ascii_lowercase().as_str() {
+        "jan" => 1,
+        "feb" => 2,
+        "mar" => 3,
+        "apr" => 4,
+        "may" => 5,
+        "jun" => 6,
+        "jul" => 7,
+        "aug" => 8,
+        "sep" => 9,
+        "oct" => 10,
+        "nov" => 11,
+        "dec" => 12,
+        _ => return None,
+    };
+    let year: i64 = parts[2].parse().ok()?;
+    let hms: Vec<&str> = parts[3].split(':').collect();
+    if hms.len() != 3 {
+        return None;
+    }
+    let hour: i64 = hms[0].parse().ok()?;
+    let minute: i64 = hms[1].parse().ok()?;
+    let second: i64 = hms[2].parse().ok()?;
+    if !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    let days = crate::combo_cooldown::days_from_civil(year, month, day);
+    let secs = days
+        .saturating_mul(86_400)
+        .saturating_add(hour * 3600 + minute * 60 + second);
+    Some(secs.saturating_mul(1_000))
 }
 
 /// Parse an advisor loopback HTTP response (SSE or JSON) with strict byte & terminal bounds.

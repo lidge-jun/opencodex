@@ -108,3 +108,43 @@ pub(crate) fn build_captured_turn(
         raw_body_truncated: raw_body_truncated.then_some(true),
     }
 }
+
+pub(crate) fn apply_finalize_turn(draft: &mut StoredSession, input: FinalizeTurnInput) -> bool {
+    let Some(turn) = draft.turns.iter_mut().find(|t| t.id == input.request_id) else {
+        return false;
+    };
+    turn.in_flight = false;
+    turn.completed_at = Some(input.now_ms);
+    turn.status = Some(input.status);
+    turn.duration_ms = Some(input.duration_ms);
+    if input.first_output_ms.is_some() {
+        turn.first_output_ms = input.first_output_ms;
+    }
+    if let Some(provider) = input.provider
+        && provider != turn.provider
+    {
+        turn.wire_provider = Some(turn.provider.clone());
+        turn.provider = provider;
+    }
+    if let Some(model) = input.model {
+        turn.model = model;
+    }
+    if let Some(client) = input.client {
+        turn.client = Some(client.clone());
+        if draft.client.is_none() {
+            draft.client = Some(client);
+        }
+    }
+    if let Some(usage) = input.usage {
+        turn.usage = Some(usage);
+        turn.cache_cutoff = compute_cache_cutoff(
+            &turn.blocks,
+            turn.total_estimated_tokens,
+            turn.usage.as_ref(),
+            turn.cache_cutoff.automatic_cache_control.clone(),
+            turn.cache_cutoff.breakpoint_block_indices.clone(),
+        );
+    }
+    draft.last_activity_at = input.now_ms;
+    true
+}

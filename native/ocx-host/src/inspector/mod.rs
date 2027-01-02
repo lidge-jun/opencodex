@@ -9,6 +9,7 @@ pub mod codec;
 pub mod memory_budget;
 pub mod parser;
 pub mod prompt_anthropic;
+pub mod prompt_google;
 pub mod prompt_openai;
 pub mod prompt_tools;
 pub mod response_capture;

@@ -9,10 +9,11 @@ use crate::advisor::budget::hex_encode;
 use crate::secret::redact_text;
 
 use super::prompt_anthropic::parse_anthropic_body;
-use super::prompt_openai::{parse_google_body, parse_openai_chat_body, parse_responses_body};
+use super::prompt_google::parse_google_body;
+use super::prompt_openai::{parse_openai_chat_body, parse_responses_body};
 pub use super::prompt_tools::strip_large_base64;
 pub(crate) use super::prompt_tools::{
-    build_tools_block, make_preview, other_block, safe_json_pretty, text_block,
+    build_tools_block, image_block, make_preview, other_block, safe_json_pretty, text_block,
 };
 use super::{CacheBreakpointInfo, PromptBlock, PromptBlockKind, PromptSectionHeading, WireFormat};
 

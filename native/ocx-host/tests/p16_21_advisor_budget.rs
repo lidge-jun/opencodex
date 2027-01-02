@@ -162,14 +162,23 @@ fn budget_rejects_symlinks_busy_locks_saturation_and_foreign_sqlite_without_muta
         os.push(".lock");
         PathBuf::from(os)
     };
-    fs::write(&lock_path, b"locked").unwrap();
+    let held_lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .unwrap();
+    held_lock.try_lock().expect("acquire OS advisory lock");
     assert_eq!(
         sat.reserve("oldest", 1, 4),
         BudgetReservation::Denied {
             reason: BudgetDenyReason::Unavailable
         }
     );
-    fs::remove_file(&lock_path).unwrap();
+    drop(held_lock);
+    // Leaving the `.lock` file behind (as after SIGKILL) must NOT permanently DoS reserve().
+    assert!(lock_path.exists());
     assert_eq!(
         sat.reserve("oldest", 1, 5),
         BudgetReservation::Denied {

@@ -66,18 +66,45 @@ fn sanitize_raw_body_value(value: &Value, redact: bool, depth: usize) -> Value {
     }
 }
 
+/// Anchored credential-bearing key check matching `SENSITIVE_KEY_PATTERN` in `src/lib/redact.ts`.
 pub(crate) fn is_sensitive_field(key: &str) -> bool {
     let lower = key.to_ascii_lowercase();
-    lower.contains("secret")
-        || lower.contains("token")
-        || lower.contains("password")
-        || lower.contains("passwd")
-        || lower.contains("api_key")
-        || lower.contains("apikey")
-        || lower == "authorization"
-        || lower == "cookie"
-        || lower == "set-cookie"
-        || lower == "x-api-key"
+    if matches!(
+        lower.as_str(),
+        "authorization"
+            | "proxy-authorization"
+            | "cookie"
+            | "set-cookie"
+            | "set-cookie2"
+            | "x-api-key"
+            | "x-opencodex-api-key"
+            | "x-goog-api-key"
+            | "x-amz-security-token"
+            | "x-dsh-auth-token"
+            | "x-openai-agent-assertion"
+            | "token"
+            | "secret"
+            | "password"
+    ) {
+        return true;
+    }
+    let compact: String = lower.chars().filter(|&c| c != '-' && c != '_').collect();
+    let sep_only_valid = lower
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    sep_only_valid
+        && matches!(
+            compact.as_str(),
+            "apikey"
+                | "copilotsessiontoken"
+                | "sessiontoken"
+                | "accesstoken"
+                | "refreshtoken"
+                | "idtoken"
+                | "clientsecret"
+                | "profilearn"
+                | "exaapikey"
+        )
 }
 
 /// Safe filesystem stem for a session ID (never allows path traversal).

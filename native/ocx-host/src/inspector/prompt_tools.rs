@@ -100,7 +100,7 @@ pub fn strip_large_base64(value: &Value, redact: bool, depth: usize) -> Value {
         Value::Object(map) => {
             let mut out = Map::new();
             for (k, v) in map {
-                if redact && is_sensitive_field(k) && v.is_string() {
+                if redact && is_sensitive_field(k) {
                     out.insert(k.clone(), Value::String(REDACTED.to_owned()));
                 } else if matches!(k.as_str(), "data" | "encrypted_content" | "signature")
                     && let Some(s) = v.as_str()
@@ -172,6 +172,84 @@ pub(crate) fn text_block(
         wire_hash,
         truncated: truncated.then_some(true),
         volatile_header: volatile_header.then_some(true),
+        inherited_from_thread: None,
+    }
+}
+
+pub(crate) fn summarize_media_block(block: &Map<String, Value>) -> String {
+    if let Some(src) = block.get("source").and_then(Value::as_object) {
+        let media_type = src
+            .get("media_type")
+            .and_then(Value::as_str)
+            .unwrap_or("binary");
+        let btype = block.get("type").and_then(Value::as_str).unwrap_or("image");
+        if let Some(url) = src.get("url").and_then(Value::as_str) {
+            let head: String = url.chars().take(80).collect();
+            return format!("[{btype}: {media_type} ({head})]");
+        }
+        let kb = src
+            .get("data")
+            .and_then(Value::as_str)
+            .map(|d| ((d.len() as f64 * 0.75) / 1024.0).round().max(1.0) as u64);
+        return match kb {
+            Some(k) => format!("[{btype}: {media_type}, ~{k} KB]"),
+            None => format!("[{btype}: {media_type}]"),
+        };
+    }
+    if let Some(inline) = block.get("inlineData").and_then(Value::as_object) {
+        let mime = inline
+            .get("mimeType")
+            .and_then(Value::as_str)
+            .unwrap_or("binary");
+        let kb = inline
+            .get("data")
+            .and_then(Value::as_str)
+            .filter(|d| !d.is_empty())
+            .map(|d| ((d.len() as f64 * 0.75) / 1024.0).round().max(1.0) as u64);
+        return match kb {
+            Some(k) => format!("[Media: {mime}, ~{k} KB]"),
+            None => format!("[Media: {mime}]"),
+        };
+    }
+    format!(
+        "[{}]",
+        block.get("type").and_then(Value::as_str).unwrap_or("media")
+    )
+}
+
+pub(crate) fn image_block(
+    section_index: usize,
+    role: Option<&str>,
+    label: &str,
+    part: &Map<String, Value>,
+    content_hash: String,
+    wire_hash: String,
+    cache_control: Option<CacheBreakpointInfo>,
+) -> PromptBlock {
+    let summary = summarize_media_block(part);
+    PromptBlock {
+        id: String::new(),
+        index: 0,
+        section: PromptBlockSection::Messages,
+        section_index,
+        kind: PromptBlockKind::Image,
+        role: role.map(str::to_owned),
+        label: label.to_owned(),
+        tool_name: None,
+        tool_call_id: None,
+        tool_count: None,
+        tools: None,
+        text: Some(summary.clone()),
+        preview: summary,
+        raw_data: None,
+        headings: None,
+        cache_control,
+        estimated_tokens: 1_000,
+        cumulative_estimated_tokens: 0,
+        content_hash,
+        wire_hash,
+        truncated: None,
+        volatile_header: None,
         inherited_from_thread: None,
     }
 }

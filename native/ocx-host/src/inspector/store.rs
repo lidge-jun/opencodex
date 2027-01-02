@@ -8,15 +8,15 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use super::analyzer::compute_cache_cutoff;
-use super::capture_pipeline::build_captured_turn;
+use super::capture_pipeline::{apply_finalize_turn, build_captured_turn};
 use super::codec::{
     derive_session_title, is_session_active, repair_turn_numbers_and_tree, summarize_session,
-    summarize_turn,
+    summarize_turn, sync_session_metadata,
 };
 use super::memory_budget::{
     evict_one_for_total_budget, fit_all_session_caps, fit_captured_turn, measure_storage_bytes,
-    read_private_file_bounded, trim_session_raw_bodies, virtual_store_bytes, write_private_file,
+    read_private_file_bounded, trim_session_raw_bodies, trim_session_turn_cap, virtual_store_bytes,
+    write_private_file,
 };
 use super::parser::{ParsePromptOptions, parse_prompt_payload};
 use super::retained_size::{
@@ -155,7 +155,7 @@ impl SessionInspectorStore {
                     .and_then(Value::as_str)
                     .map(|d| format!("conv-{d}"))
             })
-            .or(existing_sid)
+            .or_else(|| existing_sid.clone())
             .unwrap_or_else(|| format!("anon-{}", input.request_id));
 
         let mut target_draft =
@@ -200,6 +200,11 @@ impl SessionInspectorStore {
         } else {
             target_draft.turns.push(turn);
         }
+        trim_session_turn_cap(
+            &mut target_draft,
+            self.settings.max_turns_per_session,
+            &protected,
+        );
         trim_session_raw_bodies(&mut target_draft, MAX_RAW_BODY_TURNS_PER_SESSION);
         target_draft.last_activity_at = input.now_ms;
         if let Some(c) = input.client
@@ -209,12 +214,34 @@ impl SessionInspectorStore {
         }
         target_draft.title = derive_session_title(&target_draft.turns, &target_draft.id);
 
-        let admitted = self.admit_session_draft(target_draft, &protected);
-        if admitted
-            && self.settings.persist_to_disk
-            && let Some(sess) = self.sessions.get(&session_id).cloned()
+        // If relocating an in-flight turn from another session (e.g., anon -> conv), remove the
+        // old copy atomically in the same admission plan so no stranded duplicate stays in_flight.
+        let mut drafts = vec![target_draft];
+        if let Some(ref prev_sid) = existing_sid
+            && prev_sid != &session_id
+            && let Some(mut source_draft) = self.sessions.get(prev_sid).cloned()
         {
-            let _ = self.persist_session(&sess);
+            source_draft.turns.retain(|t| t.id != input.request_id);
+            if !source_draft.turns.is_empty() {
+                sync_session_metadata(&mut source_draft, true);
+            }
+            drafts.push(source_draft);
+        }
+
+        let admitted = self.admit_session_drafts(drafts, &protected);
+        if admitted && self.settings.persist_to_disk {
+            if let Some(sess) = self.sessions.get(&session_id).cloned() {
+                let _ = self.persist_session(&sess);
+            }
+            if let Some(ref prev_sid) = existing_sid
+                && prev_sid != &session_id
+            {
+                if let Some(prev) = self.sessions.get(prev_sid).cloned() {
+                    let _ = self.persist_session(&prev);
+                } else {
+                    let _ = fs::remove_file(self.session_json_path(prev_sid));
+                }
+            }
         }
         admitted
     }
@@ -223,53 +250,26 @@ impl SessionInspectorStore {
         if !self.is_enabled() {
             return false;
         }
-        let Some(session_id) = self.pending_by_request_id.get(&input.request_id).cloned() else {
+        let request_id = input.request_id.clone();
+        let Some(session_id) = self.pending_by_request_id.get(&request_id).cloned() else {
             return false;
         };
         let Some(mut draft) = self.sessions.get(&session_id).cloned() else {
             return false;
         };
-        let Some(turn) = draft.turns.iter_mut().find(|t| t.id == input.request_id) else {
+        if !apply_finalize_turn(&mut draft, input) {
             return false;
-        };
-        turn.in_flight = false;
-        turn.completed_at = Some(input.now_ms);
-        turn.status = Some(input.status);
-        turn.duration_ms = Some(input.duration_ms);
-        if input.first_output_ms.is_some() {
-            turn.first_output_ms = input.first_output_ms;
         }
-        if let Some(provider) = input.provider
-            && provider != turn.provider
+        let protected = HashSet::from([request_id.clone()]);
+        let admitted = self.admit_session_drafts(vec![draft], &protected);
+        if !admitted
+            && let Some(existing) = self.sessions.get_mut(&session_id)
+            && let Some(existing_turn) = existing.turns.iter_mut().find(|t| t.id == request_id)
         {
-            turn.wire_provider = Some(turn.provider.clone());
-            turn.provider = provider;
+            existing_turn.in_flight = false;
         }
-        if let Some(model) = input.model {
-            turn.model = model;
-        }
-        if let Some(client) = input.client {
-            turn.client = Some(client.clone());
-            if draft.client.is_none() {
-                draft.client = Some(client);
-            }
-        }
-        if let Some(usage) = input.usage {
-            turn.usage = Some(usage);
-            turn.cache_cutoff = compute_cache_cutoff(
-                &turn.blocks,
-                turn.total_estimated_tokens,
-                turn.usage.as_ref(),
-                turn.cache_cutoff.automatic_cache_control.clone(),
-                turn.cache_cutoff.breakpoint_block_indices.clone(),
-            );
-        }
-        draft.last_activity_at = input.now_ms;
-        let protected = HashSet::from([input.request_id.clone()]);
-        let admitted = self.admit_session_draft(draft, &protected);
-        self.pending_by_request_id.remove(&input.request_id);
-        if admitted
-            && self.settings.persist_to_disk
+        self.pending_by_request_id.remove(&request_id);
+        if self.settings.persist_to_disk
             && let Some(sess) = self.sessions.get(&session_id).cloned()
         {
             let _ = self.persist_session(&sess);
@@ -314,12 +314,13 @@ impl SessionInspectorStore {
         if let Some(ref uid) = upstream_response_id {
             full_turn.upstream_response_id = Some(uid.clone());
         }
-        if !response_blocks.is_empty() {
+        let has_response_blocks = !response_blocks.is_empty();
+        if has_response_blocks {
             full_turn.response_blocks = Some(response_blocks);
             full_turn.response_capture_omitted = None;
         }
         let mut candidates = vec![full_turn];
-        if base_turn.response_blocks.as_ref().is_none_or(Vec::is_empty) {
+        if has_response_blocks && base_turn.response_blocks.as_ref().is_none_or(Vec::is_empty) {
             let mut omitted_turn = base_turn.clone();
             if let Some(uid) = upstream_response_id {
                 omitted_turn.upstream_response_id = Some(uid);
@@ -336,7 +337,7 @@ impl SessionInspectorStore {
             let mut draft = session.clone();
             draft.turns[turn_idx] = candidate;
             draft.last_activity_at = draft.last_activity_at.max(now_ms);
-            if self.admit_session_draft(draft, &protected) {
+            if self.admit_session_drafts(vec![draft], &protected) {
                 if self.settings.persist_to_disk
                     && let Some(sess) = self.sessions.get(&session_id).cloned()
                 {
@@ -364,7 +365,13 @@ impl SessionInspectorStore {
         if let Ok(encoded) = serde_json::to_vec(&self.settings) {
             let _ = write_private_file(&self.settings_path(), &encoded);
         }
-        self.enforce_session_count_cap();
+        let empty_protected = HashSet::new();
+        for sess in self.sessions.values_mut() {
+            trim_session_turn_cap(sess, self.settings.max_turns_per_session, &empty_protected);
+        }
+        self.sessions.retain(|_, s| !s.turns.is_empty());
+        self.enforce_session_count_cap(&empty_protected);
+        self.rebuild_indices();
         self.settings_state(now_ms)
     }
 
@@ -516,16 +523,20 @@ impl SessionInspectorStore {
         })
     }
 
-    fn admit_session_draft(
+    fn admit_session_drafts(
         &mut self,
-        draft: StoredSession,
+        drafts: Vec<StoredSession>,
         protected_ids: &HashSet<String>,
     ) -> bool {
         let mut virtual_sessions = self.sessions.clone();
-        if draft.turns.is_empty() {
-            virtual_sessions.remove(&draft.id);
-        } else {
-            virtual_sessions.insert(draft.id.clone(), draft);
+        let mut protected_sessions = HashSet::new();
+        for draft in drafts {
+            if draft.turns.is_empty() {
+                virtual_sessions.remove(&draft.id);
+            } else {
+                protected_sessions.insert(draft.id.clone());
+                virtual_sessions.insert(draft.id.clone(), draft);
+            }
         }
         if !fit_all_session_caps(&mut virtual_sessions, self.memory_limits, protected_ids) {
             return false;
@@ -540,22 +551,23 @@ impl SessionInspectorStore {
             }
         }
         self.sessions = virtual_sessions;
-        self.enforce_session_count_cap();
+        self.enforce_session_count_cap(&protected_sessions);
         self.rebuild_indices();
         true
     }
 
-    fn enforce_session_count_cap(&mut self) {
+    fn enforce_session_count_cap(&mut self, protected_sessions: &HashSet<String>) {
         while self.sessions.len() > self.settings.max_sessions {
-            let Some(victim) = self
+            let victim = self
                 .sessions
                 .values()
+                .filter(|s| {
+                    !protected_sessions.contains(&s.id) && !s.turns.iter().any(|t| t.in_flight)
+                })
                 .min_by_key(|s| s.last_activity_at)
-                .map(|s| s.id.clone())
-            else {
-                break;
-            };
-            self.sessions.remove(&victim);
+                .map(|s| s.id.clone());
+            let Some(id) = victim else { break };
+            self.sessions.remove(&id);
         }
     }
 
