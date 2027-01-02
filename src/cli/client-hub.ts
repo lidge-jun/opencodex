@@ -256,7 +256,7 @@ async function handleKindAdd(kind: CliHubKind, args: string[], deps: RuntimeApiD
   let requestBody: Record<string, unknown>;
   if (fromClient) {
     rejectArgs(args, usage);
-    requestBody = { clientIds: [fromClient], onCollision, dryRun };
+    requestBody = { clientIds: [fromClient], kind, onCollision, dryRun };
   } else {
     const name = takePositional(args);
     if (!name) throw new CliUsageError(`Name the ${kind} item to add (or pass --from-client <client>)`, usage);

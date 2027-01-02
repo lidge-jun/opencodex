@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { getConfigDir } from "../../config/paths";
 import {
   discoverClientHubCandidates,
-  type ClientImportSource,
   type HubImportCandidate,
 } from "../../hub/client-discovery";
 import {
@@ -44,11 +44,22 @@ import type { ManagementContext } from "./context";
 
 export interface HubRoutesDeps {
   readonly homeDir?: string;
+  readonly clientHomeDir?: string;
+  readonly clientEnv?: NodeJS.ProcessEnv;
   readonly dbHandle?: OcxDbHandle;
   readonly draftStore?: HubLinkDraftStore;
   readonly now?: () => number;
   readonly applyTarget?: (item: HubReconcilePlanItem, handle: OcxDbHandle, homeDir: string) => unknown;
 }
+
+const SUPPORTED_DISCOVERY_CLIENTS: ReadonlySet<string> = new Set([
+  "claude",
+  "codex",
+  "cursor",
+  "opencode",
+  "cline",
+]);
+const MAX_IMPORT_CANDIDATES = 64;
 
 const defaultDraftStore = new HubLinkDraftStore();
 
@@ -209,9 +220,52 @@ async function handleApply(ctx: ManagementContext): Promise<Response> {
   });
 }
 
+function parseStringMap(raw: unknown, field: string): Record<string, string> | undefined {
+  if (raw === undefined) return undefined;
+  if (!isJsonObject(raw)) throw new HubStoreValidationError(`${field} must be an object of string values`);
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v !== "string") throw new HubStoreValidationError(`${field}.${k} must be a string`);
+    out[k] = v;
+  }
+  return out;
+}
+
+function parseStringList(raw: unknown, field: string): string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || !raw.every(v => typeof v === "string")) {
+    throw new HubStoreValidationError(`${field} must be an array of strings`);
+  }
+  return raw as string[];
+}
+
+function validateImportCandidate(raw: unknown, index: number): HubImportCandidate {
+  if (!isJsonObject(raw)) throw new HubStoreValidationError(`candidates[${index}] must be an object`);
+  const kind = typeof raw.kind === "string" ? raw.kind.trim() : "";
+  const name = typeof raw.name === "string" ? raw.name.trim() : "";
+  if (!kind || !name) throw new HubStoreValidationError(`candidates[${index}] requires non-empty kind and name`);
+  if (!isJsonObject(raw.spec)) throw new HubStoreValidationError(`candidates[${index}].spec must be an object`);
+  if (raw.description !== undefined && raw.description !== null && typeof raw.description !== "string") {
+    throw new HubStoreValidationError(`candidates[${index}].description must be a string or null`);
+  }
+  return {
+    kind,
+    name,
+    ...(raw.description !== undefined ? { description: raw.description as string | null } : {}),
+    spec: raw.spec,
+    envSecrets: parseStringMap(raw.envSecrets, `candidates[${index}].envSecrets`),
+    headerSecrets: parseStringMap(raw.headerSecrets, `candidates[${index}].headerSecrets`),
+    envKeys: parseStringList(raw.envKeys, `candidates[${index}].envKeys`),
+    headerKeys: parseStringList(raw.headerKeys, `candidates[${index}].headerKeys`),
+  };
+}
+
 async function handleImport(ctx: ManagementContext): Promise<Response> {
   const body = await readManagementJsonBody(ctx.req);
   if (!isJsonObject(body)) throw new HubStoreValidationError("import request body must be a JSON object");
+  if (body.sources !== undefined || body.clientHomeDir !== undefined) {
+    throw new HubStoreValidationError("caller-supplied sources and clientHomeDir are forbidden; discovery uses server-owned client paths");
+  }
   const onCollision = parseCollisionPolicy(body.onCollision);
   const dryRun = body.dryRun === true;
   const enabled = typeof body.enabled === "boolean" ? body.enabled : false;
@@ -220,18 +274,28 @@ async function handleImport(ctx: ManagementContext): Promise<Response> {
 
   let candidates: HubImportCandidate[];
   if (body.candidates !== undefined) {
-    if (!Array.isArray(body.candidates)) throw new HubStoreValidationError("candidates must be an array");
-    candidates = body.candidates as HubImportCandidate[];
+    if (!Array.isArray(body.candidates) || body.candidates.length > MAX_IMPORT_CANDIDATES) {
+      throw new HubStoreValidationError(`candidates must be an array of at most ${MAX_IMPORT_CANDIDATES} items`);
+    }
+    candidates = body.candidates.map(validateImportCandidate);
   } else {
-    const sources = Array.isArray(body.sources) ? (body.sources as ClientImportSource[]) : undefined;
-    const clientIds = Array.isArray(body.clientIds)
-      ? body.clientIds.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
-      : undefined;
-    candidates = discoverClientHubCandidates({
-      sources,
-      homeDir: typeof body.clientHomeDir === "string" ? body.clientHomeDir : undefined,
-      clientIds,
-    });
+    let clientIds: string[] | undefined;
+    if (body.clientIds !== undefined) {
+      if (!Array.isArray(body.clientIds) || !body.clientIds.every(v => typeof v === "string")) {
+        throw new HubStoreValidationError("clientIds must be an array of allowlisted client IDs");
+      }
+      clientIds = body.clientIds.map(v => v.trim());
+      for (const id of clientIds) {
+        if (!SUPPORTED_DISCOVERY_CLIENTS.has(id)) {
+          throw new HubStoreValidationError(`unsupported discovery clientId: ${id}`);
+        }
+      }
+    }
+    const kindFilter = typeof body.kind === "string" && body.kind.trim().length > 0 ? body.kind.trim() : undefined;
+    const clientHome = ctx.deps.hub?.clientHomeDir ?? homedir();
+    const clientEnv = ctx.deps.hub?.clientEnv ?? (ctx.deps.hub?.clientHomeDir ? {} : process.env);
+    const discovered = discoverClientHubCandidates({ homeDir: clientHome, env: clientEnv, clientIds });
+    candidates = kindFilter ? discovered.filter(c => c.kind === kindFilter) : discovered;
   }
 
   if (dryRun) {
@@ -287,9 +351,10 @@ async function handleLinkConfirm(ctx: ManagementContext): Promise<Response> {
   const onCollision = parseCollisionPolicy(body.onCollision);
   const store = hubDraftStore(ctx);
   const fingerprint = body.fingerprint.trim();
+  const homeDir = hubHomeDir(ctx);
   store.validateConfirm(fingerprint);
   return withHubDbWritable(ctx, handle => {
-    return hubJson(ctx, store.confirm(handle, fingerprint, { onCollision, engine: "ts" }));
+    return hubJson(ctx, store.confirm(handle, fingerprint, { onCollision, homeDir, engine: "ts" }));
   });
 }
 

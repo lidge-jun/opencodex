@@ -136,13 +136,15 @@ describe("hub routes and CLI end-to-end lifecycle", () => {
     const config = makeConfig(10193);
     const origin = "http://127.0.0.1:10193";
     const draftStore = new HubLinkDraftStore();
-    const apiDeps: ManagementApiDeps = { hub: { homeDir: ocxHome, draftStore } };
+    const apiDeps: ManagementApiDeps = {
+      hub: { homeDir: ocxHome, clientHomeDir: clientHome, clientEnv: {}, draftStore },
+    };
 
     // Plant a client file to verify 0-byte client diff on POST /api/hub/import.
     const cursorDir = join(clientHome, ".cursor");
     const cursorMcpPath = join(cursorDir, "mcp.json");
     mkdirSync(cursorDir, { recursive: true });
-    const plantedSecret = "sk_cli_PLANTED_SECRET_778899";
+    const plantedSecret = "planted_cli_secret_fixture_778899";
     writeFileSync(cursorMcpPath, JSON.stringify({
       mcpServers: {
         linear: { command: "npx", args: ["-y", "linear-mcp"], env: { LINEAR_API_KEY: plantedSecret } },
@@ -240,10 +242,37 @@ describe("hub routes and CLI end-to-end lifecycle", () => {
       expect(await handleClientCommand(["prompt", "list", "--json"], cliDeps)).toBe(0);
       expect(lastJson().items.map((i: { name: string }) => i.name)).toEqual(["style"]);
 
-      // 9. Client discovery import via POST /api/hub/import leaves client file 0-byte unchanged.
+      // 9. Client discovery import via POST /api/hub/import rejects arbitrary sources/clientHomeDir
+      //    and discovers only server-owned client paths with 0-byte client file diff.
+      const badSourceRes = await fetchImpl(`${origin}/api/hub/import`, {
+        method: "POST",
+        body: JSON.stringify({ dryRun: true, sources: [{ clientId: "x", format: "prompt-file", path: cursorMcpPath }] }),
+      });
+      expect(badSourceRes.status).toBe(400);
+      const badHomeRes = await fetchImpl(`${origin}/api/hub/import`, {
+        method: "POST",
+        body: JSON.stringify({ dryRun: true, clientHomeDir: clientHome }),
+      });
+      expect(badHomeRes.status).toBe(400);
+      const badClientRes = await fetchImpl(`${origin}/api/hub/import`, {
+        method: "POST",
+        body: JSON.stringify({ dryRun: true, clientIds: ["../../etc"] }),
+      });
+      expect(badClientRes.status).toBe(400);
+      const badPlanInputsRes = await fetchImpl(`${origin}/api/hub/plan`, {
+        method: "POST",
+        body: JSON.stringify({ inputs: [], targetPath: "/etc/passwd" }),
+      });
+      expect(badPlanInputsRes.status).toBe(400);
+      const badApplyInputsRes = await fetchImpl(`${origin}/api/hub/apply`, {
+        method: "POST",
+        body: JSON.stringify({ planFingerprint: "a".repeat(64), inputs: [] }),
+      });
+      expect(badApplyInputsRes.status).toBe(400);
+
       const importRes = await fetchImpl(`${origin}/api/hub/import`, {
         method: "POST",
-        body: JSON.stringify({ clientHomeDir: clientHome, clientIds: ["cursor"] }),
+        body: JSON.stringify({ clientIds: ["cursor"] }),
       });
       expect(importRes.status).toBe(200);
       const importBody = await importRes.json() as Record<string, any>;

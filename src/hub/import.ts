@@ -91,7 +91,7 @@ export interface RedactedHubItemView {
   readonly spec: Record<string, unknown>;
 }
 
-const MCP_SECRET_MAP_KEYS = new Set(["env", "headers", "envSecretRefs", "headerSecretRefs"]);
+const MCP_SECRET_MAP_KEYS = new Set(["env", "headers", "http_headers", "envSecretRefs", "headerSecretRefs"]);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -122,6 +122,9 @@ function secretKeyNamesFromSpec(spec: Record<string, unknown>, field: "env" | "h
     }
   } else if (isPlainObject(spec[field])) {
     keys.push(...Object.keys(spec[field] as Record<string, unknown>));
+  }
+  if (field === "headers" && isPlainObject(spec.http_headers)) {
+    keys.push(...Object.keys(spec.http_headers as Record<string, unknown>));
   }
   return sortedUniqueStrings(keys);
 }

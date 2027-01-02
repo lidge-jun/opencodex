@@ -11,15 +11,15 @@ import {
 } from "./types";
 
 interface HubPlanQuery {
-  readonly inputs?: readonly HubReconcileInput[];
   readonly itemIds?: readonly string[];
   readonly kind?: string;
   readonly clientId?: string;
   readonly profileId?: string;
   readonly desiredEnabled?: boolean;
-  readonly targetPath?: string;
-  readonly targetKey?: string;
 }
+
+const SAFE_SCOPE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const FORBIDDEN_CALLER_PLAN_KEYS = ["inputs", "targetPath", "targetKey"] as const;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -33,21 +33,28 @@ export function parseHubPlanQuery(body: unknown): HubPlanQuery {
   if (!isPlainObject(body)) {
     throw new HubStoreValidationError("plan request body must be a JSON object");
   }
-  const out: Record<string, unknown> = {};
-  if (body.inputs !== undefined) {
-    if (!Array.isArray(body.inputs)) throw new HubStoreValidationError("inputs must be an array");
-    out.inputs = body.inputs;
+  for (const forbidden of FORBIDDEN_CALLER_PLAN_KEYS) {
+    if (body[forbidden] !== undefined) {
+      throw new HubStoreValidationError(`caller-supplied ${forbidden} is forbidden; plan inputs are derived server-side`);
+    }
   }
+  const out: Record<string, unknown> = {};
   if (body.itemIds !== undefined) {
     if (!Array.isArray(body.itemIds) || !body.itemIds.every(v => typeof v === "string" && v.trim().length > 0)) {
       throw new HubStoreValidationError("itemIds must be an array of non-empty strings");
     }
-    out.itemIds = body.itemIds;
+    out.itemIds = body.itemIds.map(v => v.trim());
   }
-  for (const field of ["kind", "clientId", "profileId", "targetPath", "targetKey"] as const) {
+  if (body.kind !== undefined) {
+    if (typeof body.kind !== "string" || body.kind.trim().length === 0) {
+      throw new HubStoreValidationError("kind must be a non-empty string");
+    }
+    out.kind = body.kind.trim();
+  }
+  for (const field of ["clientId", "profileId"] as const) {
     if (body[field] !== undefined) {
-      if (typeof body[field] !== "string" || body[field].trim().length === 0) {
-        throw new HubStoreValidationError(`${field} must be a non-empty string`);
+      if (typeof body[field] !== "string" || !SAFE_SCOPE_ID_RE.test(body[field].trim())) {
+        throw new HubStoreValidationError(`${field} must be a safe identifier`);
       }
       out[field] = body[field].trim();
     }
@@ -66,7 +73,6 @@ export function deriveHubReconcileInputs(
   homeDir: string,
   req: HubPlanQuery,
 ): HubReconcileInput[] {
-  if (req.inputs !== undefined) return [...req.inputs];
   if (!handle) return [];
 
   const allItems = listHubItems(handle, req.kind ? { kind: req.kind } : {});
@@ -93,8 +99,8 @@ export function deriveHubReconcileInputs(
           itemId: item.id,
           clientId,
           profileId,
-          targetPath: req.targetPath ?? `hub://${clientId}/${item.kind}/${item.name}`,
-          targetKey: req.targetKey ?? item.name,
+          targetPath: `hub://${clientId}/${item.kind}/${item.name}`,
+          targetKey: item.name,
           enabled: req.desiredEnabled ?? item.enabled,
           desiredSha256: item.contentSha256,
           missingSecretRefs: missingRefs,

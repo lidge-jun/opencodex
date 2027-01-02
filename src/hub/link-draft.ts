@@ -9,6 +9,7 @@ import {
   type RedactedHubItemView,
 } from "./import";
 import { HubLinkError, parseHubImportLink, type HubLinkItem } from "./link-parser";
+import { deleteHubSecrets } from "./secrets";
 import {
   canonicalHubJson,
   createHubItem,
@@ -32,6 +33,7 @@ export interface HubLinkDraft {
 
 export interface HubLinkConfirmOptions {
   readonly onCollision?: HubImportCollisionPolicy;
+  readonly homeDir?: string;
   readonly engine?: "ts" | "rust";
 }
 
@@ -196,6 +198,9 @@ export class HubLinkDraftStore {
           nowUnixMs: nowMs,
           engine,
         });
+        if (options.homeDir && outcome.orphanedSecretRefs.length > 0) {
+          deleteHubSecrets(options.homeDir, outcome.orphanedSecretRefs);
+        }
         for (const target of listHubTargets(handle, { itemId: existing.id })) {
           upsertHubTarget(handle, {
             itemId: target.itemId,

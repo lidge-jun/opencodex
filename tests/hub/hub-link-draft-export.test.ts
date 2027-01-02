@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { importClientHubItems } from "../../src/hub/import";
@@ -11,6 +11,7 @@ import {
   HubLinkError,
   parseHubImportLink,
 } from "../../src/hub/link-parser";
+import { hubSecretsPathForHome } from "../../src/hub/secrets";
 import { getHubItemByKindAndName, listHubItems } from "../../src/hub/store";
 import { ocxDbPathForHome, openOcxDb } from "../../src/state/db/open";
 
@@ -150,6 +151,43 @@ describe("hub deep-link parser security rules", () => {
         schema: 1,
         items: [{ kind: "prompt", name: "huge", spec: { content: "A".repeat(HUB_LINK_MAX_BYTES) } }],
       }), "HUB_LINK_TOO_LARGE"],
+      ["shadowed spec.env object", encodeRawLink({
+        schema: 1,
+        items: [{ kind: "mcp", name: "m", env: ["OK"], spec: { command: "npx", env: { TOKEN: "leaked" } } }],
+      }), "HUB_LINK_INVALID_ITEM"],
+      ["unknown spec.http_headers secret map", encodeRawLink({
+        schema: 1,
+        items: [{ kind: "mcp", name: "m", spec: { url: "https://example.com", http_headers: { Auth: "Bearer x" } } }],
+      }), "HUB_LINK_SECRET_VALUES_FORBIDDEN"],
+      ["case-insensitive ENABLED key", encodeRawLink({
+        schema: 1,
+        items: [{ kind: "prompt", name: "p", ENABLED: true, spec: { content: "x" } }],
+      }), "HUB_LINK_ENABLED_FORBIDDEN"],
+      ["prototype pollution key", `${HUB_LINK_PREFIX}?data=${Buffer.from('{"schema":1,"items":[{"kind":"prompt","name":"p","spec":{"content":"x","__proto__":{"polluted":true}}}]}', "utf8").toString("base64url")}`, "HUB_LINK_INVALID_FORMAT"],
+      ["https:@evil.com userinfo bypass", encodeRawLink({
+        schema: 1,
+        items: [{ kind: "mcp", name: "m", spec: { url: "https:@evil.com" } }],
+      }), "HUB_LINK_INVALID_URL"],
+      ["https://evil.com\\foo backslash bypass", encodeRawLink({
+        schema: 1,
+        items: [{ kind: "mcp", name: "m", spec: { url: "https://evil.com\\foo" } }],
+      }), "HUB_LINK_INVALID_URL"],
+      ["mixed-slash UNC cwd /\\evil\\share", encodeRawLink({
+        schema: 1,
+        items: [{ kind: "mcp", name: "m", spec: { command: "npx", cwd: "/\\evil\\share" } }],
+      }), "HUB_LINK_INVALID_CWD"],
+      ["mixed-slash UNC command \\/evil/bin", encodeRawLink({
+        schema: 1,
+        items: [{ kind: "mcp", name: "m", spec: { command: "\\/evil/bin" } }],
+      }), "HUB_LINK_INVALID_COMMAND"],
+      ["positional $1 expansion", encodeRawLink({
+        schema: 1,
+        items: [{ kind: "mcp", name: "m", spec: { command: "npx", args: ["$1"] } }],
+      }), "HUB_LINK_VAR_EXPANSION_FORBIDDEN"],
+      ["unclosed ${ expansion", encodeRawLink({
+        schema: 1,
+        items: [{ kind: "mcp", name: "m", spec: { command: "npx", args: ["${UNCLOSED"] } }],
+      }), "HUB_LINK_VAR_EXPANSION_FORBIDDEN"],
     ];
     for (const [label, link, expectedCode] of cases) {
       let caught: unknown;
@@ -226,6 +264,26 @@ describe("hub single-slot in-memory draft store", () => {
 
       const persisted = getHubItemByKindAndName(handle, "prompt", "beta")!;
       expect(persisted.enabled).toBe(false);
+
+      // Overwriting an existing secret-bearing item via link confirm prunes orphaned secrets and sets desired=off.
+      const oldSecret = "planted_old_secret_to_prune_554433";
+      importClientHubItems(handle, ocxHome, {
+        candidates: [{
+          kind: "mcp",
+          name: "alpha",
+          spec: { transport: "stdio", command: "npx", args: ["-y", "old"] },
+          envSecrets: { ALPHA_KEY: oldSecret },
+        }],
+        enabled: true,
+      });
+      const overwriteDraft = store.preview(linkA, { handle });
+      const overwritten = store.confirm(handle, overwriteDraft.previewFingerprint, {
+        onCollision: "overwrite",
+        homeDir: ocxHome,
+      });
+      expect(overwritten.updated).toHaveLength(1);
+      expect(overwritten.updated[0]!.enabled).toBe(false);
+      expect(readFileSync(hubSecretsPathForHome(ocxHome), "utf8")).not.toContain(oldSecret);
     } finally {
       handle.close();
     }
@@ -235,8 +293,8 @@ describe("hub single-slot in-memory draft store", () => {
 describe("hub secret-free link export", () => {
   test("strips all planted secret values and hubsec_ refs while preserving env/header key names", () => {
     const ocxHome = makeTempDir("ocx-hub-export-");
-    const plantedEnv = "sk_secret_EXPORT_ENV_TOKEN_9876543210";
-    const plantedHeader = "Bearer_EXPORT_HEADER_SECRET_0123456789";
+    const plantedEnv = "planted_export_env_secret_9876543210";
+    const plantedHeader = "planted_export_header_secret_0123456789";
     const handle = openOcxDb({ path: ocxDbPathForHome(ocxHome) });
     try {
       importClientHubItems(handle, ocxHome, {

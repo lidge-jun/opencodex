@@ -6,22 +6,39 @@ export const HUB_LINK_MAX_ITEMS = 8;
 export const HUB_LINK_PREFIX = "ocx://v1/import";
 
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
-const VAR_BRACE_RE = /\$\{[^}]*\}/;
-const VAR_DOLLAR_RE = /\$[A-Za-z_][A-Za-z0-9_]*/;
+const VAR_BRACE_RE = /\$\{/;
+const VAR_DOLLAR_RE = /\$(?:[A-Za-z_0-9][A-Za-z0-9_]*|\$)/;
 const VAR_PERCENT_RE = /%[A-Za-z_][A-Za-z0-9_]*%/;
 const ENV_OR_HEADER_KEY_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
 const HUB_SECRET_REF_INLINE_RE = /hubsec_[0-9a-f]{32}/i;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const MIXED_UNC_PREFIX_RE = /^[\\/]{2}/;
 const WINDOWS_DRIVE_ABS_RE = /^[A-Za-z]:[\\/]/;
 const PATH_TRAVERSAL_RE = /(?:^|[\\/])\.\.(?:$|[\\/])/;
-const FORBIDDEN_KEYS = new Set([
-  "enabled",
-  "desiredEnabled",
-  "desired_enabled",
-  "secretRefs",
+const HTTP_SCHEME_PREFIX_RE = /^https?:\/\//i;
+const FORBIDDEN_ENABLED_KEYS_LOWER = new Set(["enabled", "desiredenabled", "desired_enabled"]);
+const FORBIDDEN_SECRET_KEYS_LOWER = new Set([
+  "secretrefs",
   "secret_refs",
-  "envSecretRefs",
-  "headerSecretRefs",
+  "envsecretrefs",
+  "headersecretrefs",
+  "http_headers",
+  "secrets",
+  "secret",
+]);
+const FORBIDDEN_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const ALLOWED_ITEM_KEYS = new Set(["kind", "name", "description", "spec"]);
+const ALLOWED_SPEC_KEYS = new Set([
+  "transport",
+  "command",
+  "args",
+  "cwd",
+  "url",
+  "env",
+  "headers",
+  "format",
+  "filename",
+  "content",
 ]);
 
 export type HubLinkErrorCode =
@@ -105,13 +122,15 @@ function assertCleanPayloadTree(value: unknown, path: string): void {
   }
   if (isPlainObject(value)) {
     for (const [key, prop] of Object.entries(value)) {
-      if (FORBIDDEN_KEYS.has(key)) {
-        const isEnabled = key === "enabled" || key === "desiredEnabled" || key === "desired_enabled";
-        throw new HubLinkError(
-          isEnabled ? "HUB_LINK_ENABLED_FORBIDDEN" : "HUB_LINK_SECRET_VALUES_FORBIDDEN",
-          400,
-          `forbidden key "${key}" at ${path}`,
-        );
+      if (FORBIDDEN_PROTO_KEYS.has(key)) {
+        throw new HubLinkError("HUB_LINK_INVALID_FORMAT", 400, `forbidden key "${key}" at ${path}`);
+      }
+      const lower = key.toLowerCase();
+      if (FORBIDDEN_ENABLED_KEYS_LOWER.has(lower)) {
+        throw new HubLinkError("HUB_LINK_ENABLED_FORBIDDEN", 400, `forbidden key "${key}" at ${path}`);
+      }
+      if (FORBIDDEN_SECRET_KEYS_LOWER.has(lower)) {
+        throw new HubLinkError("HUB_LINK_SECRET_VALUES_FORBIDDEN", 400, `forbidden key "${key}" at ${path}`);
       }
       if (hasVariableExpansion(key)) {
         throw new HubLinkError("HUB_LINK_VAR_EXPANSION_FORBIDDEN", 400, `variable expansion syntax is forbidden in key "${key}" at ${path}`);
@@ -146,14 +165,16 @@ export function assertSafeAbsoluteCwd(cwd: string): string {
   if (cwd.length === 0 || CONTROL_CHAR_RE.test(cwd)) {
     throw new HubLinkError("HUB_LINK_INVALID_CWD", 400, "cwd must be a non-empty printable absolute path");
   }
-  if (cwd.startsWith("\\\\") || cwd.startsWith("//")) {
+  if (MIXED_UNC_PREFIX_RE.test(cwd)) {
     throw new HubLinkError("HUB_LINK_INVALID_CWD", 400, "UNC paths are forbidden in cwd");
   }
   if (cwd.startsWith("~")) {
     throw new HubLinkError("HUB_LINK_INVALID_CWD", 400, "relative home-expanded cwd is forbidden");
   }
-  if (!cwd.startsWith("/") && !WINDOWS_DRIVE_ABS_RE.test(cwd)) {
-    throw new HubLinkError("HUB_LINK_INVALID_CWD", 400, "relative cwd paths are forbidden");
+  const isPosixAbs = cwd.startsWith("/") && !cwd.includes("\\");
+  const isWindowsAbs = WINDOWS_DRIVE_ABS_RE.test(cwd) && !cwd.slice(2).includes(":");
+  if (!isPosixAbs && !isWindowsAbs) {
+    throw new HubLinkError("HUB_LINK_INVALID_CWD", 400, "relative or mixed-slash cwd paths are forbidden");
   }
   if (PATH_TRAVERSAL_RE.test(cwd)) {
     throw new HubLinkError("HUB_LINK_INVALID_CWD", 400, "path traversal segments are forbidden in cwd");
@@ -166,24 +187,28 @@ export function assertSafeLinkCommand(command: string): string {
   if (trimmed.length === 0 || CONTROL_CHAR_RE.test(trimmed)) {
     throw new HubLinkError("HUB_LINK_INVALID_COMMAND", 400, "command must be a non-empty printable string");
   }
-  if (trimmed.startsWith("\\\\") || trimmed.startsWith("//")) {
+  if (MIXED_UNC_PREFIX_RE.test(trimmed)) {
     throw new HubLinkError("HUB_LINK_INVALID_COMMAND", 400, "UNC paths are forbidden in command");
   }
   return trimmed;
 }
 
 export function assertSafeHttpUrl(rawUrl: string): string {
-  if (rawUrl.length === 0 || CONTROL_CHAR_RE.test(rawUrl) || /\s/.test(rawUrl)) {
-    throw new HubLinkError("HUB_LINK_INVALID_URL", 400, "url must be a valid http(s) URL");
+  if (
+    rawUrl.length === 0
+    || CONTROL_CHAR_RE.test(rawUrl)
+    || /\s/.test(rawUrl)
+    || rawUrl.includes("\\")
+    || !HTTP_SCHEME_PREFIX_RE.test(rawUrl)
+  ) {
+    throw new HubLinkError("HUB_LINK_INVALID_URL", 400, "url must be a valid http:// or https:// URL");
   }
   const schemeEnd = rawUrl.indexOf("://");
-  if (schemeEnd > 0) {
-    const rest = rawUrl.slice(schemeEnd + 3);
-    const authorityEnd = rest.search(/[/?#]/);
-    const authority = authorityEnd >= 0 ? rest.slice(0, authorityEnd) : rest;
-    if (authority.includes("@")) {
-      throw new HubLinkError("HUB_LINK_INVALID_URL", 400, "URL userinfo is forbidden");
-    }
+  const rest = rawUrl.slice(schemeEnd + 3);
+  const authorityEnd = rest.search(/[/?#]/);
+  const authority = authorityEnd >= 0 ? rest.slice(0, authorityEnd) : rest;
+  if (authority.length === 0 || authority.includes("@")) {
+    throw new HubLinkError("HUB_LINK_INVALID_URL", 400, "URL userinfo or empty authority is forbidden");
   }
   let parsed: URL;
   try {
@@ -275,15 +300,26 @@ function normalizeLinkItem(raw: unknown, index: number): HubLinkItem {
     throw new HubLinkError("HUB_LINK_INVALID_ITEM", 400, `items[${index}].description must be a string or null`);
   }
   const description = typeof raw.description === "string" ? raw.description : null;
-  const specSource = raw.spec !== undefined ? raw.spec : raw;
+  const hasNestedSpec = raw.spec !== undefined;
+  const specSource = hasNestedSpec ? raw.spec : raw;
   if (!isPlainObject(specSource)) {
     throw new HubLinkError("HUB_LINK_INVALID_ITEM", 400, `items[${index}].spec must be an object`);
   }
+  for (const key of Object.keys(raw)) {
+    if (hasNestedSpec ? !ALLOWED_ITEM_KEYS.has(key) : (!ALLOWED_ITEM_KEYS.has(key) && !ALLOWED_SPEC_KEYS.has(key))) {
+      throw new HubLinkError("HUB_LINK_INVALID_ITEM", 400, `unexpected key "${key}" on items[${index}]`);
+    }
+  }
+  if (hasNestedSpec) {
+    for (const key of Object.keys(specSource)) {
+      if (!ALLOWED_SPEC_KEYS.has(key)) {
+        throw new HubLinkError("HUB_LINK_INVALID_ITEM", 400, `unexpected key "${key}" on items[${index}].spec`);
+      }
+    }
+  }
 
-  const rawEnv = raw.env !== undefined ? raw.env : specSource.env;
-  const rawHeaders = raw.headers !== undefined ? raw.headers : specSource.headers;
-  const env = validateLinkKeyNameList(rawEnv, "env");
-  const headers = validateLinkKeyNameList(rawHeaders, "headers");
+  const env = validateLinkKeyNameList(specSource.env, "env");
+  const headers = validateLinkKeyNameList(specSource.headers, "headers");
   const spec = normalizeLinkSpec(specSource, env, headers, index);
 
   if (kind === "mcp" && !spec.command && !spec.url) {

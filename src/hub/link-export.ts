@@ -68,6 +68,12 @@ function collectKeyNames(spec: Record<string, unknown>, field: "env" | "headers"
       if (typeof val === "string" && val.length > 0) strippedCount += 1;
     }
   }
+  if (field === "headers" && isPlainObject(spec.http_headers)) {
+    for (const [key, val] of Object.entries(spec.http_headers as Record<string, unknown>)) {
+      if (key.trim().length > 0) names.add(key.trim());
+      if (typeof val === "string" && val.length > 0) strippedCount += 1;
+    }
+  }
 
   return {
     keys: validateLinkKeyNameList([...names].sort(), field),

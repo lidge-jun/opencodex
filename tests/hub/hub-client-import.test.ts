@@ -35,8 +35,8 @@ describe("hub non-mutating client import", () => {
   test("discovers MCP/skill/prompt items with 0-byte client diff and redacts secrets to names-only", () => {
     const clientHome = makeTempDir("ocx-hub-client-home-");
     const ocxHome = makeTempDir("ocx-hub-ocx-home-");
-    const plantedEnvSecret = "ghp_PLANTED_SECRET_ENV_9f8e7d6c5b4a";
-    const plantedHeaderSecret = "Bearer_PLANTED_HEADER_SECRET_1a2b3c4d";
+    const plantedEnvSecret = "planted_env_secret_fixture_9f8e7d6c5b4a";
+    const plantedHeaderSecret = "planted_header_secret_fixture_1a2b3c4d";
 
     const claudeJsonPath = join(clientHome, ".claude.json");
     const claudeSkillDir = join(clientHome, ".claude", "skills", "code-review");
@@ -142,8 +142,8 @@ describe("hub non-mutating client import", () => {
 
   test("surfaces name collisions with redacted diff preview and enforces skip/overwrite/error policies", () => {
     const ocxHome = makeTempDir("ocx-hub-collision-");
-    const secretA = "sk_live_EXISTING_SECRET_ALPHA_1234";
-    const secretB = "sk_live_INCOMING_SECRET_BETA_5678";
+    const secretA = "planted_existing_secret_alpha_1234";
+    const secretB = "planted_incoming_secret_beta_5678";
     const handle = openOcxDb({ path: ocxDbPathForHome(ocxHome) });
     try {
       importClientHubItems(handle, ocxHome, {
