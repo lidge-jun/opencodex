@@ -108,12 +108,16 @@ describe("localInferenceDestination", () => {
   });
 
   test("no listener, a disabled listener, and no config at all keep the public port on loopback", () => {
+    for (const hostname of ["::1", "[::1]"]) {
+      expect(localInferenceDestination({ hostname }, PUBLIC_PORT)).toEqual({
+        origin: "http://[::1]:10100", port: PUBLIC_PORT, requiresAdmissionToken: false,
+      });
+    }
     for (const config of [
       undefined,
       {},
       { hostname: "127.0.0.1" },
       { hostname: "localhost" },
-      { hostname: "::1" },
       { hostname: "127.0.0.1", unauthenticatedLoopbackListener: { enabled: false } },
     ] as Array<Parameters<typeof localInferenceDestination>[0]>) {
       expect({ config, ...localInferenceDestination(config, PUBLIC_PORT) }).toEqual({

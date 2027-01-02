@@ -5,6 +5,7 @@
  * Same translate-and-replay pattern as Claude Messages: the produced body must pass
  * responsesRequestSchema so routing/OAuth/pool/sidecars are inherited unchanged.
  */
+import { isNewReasoningLevel } from "../reasoning-effort";
 import { normalizedClientExtraContent } from "../responses/provider-opaque-metadata";
 import { chatImageUrlFromPart } from "./image-parts";
 import { signedReasoningInputItems } from "./reasoning-details";
@@ -431,13 +432,8 @@ function responseFormatToText(format: unknown): Rec | undefined {
 }
 
 function resolveReasoningEffort(raw: Rec): string | undefined {
-  if (typeof raw.reasoning_effort === "string" && OUTPUT_CONFIG_EFFORTS.has(raw.reasoning_effort)) {
-    return raw.reasoning_effort;
-  }
-  if (isRec(raw.reasoning) && typeof raw.reasoning.effort === "string" && OUTPUT_CONFIG_EFFORTS.has(raw.reasoning.effort)) {
-    return raw.reasoning.effort;
-  }
-  return undefined;
+  const valid = (v: unknown): v is string => typeof v === "string" && (OUTPUT_CONFIG_EFFORTS.has(v) || isNewReasoningLevel(v));
+  return valid(raw.reasoning_effort) ? raw.reasoning_effort : isRec(raw.reasoning) && valid(raw.reasoning.effort) ? raw.reasoning.effort : undefined;
 }
 
 /**

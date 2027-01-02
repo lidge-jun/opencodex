@@ -5,8 +5,9 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { requiresToolCall, type AdapterEvent, type OcxParsedRequest, type OcxProviderConfig } from "../../types";
-import type { AdapterRequest, IncomingMeta, ProviderAdapter } from "../base";
-import { mapReasoningEffort } from "../../reasoning-effort";
+import type { AdapterReasoningLog, AdapterRequest, IncomingMeta, ProviderAdapter } from "../base";
+import { isNewReasoningLevel, mapReasoningEffort } from "../../reasoning-effort";
+import { mappedReasoningLogForNewLevel } from "../reasoning-controls";
 import { modelIdWithoutBracketSuffix } from "../../lib/model-suffix";
 import { SEND_BUDGET_EXHAUSTED_CODE } from "../../lib/errors";
 import { SendBudgetExhaustedError } from "../../lib/upstream-retry";
@@ -199,7 +200,7 @@ function resolveClaudeCliEffort(parsed: OcxParsedRequest, provider: OcxProviderC
     ? parsed.modelId
     : effortModelId || parsed.modelId;
   const effort = mapReasoningEffort(provider, effortTarget, parsed.options.reasoning);
-  return effort && CLAUDE_CLI_VALID_EFFORTS.has(effort) ? effort : undefined;
+  return effort && (CLAUDE_CLI_VALID_EFFORTS.has(effort) || isNewReasoningLevel(effort)) ? effort : undefined;
 }
 
 export function buildArgs(
@@ -210,30 +211,13 @@ export function buildArgs(
   options?: ClaudeBuildArgsOptions,
 ): string[] {
   const persistent = options?.persistent === true;
-  const args: string[] = persistent
-    ? [
-        "--output-format", "stream-json",
-        "--input-format", "stream-json",
-        "--include-partial-messages",
-        "--verbose",
-        "--permission-prompt-tool", "stdio",
-        "--tools", "",
-        "--strict-mcp-config",
-        "--setting-sources", "",
-        "--model", parsed.modelId,
-      ]
-    : [
-        "-p",
-        "--output-format", "stream-json",
-        "--input-format", "stream-json",
-        "--include-partial-messages",
-        "--verbose",
-        "--no-session-persistence",
-        "--tools", "",
-        "--strict-mcp-config",
-        "--setting-sources", "",
-        "--model", parsed.modelId,
-      ];
+  const args: string[] = [
+    ...(persistent ? [] : ["-p"]),
+    "--output-format", "stream-json", "--input-format", "stream-json",
+    "--include-partial-messages", "--verbose",
+    ...(persistent ? ["--permission-prompt-tool", "stdio"] : ["--no-session-persistence"]),
+    "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--model", parsed.modelId,
+  ];
   if (persistent) {
     if (options?.resumeSessionId) {
       args.push(`--resume=${options.resumeSessionId}`);
@@ -315,23 +299,28 @@ function classifyClaudeFailure(failure: CodingAgentFailure): Extract<AdapterEven
 function buildAttemptIncomingMeta(
   incoming: IncomingMeta,
   realDispatchCount: number,
+  reasoningLog: AdapterReasoningLog | undefined,
 ): IncomingMeta {
-  if (realDispatchCount === 0 || !incoming.sendBudget) return incoming;
-  const baseBudget = incoming.sendBudget;
-  const scopedBudget = new Proxy(baseBudget, {
-    get(target, prop, receiver) {
-      if (prop === "reserveDispatch") {
-        return (intent: Parameters<NonNullable<IncomingMeta["sendBudget"]>["reserveDispatch"]>[0]) =>
-          target.reserveDispatch({
-            ...intent,
-            sendClass: intent.sendClass === "initial" ? "auth-recovery" : intent.sendClass,
-          });
-      }
-      const value = Reflect.get(target, prop, receiver);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
-  return { ...incoming, sendBudget: scopedBudget };
+  let meta = incoming;
+  if (realDispatchCount > 0 && incoming.sendBudget) {
+    const baseBudget = incoming.sendBudget;
+    const scopedBudget = new Proxy(baseBudget, {
+      get(target, prop, receiver) {
+        if (prop === "reserveDispatch") {
+          return (intent: Parameters<NonNullable<IncomingMeta["sendBudget"]>["reserveDispatch"]>[0]) =>
+            target.reserveDispatch({
+              ...intent,
+              sendClass: intent.sendClass === "initial" ? "auth-recovery" : intent.sendClass,
+            });
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    meta = { ...incoming, sendBudget: scopedBudget };
+  }
+  if (!incoming.onReasoningLog) return meta;
+  return { ...meta, onPhysicalSend(send) { incoming.onReasoningLog?.(reasoningLog); incoming.onPhysicalSend?.(send); } };
 }
 
 function claudeAccountUnavailable(message: string): Extract<AdapterEvent, { type: "error" }> {
@@ -563,7 +552,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
         const accountUnchanged = (): boolean =>
           (readLiveClaudeAccountKey(candidate) ?? dispatchedAccountKey) === dispatchedAccountKey;
 
-        const attemptIncoming = buildAttemptIncomingMeta(incoming, realDispatchCount);
+        const attemptIncoming = buildAttemptIncomingMeta(incoming, realDispatchCount, mappedReasoningLogForNewLevel(parsed.options.reasoning, resolveClaudeCliEffort(parsed, provider), "effort"));
         const emitWithLoginHint = withClaudeLoginHint(emit, candidate);
         let replay: ReturnType<typeof prepareClaudeReplay> | undefined;
         let deliveredTerminal: Extract<AdapterEvent, { type: "done" | "incomplete" | "error" }> | undefined;

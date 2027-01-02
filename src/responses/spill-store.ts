@@ -32,7 +32,8 @@ import {
 } from "../lib/windows-secret-acl";
 import { isValidProviderContinuationOwner } from "./provider-continuation";
 import type { OcxProviderContinuationState } from "../types";
-import { decodeResponseSpill, encodeResponseSpill } from "./state/spill-codec";
+import { decodeResponseSpill, encodeResponseSpill, responseSpillCodecInfo } from "./state/spill-codec";
+import { jsonSerializedBytes } from "./json-byte-length";
 
 export const RESPONSE_SPILL_VERSION = 1;
 export const RESPONSE_SPILL_DIR_NAME = "responses-state-spill";
@@ -491,19 +492,12 @@ async function publishNoReplaceAsync(
   record("publish");
 }
 
-function serializedSpill(
+function buildSpillPayload(
   responseId: string,
   state: Omit<ResponseSpillPayload, "version" | "responseId">,
-): {
-  bytes: Buffer;
-  digest: string;
-  idDigest: string;
-  contentDigest: string;
-} {
-  const payload: ResponseSpillPayload = {
-    version: 1,
-    responseId,
-    createdAt: state.createdAt,
+): ResponseSpillPayload {
+  return {
+    version: 1, responseId, createdAt: state.createdAt,
     ...(state.clientThreadId ? { clientThreadId: state.clientThreadId } : {}),
     ...(state.replayOwnerKey ? { replayOwnerKey: state.replayOwnerKey } : {}),
     items: state.items,
@@ -511,36 +505,36 @@ function serializedSpill(
     ...(state.providers ? { providers: state.providers } : {}),
     ...(state.unforcedStoreFalse ? { unforcedStoreFalse: state.unforcedStoreFalse } : {}),
   };
-  const serialized = JSON.stringify(payload);
+}
+
+function serializedSpill(
+  responseId: string,
+  state: Omit<ResponseSpillPayload, "version" | "responseId">,
+): { bytes: Buffer; digest: string; idDigest: string; contentDigest: string } {
+  const serialized = JSON.stringify(buildSpillPayload(responseId, state));
   if (serialized === undefined) throw new Error("Response spill serialization failed");
   const bytes = encodeResponseSpill(Buffer.from(serialized, "utf8"), responseSpillPayloadCap());
   const digest = sha256(bytes);
-  return {
-    bytes,
-    digest,
-    idDigest: sha256(responseId).slice(0, 12),
-    contentDigest: digest.slice(0, 24),
-  };
+  return { bytes, digest, idDigest: sha256(responseId).slice(0, 12), contentDigest: digest.slice(0, 24) };
 }
 
 /**
  * Exact on-disk payload size this spill WOULD occupy, measured before publication.
- *
- * Callers that reserve disk against a cap need the real envelope, not the resident
- * measurement: the resident figure omits the `version` field the published payload
- * carries, so pricing an admission by it undercounts and lets a request that sits exactly
- * at the cap still exceed it. Shares `serializedSpill` rather than describing it, so the
- * two cannot drift.
  */
 export function prospectiveResponseSpillBytes(
   responseId: string,
   state: Omit<ResponseSpillPayload, "version" | "responseId">,
 ): number | null {
   try {
-    return serializedSpill(responseId, state).bytes.byteLength;
-  } catch {
-    return null;
-  }
+    const payload = buildSpillPayload(responseId, state);
+    const rawBytes = jsonSerializedBytes(payload);
+    if (rawBytes === null) return null;
+    const { minEncodeBytes, maxSyncEncodeBytes } = responseSpillCodecInfo();
+    const cap = responseSpillPayloadCap();
+    if (rawBytes < minEncodeBytes || rawBytes > Math.min(maxSyncEncodeBytes, cap)) return rawBytes;
+    const serialized = JSON.stringify(payload);
+    return serialized === undefined ? null : encodeResponseSpill(Buffer.from(serialized, "utf8"), cap).byteLength;
+  } catch { return null; }
 }
 
 function responseSpillWriteError(cause: unknown): NodeJS.ErrnoException {
@@ -666,19 +660,19 @@ export async function writeResponseSpillDurablyAsync(
   let fd: number | null = null;
   try {
     throwIfPublicationSuperseded(publicationControl);
-    const { bytes, digest, idDigest, contentDigest } = serializedSpill(responseId, state);
     const dir = responseSpillDirectory(writableSpillHome());
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     await hardenAsync(dir, 0o700, aclBudget, options.retryTimedOutOnce === true);
     throwIfPublicationSuperseded(publicationControl);
 
+    let serialized: ReturnType<typeof serializedSpill> | undefined = serializedSpill(responseId, state);
+    const { digest, idDigest, contentDigest } = serialized;
+    const payloadBytes = serialized.bytes.byteLength;
     tempPath = join(dir, `.response-spill.${process.pid}.${randomBytes(8).toString("hex")}.tmp`);
     fd = openSync(tempPath, "wx", 0o600);
     if (publicationControl) publicationControl.tempPath = tempPath;
-    writeAll(fd, bytes);
-    fsyncFile(fd);
-    closeFile(fd);
-    fd = null;
+    writeAll(fd, serialized.bytes); serialized = undefined;
+    fsyncFile(fd); closeFile(fd); fd = null;
     await hardenAsync(tempPath, 0o600, aclBudget, options.retryTimedOutOnce === true);
     throwIfPublicationSuperseded(publicationControl);
     record("harden");
@@ -687,7 +681,7 @@ export async function writeResponseSpillDurablyAsync(
     for (let attempt = 0; attempt < RESPONSE_SPILL_PUBLISH_RETRIES; attempt++) {
       throwIfPublicationSuperseded(publicationControl);
       spillGeneration += 1;
-      const fileName = `${sanitizeResponseId(responseId)}.${idDigest}.${contentDigest}.${spillGeneration}.${bytes.byteLength}.spill.json`;
+      const fileName = `${sanitizeResponseId(responseId)}.${idDigest}.${contentDigest}.${spillGeneration}.${payloadBytes}.spill.json`;
       if (!OWNED_SPILL_NAME.test(fileName)) throw new Error("Response spill name allocation failed");
       const destinationPath = join(dir, fileName);
       if (publicationControl) publicationControl.destinationPath = destinationPath;
@@ -709,7 +703,7 @@ export async function writeResponseSpillDurablyAsync(
           publicationControl.destinationPath = null;
         }
         noteUnsavedSpill(fileName);
-        return { version: 1, fileName, digest, payloadBytes: bytes.byteLength };
+        return { version: 1, fileName, digest, payloadBytes };
       } catch (error) {
         if (publicationControl?.superseded) throw error;
         if (publicationControl) publicationControl.destinationPath = null;

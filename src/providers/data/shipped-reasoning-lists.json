@@ -332,6 +332,7 @@
     "grok-4.6": ["low,medium,high","low,medium,high,xhigh"],
     "grok-4.6-fast": ["low,medium,high","low,medium,high,xhigh"],
     "grok-4.7": ["low,medium,high,xhigh"],
+    "grok-5-beta": ["low,medium,high,max"],
     "kimi-k3": ["low,high,max"],
     "kimi-k3-1m": ["low,high,max"],
     "muse-spark-1.3": ["minimal,low,medium,high,xhigh"]
@@ -385,6 +386,12 @@
     "gemini-4-hydrogen": ["low,medium,high,xhigh"],
     "gemini-4-neon": ["low,medium,high,xhigh"],
     "gemini-helium": ["minimal,low,medium,high,xhigh"]
+  },
+  "grok-acp": {
+    "grok-5-beta": ["low,medium,high,max"]
+  },
+  "grok-legacy-oauth": {
+    "grok-5-beta": ["low,medium,high,max"]
   },
   "kimi": {
     "k3": ["max","low,high,max"],
@@ -637,7 +644,8 @@
     "grok-4.5": ["low,medium,high"],
     "grok-4.6": ["low,medium,high","low,medium,high,xhigh"],
     "grok-4.7": ["low,medium,high,xhigh"],
-    "grok-4.7-build-fast": ["low,medium,high,xhigh"]
+    "grok-4.7-build-fast": ["low,medium,high,xhigh"],
+    "grok-5-beta": ["low,medium,high,max"]
   },
   "xiaomi-mimo": {
     "*": ["low,medium,high"]

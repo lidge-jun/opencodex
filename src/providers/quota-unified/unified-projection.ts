@@ -517,13 +517,11 @@ function projectOAuthAccounts(
       updatedAt = museObs.observedAt;
     }
     const displayLabel = row.alias?.trim() || oauthAccountLogLabel(row.id, provider);
+    const plan = typeof quota?.planLabel === "string" && quota.planLabel.trim() ? quota.planLabel.trim() : undefined;
     return {
-      accountId: row.id,
-      label: displayLabel,
-      active: set?.activeAccountId === row.id,
-      paused: row.paused === true,
-      needsReauth: accountNeedsReauthForStatus(provider, row, now),
-      quotaMode: mode,
+      accountId: row.id, label: displayLabel, ...(plan ? { plan } : {}),
+      active: set?.activeAccountId === row.id, paused: row.paused === true,
+      needsReauth: accountNeedsReauthForStatus(provider, row, now), quotaMode: mode,
       ...(entry?.unavailable ? { quotaUnavailable: true } : {}),
       ...(failure ? { quotaFailure: failure } : {}),
       ...(finite(entry?.ts) ? { quotaReadAt: entry.ts } : {}),

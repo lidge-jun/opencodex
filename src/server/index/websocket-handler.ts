@@ -105,7 +105,8 @@ import {
 } from "../live";
 import type { ServeOptionsContext } from "./serve-options";
 import type { RequestMetricsRecorder } from "../request-metrics";
-import { attachParsedRequestBody, markInternalRequestBody, resolveInboundBodyLimitBytes } from "../request-decompress";
+import { createInternalJsonRequest } from "../internal-json-request";
+import { resolveInboundBodyLimitBytes } from "../request-decompress";
 import { countJsonContainers, jsonContainerLimitMessage } from "../../lib/json-container-count";
 import { detachJson } from "../../lib/detached-json";
 import { noteSettledRequestBytes } from "../memory-watchdog";
@@ -398,12 +399,7 @@ export function createWebsocketHandler(
             });
             const turnBody = { ...payload, stream: true };
             const linkSocket = ws.data.link !== undefined;
-            const req = new Request("http://localhost/v1/responses", {
-              method: "POST",
-              headers: fwd,
-            });
-            markInternalRequestBody(req);
-            attachParsedRequestBody(req, linkSocket ? turnBody : detachJson(turnBody));
+            const req = createInternalJsonRequest("http://localhost/v1/responses", { headers: fwd }, linkSocket ? turnBody : detachJson(turnBody));
             requestBuilt = true;
             // Before any refusal below: the frame is parsed by now, whether or not the turn runs.
             const bodyHolder = requestBodyFactsHolder(req);
@@ -435,20 +431,19 @@ export function createWebsocketHandler(
             const retainedPrincipal = ws.data.replayPrincipal;
             const replayPrincipal = retainedPrincipal && (isContextPrincipalCurrent(retainedPrincipal.clientPrincipalId, config)
               ? retainedPrincipal : { clientPrincipalId: undefined });
+            const replayPrincipalRevoked = Boolean(retainedPrincipal?.clientPrincipalId && !replayPrincipal?.clientPrincipalId);
             // The connection scope is a live-socket capability, not a retained credential:
             // once closed or expired it stops backfilling the replay owner entirely.
             const retainedScope = ws.data.replayScope;
             const replayScope = retainedScope && connectionReplayScopeLive(retainedScope) ? retainedScope : undefined;
-            if ((retainedPrincipal?.clientPrincipalId && !replayPrincipal?.clientPrincipalId) || (retainedScope && !replayScope)) {
-              ws.data.acpResumeConnection?.lifetime.abort();
-            }
+            if (replayPrincipalRevoked || (retainedScope && !replayScope)) ws.data.acpResumeConnection?.lifetime.abort();
             const settlement = openExternalResponsesTurn(wsAdmission, isCurrent);
             const response = await settlement.run(() => handleResponses(req, config, logCtx, {
               advisorAdmissionPolicy,
               ...(wsAdmission ? { admission: wsAdmission } : {}),
               // Keep an empty holder after revocation: a different forwarded bearer
               // must not become this connection's retained replay owner.
-              ...(replayPrincipal ? { replayPrincipal } : {}),
+              ...(replayPrincipal ? { replayPrincipal, replayPrincipalRevoked } : {}), unrecognizedApiKeyHeader: ws.data.unrecognizedApiKeyHeader,
               ...(!replayPrincipal && ws.data.shadowFollowLocalScope ? { shadowFollowLocalScope: ws.data.shadowFollowLocalScope } : {}),
               ...(replayScope ? { replayScope } : {}),
               acpResumeConnection,

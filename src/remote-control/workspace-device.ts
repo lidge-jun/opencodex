@@ -4,6 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync 
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { atomicWriteFile } from "../config/atomic-write";
 import { getConfigDir } from "../config/paths";
+import { readBoundedResponseBytes } from "../lib/bounded-body";
 import { directIfLoopback } from "../lib/loopback-request";
 import { workspaceSecretFileExists, workspaceSecretPermissions, type WorkspaceSecretPermissions } from "./workspace-secret-store";
 import {
@@ -251,32 +252,9 @@ export class RemoteWorkspaceDeviceFileStore implements RemoteWorkspaceDeviceStat
 async function boundedJson(response: Response): Promise<unknown> {
   const declared = Number(response.headers.get("content-length") ?? "0");
   if (Number.isFinite(declared) && declared > MAX_PAIR_RESPONSE_BYTES) throw new Error("remote workspace hub response is too large");
-  const reader = response.body?.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  if (reader) {
-    try {
-      while (true) {
-        const next = await reader.read();
-        if (next.done) break;
-        total += next.value.byteLength;
-        if (total > MAX_PAIR_RESPONSE_BYTES) {
-          await reader.cancel("remote workspace hub response is too large").catch(() => {});
-          throw new Error("remote workspace hub response is too large");
-        }
-        chunks.push(next.value);
-      }
-    } finally {
-      reader.releaseLock();
-    }
-  }
-  const body = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  const text = new TextDecoder("utf-8", { fatal: true }).decode(body);
+  const { bytes, oversized } = await readBoundedResponseBytes(response, { maxBytes: MAX_PAIR_RESPONSE_BYTES });
+  if (oversized) throw new Error("remote workspace hub response is too large");
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   try { return text ? JSON.parse(text) : {}; }
   catch { throw new Error(`remote workspace hub returned HTTP ${response.status}`); }
 }

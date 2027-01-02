@@ -542,8 +542,8 @@ test("NanoGPT detailed model metadata exports tool support to both OpenCode gene
 
 describe("OpenCode V2 block (reasoning-effort variants)", () => {
   const LADDER_ROWS: ExportModel[] = [
-    // Deliberately out of canonical order, with a duplicate and an unknown value.
-    { namespaced: "opencode-go/glm-5.3", provider: "opencode-go", id: "glm-5.3", reasoningEfforts: ["max", "low", "high", "low", "turbo"], contextWindow: 1_000_000 },
+    // Deliberately out of canonical order, with a duplicate and an invalid value.
+    { namespaced: "opencode-go/glm-5.3", provider: "opencode-go", id: "glm-5.3", reasoningEfforts: ["max", "low", "high", "low", "Bad Name"], contextWindow: 1_000_000 },
     // Both none and minimal reach the proxy as explicit controls.
     { namespaced: "opencode-go/deepseek-v4-flash", provider: "opencode-go", id: "deepseek-v4-flash", reasoningEfforts: ["high", "minimal", "none"], contextWindow: 1_000_000 },
     { namespaced: "opencode-go/no-ladder", provider: "opencode-go", id: "no-ladder", contextWindow: 1_000_000 },

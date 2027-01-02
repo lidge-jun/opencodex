@@ -12,6 +12,7 @@ import {
 } from "../../src/server/management/model-rows";
 import { CODEX_CUSTOM_MODEL_CATALOG_KIND, type CatalogModel } from "../../src/codex/catalog/parsing";
 import { exportModelsFromProxyRows } from "../../src/cli/export-command";
+import { buildClientConfig } from "../../src/clients/config-export";
 import { opencodeCatalogFromProxyRows } from "../../src/cli/opencode";
 import { knownReasoningSupport, type EffectiveModelExportMetadata } from "../../src/clients/config-export/contracts";
 import type { OcxConfig } from "../../src/types";
@@ -95,6 +96,12 @@ describe("custom rows carry an effective export projection beside the raw overri
       supportsReasoning: true,
       supportsReasoningSummaries: true,
     } satisfies EffectiveModelExportMetadata);
+    const ctx = { baseUrl: "http://127.0.0.1:10101/v1", config: cfg, models: [toExportModel(row!)], keylessInference: true };
+    expect(buildClientConfig("openclaw", ctx)).toMatchObject({ models: { providers: { opencodex: {
+      apiKey: "opencodex-loopback", models: [{ reasoning: true, thinkingLevelMap: { low: "low", high: "high", medium: null }, maxTokens: 64000 }],
+    } } } });
+    expect(buildClientConfig("hermes", ctx)).toMatchObject({ providers: { opencodex: { api_key: "opencodex-loopback" } } });
+    expect(buildClientConfig("kilo", ctx)).toMatchObject({ provider: { opencodex: { options: { apiKey: "opencodex-loopback" } } } });
     // Raw editor semantics: nothing above leaked back into the stored-override fields.
     expect(row?.contextWindow).toBeUndefined();
     expect(row?.inputModalities).toBeUndefined();
@@ -624,5 +631,43 @@ describe("capability booleans come from positive evidence only", () => {
     });
     expect(exported.supportsTools).toBe(false);
     expect(exported.supportsReasoning).toBe(false);
+  });
+
+  test("new reasoning levels survive arbitrary-string exporters and knownReasoningSupport, while strict-enum exporters drop them", async () => {
+    const { buildClientConfig } = await import("../../src/clients/config-export");
+    const { buildZcodeStoreContribution } = await import("../../src/clients/config-export/zcode-store");
+    expect(knownReasoningSupport({ reasoningEfforts: ["future"] })).toBe(true);
+    expect(knownReasoningSupport({ reasoningEfforts: ["none", "future"] })).toBe(true);
+
+    const model = {
+      namespaced: "acme/nova", provider: "acme", id: "nova", contextWindow: 200_000,
+      inputModalities: ["text"], reasoningEfforts: ["high", "future", "low"], defaultReasoningEffort: "future",
+    };
+    const exportCtx = { baseUrl: "http://127.0.0.1:10100/v1", models: [model], config: config() };
+
+    const opencode = buildClientConfig("opencode", exportCtx) as {
+      provider: { opencodex: { models: Record<string, { options?: { reasoningEffort?: string }; variants?: Record<string, unknown> }> } };
+      providers: { opencodex: { models: Record<string, { settings?: { reasoningEffort?: string }; variants: Array<{ id: string }> }> } };
+    };
+    expect(Object.keys(opencode.provider.opencodex.models["acme/nova"]!.variants ?? {})).toContain("future");
+    expect(opencode.provider.opencodex.models["acme/nova"]!.options).toEqual({ reasoningEffort: "future" });
+    expect(opencode.providers.opencodex.models["acme/nova"]!.variants.map(v => v.id)).toEqual(["low", "high", "future"]);
+    expect(opencode.providers.opencodex.models["acme/nova"]!.settings).toEqual({ reasoningEffort: "future" });
+
+    const kilo = buildClientConfig("kilo", exportCtx) as { provider: { opencodex: { models: Record<string, { options?: { reasoningEffort?: string }; variants?: Record<string, unknown> }> } } };
+    expect(Object.keys(kilo.provider.opencodex.models["acme/nova"]!.variants ?? {})).toContain("future");
+    expect(kilo.provider.opencodex.models["acme/nova"]!.options).toEqual({ reasoningEffort: "future" });
+
+    const zcode = buildClientConfig("zcode", exportCtx) as { provider: { opencodex: { models: Record<string, { reasoning?: { variants?: string[] } }> } } };
+    expect(zcode.provider.opencodex.models["acme/nova"]!.reasoning?.variants).toEqual(["low", "high", "future"]);
+    const zcodeStore = buildZcodeStoreContribution(exportCtx);
+    expect(JSON.stringify(zcodeStore.fragments)).toContain('"future"');
+
+    const mcode = buildClientConfig("mcode", exportCtx) as { custom_provider: { opencodex: { models: Record<string, { thinking?: { effortOptions?: string[] } }> } } };
+    expect(mcode.custom_provider.opencodex.models["acme/nova"]!.thinking?.effortOptions).toEqual(["low", "high", "future"]);
+
+    for (const strictClient of ["t3code", "github-copilot-app", "dsh", "kimi", "omp", "pi", "gajae", "commandcode"] as const) {
+      expect(JSON.stringify(buildClientConfig(strictClient, exportCtx))).not.toContain('"future"');
+    }
   });
 });

@@ -330,3 +330,46 @@ test("model listing keeps per-model capability metadata on promoted alias rows",
     await server.stop(true);
   }
 });
+
+test("effort-row expansion and parsing accept listed new levels without splitting arbitrary double-dash IDs", async () => {
+  const { expandCursorEffortRow, parseEffortRowId, parseRequestEffortRowId } = await import("../../src/server/effort-row");
+  const { parseSyntheticRowId } = await import("../../src/server/fast-row");
+  const { clearModelCache, setCached } = await import("../../src/codex/model-cache");
+  const { routedCatalogAuthority } = await import("../../src/router");
+  const cfg = {
+    ...aliasConfig(false),
+    cursorEffortRows: true,
+    providers: {
+      seek: {
+        adapter: "openai-chat", baseUrl: "https://seek.example/v1", liveModels: false,
+        alias: "other",
+        models: ["nova", "plain", "silent"],
+        reasoningEfforts: ["low", "future"],
+        noReasoningModels: ["silent"],
+        modelReasoningEfforts: { nova: ["high", "future", "fast", "extra--high", "low"], plain: ["low", "high"] },
+      },
+      livep: { adapter: "openai-chat", baseUrl: "https://livep.example/v1", liveModels: true },
+    },
+    combos: {
+      aliased: { name: "aliased", targets: [{ provider: "other", model: "nova" }] },
+    },
+  } as OcxConfig;
+  setCached("livep", [{ id: "spark", provider: "livep", reasoningEfforts: ["low", "quantum"] }], undefined, routedCatalogAuthority("livep", cfg.providers.livep!));
+  try {
+    expect(expandCursorEffortRow({ id: "seek/nova" }, ["high", "future", "fast", "extra--high", "low", "auto"], cfg, { table: null }).map(r => r.id))
+      .toEqual(["seek/nova", "seek/nova--low", "seek/nova--high", "seek/nova--future"]);
+    expect(parseRequestEffortRowId("seek/nova--future", cfg)).toEqual({ baseId: "seek/nova", effort: "future" });
+    expect(parseSyntheticRowId("seek/nova--future", cfg).effortRow).toEqual({ baseId: "seek/nova", effort: "future" });
+    expect(parseRequestEffortRowId("combo/aliased--future", cfg)).toEqual({ baseId: "combo/aliased", effort: "future" });
+    expect(parseRequestEffortRowId("seek/nova--fast", cfg)).toBeNull();
+    expect(parseSyntheticRowId("seek/nova--fast", cfg)).toEqual({ fastRow: { baseId: "seek/nova" }, effortRow: null });
+    expect(parseRequestEffortRowId("seek/nova--extra--custom", cfg)).toBeNull();
+    expect(parseRequestEffortRowId("seek/silent--future", cfg)).toBeNull();
+    expect(parseRequestEffortRowId("livep/spark--quantum", cfg)).toEqual({ baseId: "livep/spark", effort: "quantum" });
+    expect(parseRequestEffortRowId("seek/plain--future", cfg)).toBeNull();
+    expect(parseRequestEffortRowId("seek/foo--bar", cfg)).toBeNull();
+    expect(parseEffortRowId("seek/foo--bar", { cursorEffortRows: true }, { table: null })).toBeNull();
+  } finally {
+    clearModelCache("livep");
+  }
+});

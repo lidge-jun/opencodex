@@ -293,3 +293,113 @@ export function dashboardStopFailureMessage(reason, proxyDown = null, proxyResto
   const verified = `Update stopped before package replacement. ${recovery.message} ${recovery.action}. Once the stop is verified, run 'ocx update'.`;
   return down ? `${verified} ${down}` : verified;
 }
+
+export const DASHBOARD_FAILURE_ARG = "--ocx-dashboard-failure=";
+const DASHBOARD_TOKEN_RE = /^[0-9a-f]{32}$/;
+const FAILURE_PROXY_RESTORED = new Set(["service", "direct"]);
+
+const failureMessages = new Map([
+  ["runtime-ownership-refused", "Update stopped because runtime ownership or supervision changed before package replacement."],
+  ["proxy-still-running", "Update stopped because the running proxy could not be confirmed stopped before package replacement."],
+  ["home-authority-refused", "Update refused because service authority changed or could not be verified."],
+  ["update-in-flight", "Another OpenCodex update is already in progress or left an active update lock."],
+  ["install-dir-not-writable", "Update refused because the OpenCodex install directory is not writable by this account."],
+  ["downgrade-refused", "Update refused because downgrading to the target version is blocked by stored data compatibility."],
+  ["downgrade-recovery-unavailable", "Update refused because service recovery could not be verified for an older launcher before downgrading."],
+  ["integrity-check-failed", "Update aborted before stopping the proxy because package registry integrity verification failed."],
+  ["package-manager-unresolved", "Update aborted before stopping the proxy because the owning package manager could not be resolved."],
+  ["npm-cache-preflight-failed", "Update aborted before stopping the proxy because the npm cache pre-flight failed."],
+  ["activation-admission-refused", "Update refused during activation admission before package replacement."],
+  ["tray-handoff-refused", "Update aborted before package replacement because the Windows tray handoff could not complete."],
+  ["pending-teardown-outstanding", "Update aborted because a pending teardown from an earlier stop requires manual recovery."],
+  ["npm-stage-failed", "Update failed while staging the new npm package; the previous version remains installed."],
+  ["npm-verify-failed", "Update failed while verifying the staged npm package; the previous version remains installed."],
+  ["npm-compatibility-failed", "Update refused because the target version is incompatible with stored data; the previous version remains installed."],
+  ["npm-authorize-failed", "Update aborted at final replacement authorization; the previous version remains installed."],
+  ["npm-swap-failed", "Update failed while swapping the npm package tree."],
+  ["npm-state-restore-failed", "Update failed while restoring previous settings after rollback."],
+  ["npm-install-failed", "Update failed during the npm installation step."],
+  ["pnpm-install-failed", "Update failed during the pnpm installation step."],
+  ["credential-drain-failed", "Update aborted because pending credential refresh drain did not complete before downgrading."],
+  ["post-update-service-unsettled", "Package files were updated, but background service restart did not settle cleanly."],
+  ["post-update-restart-failed", "Package files were updated, but restarting the updated proxy did not succeed."],
+]);
+
+const NPM_PHASE_REASONS = new Map([
+  ["stage", "npm-stage-failed"],
+  ["verify", "npm-verify-failed"],
+  ["compatibility", "npm-compatibility-failed"],
+  ["authorize", "npm-authorize-failed"],
+  ["swap", "npm-swap-failed"],
+  ["swap-backup", "npm-swap-failed"],
+  ["snapshot", "npm-swap-failed"],
+  ["journal", "npm-swap-failed"],
+  ["external-install", "npm-swap-failed"],
+  ["state-restore", "npm-state-restore-failed"],
+]);
+
+export function npmPhaseFailureReason(phase) {
+  return NPM_PHASE_REASONS.get(phase) ?? "npm-install-failed";
+}
+
+export function isDashboardDiagnosticReason(reason) {
+  return typeof reason === "string" && (stopMessages.has(reason) || failureMessages.has(reason));
+}
+
+export function takeDashboardFailureToken(argv) {
+  if (!Array.isArray(argv) || argv[2] !== "update") return null;
+  const markerIndex = argv.indexOf("--update-worker-result");
+  if (markerIndex === -1) return null;
+  let matchIndex = -1;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (typeof arg !== "string" || !arg.startsWith(DASHBOARD_FAILURE_ARG)) continue;
+    if (matchIndex !== -1 || i <= markerIndex) return null;
+    matchIndex = i;
+  }
+  if (matchIndex === -1) return null;
+  const atEnd = matchIndex === argv.length - 1
+    || (matchIndex === argv.length - 2 && typeof argv[argv.length - 1] === "string" && argv[argv.length - 1].startsWith(DASHBOARD_STOP_ARG));
+  if (!atEnd) return null;
+  const token = argv[matchIndex].slice(DASHBOARD_FAILURE_ARG.length);
+  if (!DASHBOARD_TOKEN_RE.test(token)) return null;
+  argv.splice(matchIndex, 1);
+  return token;
+}
+
+export function dashboardFailureMarker(token, reason, proxyRestored = null) {
+  if (typeof token !== "string" || !DASHBOARD_TOKEN_RE.test(token) || !failureMessages.has(reason)) return null;
+  const restored = FAILURE_PROXY_RESTORED.has(proxyRestored) ? ` proxy-restored=${proxyRestored}` : "";
+  return `ocx-dashboard-failure/1 ${token} ${reason}${restored}`;
+}
+
+export function readDashboardFailure(stdout, status, token) {
+  if (typeof status !== "number" || status === 0 || typeof stdout !== "string"
+    || typeof token !== "string" || !DASHBOARD_TOKEN_RE.test(token)) return null;
+  const trimmed = stdout.replace(/(?:\r?\n)+$/, "");
+  const line = trimmed.slice(trimmed.lastIndexOf("\n") + 1);
+  const prefix = `ocx-dashboard-failure/1 ${token} `;
+  if (!line.startsWith(prefix)) return null;
+  const [reason, ...flags] = line.slice(prefix.length).split(" ");
+  if (!reason || flags.length > 1 || !failureMessages.has(reason)) return null;
+  let proxyRestored = null;
+  if (flags.length === 1) {
+    if (!flags[0].startsWith("proxy-restored=")) return null;
+    const kind = flags[0].slice("proxy-restored=".length);
+    if (!FAILURE_PROXY_RESTORED.has(kind)) return null;
+    proxyRestored = kind;
+  }
+  return { reason, proxyRestored };
+}
+
+export function dashboardFailureMessage(failure) {
+  if (!failure || typeof failure !== "object") return null;
+  const base = failureMessages.get(failure.reason);
+  if (!base) return null;
+  const restored = failure.proxyRestored === "service"
+    ? " The previous background service was restored."
+    : failure.proxyRestored === "direct"
+      ? " The previous proxy was restarted directly."
+      : "";
+  return `${base}${restored} ${GUI_UPDATE_FAILURE_NEXT_STEP}`;
+}

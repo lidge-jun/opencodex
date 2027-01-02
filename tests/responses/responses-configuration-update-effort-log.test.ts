@@ -331,7 +331,7 @@ describe("issue #9578: mid-thread configuration_update reasoning effort logging"
       input: [
         user("1"),
         configUpdate("high"),
-        { type: "configuration_update", reasoning: { effort: "not-a-valid-effort-tier" } },
+        { type: "configuration_update", reasoning: { effort: "not a valid effort!" } },
         user("2"),
       ],
       stream: true,

@@ -176,22 +176,19 @@ describe("dispatchCommand exit codes", () => {
   });
 
   test("sync refreshes already-owned OpenCode, Kilo and DSH after publishing the Codex catalog", async () => {
-    const syncModule = await import("../../src/codex/sync");
-    const catalogModule = await import("../../src/integrations/catalog-refresh");
-    const asideModule = await import("../../src/cli/aside-profiles");
-    const piSyncModule = await import("../../src/cli/pi-sync");
+    const liveCatalog = spyOn(await import("../../src/cli/opencode"), "loadLiveExportCatalog")
+      .mockResolvedValue({ rows: [], target: { baseUrl: "http://127.0.0.1:10237/v1", keylessInference: true } });
     const order: string[] = [];
-    const sync = spyOn(syncModule, "syncModelsToCodex").mockImplementation(async () => {
+    const sync = spyOn(await import("../../src/codex/sync"), "syncModelsToCodex").mockImplementation(async () => {
       order.push("catalog");
       return { status: "applied", ok: true, added: 0, catalogPath: null, catalogExists: false,
         catalogWritten: false, cacheSynced: false, message: "fixture" };
     });
-    const refresh = spyOn(catalogModule, "refreshOwnedCatalogIntegrations").mockImplementation(async () => {
-      order.push("refresh");
-      return [];
+    const refresh = spyOn(await import("../../src/integrations/catalog-refresh"), "refreshOwnedCatalogIntegrations").mockImplementation(async () => {
+      order.push("refresh"); return [];
     });
-    const aside = spyOn(asideModule, "refreshAsideProfilesThroughServer").mockResolvedValue([]);
-    const pi = spyOn(piSyncModule, "refreshPiThroughServer").mockResolvedValue([]);
+    const aside = spyOn(await import("../../src/cli/aside-profiles"), "refreshAsideProfilesThroughServer").mockResolvedValue([]);
+    const pi = spyOn(await import("../../src/cli/pi-sync"), "refreshPiThroughServer").mockResolvedValue([]);
     const log = spyOn(console, "log").mockImplementation(() => {});
     try {
       const args = ["sync"];
@@ -202,10 +199,13 @@ describe("dispatchCommand exit codes", () => {
       expect(code).toBe(0);
       expect(order).toEqual(["catalog", "refresh"]);
       expect(refresh).toHaveBeenCalledTimes(1);
-      expect(refresh.mock.calls[0]![1]).toEqual(["mcode", "raycast", "omo", "cline", "commandcode", "dsh", "dsh-tui", "droid", "opencode", "kilo", "qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "hermes", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"]);
+      const models = refresh.mock.calls[0]![0].models;
+      if (typeof models !== "function") throw new Error("Expected a lazy catalog");
+      await expect(models()).rejects.toThrow("listener");
+      expect(refresh.mock.calls[0]![1]).toEqual(["mcode", "raycast", "omo", "cline", "commandcode", "dsh", "dsh-tui", "droid", "opencode", "kilo", "qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "hermes", "t3code", "github-copilot-app", "github-copilot", "gemini-cli", "omp", "openclaw", "kimi", "gajae", "zcode", "prime"]);
       expect(pi).toHaveBeenCalledTimes(1);
     } finally {
-      sync.mockRestore(); refresh.mockRestore(); aside.mockRestore(); pi.mockRestore(); log.mockRestore();
+      liveCatalog.mockRestore(); sync.mockRestore(); refresh.mockRestore(); aside.mockRestore(); pi.mockRestore(); log.mockRestore();
     }
   });
 

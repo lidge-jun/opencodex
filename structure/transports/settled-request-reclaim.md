@@ -27,11 +27,18 @@ downloads, history a routed `/v1/responses/compact` restores on the internal req
 Gemini `previous_interaction_id`. They wait for the next collection.
 
 Every Responses WebSocket create reaches the pipeline as the frame its socket parsed (`attachParsedRequestBody`). A local
-socket detaches the containers with `src/lib/detached-json.ts` and shares the strings. No internal request body is
-serialized, and none stays referenced for the turn. The ordinary passthrough relay keeps parsed input for continuation storage.
+socket detaches the containers with `src/lib/detached-json.ts` and shares the strings. Requests the proxy sends to itself
+do the same through `createInternalJsonRequest` in `src/server/internal-json-request.ts`: combo children, the Chat and
+Messages bridges, native Gemini and Ollama generation, and the compaction children. `readIngressJsonBody` in that file
+takes the attached body once. A policy candidate after a failed one and a JEV decision call still serialize theirs.
+The ordinary passthrough relay keeps parsed input for continuation storage.
+A translated adapter keeps its serialized request for an identical resend. `releaseSettledRequestBody` in
+`src/server/responses/adapter-send.ts` drops that body at the first text or tool call of a streamed answer, a signature retry or
+a continuation, after which a later leg rebuilds it. The first leg of an answer buffered for a non-streaming client keeps it.
 `src/server/responses/passthrough-delivery.ts` passes only request headers to long-lived inspection and quota callbacks.
-The combo guard reads the outbound request during setup. A web-search bridge keeps the body for continuation, and
-opt-in deferred reset selection can keep the dispatch request while its held response streams.
+The combo guard reads the outbound request during setup. A web-search bridge keeps the body for continuation;
+opt-in deferred reset selection clears its recovery closure, options and setup references as soon as preflight settles
+while its held response continues streaming.
 An [incremental upstream WebSocket](upload-reduction.md) drops the delta's full recovery text at response commitment.
 tests/server/image-turn-memory-reclaim.test.ts covers the trigger, the rest, both transports under overlap,
-chained turns and the copies a running WebSocket turn holds.
+chained turns and the copies a running turn holds on a WebSocket, a combo, the Chat bridge and a translated adapter.

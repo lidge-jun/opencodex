@@ -23,9 +23,11 @@ The managed contribution is two fragments. `providers[name=opencodex]` is one pr
 appends `/chat/completions` itself. `models[id=<selector>]` holds one row per normalized export model,
 Fast rows included. Both `id`, which the CLI shows in its picker, and `wireModel`, which it sends as
 the model name, are the provider-qualified proxy selector: the one value unique per routed model, so
-a model and its Fast row, or one slug offered by two providers, never share a row. `maxPromptTokens` is set only from an
-authoritative context window; an unknown model makes the CLI assume 128,000, and a guessed number
-would not enlarge the window.
+a model and its Fast row, or one slug offered by two providers, never share a row. `maxContextWindowTokens` and
+`maxOutputTokens` carry the total window and output ceiling separately. `maxPromptTokens` uses
+the declared input ceiling or the positive remainder after reserving output, whichever is smaller
+when both are known. A total window alone does not establish a prompt budget. Declared input
+modalities determine `capabilities.supports.vision`.
 
 Copilot stores `apiKey` as plain text and treats a `$ENV` string literally, so there is no safe
 place for a real credential. Exports reject a listener that needs an admission header, and the

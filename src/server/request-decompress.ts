@@ -455,7 +455,7 @@ export async function readBoundedJsonRequestBody(
     if (rawDistinctFromDecoded) rawBox.bytes = undefined;
     recordRequestBodyFacts(req, rawBytes, encoding, decodedBytes);
     releaseDecoded = !rawDistinctFromDecoded ? undefined : budget?.observeAcceptedRequestCopy(decodedBytes);
-    const text = new TextDecoder().decode(decoded);
+    let text: string | undefined = new TextDecoder().decode(decoded);
     decoded = undefined;
     rawBox.bytes = undefined;
     releaseText = budget?.observeAcceptedRequestCopy(Buffer.byteLength(text, "utf8"));
@@ -464,6 +464,7 @@ export async function readBoundedJsonRequestBody(
       return options.emptyBodyFallback;
     }
     const parsed = JSON.parse(text);
+    text = undefined;
     // Keep the serialized-size contract: normalization can expand numeric literals. The
     // measurement walks iteratively, so a deeply nested valid body cannot overflow the stack.
     const parsedBytes = serializedJsonByteLength(parsed);

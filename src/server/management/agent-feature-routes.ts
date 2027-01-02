@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { beginCodexCliSelectionParentWriteAsync, withCodexCliSelectionParentWriteAsync,
   CodexCliSelectionMutationBusyError, type CodexCliSelectionAsyncParentWrite } from "../../codex/cli-update-selection-gate";
 import { codexHomeIsAbsent } from "../../codex/codex-home-owner";
+import type { LockHandle } from "../../codex/config-write-lock";
 import { MULTI_AGENT_MODE_HINT_RECOMMENDATION } from "../../codex/multi-agent-mode-policy";
 import { prepareCodexHome } from "../../codex/prepared-home";
 import {
@@ -17,6 +18,8 @@ import {
   isPlaintextV2AgentMessagesEnabled,
   mergeMultiAgentModeByModel,
   multiAgentModeByModelPatchProblem,
+  multiAgentPinsAllV2,
+  multiAgentPinsSelectV2,
   multiAgentSurfaceAdvisory,
   resolveMultiAgentMode,
   resolveMultiAgentModeByModel,
@@ -28,6 +31,98 @@ import { readManagementJsonBody, rethrowManagementBodyTooLarge, readManagementJs
 import type { ManagementContext } from "./context";
 
 const CODEX_FEATURE_ROUTE_PATHS = new Set(["/api/v2", "/api/codex-auth/features/default-mode-request-user-input"]);
+
+type ThreadLimitMirrorPlan = {
+  selectsV2: boolean;
+  needsMirrorSync: boolean;
+};
+
+function planThreadLimitMirror(
+  config: ManagementContext["config"],
+  effectiveMode: "v1" | "default" | "v2" | "v2-plaintext",
+  modelModes: ReadonlyMap<string, MultiAgentModelMode>,
+  globalV2Enabled: boolean,
+  hasStoredLimit: boolean,
+): ThreadLimitMirrorPlan {
+  const nextConfig = {
+    multiAgentMode: effectiveMode,
+    multiAgentModeByModel: modelModes.size > 0 ? Object.fromEntries(modelModes) : undefined,
+  };
+  const selectsV2 = multiAgentPinsSelectV2(nextConfig);
+  const needsMirrorSync = !globalV2Enabled && hasStoredLimit && multiAgentPinsSelectV2(config) !== selectsV2;
+  return { selectsV2, needsMirrorSync };
+}
+
+function runRouteV2Transition(input: {
+  requestedFlag: boolean | undefined;
+  wantsThreads: boolean;
+  threadLimit: number | undefined;
+  selectsV2: boolean;
+  needsMirrorSync: boolean;
+  preferV2Discovery: boolean;
+  heldWriteLock: LockHandle | undefined;
+  isMultiAgentV2Enabled: () => boolean;
+  transitionMultiAgentV2: typeof import("../../codex/features").transitionMultiAgentV2;
+  toggle: (enabled: boolean, env: NodeJS.ProcessEnv, validate: () => void) => void;
+  warnings: string[];
+}): Response | null {
+  if (input.requestedFlag === undefined && !input.wantsThreads && !input.needsMirrorSync) return null;
+  if (!input.heldWriteLock) {
+    return jsonResponse({ error: "Multi-agent configuration changed during admission", code: "config_changed" }, 409);
+  }
+  const targetFlag = input.requestedFlag ?? input.isMultiAgentV2Enabled();
+  const mirrorV2Limit = !targetFlag && input.selectsV2;
+  const result = input.transitionMultiAgentV2(targetFlag, input.toggle, {
+    ...(input.wantsThreads ? { threadLimit: input.threadLimit } : {}),
+    mirrorV2Limit,
+    preferV2Discovery: input.preferV2Discovery,
+    heldConfigWriteLock: input.heldWriteLock,
+  });
+  if (!result.ok) {
+    return jsonResponse(
+      { error: `multi_agent_v2 transition failed: ${result.error}`, ...(result.retryable === false ? { retryable: false } : {}) },
+      502,
+    );
+  }
+  if (result.changed && result.threadLimit !== null) {
+    const targetLabel = targetFlag ? "v2" : mirrorV2Limit ? "v1/v2" : "v1";
+    input.warnings.push(`Thread limit ${result.threadLimit} preserved for ${targetLabel}.`);
+  }
+  return null;
+}
+
+function v2StatePayload(
+  config: ManagementContext["config"],
+  features: Pick<
+    typeof import("../../codex/features"),
+    | "isMultiAgentV2Enabled"
+    | "hasAgentsMaxThreads"
+    | "getLogicalMaxThreads"
+    | "getAgentsEnabled"
+    | "getAgentsMaxDepth"
+    | "getSubagentDeveloperInstructions"
+    | "getMultiAgentModeHintText"
+  >,
+) {
+  const enabled = features.isMultiAgentV2Enabled();
+  return {
+    enabled,
+    agentsMaxThreadsConflict: enabled && features.hasAgentsMaxThreads(),
+    maxConcurrentThreadsPerSession: features.getLogicalMaxThreads(undefined, { preferV2Only: multiAgentPinsAllV2(config) }),
+    multiAgentMode: resolveMultiAgentMode(config),
+    multiAgentSurfaceAdvisory: multiAgentSurfaceAdvisory(config),
+    keepNativeChatGptOnV1: config.keepNativeChatGptOnV1 === true,
+    multiAgentModeByModel: Object.fromEntries(resolveMultiAgentModeByModel(config)),
+    plaintextAgentMessagesEnabled: isPlaintextV2AgentMessagesEnabled(config),
+    supportsPlaintextV2Mode: true,
+    agentsEnabled: features.getAgentsEnabled(),
+    agentsMaxDepth: features.getAgentsMaxDepth(),
+    subagentDeveloperInstructions: features.getSubagentDeveloperInstructions(),
+    multiAgentModeHintText: features.getMultiAgentModeHintText(),
+    multiAgentModeHintRecommendation: MULTI_AGENT_MODE_HINT_RECOMMENDATION,
+    agentsMaxDepthAppliesWhenV2Disabled: !enabled && resolveMultiAgentMode(config) !== "v2-plaintext",
+  };
+}
 
 export function isCodexFeatureRoute(pathname: string, method: string): boolean {
   return CODEX_FEATURE_ROUTE_PATHS.has(pathname) && (method === "GET" || method === "PUT");
@@ -41,33 +136,8 @@ export async function handleCodexFeatureRoutes(ctx: ManagementContext): Promise<
 // itself never writes config — this endpoint is the only server-side mutation
 // surface for the flag.
 if (url.pathname === "/api/v2" && req.method === "GET") {
-  const {
-    isMultiAgentV2Enabled, hasAgentsMaxThreads, getLogicalMaxThreads,
-    getAgentsEnabled, getAgentsMaxDepth, getSubagentDeveloperInstructions,
-    getMultiAgentModeHintText,
-  } = await import("../../codex/features");
-  const enabled = isMultiAgentV2Enabled();
-  return jsonResponse({
-    enabled,
-    agentsMaxThreadsConflict: enabled && hasAgentsMaxThreads(),
-    maxConcurrentThreadsPerSession: getLogicalMaxThreads(),
-    multiAgentMode: resolveMultiAgentMode(config),
-    multiAgentSurfaceAdvisory: multiAgentSurfaceAdvisory(config),
-    keepNativeChatGptOnV1: config.keepNativeChatGptOnV1 === true,
-    multiAgentModeByModel: Object.fromEntries(resolveMultiAgentModeByModel(config)),
-    plaintextAgentMessagesEnabled: isPlaintextV2AgentMessagesEnabled(config),
-    supportsPlaintextV2Mode: true,
-    agentsEnabled: getAgentsEnabled(),
-    agentsMaxDepth: getAgentsMaxDepth(),
-    subagentDeveloperInstructions: getSubagentDeveloperInstructions(),
-    multiAgentModeHintText: getMultiAgentModeHintText(),
-    multiAgentModeHintRecommendation: MULTI_AGENT_MODE_HINT_RECOMMENDATION,
-    // max_depth is V1-only upstream; this is the global-flag statement, derived
-    // server-side so no client can present it as an effective V2 limit.
-    // 'v2-plaintext' keeps the flag off but still runs the V2 surface through
-    // catalog pins, so the V1 limit does not apply there either.
-    agentsMaxDepthAppliesWhenV2Disabled: !enabled && resolveMultiAgentMode(config) !== "v2-plaintext",
-  });
+  const features = await import("../../codex/features");
+  return jsonResponse(v2StatePayload(config, features));
 }
 if (url.pathname === "/api/v2" && req.method === "PUT") {
   let body: {
@@ -145,7 +215,11 @@ if (url.pathname === "/api/v2" && req.method === "PUT") {
     return jsonResponse({ error: "body.plaintextAgentMessagesAcknowledged must be a boolean" }, 400);
   }
   const mode = wantsMode ? body.multiAgentMode as "v1" | "default" | "v2" | "v2-plaintext" : undefined;
-  const { isMultiAgentV2Enabled: globalV2Enabled } = await import("../../codex/features");
+  const {
+    isMultiAgentV2Enabled: globalV2Enabled,
+    getAgentsMaxThreads,
+    getMaxConcurrentThreads,
+  } = await import("../../codex/features");
   const readModePlan = () => {
     const effectiveMode = mode ?? resolveMultiAgentMode(config);
     const effectiveKeepNative = wantsKeepNative
@@ -199,17 +273,24 @@ if (url.pathname === "/api/v2" && req.method === "PUT") {
     const requestedFlag = wantsFlag
       ? body.enabled as boolean
       : modeFlag ?? (wantsKeepNative && hybridPinActive ? false : undefined) ?? modelPinFlag;
-    return { effectiveMode, requestedFlag };
+    const mirrorPlan = planThreadLimitMirror(
+      config,
+      effectiveMode,
+      modelModes,
+      globalV2Enabled(),
+      getAgentsMaxThreads() !== null || getMaxConcurrentThreads() !== null,
+    );
+    return { effectiveMode, requestedFlag, ...mirrorPlan };
   };
   const initialPlan = readModePlan();
   if (initialPlan instanceof Response) return initialPlan;
+  const features = await import("../../codex/features");
   const {
-    isMultiAgentV2Enabled, hasAgentsMaxThreads, getLogicalMaxThreads, transitionMultiAgentV2,
-    getAgentsEnabled, getAgentsMaxDepth, getSubagentDeveloperInstructions,
-    getMultiAgentModeHintText, probeCodexSupportsModeHint, setAgentsEnabled, setAgentsMaxDepth,
+    isMultiAgentV2Enabled, transitionMultiAgentV2, getAgentsEnabled,
+    probeCodexSupportsModeHint, setAgentsEnabled, setAgentsMaxDepth,
     setSubagentDeveloperInstructions, setMultiAgentModeHintText, MODE_HINT_UNSUPPORTED_ERROR,
     activeCodexConfigPath,
-  } = await import("../../codex/features");
+  } = features;
   // Probe the capability before any combined-request mutation. The scalar writer
   // repeats this check, but doing it here prevents an earlier flag/mode/agents
   // write from landing before an unsupported runtime returns 502.
@@ -219,15 +300,15 @@ if (url.pathname === "/api/v2" && req.method === "PUT") {
   }
   const warnings: string[] = [];
   let requestedFlag: boolean | undefined;
-  const needsCodexConfigWrites = initialPlan.requestedFlag !== undefined || wantsThreads
+  const needsCodexConfigWrites = initialPlan.requestedFlag !== undefined || initialPlan.needsMirrorSync || wantsThreads
     || wantsAgentsEnabled || wantsMaxDepth || wantsSubagentInstructions || wantsModeHintText;
-  const refuseClientWrites = (flag: boolean | undefined): Response | null => {
-    const off = flag !== undefined || wantsThreads || (wantsAgentsEnabled && body.agentsEnabled !== null)
+  const refuseClientWrites = (writesTransition: boolean): Response | null => {
+    const off = writesTransition || wantsThreads || (wantsAgentsEnabled && body.agentsEnabled !== null)
       || (wantsMaxDepth && body.agentsMaxDepth !== null) || (wantsSubagentInstructions && body.subagentDeveloperInstructions !== null)
       || (wantsModeHintText && body.multiAgentModeHintText !== null) ? clientWriteRefusal() : null;
     return off === null ? null : jsonResponse({ error: off, code: "client_writers_disabled", retryable: false }, 409);
   };
-  const refused = refuseClientWrites(initialPlan.requestedFlag);
+  const refused = refuseClientWrites(initialPlan.requestedFlag !== undefined || initialPlan.needsMirrorSync);
   if (refused) return refused;
   if (needsCodexConfigWrites && codexHomeIsAbsent(dirname(activeCodexConfigPath()))) {
     return jsonResponse({ error: `config.toml not readable at ${activeCodexConfigPath()}` }, 502);
@@ -252,21 +333,16 @@ if (url.pathname === "/api/v2" && req.method === "PUT") {
       if (currentPlan instanceof Response) return currentPlan;
       const { effectiveMode } = currentPlan;
       requestedFlag = currentPlan.requestedFlag;
-      // Again under the locks: the switch can change during the wait, and the first save below already counts.
-      const refusedLate = refuseClientWrites(requestedFlag);
+      const refusedLate = refuseClientWrites(requestedFlag !== undefined || currentPlan.needsMirrorSync);
       if (refusedLate) return refusedLate;
-      if (requestedFlag !== undefined && !heldWriteLock) return jsonResponse({ error: "Multi-agent configuration changed during admission", code: "config_changed" }, 409);
-      if (requestedFlag !== undefined || wantsThreads) {
-        const targetFlag = requestedFlag ?? isMultiAgentV2Enabled();
-        const toggle = deps.toggleCodexMultiAgentV2
-          ?? ((enabled, env, validate) => runCodexFeaturesCommand(enabled ? "enable" : "disable", "multi_agent_v2", env, validate));
-        const result = transitionMultiAgentV2(targetFlag, toggle, {
-          ...(wantsThreads ? { threadLimit: body.maxConcurrentThreadsPerSession as number } : {}),
-          heldConfigWriteLock: heldWriteLock,
-        });
-        if (!result.ok) return jsonResponse({ error: `multi_agent_v2 transition failed: ${result.error}`, ...(result.retryable === false ? { retryable: false } : {}) }, 502);
-        if (result.changed && result.threadLimit !== null) warnings.push(`Thread limit ${result.threadLimit} preserved for ${targetFlag ? "v2" : "v1"}.`);
-      }
+      const toggle = deps.toggleCodexMultiAgentV2
+        ?? ((enabled, env, validate) => runCodexFeaturesCommand(enabled ? "enable" : "disable", "multi_agent_v2", env, validate));
+      const transitionError = runRouteV2Transition({
+        requestedFlag, wantsThreads, threadLimit: wantsThreads ? body.maxConcurrentThreadsPerSession as number : undefined,
+        selectsV2: currentPlan.selectsV2, needsMirrorSync: currentPlan.needsMirrorSync, preferV2Discovery: multiAgentPinsAllV2(config), heldWriteLock,
+        isMultiAgentV2Enabled, transitionMultiAgentV2, toggle, warnings,
+      });
+      if (transitionError) return transitionError;
       if (wantsMode) {
         if (mode === "default") deleteConfigTopLevelKey(config, "multiAgentMode");
         else config.multiAgentMode = mode;
@@ -357,27 +433,7 @@ if (url.pathname === "/api/v2" && req.method === "PUT") {
       }
     }
   }
-  const enabled = isMultiAgentV2Enabled();
-  return jsonResponse({
-    ok: true,
-    enabled,
-    agentsMaxThreadsConflict: enabled && hasAgentsMaxThreads(),
-    maxConcurrentThreadsPerSession: getLogicalMaxThreads(),
-    multiAgentMode: resolveMultiAgentMode(config),
-    multiAgentSurfaceAdvisory: multiAgentSurfaceAdvisory(config),
-    keepNativeChatGptOnV1: config.keepNativeChatGptOnV1 === true,
-    multiAgentModeByModel: Object.fromEntries(resolveMultiAgentModeByModel(config)),
-    plaintextAgentMessagesEnabled: isPlaintextV2AgentMessagesEnabled(config),
-    supportsPlaintextV2Mode: true,
-    agentsEnabled: getAgentsEnabled(),
-    agentsMaxDepth: getAgentsMaxDepth(),
-    subagentDeveloperInstructions: getSubagentDeveloperInstructions(),
-    multiAgentModeHintText: getMultiAgentModeHintText(),
-    multiAgentModeHintRecommendation: MULTI_AGENT_MODE_HINT_RECOMMENDATION,
-    agentsMaxDepthAppliesWhenV2Disabled: !enabled && resolveMultiAgentMode(config) !== "v2-plaintext",
-    warnings,
-    catalogRefresh,
-  });
+  return jsonResponse({ ok: true, ...v2StatePayload(config, features), warnings, catalogRefresh });
 }
 
 // default_mode_request_user_input feature toggle (Codex Auth page). GET reads the

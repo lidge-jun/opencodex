@@ -170,6 +170,18 @@ describe("image turns that overlap", () => {
       const event = (value: { type: string } & Record<string, unknown>) =>
         encoder.encode("event: " + value.type + "\ndata: " + JSON.stringify(value) + "\n\n");
       const item = { id: "msg_" + id, type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "ok", annotations: [] }] };
+      if (request.url.endsWith("/chat/completions")) {
+        const chunk = (delta: object, finish_reason: string | null) => encoder.encode("data: " + JSON.stringify({
+          id, object: "chat.completion.chunk", created: 1, model: "fixture", choices: [{ index: 0, delta, finish_reason }],
+        }) + "\n\n");
+        return new Response(new ReadableStream<Uint8Array>({ async start(controller) {
+          controller.enqueue(chunk({ role: "assistant", content: "ok" }, null));
+          await new Promise<void>(resolve => { held.push(resolve); });
+          controller.enqueue(chunk({}, "stop"));
+          controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+          controller.close();
+        } }), { headers: { "content-type": "text/event-stream" } });
+      }
       return new Response(new ReadableStream<Uint8Array>({ async start(controller) {
         controller.enqueue(event({ type: "response.created", response: { id, object: "response", status: "in_progress", output: [] } }));
         controller.enqueue(event({ type: "response.output_item.added", output_index: 0, item: { ...item, status: "in_progress", content: [] } }));
@@ -183,12 +195,13 @@ describe("image turns that overlap", () => {
     const home = mkdtempSync(join(tmpdir(), "ocx-image-memory-"));
     roots.push(home);
     process.env.OPENCODEX_HOME = home;
+    const provider = {
+      adapter: "openai-responses", baseUrl: "http://127.0.0.1:" + upstream.port + "/v1", authMode: "key" as const, apiKey: "fixture-key",
+      allowPrivateNetwork: true, liveModels: false, models: ["fixture"], modelInputModalities: { fixture: ["text", "image"] },
+    };
     saveConfig({
       ...getDefaultConfig(), port: 0, hostname: "127.0.0.1", defaultProvider: "fixture", websockets: true, codexAutoStart: false,
-      providers: { fixture: {
-        adapter: "openai-responses", baseUrl: "http://127.0.0.1:" + upstream.port + "/v1", authMode: "key", apiKey: "fixture-key",
-        allowPrivateNetwork: true, liveModels: false, models: ["fixture"], modelInputModalities: { fixture: ["text", "image"] },
-      } },
+      providers: { fixture: provider, translated: { ...provider, adapter: "openai-chat" } },
       combos: { images: { strategy: "failover", targets: [{ provider: "fixture", model: "fixture" }] } },
     });
     server = startServer(0);
@@ -281,20 +294,53 @@ describe("image turns that overlap", () => {
     socket.close();
   }, 30_000);
 
+  const live = () => { Bun.gc(true); return heapStats().extraMemorySize; };
+  async function heldCopies(before: number, body: number): Promise<number> {
+    let copies = Infinity;
+    for (let i = 0; i < 40 && copies >= 1.5; i++) { await Bun.sleep(25); copies = (live() - before) / body; }
+    return copies;
+  }
+
+  test.each([
+    ["a combo", "/v1/responses", "combo/images"],
+    ["the Chat bridge", "/v1/chat/completions", "fixture/fixture"],
+    ["a translated adapter", "/v1/responses", "translated/fixture"],
+  ])("a running HTTP turn through %s holds one copy of the image request", async (_route, path, model) => {
+    const turn = async (bytes: number) => {
+      const image = "data:image/png;base64," + "iVBO".repeat(bytes / 4);
+      const response = await fetch(new URL(path, server.url), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify(path === "/v1/responses"
+          ? { model, stream: true, store: false, input: [{ type: "message", role: "user", content: [{ type: "input_image", image_url: image }] }] }
+          : { model, stream: true, messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: image } }] }] }),
+      });
+      expect(response.status).toBe(200);
+      return response;
+    };
+    const finish = async (response: Response) => {
+      held.pop()!();
+      expect(await response.text()).toMatch(/response\.completed|\[DONE\]/);
+    };
+    await finish(await turn(4));
+    const before = live();
+    const body = 24 * MIB;
+    const running = await turn(body);
+    expect(received.at(-1)).toBeGreaterThan(body);
+    expect(await heldCopies(before, body)).toBeLessThan(1.5);
+    await finish(running);
+  }, 30_000 /* Full collections over a 24 MiB turn are slow on shared runners. */);
+
   test("a running WebSocket turn releases the serialized image request while streaming", async () => {
     const socket = await openSocket();
     const warm = send(socket, create(0));
     await settled(() => held.length === 1);
     held.pop()!();
     await warm;
-    const live = () => { Bun.gc(true); return heapStats().extraMemorySize; };
     const before = live();
     const body = 24 * MIB;
     const done = send(socket, create(body));
     await settled(() => held.length === 1);
-    let copies = Infinity;
-    for (let i = 0; i < 40 && copies >= 1.5; i++) { await Bun.sleep(25); copies = (live() - before) / body; }
-    expect(copies).toBeLessThan(1.5);
+    expect(await heldCopies(before, body)).toBeLessThan(1.5);
     held.pop()!();
     await done;
     socket.close();

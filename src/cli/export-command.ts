@@ -28,6 +28,8 @@
  */
 import { writeFileSync } from "node:fs";
 import { loadConfig } from "../config";
+import { supportsAliasModelNames } from "../clients/config-export/model-names";
+import { captureCatalogInference, KEYLESS_EXPORT_HINT } from "../clients/config-export/inference";
 import { ClientPathError } from "../clients/client-path";
 import {
   EXPORT_CLIENTS,
@@ -177,45 +179,58 @@ export async function handleExportCommand(argv: string[], deps: ExportCommandDep
 
     const spec = EXPORT_CLIENTS[client];
     const root = await runtimeBaseUrl(deps);
+    // Resolve the human-facing destination BEFORE writing anything. A client whose
+    // config location cannot be determined (a relative override, or ZCode bootstrap
+    // settings naming an unknown data root) still exports the document: the export
+    // writes nothing into the client and the destination is advisory text.
+    let destination: string;
+    let advisory = false;
+    try {
+      destination = spec.destination(process.env);
+    } catch (error) {
+      if (!(error instanceof ClientPathError)) throw error;
+      advisory = true;
+      destination = `unknown (${error.message})`;
+    }
+
     let built: { document: unknown; text: string };
-    if (modelNames !== undefined || client === "pi" || client === "t3code" || client === "github-copilot-app" || client === "github-copilot" || client === "gemini-cli" || client === "raycast" || client === "droid" || client === "qoder" || client === "qoder-cn" || client === "workbuddy" || client === "workbuddy-ai") {
+    let hint = spec.exportHint;
+    if (modelNames !== undefined || (spec.loopbackOnly && !supportsAliasModelNames(client))) {
       // The dial address alone cannot distinguish a wildcard authenticated bind
       // from loopback. Let the live server resolve its admission/listener policy;
       // saved config can differ from the process serving this request.
-      const passive = client === "hermes" || client === "commandcode";
-      const query = `client=${client}${passive ? "&preview=1" : ""}${modelNames === undefined ? "" : `&modelNames=${modelNames}`}`;
+      const preview = modelNames === undefined ? "" : `&preview=1&modelNames=${modelNames}`;
+      const query = `client=${client}${advisory ? "&advisoryDestination=1" : ""}${preview}`;
       const exported = await runtimeRequest<{
-        client: string; format: string; config: unknown; text: string;
-      }>(`/api/client-config?${query}`, {}, { ...deps, baseUrl: root });
+        client: string; format: string; config: unknown; text: string; keylessInference?: boolean;
+      }>(`/api/client-config?${query}`, { redirect: "error" }, { ...deps, baseUrl: root });
       if (!exported || exported.client !== client || exported.format !== spec.format
         || typeof exported.text !== "string" || exported.config === undefined) {
         throw new RuntimeApiError(`Management API returned an unexpected ${client} export payload.`, 502, null);
       }
+      if (spec.loopbackOnly && exported.keylessInference !== true) {
+        throw new RuntimeApiError("The proxy did not confirm a keyless listener. Upgrade or restart the proxy before exporting.", 502, null);
+      }
+      if (exported.keylessInference === true && spec.apiKeyEnv) hint = KEYLESS_EXPORT_HINT;
       built = { document: exported.config, text: exported.text };
     } else {
-      const rows = await runtimeRequest<OpencodeProxyModelRow[]>("/api/models", {}, { ...deps, baseUrl: root });
+      const listener = captureCatalogInference(deps.fetchImpl ?? fetch);
+      const rows = await runtimeRequest<OpencodeProxyModelRow[]>("/api/models", {}, { ...deps, baseUrl: root, fetchImpl: listener.fetchImpl });
       if (!Array.isArray(rows)) {
         throw new RuntimeApiError("Management API returned an unexpected /api/models payload.", 502, rows);
       }
       // Discovery can persist selection; preserve the existing exporters' flow.
       const config = (deps.configImpl ?? loadConfig)();
       const models = exportModelsFromProxyRows(rows, config);
-      built = buildClientConfigText(client, { baseUrl: proxyV1BaseUrl(root), models, config });
+      const target = listener.resolve(proxyV1BaseUrl(root));
+      if (spec.loopbackOnly && !target.keylessInference) {
+        throw new RuntimeApiError(`${client} requires a confirmed keyless listener (non_loopback).`, 400, null);
+      }
+      if (target.keylessInference && spec.apiKeyEnv) hint = KEYLESS_EXPORT_HINT;
+      built = buildClientConfigText(client, { ...target, models, config });
     }
     const clientConfig = built.document;
     const text = built.text;
-
-    // Resolve the human-facing destination BEFORE writing anything. A client whose
-    // config location cannot be determined (a relative override, or ZCode bootstrap
-    // settings naming an unknown data root) still exports the document: the export
-    // writes nothing into the client and the destination is advisory text.
-    let destination: string;
-    try {
-      destination = spec.destination(process.env);
-    } catch (error) {
-      if (!(error instanceof ClientPathError)) throw error;
-      destination = `unknown (${error.message})`;
-    }
 
     // Every serializer already ends with exactly one newline.
     if (out !== undefined) writeExport(out, text, force);
@@ -234,7 +249,7 @@ export async function handleExportCommand(argv: string[], deps: ExportCommandDep
       ...(out !== undefined ? [`Wrote ${out}`] : []),
       `Destination: ${destination}`,
       client === "github-copilot-app" ? "Reference only; this JSON is not a SQLite database." : "Merge this generated configuration into that file; do not replace it.",
-      `Before launching: ${spec.exportHint}`,
+      `Before launching: ${hint}`,
       `${modelCount} model${modelCount === 1 ? "" : "s"}; ${modelsWithoutLimits} omit context limits (the client applies its own defaults).`,
     ]);
   });

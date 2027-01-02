@@ -676,8 +676,8 @@ test("large image chat-completions request remains within its bounded replay bud
   }
 });
 
-test("chat-completions replay copy overflow returns JSON 413", async () => {
-  saveConfig(mockConfig("http://127.0.0.1:1/v1"));
+test.each([{}, { adapter: "openai-responses" }])("chat-completions replay copy overflow returns JSON 413", async overrides => {
+  saveConfig(mockConfig("http://127.0.0.1:1/v1", overrides));
   const server = startServer(0);
   try {
     const response = await fetch(new URL("/v1/chat/completions", server.url), {

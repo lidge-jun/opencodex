@@ -1,4 +1,4 @@
-import { canonicalizeReasoningEfforts } from "../../reasoning-effort";
+import { canonicalizeListedReasoningLevels, canonicalizeReasoningEfforts } from "../../reasoning-effort";
 import { knownReasoningSupport, type OpencodeCatalogModel } from "./contracts";
 
 type ReasoningMetadata = Pick<OpencodeCatalogModel, "reasoningEfforts" | "defaultReasoningEffort"
@@ -56,6 +56,14 @@ export function exportDefaultReasoningEffort(model: ReasoningMetadata, readable:
   return efforts === undefined || efforts.includes(effort) ? effort : undefined;
 }
 
+export function thinkingLevelMap(efforts: readonly string[]): Record<string, string | null> {
+  const level = (key: string) => efforts.includes(key) ? key : null;
+  return {
+    off: level("none"), minimal: level("minimal"), low: level("low"), medium: level("medium"),
+    high: level("high"), xhigh: level("xhigh"), max: level("max") ?? level("ultra"),
+  };
+}
+
 export type LegacyEffortVariant = { reasoningEffort: string } | { disabled: true };
 
 /** Shared V1-family controls. A disabled-only map suppresses client-invented effort ladders. */
@@ -65,11 +73,11 @@ export function legacyReasoningMetadata(model: OpencodeCatalogModel): {
   interleaved?: { field: "reasoning_content" };
   variants?: Record<string, LegacyEffortVariant>;
 } {
-  const efforts = exportReasoningEfforts(model);
+  const efforts = exportReasoningEfforts(model, canonicalizeListedReasoningLevels);
   const reasoning = model.supportsReasoning ?? knownReasoningSupport({
     ...model, reasoningEfforts: efforts,
   });
-  const defaultEffort = exportDefaultReasoningEffort(model);
+  const defaultEffort = exportDefaultReasoningEffort(model, canonicalizeListedReasoningLevels);
   // Both legacy runtimes merge generated variants with config, then filter disabled IDs.
   // An unrelated sentinel leaves their generated choices alive. Disable the actual IDs
   // instead (live-tested on Kilo 7.8.3, checked against stock OpenCode V1's merge).

@@ -187,10 +187,8 @@ export function createKiroAdapter(provider: OcxProviderConfig): ProviderAdapter 
     }
     return {
       request: {
-        url: kiroRuntimeEndpoint(provider, region),
-        method: "POST",
-        headers,
-        body,
+        url: kiroRuntimeEndpoint(provider, region), method: "POST", headers, body,
+        ...(built.reasoningLog ? { reasoningLog: built.reasoningLog } : {}),
         usageLog: { inputTokens: estimateKiroLogInputTokens(parsed), estimated: true },
       },
       nameMap: built.nameMap,

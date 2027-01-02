@@ -14,6 +14,7 @@ import { fitAcpImages } from "../acp-core/images";
 import type { AcpToolBatcher } from "../acp-core/capture-turn";
 import type { StagedCursorTools } from "../cursor-acp/client-tools";
 import type { IncomingMeta } from "../base";
+import { defaultReasoningLogForNewLevel } from "../reasoning-controls";
 import { patchAcpConfigOptionValue } from "../acp-core/config-options";
 import {
   MAX_ACP_LINE_BYTES,
@@ -213,6 +214,7 @@ async function prepareGrokPrompt(ctx: GrokTurnCtx): Promise<void> {
       params.incoming.beforePhysicalSend?.();
       if (permit && !permit.use()) return refuseGrok(ctx, new SendBudgetExhaustedError());
       ctx.promptSent = true;
+      params.incoming.onReasoningLog?.(defaultReasoningLogForNewLevel(params.parsed.options.reasoning));
       params.incoming.onPhysicalSend?.({ ordinal: 1 });
       ctx.stage = { name: "prompt", id };
       if (!writeJsonRpcFrame(params.child, promptFrame)) {

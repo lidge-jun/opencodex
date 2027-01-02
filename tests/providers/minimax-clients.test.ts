@@ -106,12 +106,12 @@ describe("MiniMax Code client config", () => {
         namespaced: "mock/reasoning",
         provider: "mock",
         id: "reasoning",
-        reasoningEfforts: ["max", "none", "unsupported", "minimal", "low", "high", "low"],
+        reasoningEfforts: ["max", "none", "Bad Name", "minimal", "low", "high", "low", "future"],
       }],
     }) as McodeGeneratedConfig;
 
     expect(document.custom_provider[OPENCODE_PROVIDER_ID]!.models["mock/reasoning"]).toEqual({
-      thinking: { effortOptions: ["minimal", "low", "high", "max"] },
+      thinking: { effortOptions: ["minimal", "low", "high", "max", "future"] },
     });
   });
 

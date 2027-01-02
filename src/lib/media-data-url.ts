@@ -19,6 +19,7 @@ export type ParsedMediaDataUrl =
     decodedBytes?: number;
   };
 
+const IS_BASE64 = Uint8Array.from({ length: 128 }, (_, code) => Number(sextet(code) >= 0));
 const TOKEN = "[A-Za-z0-9!#$&^_.+-]+";
 const HEADER = new RegExp(`^(${TOKEN}/${TOKEN})((?:;${TOKEN}=${TOKEN})*);base64$`, "i");
 export function parseMediaDataUrl(url: string, options: { maxBytes?: number } = {}): ParsedMediaDataUrl {
@@ -44,8 +45,18 @@ export function parseMediaDataUrl(url: string, options: { maxBytes?: number } = 
   const decodedBytes = (length / 4) * 3 - padding;
   if (options.maxBytes !== undefined && decodedBytes > options.maxBytes) return { ok: false, reason: "too_large", decodedBytes };
   const end = url.length - padding;
-  for (let i = start; i < end; i++) {
-    if (sextet(url.charCodeAt(i)) < 0) return { ok: false, reason: "malformed_payload", decodedBytes };
+  let i = start;
+
+  // Check one base64 quantum per branch. An out-of-range lookup becomes zero under bitwise AND.
+  for (; i + 4 <= end; i += 4) {
+    const valid = IS_BASE64[url.charCodeAt(i)] & IS_BASE64[url.charCodeAt(i + 1)]
+      & IS_BASE64[url.charCodeAt(i + 2)] & IS_BASE64[url.charCodeAt(i + 3)];
+
+    if (!valid) return { ok: false, reason: "malformed_payload", decodedBytes };
+  }
+
+  for (; i < end; i++) {
+    if (!IS_BASE64[url.charCodeAt(i)]) return { ok: false, reason: "malformed_payload", decodedBytes };
   }
   // Canonical: the bits a padded final quantum leaves unused must be zero, or the payload decodes
   // to the same bytes as a different string and would not survive a re-encode.

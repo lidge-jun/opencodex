@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use http_body_util::{BodyExt, Limited};
+use bytes::Bytes;
+use http_body::Body;
+use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use hyper::header::{CONTENT_TYPE, HOST, ORIGIN};
 use hyper::server::conn::http1;
@@ -17,6 +19,7 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use crate::config::MAX_REQUEST_BODY_BYTES;
 use crate::dashboard::{
     handle_combos, handle_config, handle_models, handle_providers, handle_settings,
     handle_system_health,
@@ -35,7 +38,6 @@ use crate::state::{HostState, USAGE_READ_FLUSH_TIMEOUT, USAGE_SHUTDOWN_FLUSH_TIM
 use crate::turn::handle_post_responses;
 use crate::turn_guard::{apply_data_plane_cors_headers, error_with_request_id};
 
-const MAX_REQUEST_BODY_BYTES: usize = 32 * 1024 * 1024;
 const MAX_CONCURRENT_CONNECTIONS: usize = 256;
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(15);
 const REQUEST_BODY_READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -386,6 +388,40 @@ fn handle_data_plane_preflight(state: &HostState) -> Response<RespBody> {
     resp
 }
 
+enum BodyError {
+    TooLarge,
+    Busy,
+    Read,
+}
+
+async fn read_request_body(
+    mut body: Incoming,
+    budget: &Semaphore,
+) -> Result<(Bytes, tokio::sync::SemaphorePermit<'_>), BodyError> {
+    let declared = body.size_hint().exact().unwrap_or(0);
+    if declared > MAX_REQUEST_BODY_BYTES as u64 {
+        return Err(BodyError::TooLarge);
+    }
+    let reserve = |bytes| budget.try_acquire_many(bytes).map_err(|_| BodyError::Busy);
+    let mut permit = reserve(declared as u32)?;
+    let mut bytes = Vec::new();
+    while let Some(frame) = body.frame().await {
+        let frame = frame.map_err(|_| BodyError::Read)?;
+        let Some(data) = frame.data_ref() else {
+            continue;
+        };
+        if data.len() > MAX_REQUEST_BODY_BYTES - bytes.len() {
+            return Err(BodyError::TooLarge);
+        }
+        let size = bytes.len() + data.len();
+        if size > permit.num_permits() {
+            permit.merge(reserve((size - permit.num_permits()) as u32)?);
+        }
+        bytes.extend_from_slice(data);
+    }
+    Ok((Bytes::from(bytes), permit))
+}
+
 async fn handle_data_plane_responses(
     state: Arc<HostState>,
     req: Request<Incoming>,
@@ -408,29 +444,28 @@ async fn handle_data_plane_responses(
             "Content-Type must be application/json",
         )
     } else {
-        let limited = Limited::new(req.into_body(), MAX_REQUEST_BODY_BYTES);
-        match tokio::time::timeout(REQUEST_BODY_READ_TIMEOUT, limited.collect()).await {
-            Ok(Ok(c)) => handle_post_responses(state, c.to_bytes()).await,
-            Ok(Err(err)) => {
-                let req_id = state.next_request_id();
-                if err
-                    .downcast_ref::<http_body_util::LengthLimitError>()
-                    .is_some()
-                {
-                    error_with_request_id(
+        let read = read_request_body(req.into_body(), &state.request_bytes);
+        match tokio::time::timeout(REQUEST_BODY_READ_TIMEOUT, read).await {
+            Ok(Ok((body, _permit))) => handle_post_responses(Arc::clone(&state), body).await,
+            Ok(Err(error)) => {
+                let (status, kind, message) = match error {
+                    BodyError::TooLarge => (
                         StatusCode::PAYLOAD_TOO_LARGE,
-                        &req_id,
                         "payload_too_large",
                         "Request body exceeds maximum size",
-                    )
-                } else {
-                    error_with_request_id(
+                    ),
+                    BodyError::Busy => (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "server_overloaded",
+                        "Request body capacity exhausted",
+                    ),
+                    BodyError::Read => (
                         StatusCode::BAD_REQUEST,
-                        &req_id,
                         "invalid_request_error",
                         "Failed to read request body",
-                    )
-                }
+                    ),
+                };
+                error_with_request_id(status, &state.next_request_id(), kind, message)
             }
             Err(_) => {
                 let req_id = state.next_request_id();

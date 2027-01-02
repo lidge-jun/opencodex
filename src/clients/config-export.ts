@@ -42,7 +42,8 @@ export { droidHomeDir, droidConfigPath, buildDroidClientConfig, summarizeDroid, 
 export type { DroidModelEntry, DroidGeneratedConfig } from "./config-export/droid";
 
 import type { ExportModel, OpencodeLaunchEnv, ExportContext, PiModelEntry, ManagedContribution, ManagedFragment, ExportClientId, ExportClientSpec } from "./config-export/contracts";
-import { filterDirectModeBareNative, isBareNativeRow } from "./config-export/contracts";
+import { exportReasoningEfforts, thinkingLevelMap } from "./config-export/reasoning-metadata";
+import { filterDirectModeBareNative, isBareNativeRow, knownReasoningSupport } from "./config-export/contracts";
 export { filterDirectModeBareNative, isBareNativeRow } from "./config-export/contracts";
 import {
   buildOpencodeClientConfig,
@@ -68,7 +69,7 @@ export {
   opencodeV2ProviderBlock,
 } from "./config-export/opencode";
 import { OPENCODE_PROVIDER_ID, PI_API_DIALECT, LOOPBACK_API_KEY_PLACEHOLDER, HERMES_API_KEY_ENV_REF, OPENCLAW_API_KEY_ENV_REF, OPENCODE_API_KEY_ENV, HERMES_API_KEY_ENV, OPENCLAW_API_KEY_ENV, KILO_API_KEY_ENV } from "./config-export/constants";
-import { exportModelLabel, authoritativeContextWindow, outputBudgetFor, inputBudgetFor, normalizeExportModels, inputModalitiesForClient, proxyAdmissionHeaders, singleFragment } from "./config-export/model-metadata";
+import { exportModelLabel, authoritativeContextWindow, knownOutputBudget, outputBudgetFor, inputBudgetFor, normalizeExportModels, inputModalitiesForClient, proxyAdmissionHeaders, singleFragment } from "./config-export/model-metadata";
 import { buildOmpClientConfig, summarizeOmp, buildOmpContribution } from "./config-export/omp";
 import { dshExportSpec } from "./config-export/dsh-profiles";
 import { buildMcodeClientConfig, summarizeMcode, buildMcodeContribution } from "./config-export/mcode";
@@ -429,7 +430,8 @@ export interface HermesGeneratedConfig {
   providers: Record<string, HermesProviderBlock>;
 }
 
-export interface OpenclawModelEntry {
+export interface OpenclawModelEntry extends Pick<PiModelEntry, "thinkingLevelMap" | "maxTokens"> {
+  reasoning?: boolean;
   id: string;
   name: string;
   contextWindow?: number;
@@ -548,18 +550,7 @@ function buildPiClientConfig(ctx: ExportContext, options: PiExportOptions = {}):
     };
     if (Array.isArray(model.reasoningEfforts) && model.reasoningEfforts.length > 0) {
       entry.reasoning = true;
-      const efforts = model.reasoningEfforts;
-      entry.thinkingLevelMap = {
-        // pi's off level maps to the declared `none` sentinel (the proxy omits the
-        // reasoning parameter for it); hidden when the ladder does not declare none.
-        off: efforts.includes("none") ? "none" : null,
-        minimal: efforts.includes("minimal") ? "minimal" : null,
-        low: efforts.includes("low") ? "low" : null,
-        medium: efforts.includes("medium") ? "medium" : null,
-        high: efforts.includes("high") ? "high" : null,
-        xhigh: efforts.includes("xhigh") ? "xhigh" : null,
-        max: efforts.includes("max") ? "max" : efforts.includes("ultra") ? "ultra" : null,
-      };
+      entry.thinkingLevelMap = thinkingLevelMap(model.reasoningEfforts);
     }
     const context = authoritativeContextWindow(model.contextWindow);
     if (context !== undefined) {
@@ -609,12 +600,12 @@ function buildHermesClientConfig(ctx: ExportContext): HermesGeneratedConfig {
       ? { supports_vision: declared.includes("image") }
       : {};
   }
-  const headers = proxyAdmissionHeaders(ctx.config, HERMES_API_KEY_ENV_REF);
+  const headers = proxyAdmissionHeaders(ctx, HERMES_API_KEY_ENV_REF);
   return {
     providers: {
       [OPENCODE_PROVIDER_ID]: {
         api: ctx.baseUrl,
-        api_key: HERMES_API_KEY_ENV_REF,
+        api_key: ctx.keylessInference ? LOOPBACK_API_KEY_PLACEHOLDER : HERMES_API_KEY_ENV_REF,
         api_mode: "chat_completions",
         session_affinity_header: "session-id",
         discover_models: false,
@@ -630,22 +621,28 @@ function buildOpenclawClientConfig(ctx: ExportContext): OpenclawGeneratedConfig 
     const name = exportModelLabel(model);
     if (containsEnvInterpolation(model.namespaced) || containsEnvInterpolation(name)) return [];
     const context = authoritativeContextWindow(model.contextWindow);
+    const reasoning = knownReasoningSupport(model);
+    const efforts = exportReasoningEfforts(model);
+    const output = knownOutputBudget(context, model);
     const input = [...new Set(model.inputModalities?.filter(value => ["text", "image", "video", "audio"].includes(value)))];
     return [{
       id: model.namespaced,
       name,
       ...(context !== undefined ? { contextWindow: context } : {}),
+      ...(reasoning !== undefined ? { reasoning } : {}),
+      ...(reasoning && efforts?.length ? { thinkingLevelMap: thinkingLevelMap(efforts) } : {}),
+      ...(output !== undefined ? { maxTokens: output } : {}),
       ...(input.length > 0 ? { input } : {}),
     }];
   });
-  const headers = proxyAdmissionHeaders(ctx.config, OPENCLAW_API_KEY_ENV_REF);
+  const headers = proxyAdmissionHeaders(ctx, OPENCLAW_API_KEY_ENV_REF);
   return {
     models: {
       mode: "merge",
       providers: {
         [OPENCODE_PROVIDER_ID]: {
           baseUrl: ctx.baseUrl,
-          apiKey: OPENCLAW_API_KEY_ENV_REF,
+          apiKey: ctx.keylessInference ? LOOPBACK_API_KEY_PLACEHOLDER : OPENCLAW_API_KEY_ENV_REF,
           api: "openai-completions",
           models,
           ...(headers ? { headers } : {}),

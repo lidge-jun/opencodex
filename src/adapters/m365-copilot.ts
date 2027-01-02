@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ProviderAdapter, IncomingMeta, AdapterRequest } from "./base";
+import { defaultReasoningLogForNewLevel } from "./reasoning-controls";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../types";
 import { namespacedToolName } from "../types";
 import { createOpenAIChatAdapter } from "./openai-chat";
@@ -256,6 +257,7 @@ export function createM365CopilotAdapter(provider: OcxProviderConfig, deps: { tu
               try { used = admission.permit.use(); } finally { if (!used) admission.permit.release(); }
               if (!used) throw new SendBudgetExhaustedError(providerErrorDestinationLabel("m365-copilot"));
             }
+            incoming.onReasoningLog?.(defaultReasoningLogForNewLevel(parsed.options.reasoning));
             incoming.onPhysicalSend?.({ ordinal: 1 });
           },
         });

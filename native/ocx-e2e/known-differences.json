@@ -2,25 +2,6 @@
   "v": 1,
   "groups": [
     {
-      "id": "overload-status",
-      "reason": "ocx-host answers HTTP 200 with an event stream when every provider of a combo is overloaded, and reports the failure inside it. The TypeScript engine answers HTTP 503 with a JSON error. A client that reads the status code takes the failure for a success.",
-      "owner": "@lidge-jun",
-      "expires": "2027-02-15",
-      "differences": [
-        "R09 down.events|/client/t3/body|missing",
-        "R09 down.events|/client/t3/done|0|44|extra ts=absent rust=e319d5efcec2",
-        "R09 down.events|/client/t3/ends/0|0|5|extra ts=absent rust=4d01709fcd59",
-        "R09 down.events|/client/t3/ends/1|0|15|extra ts=absent rust=65f0e3fe6fab",
-        "R09 down.events|/client/t3/ends/2|0|6|extra ts=absent rust=4e0fdea07b2e",
-        "R09 down.events|/client/t3/events|0|2056|extra ts=absent rust=e73d402ad8c7",
-        "R09 down.events|/client/t3/headers/cache-control|0|22|extra ts=absent rust=e8bca9d983c8",
-        "R09 down.events|/client/t3/headers/content-type|0|16|value ts=86e656fac293 rust=3252331b99e5",
-        "R09 down.events|/client/t3/headers/x-ratelimit-remaining-requests|0|1|extra ts=absent rust=98089e6d36f7",
-        "R09 down.events|/client/t3/status|0|0|value ts=7182dd431b5c rust=27badc983df1",
-        "R09 usage.row|/management/logs/2/closeReason|0|-2|value ts=31840cdde78d rust=c34e20c40cc2"
-      ]
-    },
-    {
       "id": "connection-reuse",
       "reason": "ocx-host opens a new connection for every provider request. It has to reuse open ones, as the TypeScript engine does.",
       "owner": "@lidge-jun",
@@ -176,7 +157,7 @@
     },
     {
       "id": "dashboard-headers",
-      "reason": "ocx-host sends no CORS, Content-Security-Policy, X-Frame-Options and Vary headers with dashboard answers. It adds Cache-Control and names no charset in its Content-Type.",
+      "reason": "ocx-host sends no CORS, Content-Security-Policy, X-Frame-Options and Vary headers with dashboard answers. It also omits x-opencodex-inference on admin GET /api/models. It adds Cache-Control and names no charset in its Content-Type.",
       "owner": "@lidge-jun",
       "expires": "2027-03-20",
       "differences": [
@@ -217,6 +198,7 @@
         "R10 state.diff|/dashboard/reads/GET ~1api~1models (admin)/headers/content-security-policy|missing",
         "R10 state.diff|/dashboard/reads/GET ~1api~1models (admin)/headers/vary|missing",
         "R10 state.diff|/dashboard/reads/GET ~1api~1models (admin)/headers/x-frame-options|missing",
+        "R10 state.diff|/dashboard/reads/GET ~1api~1models (admin)/headers/x-opencodex-inference|missing",
         "R10 state.diff|/dashboard/reads/GET ~1api~1models/headers/access-control-allow-headers|missing",
         "R10 state.diff|/dashboard/reads/GET ~1api~1models/headers/access-control-allow-methods|missing",
         "R10 state.diff|/dashboard/reads/GET ~1api~1models/headers/access-control-allow-origin|missing",

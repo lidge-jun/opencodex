@@ -105,7 +105,7 @@ export async function serveDiscoveredModels(
     }
     throw error;
   }
-  const { accountBoundNativeOpenAiSlugsBySelector, configuredNativeAliasSlugs, desktopAllowlistSuppressedNativeSlugs, disabledNativeSlugs, exactComboCatalogSlugs, NATIVE_OPENAI_MODELS, nativeContextLimits, nativeInputModalities, nativeOpenAiContextWindow, nativeOpenAiMaxOutputTokens, nativeOpenAiContextTier, nativeOpenAiSlugs, nativeReasoningEfforts, nativeDefaultReasoningEffort, shouldIncludeAccountBoundNativeOpenAi, shouldIncludeNativeOpenAi, uniqueCatalogModelsForRawPublicList, visibleCodexAccountSelectors, visibleNativeSlugs, desktopVisibleNativeSlugs } = await import("../../codex/catalog");
+  const { accountBoundNativeOpenAiSlugsBySelector, configuredNativeAliasSlugs, desktopAllowlistSuppressedNativeSlugs, disabledNativeSlugs, exactComboCatalogSlugs, NATIVE_OPENAI_MODELS, nativeContextLimits, nativeInputModalities, nativeOpenAiContextWindow, nativeOpenAiMaxOutputTokens, nativeOpenAiMaxInputTokens, nativeOpenAiContextTier, nativeOpenAiSlugs, nativeReasoningEfforts, nativeDefaultReasoningEffort, shouldIncludeAccountBoundNativeOpenAi, shouldIncludeNativeOpenAi, uniqueCatalogModelsForRawPublicList, visibleCodexAccountSelectors, visibleNativeSlugs, desktopVisibleNativeSlugs } = await import("../../codex/catalog");
   const { ACCOUNT_GATED_NATIVE_OPENAI_MODELS } = await import("../../codex/catalog/native-models");
   const includeNativeOpenAi = shouldIncludeNativeOpenAi(config);
   const includeAccountBoundNativeOpenAi = shouldIncludeAccountBoundNativeOpenAi(config);
@@ -211,7 +211,7 @@ export async function serveDiscoveredModels(
         // GPT-5.6) so the client can pick per request; without a tier, the effective
         // window is the only value.
         ...nativeContextInput(metadataId),
-        maxOutputTokens: nativeOpenAiMaxOutputTokens(metadataId),
+        maxInputTokens: nativeOpenAiMaxInputTokens(metadataId, nativeLimits), maxOutputTokens: nativeOpenAiMaxOutputTokens(metadataId),
         inputModalities: nativeInputModalities(metadataId),
       }),
     });
@@ -312,7 +312,7 @@ export async function serveDiscoveredModels(
         reasoningEfforts: m.reasoningEfforts,
         // Use the post-cap window; the raw contextCap can exceed a model's real window.
         contextWindow: m.contextWindow,
-        maxOutputTokens: m.maxOutputTokens,
+        maxInputTokens: m.maxInputTokens, maxOutputTokens: m.maxOutputTokens,
         inputModalities: m.inputModalities,
       }),
     };

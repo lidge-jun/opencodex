@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { readIngressJsonBody } from "../../src/server/internal-json-request";
 import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import { executeComboResponses } from "../../src/server/responses/core-combo";
@@ -80,7 +81,7 @@ async function run(config: OcxConfig, decisionReply: (seen: Seen) => Response, p
   const targets: Array<Record<string, unknown>> = [];
   const dispatchers: ResponsesDispatchers = {
     async handleResponses(request, _config, _logCtx, options) {
-      const body = await request.json() as Record<string, unknown>;
+      const body = await readIngressJsonBody(request, undefined, Number.MAX_SAFE_INTEGER) as Record<string, unknown>;
       if (options?.internalDecisionCall) {
         const seen = { body, headers: request.headers, options };
         decisions.push(seen);

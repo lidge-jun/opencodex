@@ -7,6 +7,7 @@
       "at": [
         "/client/*/headers/access-control-allow-origin",
         "/dashboard/reads/*/headers/access-control-allow-origin",
+        "/dashboard/reads/GET ~1api~1models (admin)/headers/x-opencodex-inference",
         "/client/*/headers/access-control-allow-origin/*",
         "/dashboard/reads/GET ~1healthz*/body/port",
         "/dashboard/reads/GET ~1readyz/body/port",

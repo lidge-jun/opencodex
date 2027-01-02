@@ -15,6 +15,7 @@
  * carries opencode's documented `{env:VAR}` reference and the real value is passed
  * only through the child process environment.
  */
+import { captureCatalogInference } from "../clients/config-export/inference";
 import { negotiateBeforeLaunch } from "../server/runtime-discovery";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -23,6 +24,7 @@ import { dirname, join } from "node:path";
 import { loadConfig } from "../config";
 import {
   OPENCODE_API_KEY_ENV,
+  LOOPBACK_API_KEY_PLACEHOLDER,
   OPENCODE_CONFIG_SCHEMA,
   OPENCODE_PROVIDER_BLOCK_DEFAULT_CONFIG,
   OPENCODE_PROVIDER_ID,
@@ -180,20 +182,9 @@ function opencodeLaunchCatalog(
       contextWindow: nativeContextWindow(id),
     })),
     ...routedModels.map(model => ({
+      ...model,
       namespaced: opencodeModelKey(model.provider, model.id),
       native: false,
-      provider: model.provider,
-      id: model.id,
-      contextWindow: model.contextWindow,
-      displayName: model.displayName,
-      ...(model.reasoningEfforts !== undefined
-        ? { reasoningEfforts: [...model.reasoningEfforts] }
-        : {}),
-      ...(model.supportsReasoning !== undefined ? { supportsReasoning: model.supportsReasoning } : {}),
-      ...(model.supportsThinkingToggle !== undefined ? { supportsThinkingToggle: model.supportsThinkingToggle } : {}),
-      ...(model.supportsReasoningEffort !== undefined ? { supportsReasoningEffort: model.supportsReasoningEffort } : {}),
-      ...(model.defaultThinkingEnabled !== undefined ? { defaultThinkingEnabled: model.defaultThinkingEnabled } : {}),
-      ...(model.defaultReasoningEffort !== undefined ? { defaultReasoningEffort: model.defaultReasoningEffort } : {}),
     })),
   ];
 }
@@ -242,7 +233,8 @@ export function buildOpencodeProviderBlocksFromCatalog(
   hostname?: string,
   config: OcxConfig = OPENCODE_PROVIDER_BLOCK_DEFAULT_CONFIG,
 ): OpencodeProviderBlocks {
-  return opencodeProviderBlocks(opencodeProxyBaseUrl(port, hostname), catalogModels, config);
+  return opencodeProviderBlocks(opencodeProxyBaseUrl(port, hostname, config), catalogModels, config,
+    { keylessInference: config.unauthenticatedLoopbackListener?.enabled ? true : undefined });
 }
 
 /** Default deadline for authenticated GET /api/models during `ocx opencode` launch. */
@@ -641,6 +633,17 @@ interface OpencodeLaunchDeps {
   serviceStatus?: (env: NodeJS.ProcessEnv) => Promise<OpencodeServiceState>;
 }
 
+export async function loadLiveExportCatalog(live: LiveProxy, config: OcxConfig) {
+  const token = configuredAdminToken();
+  if (!token) throw new Error("No local admin token is available; check the running proxy's home.");
+  const listener = captureCatalogInference(directLocalHttpFetch);
+  const rows = await fetchOpencodeProxyModels(live, opencodeCatalogToken(token), {
+    managementOrigin: localManagementOrigin({ ...config, hostname: live.hostname }, live.port),
+    fetchImpl: listener.fetchImpl,
+  });
+  return { rows, target: listener.resolve(opencodeProxyBaseUrl(live.port, live.hostname)) };
+}
+
 export async function cmdOpencode(args: string[], deps: OpencodeLaunchDeps = {}): Promise<number> {
   const startupConfig = loadConfig();
   const live = await ensureProxyForOpencode(startupConfig);
@@ -649,14 +652,9 @@ export async function cmdOpencode(args: string[], deps: OpencodeLaunchDeps = {})
     return 1;
   }
 
-  const apiKey = opencodeApiKey(startupConfig);
-  let proxyModels: OpencodeProxyModelRow[];
+  let snapshot;
   try {
-    const managementToken = configuredAdminToken();
-    if (!managementToken) throw new Error("No local admin token is available; check the running proxy's home.");
-    proxyModels = await fetchOpencodeProxyModels(live, opencodeCatalogToken(managementToken), {
-      managementOrigin: localManagementOrigin({ ...startupConfig, hostname: live.hostname }, live.port),
-    });
+    snapshot = await loadLiveExportCatalog(live, startupConfig);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     console.error(`❌ Could not fetch the model catalog from the proxy: ${reason}`);
@@ -664,10 +662,11 @@ export async function cmdOpencode(args: string[], deps: OpencodeLaunchDeps = {})
   }
   // /api/models may have completed and persisted initial provider selection.
   const config = loadConfig();
-  const catalog = opencodeCatalogFromProxyRows(proxyModels, config);
-  const blocks = buildOpencodeProviderBlocksFromCatalog(live.port, catalog, live.hostname, config);
+  const catalog = opencodeCatalogFromProxyRows(snapshot.rows, config);
+  const blocks = opencodeProviderBlocks(snapshot.target.baseUrl, catalog, config, snapshot.target);
   const baseUrl = blocks.v1.options.baseURL;
   const modelCount = Object.keys(blocks.v1.models).length;
+  const apiKey = snapshot.target.keylessInference ? LOOPBACK_API_KEY_PLACEHOLDER : opencodeApiKey(startupConfig);
   const builtEnv = buildOpencodeEnv(blocks, apiKey, process.env);
   if ("error" in builtEnv) {
     console.error(`❌ ${builtEnv.error}`);

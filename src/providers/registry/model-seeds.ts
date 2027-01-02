@@ -87,6 +87,7 @@ export const META_MODEL_API_MODELS_BEFORE_EMBER = [...META_MUSE_MODELS_BEFORE_EM
 /** Roster both direct Meta providers serve: the Spark 1.3 tiers, Muse Ember and Muse Wonder. */
 export const META_MODEL_API_MODELS = [...META_MUSE_MODELS, META_MUSE_WONDER_MODEL];
 export const XAI_MODELS = [
+  "grok-5-beta",
   "grok-4.7",
   "grok-4.6",
   "grok-4.5",

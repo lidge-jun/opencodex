@@ -969,9 +969,9 @@ const resetPreflightKeepalive = (): Uint8Array => new TextEncoder().encode(": ke
 // One protocol preflight and at most one replacement for a native SSE body, behind a head that is
 // either still open (`early`) or already committed.
 function createResetSelection(
-  response: Response,
-  logCtx: RequestLogContext,
-  recover: ProtocolSafeResetRecovery,
+  response: Response | undefined,
+  logCtx: RequestLogContext | undefined,
+  recover: ProtocolSafeResetRecovery | undefined,
   options: ResetSelectionOptions | undefined,
   early: boolean,
 ): { held: Response; selected?: Promise<Response> } {
@@ -998,19 +998,18 @@ function createResetSelection(
   const keepalive = options?.keepalive ?? "periodic";
   const signal = options?.signal;
   /** Acceptance narrows with the failure, not with the selection alone. */
-  const acceptsFor = (kind: "read-error" | "pre-output-eof"): ((candidate: Response) => boolean) =>
+  const acceptsFor = (kind: "read-error" | "pre-output-eof", original: Response): ((candidate: Response) => boolean) =>
     kind === "pre-output-eof"
-      ? (candidate: Response) => !headCommitted || sameDeferredResponseIdentity(response, candidate)
+      ? (candidate: Response) => !headCommitted || sameDeferredResponseIdentity(original, candidate)
       : () => true;
 
   const cancelBody = (body: ReadableStream<Uint8Array> | null, reason?: unknown): void => {
     try { void body?.cancel(reason).catch(() => {}); } catch { /* already locked or closed */ }
   };
-  const initialize = async (): Promise<void> => {
+  let initialize: (() => Promise<void>) | undefined = async (): Promise<void> => {
+    const original = response!;
     const preflight = await preflightComboStreamResponse(
-      response,
-      logCtx,
-      () => false,
+      original, logCtx!, () => false,
       { allowMissingContentType: options?.allowMissingContentType === true, replayReadErrors: true,
         replayCleanEof: true, signal: preflightAbort.signal,
         onUpstreamActivity: keepalive === "upstream-activity" ? () => {
@@ -1022,8 +1021,8 @@ function createResetSelection(
     endInspectionWindow();
     let chosen: { response: Response; owner: ResetSelectionOwner } = { response: preflight.response, owner: "original" };
     if (!closed && (preflight.kind === "read-error" || preflight.kind === "pre-output-eof")) {
-      const accepts = acceptsFor(preflight.kind);
-      const replacement = await recover(preflight.error, preflight.stage, preflightAbort.signal, accepts);
+      const accepts = acceptsFor(preflight.kind, original);
+      const replacement = await recover!(preflight.error, preflight.stage, preflightAbort.signal, accepts);
       if (replacement) {
         if (!closed && !replacement.ok) {
           // Recovery only admits an HTTP failure when it carries a terminal refusal.
@@ -1062,9 +1061,10 @@ function createResetSelection(
     carryReplayRefusal(chosen.response, held);
     selection = chosen;
   };
-  const start = (): Promise<void> => initialization ??= initialize().then(
-    () => { initializationResult = { kind: "ready" }; notifyInitialization?.(); },
-    error => { initializationResult = { kind: "failed", error }; notifyInitialization?.(); },
+  const clearSetup = (): void => { response = logCtx = recover = options = initialize = undefined; };
+  const start = (): Promise<void> => initialization ??= initialize!().then(
+    () => { clearSetup(); initializationResult = { kind: "ready" }; notifyInitialization?.(); },
+    error => { clearSetup(); initializationResult = { kind: "failed", error }; notifyInitialization?.(); },
   );
   const detach = (): void => signal?.removeEventListener("abort", onAbort);
   const release = (reason: unknown): boolean => {
@@ -1081,7 +1081,7 @@ function createResetSelection(
       cancelBody(selection.response.body, reason);
     } else if (initialization === undefined) {
       // Nothing has read the upstream yet, so this body is still ours to cancel.
-      cancelBody(response.body, reason);
+      cancelBody(response?.body ?? null, reason); clearSetup();
     }
     // Otherwise aborting cancels the preflight's locked reader or the in-flight replacement, and
     // initialization releases whichever body it ends up choosing. Nothing here awaits cleanup.
@@ -1156,10 +1156,8 @@ function createResetSelection(
       release(reason);
     },
   }, { highWaterMark: 0 });
-  const held = carryResponseToolOwnership(response, new Response(body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers: response.headers,
+  const held = carryResponseToolOwnership(response!, new Response(body, {
+    status: response!.status, statusText: response!.statusText, headers: response!.headers,
   }));
 
   if (!early) {
@@ -1168,7 +1166,7 @@ function createResetSelection(
     return { held };
   }
   const selected = new Promise<Response>(resolve => {
-    let deadline: ReturnType<typeof setTimeout> | undefined;
+    let deadline: ReturnType<typeof setTimeout> | undefined, onCommit = options?.onCommit;
     commitEarly = (published, owner) => {
       commitEarly = undefined;
       headCommitted = true;
@@ -1176,7 +1174,8 @@ function createResetSelection(
       endInspectionWindow();
       // A published selection owns its own body; the hold and its abort hook are finished.
       if (published !== held) detach();
-      try { options?.onCommit?.(published, owner); } finally { resolve(published); }
+      const commit = onCommit; onCommit = undefined;
+      try { commit?.(published, owner); } finally { resolve(published); }
     };
     if (signal?.aborted) {
       onAbort();

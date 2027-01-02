@@ -10,11 +10,8 @@ import {
 } from "../../src/responses/state";
 import { setPlatformForTests } from "../../src/lib/windows-secret-acl";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import {
-  clearComboSelectionState,
-  clearComboTargetCooldowns,
-  coolComboTarget,
-} from "../../src/combos";
+import { readIngressJsonBody } from "../../src/server/internal-json-request";
+import { clearComboSelectionState, clearComboTargetCooldowns, coolComboTarget } from "../../src/combos";
 import { catalogModelSlug, clearGatherRoutedModelsInflight, gatherRoutedModels } from "../../src/codex/catalog";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import { executeComboResponses } from "../../src/server/responses/core-combo";
@@ -112,7 +109,7 @@ type ChildHandler = (
 function dispatchers(handler: ChildHandler): ResponsesDispatchers {
   return {
     async handleResponses(request, _config, logCtx, options) {
-      return handler(await request.json() as Record<string, unknown>, logCtx, options);
+      return handler(await readIngressJsonBody(request, undefined, Number.MAX_SAFE_INTEGER) as Record<string, unknown>, logCtx, options);
     },
     async handleComboResponses() {
       throw new Error("nested combo dispatch is not expected");

@@ -33,9 +33,8 @@ import { NativeInjectionReplay } from "./native-injection-replay";
 import { nativeResponseControlEligible } from "./native-response-control";
 import { NativeSteeringReplay } from "./native-steering-replay";
 import { createSteeringSettingsNormalizer } from "./native-steering-policy";
-import { outboundToolScope } from "./outbound-request-body";
 import { passthroughBuildErrorResponse } from "./passthrough-build-error";
-import { parseOutboundRequestBody } from "./passthrough-completion";
+import { outboundFactsOf } from "./core-opaque-recovery";
 import { recoverAutoPausedAccount } from "./passthrough-key-rotation";
 import type { PassthroughAdapterHandoff, PassthroughCredentialReplay, PassthroughDispatchEnv, PassthroughRebuildFn, PassthroughRequestState, PassthroughTransportState } from "./passthrough-send-recovery";
 import type { PreparedResponsesRequest } from "./request-prepare";
@@ -132,23 +131,33 @@ function populateRoutedToolSets(
 }
 
 function refreshToolGuardState(shared: ToolInspectionShared, builtRequest: AdapterRequest): void {
-  const { options } = shared.requestContext;
-  const { route, toolBridgeMaps, inboundWire, clientDeclaredEmptyToolCatalog } = shared.requestState;
+  const { logCtx, options } = shared.requestContext;
+  const { route, toolBridgeMaps, parsed, inboundWire, clientDeclaredEmptyToolCatalog } = shared.requestState;
   const { state } = shared;
-  const outboundRequestBody = parseOutboundRequestBody(builtRequest.body);
-  state.outboundRequestScope = outboundToolScope(outboundRequestBody);
+  const needsOutboundScope = hasResponsesSnapshotRepair(route.provider.responsesSnapshotRepair) || logCtx.surface === "grok";
+  const isXai = isXaiResponsesDestination(route.provider);
+  const canonicalForwardUnchangedTools = route.provider.authMode === "forward"
+    && isCanonicalOpenAiForwardProvider(route.provider)
+    && route.provider.promoteAdditionalTools !== true
+    && parsed._plaintextV2AgentMessages !== true;
+  const needsOutboundTools = needsOutboundScope || isXai
+    || (shared.replayedInputPrefixLength === 0 && !canonicalForwardUnchangedTools);
+  const outboundTools = needsOutboundTools ? outboundFactsOf(builtRequest).toolScope : undefined;
+  state.outboundRequestScope = needsOutboundScope ? outboundTools : undefined;
   shared.providerExecutedCallTypes.clear();
-  if (isXaiResponsesDestination(route.provider)) {
+  if (isXai) {
     for (const callType of collectProviderExecutedCallTypes(shared.clientToolAuthorizationBody)) shared.providerExecutedCallTypes.add(callType);
-    for (const callType of collectProviderExecutedCallTypes({ tools: outboundRequestBody?.tools })) shared.providerExecutedCallTypes.add(callType);
+    for (const callType of collectProviderExecutedCallTypes({ tools: outboundTools?.tools })) shared.providerExecutedCallTypes.add(callType);
   }
   shared.declaredWireToolNames.clear();
   shared.declaredBareWireToolNames.clear();
   shared.declaredNamelessClientCallTypes.clear();
   if (shared.replayedInputPrefixLength === 0) {
-    for (const name of collectDeclaredWireToolNames(outboundRequestBody)) shared.declaredWireToolNames.add(name);
-    for (const name of collectDeclaredBareWireToolNames(outboundRequestBody)) shared.declaredBareWireToolNames.add(name);
-    for (const callType of collectDeclaredNamelessClientCallTypes(outboundRequestBody)) shared.declaredNamelessClientCallTypes.add(callType);
+    if (outboundTools) {
+      for (const name of collectDeclaredWireToolNames(outboundTools)) shared.declaredWireToolNames.add(name);
+      for (const name of collectDeclaredBareWireToolNames(outboundTools)) shared.declaredBareWireToolNames.add(name);
+      for (const callType of collectDeclaredNamelessClientCallTypes(outboundTools)) shared.declaredNamelessClientCallTypes.add(callType);
+    }
     for (const name of toolBridgeMaps.declaredToolNames) {
       if (name === CODE_MODE_EXEC_TOOL_NAME && !shared.clientDeclaredWireToolNames.has(CODE_MODE_EXEC_TOOL_NAME)) continue;
       shared.declaredWireToolNames.add(name);
@@ -348,7 +357,6 @@ export function createPassthroughToolInspection(args: {
     bindInitialBuiltRequest,
     setRecordComboSpend: (fn: ReturnType<typeof captureCurrentPhysicalSendUsage>) => { state.recordComboSpend = fn; },
     getOutboundRequestScope: () => state.outboundRequestScope,
-    setOutboundRequestScope: (value: Record<string, unknown> | undefined) => { state.outboundRequestScope = outboundToolScope(value); },
     getUndeclaredToolGuardActive: () => state.undeclaredToolGuardActive,
     setUndeclaredToolGuardActive: (value: boolean) => { state.undeclaredToolGuardActive = value; },
   };

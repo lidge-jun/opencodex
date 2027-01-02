@@ -325,4 +325,57 @@ describe("grok-acp, grok-legacy-oauth, and cursor-acp deprecation wiring", () =>
     );
     expect(badCancelRes?.status).toBe(404);
   });
+
+  test("grok-acp emits default reasoningLog on physical send for a new reasoning level", async () => {
+    const { EventEmitter } = await import("node:events");
+    const { PassThrough } = await import("node:stream");
+    const { mkdtempSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { runGrokAcpTurn } = await import("../../src/adapters/grok-acp/turn-driver");
+    const { stageCursorClientTools } = await import("../../src/adapters/cursor-acp/client-tools");
+    const { createAcpSessionPool } = await import("../../src/adapters/acp-core/session");
+    const { createTranslatorBudget } = await import("../../src/lib/translator-budget");
+    const dir = mkdtempSync(join(tmpdir(), "grok-acp-reason-"));
+    try {
+      const parsedReq = {
+        modelId: "auto", stream: true, options: { reasoning: "future" },
+        context: { messages: [{ role: "user" as const, content: "hi", timestamp: 0 }] },
+      };
+      const tools = await stageCursorClientTools(parsedReq, dir, { writeCatalog: false });
+      const child = new EventEmitter() as EventEmitter & { stdin: InstanceType<typeof PassThrough>; stdout: InstanceType<typeof PassThrough>; stderr: InstanceType<typeof PassThrough>; pid: number; exitCode: number | null; signalCode: null; kill: () => boolean };
+      child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
+      child.pid = 4343; child.exitCode = null; child.signalCode = null; child.kill = () => true;
+      let buf = "";
+      child.stdin.on("data", (chunk: Buffer) => {
+        buf += chunk.toString("utf8");
+        for (let idx = buf.indexOf("\n"); idx >= 0; idx = buf.indexOf("\n")) {
+          const f = JSON.parse(buf.slice(0, idx)) as { id: number; method: string };
+          buf = buf.slice(idx + 1);
+          if (f.method === "initialize") child.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: f.id, result: { protocolVersion: 1 } })}\n`);
+          else if (f.method === "session/new") child.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: f.id, result: { sessionId: "s1", configOptions: [] } })}\n`);
+          else if (f.method === "session/prompt") child.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: f.id, result: { stopReason: "end_turn" } })}\n`);
+        }
+      });
+      const logs: unknown[] = [];
+      let sends = 0;
+      await runGrokAcpTurn({
+        child: child as never, workspace: { dir, tmp: dir, remove: async () => {} } as never,
+        parsed: parsedReq, requestedModel: "auto", budgetBytes: 64_000, tools,
+        systemKey: "s", toolsKey: "t", sessionProfileKey: "p", executableIdentity: "id",
+        allowUnprovenModel: true, clientVersion: "0.0.0", turnTimeoutMs: 5_000,
+        pool: createAcpSessionPool({ shutdownKey: "grok-acp-reason-test" }),
+        incoming: {
+          headers: new Headers(), translatorBudget: createTranslatorBudget(),
+          onPhysicalSend: () => { sends++; },
+          onReasoningLog: log => logs.push(log),
+        },
+        emit: () => {}, reap: async () => {},
+      });
+      expect(sends).toBe(1);
+      expect(logs).toEqual([{ effectiveEffort: "default" }]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

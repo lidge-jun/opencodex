@@ -3,6 +3,7 @@ import type { TranslatorBudget } from "../lib/translator-budget";
 import type { RequestExecutionBudget } from "../lib/request-execution-budget";
 import type { AttemptRecoveryKind, AttemptRecoveryWithheld } from "../usage/log";
 import type { AdapterTierMetadata } from "../providers/fastwire";
+import type { OutboundBodyFacts } from "../responses/outbound-body-facts";
 import type { ProviderRequestSlot } from "../providers/request-pacing";
 
 /** Metadata about the caller's incoming request, for auth-forwarding adapters. */
@@ -120,6 +121,8 @@ export interface AdapterRequest {
     outboundModelId?: string;
     /** The tier of this exact serialized body. Omission is Standard, an unverified body returns null. */
     outboundServiceTier?: (body: BodyInit | null | undefined) => string | undefined | null;
+    /** Response-side facts of this exact serialized Responses body; undefined for any other text. */
+    outboundBodyFacts?: (body: string) => OutboundBodyFacts | undefined;
     /** Exact top-level `previous_response_id` emitted on the wire, captured before serialization. */
     outboundPreviousResponseId?: string;
     /** Blue was explicit in the serialized request. This does not attest the upstream outcome. */

@@ -56,6 +56,7 @@ import {
   execCodexFileAsync,
   codexRuntimeIsUnresolved,
 } from "../runtime";
+import { cloneAndDeepFreeze } from "../runtime-types";
 import type {
   DeepReadonly,
   EffortClampDiagnostic,
@@ -99,24 +100,6 @@ let bundledCatalogCache: BundledCatalogMemo | null = null;
 let bundledCatalogRetry: { inputs: string; epoch: number; after: number } | null = null;
 let bundledCatalogFlight: { inputs: string; epoch: number; controller: AbortController; promise: Promise<ReadonlyRawCatalog | null> } | null = null;
 const catalogAlwaysCurrent = () => true;
-
-function cloneAndDeepFreeze<T>(value: T): DeepReadonly<T> {
-  const clone = (current: unknown): unknown => {
-    if (Array.isArray(current)) return current.map(clone);
-    if (current && typeof current === "object") {
-      const out: Record<string, unknown> = {};
-      for (const [key, child] of Object.entries(current)) out[key] = clone(child);
-      return out;
-    }
-    return current;
-  };
-  const freeze = (current: unknown): unknown => {
-    if (!current || typeof current !== "object" || Object.isFrozen(current)) return current;
-    for (const child of Object.values(current)) freeze(child);
-    return Object.freeze(current);
-  };
-  return freeze(clone(value)) as DeepReadonly<T>;
-}
 
 function bundledRuntimeKey(
   runtime: Pick<ResolvedCodexRuntime, "command" | "version">,

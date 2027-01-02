@@ -15,7 +15,6 @@ import { guardOpenGatewayCompletion } from "./opengateway-completion-guard";
 import { parseOutboundRequestBody } from "./outbound-request-body";
 import { carryResponseToolOwnership } from "./response-tool-ownership";
 
-export { parseOutboundRequestBody } from "./outbound-request-body";
 
 // A guarded published reset response, mapped to when its selection began holding the head.
 const guardedResetResponses = new WeakMap<Response, number>();
@@ -30,7 +29,7 @@ export function bufferedResetSelectionStartedAt(response: Response): number | un
 export const DIRECT_RESET_INSPECTION_WINDOW_MS = 200;
 
 /** Who consumes the selected head: the client directly, the canonical JSON collector, or a combo parent. */
-export type ResetSelectionDelivery = "direct-stream" | "buffered-json" | "combo-child";
+type ResetSelectionDelivery = "direct-stream" | "buffered-json" | "combo-child";
 
 /** A replacement must still be the stream the upstream request asked for; refetch requires 2xx. */
 export function isResetReplacementStream(candidate: Response, upstreamRequestsStream: boolean): boolean {

@@ -71,7 +71,7 @@ function fakeProxy(rows: unknown = ROWS) {
           models: exportModelsFromProxyRows(rows as Parameters<typeof exportModelsFromProxyRows>[0], config()),
           config: config(),
         });
-        return Response.json({ client, format: EXPORT_CLIENTS[client].format, config: built.document, text: built.text });
+        return Response.json({ client, format: EXPORT_CLIENTS[client].format, config: built.document, text: built.text, keylessInference: true });
       }
       return new Response("not found", { status: 404 });
     },
@@ -235,6 +235,15 @@ describe("ocx export --json (accept criterion 1)", () => {
     const parsed = JSON.parse(stdout()) as { provider: Record<string, { options: { baseURL: string } }> };
     expect(parsed.provider.opencodex!.options.baseURL).toBe("http://127.0.0.1:10100/v1");
     expect(parsed.provider.opencodex!.options.baseURL).not.toContain(":10999/");
+    logs = [];
+    const live = managementProxy(config({ hostname: "0.0.0.0", unauthenticatedLoopbackListener: { enabled: true, port: 10237 } }));
+    const result = await run(["--client", "opencode", "--json"], { baseUrl: live.baseUrl, config: config({ hostname: "0.0.0.0" }) });
+    expect(result.code).toBe(0);
+    const doc = JSON.parse(result.stdout);
+    for (const connection of [doc.provider.opencodex.options, doc.providers.opencodex.settings]) {
+      expect(connection).toEqual({ baseURL: "http://127.0.0.1:10237/v1", apiKey: "opencodex-loopback" });
+    }
+    expect(doc.providers.opencodex.headers).toBeUndefined();
   });
 
   test("disabled rows never reach the exported config", async () => {
@@ -425,6 +434,14 @@ describe("ocx export with no live proxy (accept criterion 5)", () => {
   }, { timeout: 30_000 });
 
   test("a non-array /api/models payload is an error, not an empty-model config", async () => {
+    for (const value of ["example.test:9000", "127.0.0.1:65536", "[::1]:0"]) {
+      const code = await handleExportCommand(["--client", "opencode", "--json"], {
+        baseUrl: "http://127.0.0.1:10100", configImpl: config,
+        fetchImpl: async () => Response.json(ROWS, { headers: { "x-opencodex-inference": value } }),
+      });
+      expect(code).not.toBe(0);
+      expect(stdout()).toBe("");
+    }
     const proxy = fakeProxy({ error: "unauthorized" });
     const result = await run(["--client", "opencode", "--json"], { baseUrl: proxy.baseUrl });
     expect(result.code).not.toBe(0);

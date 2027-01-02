@@ -92,7 +92,7 @@ tests/responses/responses-xai-compact-ciphertext-veto.test.ts.
 
 xAI documents that `presencePenalty`, `frequencyPenalty` and `stop` "cannot be used with
 reasoning models" and answers them with `400 invalid-argument`. The registry seeds the documented
-reasoning ids (`grok-4.7`, `grok-4.6`, `grok-4.5`, `grok-4.3`, `grok-4.20-multi-agent-0309`,
+reasoning ids (`grok-5-beta`, `grok-4.7`, `grok-4.6`, `grok-4.5`, `grok-4.3`, `grok-4.20-multi-agent-0309`,
 `grok-4.20-0309-reasoning`, `grok-build-0.1`) into `noPenaltyModels`, so the openai-chat
 adapter, the Chat passthrough and the Responses passthrough omit `presence_penalty` / `frequency_penalty` for them.
 `grok-4.20-0309-non-reasoning` and `grok-composer-2.5-fast` keep caller penalties.

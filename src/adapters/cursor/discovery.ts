@@ -11,6 +11,7 @@ import {
   CURSOR_CONTEXT_262K,
   CURSOR_CONTEXT_272K,
   CURSOR_CONTEXT_500K,
+  CURSOR_CONTEXT_576K,
   CURSOR_CONTEXT_GEMINI,
 } from "./catalog-capabilities";
 import { evictOldestMapEntries, normalizeCursorIdentityScope, touchLruMapEntry } from "./bounded-map";
@@ -71,6 +72,7 @@ function inferCursorContextWindowHeuristic(modelId: string): number {
   if (id.includes("fable")) return CURSOR_CONTEXT_1M;
   if (id.startsWith("gpt-5.6-")) return CURSOR_CONTEXT_1M;
   if (id.startsWith("gpt-5") || id === "gpt-5-codex") return CURSOR_CONTEXT_272K;
+  if (id.startsWith("grok-5-beta")) return CURSOR_CONTEXT_576K;
   if (id.startsWith("grok-4.5") || id.startsWith("grok-4.6") || id.startsWith("grok-4.7")) return CURSOR_CONTEXT_500K;
   if (id.startsWith("grok-")) return CURSOR_CONTEXT_256K;
   if (id.includes("claude")) return CURSOR_CONTEXT_200K;

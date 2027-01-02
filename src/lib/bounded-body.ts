@@ -156,7 +156,7 @@ function cancelBodyWithoutWaiting(body: ReadableStream<Uint8Array>, reason?: unk
  * occurs, so arbitrary upstream bytes remain unchanged.
  */
 export async function readBoundedResponseBytes(
-	response: Response,
+	response: Pick<Response, "body">,
 	options: BoundedBytesOptions,
 ): Promise<BoundedBytesResult> {
 	const signal = options.signal;

@@ -18,20 +18,8 @@ import {
   MAX_OPAQUE_BLOB_REJECTION_FINGERPRINTS, reasoningCiphertextFingerprint, rememberReasoningReplayOpaqueBlobRejection,
 } from "../../responses/reasoning-replay-cache";
 import { resolvedAdapterWire } from "../../responses/continuation-ownership";
-
-export const OPAQUE_RESPONSES_INPUT_TYPES = new Set([
-  "reasoning",
-  "compaction",
-  "compaction_summary",
-  "context_compaction",
-]);
-
-export const FUNCTION_OUTPUT_TYPES = new Set(["function_call_output", "custom_tool_call_output"]);
-
-// codex-app subagent results replay as agent_message items whose content parts may carry
-// backend-minted encrypted_content; the ChatGPT backend decrypts them in its function-output
-// path, so a cross-identity replay of those parts produces ENCRYPTED_FUNCTION_OUTPUT_REJECTION.
-export const AGENT_MESSAGE_TYPE = "agent_message";
+import { captureOutboundBodyFacts, FUNCTION_OUTPUT_TYPES, outboundBodyFacts, type OutboundBodyFacts } from "../../responses/outbound-body-facts";
+import { parseOutboundRequestBody } from "./outbound-request-body";
 
 // Whether the adapter serving this send speaks the Responses wire, as the adapter registry declares
 // it.
@@ -40,29 +28,16 @@ export function adapterSpeaksResponsesWire(adapterName: string): boolean {
 }
 
 
-export function encryptedFunctionOutputParts(output: unknown): boolean {
-  return Array.isArray(output) && output.some(part => (
-    part !== null
-    && typeof part === "object"
-    && !Array.isArray(part)
-    && (part as { type?: unknown }).type === "encrypted_content"
-    && typeof (part as { encrypted_content?: unknown }).encrypted_content === "string"
-    && (part as { encrypted_content: string }).encrypted_content.length > 0
-  ));
+/** The facts of this exact outbound body: from the adapter that serialized it, or from one parse kept on the request. */
+export function outboundFactsOf(request: Pick<AdapterRequest, "body" | "outboundBodyFacts">): OutboundBodyFacts {
+  const known = request.outboundBodyFacts?.(request.body);
+  if (known) return known;
+  request.outboundBodyFacts = captureOutboundBodyFacts(request.body, parseOutboundRequestBody(request.body));
+  return request.outboundBodyFacts(request.body)!;
 }
 
-
-export function outboundResponsesInput(bodyText: string | undefined): unknown[] | undefined {
-  if (!bodyText) return undefined;
-  try {
-    const body = JSON.parse(bodyText) as unknown;
-    if (!body || typeof body !== "object" || Array.isArray(body)) return undefined;
-    const input = (body as { input?: unknown }).input;
-    return Array.isArray(input) ? input : undefined;
-  } catch {
-    return undefined;
-  }
-}
+const factsOfText = (bodyText: string | undefined): OutboundBodyFacts =>
+  outboundBodyFacts(bodyText ? parseOutboundRequestBody(bodyText) : undefined);
 
 /**
  * The next published rung after an upstream reasoning-effort refusal, or undefined when no replay
@@ -92,42 +67,6 @@ export function withRawBodyReasoningEffort(rawBody: unknown, effort: string): un
   if (isPlainObject(rawBody.reasoning)) next.reasoning = { ...rawBody.reasoning, effort };
   if ("reasoning_effort" in rawBody) next.reasoning_effort = effort;
   return next;
-}
-
-
-export function outboundResponsesBodyCarriesEncryptedFunctionOutput(bodyText: string | undefined): boolean {
-  const input = outboundResponsesInput(bodyText);
-  if (!input) return false;
-  return input.some(item => {
-    if (item === null || typeof item !== "object" || Array.isArray(item)) return false;
-    const candidate = item as { type?: unknown; output?: unknown; content?: unknown };
-    const type = String(candidate.type ?? "");
-    if (FUNCTION_OUTPUT_TYPES.has(type) && encryptedFunctionOutputParts(candidate.output)) return true;
-    return type === AGENT_MESSAGE_TYPE && encryptedFunctionOutputParts(candidate.content);
-  });
-}
-
-
-export function outboundResponsesBodyCarriesOpaqueBlob(bodyText: string | undefined): boolean {
-  const input = outboundResponsesInput(bodyText);
-  if (!input) return false;
-  return input.some(item => {
-    if (!item || typeof item !== "object" || Array.isArray(item)) return false;
-    const candidate = item as { type?: unknown; encrypted_content?: unknown; output?: unknown };
-    if (
-      typeof candidate.type === "string"
-      && OPAQUE_RESPONSES_INPUT_TYPES.has(candidate.type)
-      && typeof candidate.encrypted_content === "string"
-      && candidate.encrypted_content.length > 0
-    ) return true;
-    if (
-      typeof candidate.type === "string"
-      && FUNCTION_OUTPUT_TYPES.has(candidate.type)
-      && encryptedFunctionOutputParts(candidate.output)
-    ) return true;
-    return candidate.type === AGENT_MESSAGE_TYPE
-      && encryptedFunctionOutputParts((candidate as { content?: unknown }).content);
-  });
 }
 
 
@@ -338,21 +277,21 @@ export function isSelfIdentifiedOpaqueBlobRejection(bodyText: string): boolean {
  * inspects its bounded zero-output prelude even when a restored thread has no serving record;
  * successful native ciphertext remains unchanged and blobless turns do not gain inspection.
  */
-export function retainedReasoningStreamCandidate(parsed: OcxParsedRequest, outboundBody: string | undefined): boolean {
+export function retainedReasoningStreamCandidate(parsed: OcxParsedRequest, request: Parameters<typeof outboundFactsOf>[0]): boolean {
   // A restored thread has no process-local serving record. Inspect its actual outbound
   // opaque state too; only an explicit zero-output rejection can authorize the rebuild.
   return parsed._stripReasoningEncryptedContent !== true
-    && outboundResponsesBodyCarriesOpaqueBlob(outboundBody);
+    && outboundFactsOf(request).carriesOpaqueBlob;
 }
 
 export function retainedReasoningStreamRejection(
   payload: unknown,
   parsed: OcxParsedRequest,
-  outboundBody: string | undefined,
+  request: Parameters<typeof outboundFactsOf>[0],
   preflightLog: RequestLogContext,
 ): boolean {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
-  if (!retainedReasoningStreamCandidate(parsed, outboundBody)) return false;
+  if (!retainedReasoningStreamCandidate(parsed, request)) return false;
   const { type, response } = payload as { type?: unknown; response?: { error?: unknown } };
   if (type !== "error" && type !== "response.failed") return false;
   const envelope = type === "error" ? payload : { error: response?.error };
@@ -375,12 +314,12 @@ export function shouldAttemptOpaqueBlobRecovery(args: {
       // Gateways can project a reasoning-only rejection as 502. The existing strict
       // identity classifier below still excludes generic gateway/transport failures.
       && (!isEncryptedFunctionOutputRejection(args.errorBody)
-        || outboundResponsesBodyCarriesEncryptedFunctionOutput(args.outboundBody))
+        || factsOfText(args.outboundBody).carriesEncryptedFunctionOutput)
     );
   return acceptedStatus
     && adapterSpeaksResponsesWire(args.adapterName)
     && !args.alreadyAttempted
-    && outboundResponsesBodyCarriesOpaqueBlob(args.outboundBody)
+    && factsOfText(args.outboundBody).carriesOpaqueBlob
     && isSelfIdentifiedOpaqueBlobRejection(args.errorBody);
 }
 
@@ -443,7 +382,7 @@ export async function opaqueBlobRejectionBodyForRecovery(
     || (response.status >= 500 && response.status !== 502)
     || !adapterSpeaksResponsesWire(adapterName)
     || alreadyAttempted
-    || !outboundResponsesBodyCarriesOpaqueBlob(outboundBody)
+    || !factsOfText(outboundBody).carriesOpaqueBlob
   ) return undefined;
   try {
     const body = await readBoundedResponseBody(response.clone(), { signal });
@@ -493,9 +432,9 @@ export function isXaiReasoningDecryptRejection(bodyText: string): boolean {
   }
 }
 
-function reasoningCiphertexts(input: unknown[] | undefined): Set<string> | undefined {
+function reasoningCiphertexts(input: unknown): Set<string> | undefined {
   const blobs = new Set<string>();
-  for (const item of input ?? []) {
+  for (const item of Array.isArray(input) ? input : []) {
     if (!isPlainObject(item) || item.type !== "reasoning") continue;
     const blob = item.encrypted_content;
     if (typeof blob !== "string" || !blob) continue;
@@ -520,7 +459,7 @@ export async function rememberVetoedReasoningCiphertextRejection(args: {
 }): Promise<void> {
   const scope = args.parsed._reasoningReplayScope;
   if (args.response.status !== 400 || !scope) return;
-  const blobs = reasoningCiphertexts(outboundResponsesInput(args.outboundBody));
+  const blobs = reasoningCiphertexts(args.outboundBody ? parseOutboundRequestBody(args.outboundBody)?.input : undefined);
   if (!blobs) return;
   let text: string;
   try {
@@ -572,7 +511,7 @@ export function prepareOpaqueBlobRecovery(parsed: OcxParsedRequest): void {
       const output = stripEncryptedParts(record.output);
       return output !== record.output ? { ...record, output } : item;
     }
-    if (type === AGENT_MESSAGE_TYPE && Array.isArray(record.content)) {
+    if (type === "agent_message" && Array.isArray(record.content)) {
       const content = stripEncryptedParts(record.content);
       return content !== record.content ? { ...record, content } : item;
     }

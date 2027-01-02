@@ -48,16 +48,37 @@ Before a request is built, `src/server/new-reasoning-level.ts` checks it against
 - An effort cap replaces a new level, because nothing shows that it is within the ceiling.
 - Without such evidence, and for ChatGPT passthrough, the request stays as it was. Before discovery
   has run, the built-in list alone proves nothing.
-- A Claude model that takes a token budget gets the medium one for a new level. The request log keeps the
-  requested name and shows `medium` with the budget that was sent.
+- A Claude model that takes a token budget gets the medium one for a new level, and OpenAI Chat
+  `thinkingBudgetModels` do the same (`0.50` of budget). The request log keeps the requested name and
+  shows `medium` with the `thinking_budget` that was sent. When OpenAI Chat `thinkingToggleModels`,
+  `noReasoningModels`, or explicit wire policy drops a new level, the log records `default`.
 - For new levels the request and attempt logs show Google’s compiled `thinkingLevel` or tiered model,
-  Cursor’s effort parameter or tiered model, Devin’s resolved model tier, or Step CLI’s query budget.
+  Cursor’s effort parameter or tiered model, Devin’s resolved model tier, Step CLI’s query budget,
+  Zed’s delegated `reasoningLog`, or the mapped/omitted wire effort on Claude Code CLI (`--effort`),
+  Command Code (including when an effort-strip retry removes a rejected new level), Qoder, and
+  CodeBuddy. Antigravity ACP (`agy-acp`) accepts listed new level names in `effortLabels` and
+  `readThoughtLevels`, refuses unlisted names before spawning ACP, and logs `default` on physical
+  send when the model has no `thought_level` selector. Adapters without a reasoning wire knob (`cursor-acp`, `vibe-acp`, `grok-acp`,
+  `m365-copilot`) log `default` on physical send so logs never claim the new level was sent.
   An omitted setting appears as `default` without a wire value. A continuation that only returns tool
   results sends no new setting. Devin can report an unfamiliar valid effort name without ranking it.
   A queued request that never starts a send records no wire value. A dispatched retry replaces the current attempt’s diagnostic, while
   a credential replacement keeps the earlier attempt’s values intact.
-- Ollama and Kiro send a listed new level as written. An unlisted one that still reaches them is refused.
-Requests translated from Claude or Chat Completions to another protocol still drop unknown names.
+- Ollama and native Kiro models send a listed new level as written and refuse an unlisted one.
+  Emulated Kiro models that emit no `<thinking_mode>` tags for a new level record `default`.
+- Chat Completions inbound (`src/chat/inbound.ts`), Claude Messages `output_config.effort`
+  (`src/claude/inbound-model-options.ts`), and `configuration_update` effort normalization
+  (`src/server/responses/configuration-update-effort.ts`) accept `isNewReasoningLevel` names while
+  still rejecting non-level sentinels and malformed strings.
+- Arbitrary-string client config exporters (OpenCode V1/V2, Kilo, ZCode/ZCode store, MCode) and
+  `knownReasoningSupport` preserve listed new levels and defaults; strict-enum exporters (`t3code`,
+  `github-copilot-app`, `dsh`, `kimi`, `omp`, `pi`, `gajae`, `commandcode`) stay on their fixed sets.
+- Synthetic effort rows (`src/server/effort-row.ts`) expand listed new levels (excluding `fast` and
+  names containing `--`) after known levels and parse `<base>--<level>` for a new level only when
+  that level is configured or cached for `<base>`, so real model IDs containing `--` are never
+  falsely split and the Fast-selector grammar stays unambiguous.
+- JEV combo selection and session pinning stay on ranked levels because JEV compares relative effort
+  tiers across candidates and unranked new level names have no rank order.
 See tests/responses/responses-new-reasoning-level.test.ts.
 
 When no installed Codex can read a downloaded catalog, connect and sync write a copy without the

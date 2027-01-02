@@ -1,4 +1,5 @@
 import { markProxyError } from "../lib/client-error-body";
+import { isNewReasoningLevel } from "../reasoning-effort";
 import type { OcxConfig, OcxClaudeCodeConfig, OcxRequestOptions } from "../types";
 import { isAnthropicOutputSchema, satisfiesOpenAiStrictSchema } from "../adapters/anthropic-output-schema";
 import { resolveAlias } from "./alias";
@@ -91,7 +92,7 @@ const OUTPUT_CONFIG_EFFORTS = new Set(["minimal", "low", "medium", "high", "xhig
 export function effortFromOutputConfig(outputConfig: unknown): string | undefined {
   if (!isRec(outputConfig)) return undefined;
   const effort = outputConfig.effort;
-  return typeof effort === "string" && OUTPUT_CONFIG_EFFORTS.has(effort) ? effort : undefined;
+  return typeof effort === "string" && (OUTPUT_CONFIG_EFFORTS.has(effort) || isNewReasoningLevel(effort)) ? effort : undefined;
 }
 
 function isFineTunedOpenAiTarget(model: string | undefined): boolean {

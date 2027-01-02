@@ -8,6 +8,7 @@ import { SendBudgetExhaustedError } from "../../lib/upstream-retry";
 import { debugProviderDiagnostic } from "../../lib/debug";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig, OcxUsage } from "../../types";
 import type { IncomingMeta } from "../base";
+import { defaultReasoningLogForNewLevel } from "../reasoning-controls";
 import { EXIT_DRAIN_MS } from "../coding-agent/turn-support";
 import { resolveAcpPromptBudgetBytes } from "../acp-core/budget";
 import { wireModelId, buildSetConfigOptionFrame, mapAcpUsage, mapAcpUsageUpdate, parseAcpAgentCapabilities, UnsupportedAcpMediaError } from "../acp-core/framing";
@@ -216,6 +217,7 @@ async function sendVibePrompt(ctx: VibeAttemptCtx): Promise<void> {
         }
         return refuse(new SendBudgetExhaustedError());
       }
+      params.incoming.onReasoningLog?.(defaultReasoningLogForNewLevel(params.parsed.options.reasoning));
       params.incoming.onPhysicalSend?.({
         ordinal: params.nextPhysicalOrdinal(),
         ...(params.isFailoverAttempt ? { recovery: "rate-limit-429" as const } : {}),

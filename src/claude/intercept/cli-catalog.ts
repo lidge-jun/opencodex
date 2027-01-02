@@ -14,6 +14,7 @@
  */
 import { readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
+import { readBoundedResponseBytes } from "../../lib/bounded-body";
 import { assertNotRealClaudeConfigUnderTest } from "../../lib/test-home-guard";
 import type { ClaudeFirstPartyDesired } from "../first-party-settings";
 import { classifyInterceptClient } from "./client-class";
@@ -94,26 +95,6 @@ export function rewriteCliCatalogBody(kind: CliCatalogKind, text: string, models
   } catch { return null; }
 }
 
-async function readCapped(body: ReadableStream<Uint8Array>, cap: number): Promise<Uint8Array<ArrayBuffer> | null> {
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > cap) {
-      await reader.cancel().catch(() => {});
-      return null;
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-  return bytes;
-}
-
 /**
  * Rewrite a relayed catalog response. Only a 2xx JSON body under the decoded cap is touched; the
  * relay already decoded any content-encoding (and dropped content-length), so the cap is enforced
@@ -128,8 +109,8 @@ export async function rewriteCliCatalogResponse(
   const declared = Number(response.headers.get("content-length") ?? "0");
   if (Number.isFinite(declared) && declared > BOOTSTRAP_MAX_DECODED_BYTES) return response;
   if (!response.body) return response;
-  const bytes = await readCapped(response.body, BOOTSTRAP_MAX_DECODED_BYTES);
-  if (bytes === null) {
+  const { bytes, oversized } = await readBoundedResponseBytes(response, { maxBytes: BOOTSTRAP_MAX_DECODED_BYTES });
+  if (oversized) {
     return Response.json({ type: "error", error: { type: "api_error", message: "model catalog exceeded the intercept size cap" } }, { status: 502 });
   }
   const original = (): Response => new Response(bytes, { status: response.status, statusText: response.statusText, headers: response.headers });

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { OcxConfig } from "../../types";
+import { multiAgentPinsSelectV2 } from "../../config/multi-agent-surface";
 import { ConfigWriteDestinationChanged, type LockHandle } from "../config-write-lock";
-import { CODEX_CONFIG_PATH } from "../paths";
 import type { CodexCliSelectionAsyncParentWrite } from "../cli-update-selection-gate";
 
 /**
@@ -48,7 +48,7 @@ interface PreparedV1SurfaceReconcile {
 }
 
 export async function prepareInjectedV1SurfaceReconcile(
-  config: Pick<OcxConfig, "multiAgentMode"> | undefined,
+  config: (Pick<OcxConfig, "multiAgentMode"> & Partial<Pick<OcxConfig, "multiAgentModeByModel">>) | undefined,
   options: { validateOnly?: boolean },
   observedCommand?: string,
 ): Promise<PreparedV1SurfaceReconcile | null> {
@@ -56,7 +56,7 @@ export async function prepareInjectedV1SurfaceReconcile(
   if (options.validateOnly || (mode !== "v1" && mode !== "v2-plaintext")) {
     return null;
   }
-  const { isMultiAgentV2Enabled, transitionMultiAgentV2 } = await import("../features");
+  const { activeCodexConfigPath, isMultiAgentV2Enabled, transitionMultiAgentV2 } = await import("../features");
   const enabledAtPrepare = isMultiAgentV2Enabled();
   let toggle = toggleForTests;
   if (!toggle) {
@@ -92,7 +92,7 @@ export async function prepareInjectedV1SurfaceReconcile(
       // Decide on the bytes present NOW, under the lock — the prepare-time
       // answer is stale the moment another writer could have touched the file.
       if (!isMultiAgentV2Enabled()) {
-        return { ok: true, content: readFileSync(CODEX_CONFIG_PATH, "utf-8"), changed: false };
+        return { ok: true, content: readFileSync(activeCodexConfigPath(), "utf-8"), changed: false };
       }
       // A prepare-time no-op may have become a transition. Refuse without a child;
       // a fresh pass can acquire admission before taking the config lock.
@@ -101,6 +101,7 @@ export async function prepareInjectedV1SurfaceReconcile(
       try {
         transition = selection.commit(() => transitionMultiAgentV2(false, resolvedToggle, {
           ...(heldConfigWriteLock !== undefined ? { heldConfigWriteLock } : {}),
+          mirrorV2Limit: config !== undefined && multiAgentPinsSelectV2(config),
         }));
       } catch (error) {
         if (error instanceof CodexCliSelectionMutationBusyError) return busy();
@@ -113,7 +114,7 @@ export async function prepareInjectedV1SurfaceReconcile(
           message: `Codex config injection refused: could not reconcile the ${mode} surface with the global multi_agent_v2 feature: ${transition.error}.`,
         };
       }
-      return { ok: true, content: readFileSync(CODEX_CONFIG_PATH, "utf-8"), changed: transition.changed };
+      return { ok: true, content: readFileSync(activeCodexConfigPath(), "utf-8"), changed: transition.changed };
     },
   };
 }

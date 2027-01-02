@@ -493,3 +493,74 @@ test("unknown image capability retains native Chat compatibility until capabilit
   }] }] };
   expect(isNativeChatRouteEligible(route, imageBody, config)).toBe(true);
 });
+
+test("openai-chat falls back to medium thinking_budget or logs default when a new level is dropped, and zed forwards reasoningLog", async () => {
+  const { createOpenAIChatAdapter } = await import("../../../src/adapters/openai-chat");
+  const { createZedAdapter } = await import("../../../src/adapters/zed");
+  const { createTranslatorBudget } = await import("../../../src/lib/translator-budget");
+  const meta = { headers: new Headers(), translatorBudget: createTranslatorBudget() };
+  const parsedReq = (modelId: string, reasoning = "future", maxOutputTokens?: number) => ({
+    modelId, stream: false,
+    options: { reasoning, ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}) },
+    context: { messages: [{ role: "user" as const, content: "hi", timestamp: 0 }] },
+  });
+
+  const budgetAdapter = createOpenAIChatAdapter(provider({
+    thinkingBudgetModels: ["budget-m"], modelReasoningEfforts: { "budget-m": ["low", "future"] },
+  }));
+  const budgetBuilt = await budgetAdapter.buildRequest(parsedReq("budget-m", "future", 10_000), meta);
+  expect(JSON.parse(budgetBuilt.body).thinking_budget).toBe(5_000);
+  expect(budgetBuilt.reasoningLog).toEqual({ effectiveEffort: "medium", wireField: "thinking_budget", wireValue: 5_000 });
+
+  const toggleAdapter = createOpenAIChatAdapter(provider({
+    thinkingToggleModels: ["toggle-m"], modelReasoningEfforts: { "toggle-m": ["low", "future"] },
+  }));
+  const toggleBuilt = await toggleAdapter.buildRequest(parsedReq("toggle-m"), meta);
+  expect(JSON.parse(toggleBuilt.body).thinking).toBeUndefined();
+  expect(JSON.parse(toggleBuilt.body).reasoning_effort).toBeUndefined();
+  expect(toggleBuilt.reasoningLog).toEqual({ effectiveEffort: "default" });
+
+  const explicitToggleAdapter = createOpenAIChatAdapter(provider({
+    thinkingToggleModels: ["toggle-m"],
+    modelReasoningEfforts: { "toggle-m": ["low", "future"] },
+    modelCapabilities: { "toggle-m": { supportsThinkingToggle: true } },
+  }));
+  const disabledToggleBuilt = await explicitToggleAdapter.buildRequest({
+    ...parsedReq("toggle-m"),
+    options: { reasoning: "future", thinkingEnabled: false },
+  }, meta);
+  expect(JSON.parse(disabledToggleBuilt.body).thinking).toEqual({ type: "disabled" });
+  expect(disabledToggleBuilt.reasoningLog).toEqual({ effectiveEffort: "disabled", wireField: "thinking.type", wireValue: "disabled" });
+  const enabledToggleBuilt = await explicitToggleAdapter.buildRequest({
+    ...parsedReq("toggle-m"),
+    options: { reasoning: "future", thinkingEnabled: true },
+  }, meta);
+  expect(JSON.parse(enabledToggleBuilt.body).thinking).toEqual({ type: "enabled" });
+  expect(enabledToggleBuilt.reasoningLog).toEqual({ effectiveEffort: "enabled", wireField: "thinking.type", wireValue: "enabled" });
+
+  const disabledAdapter = createOpenAIChatAdapter(provider({ noReasoningModels: ["no-r"] }));
+  expect((await disabledAdapter.buildRequest(parsedReq("no-r"), meta)).reasoningLog).toEqual({ effectiveEffort: "default" });
+
+  const omitWithTools = createOpenAIChatAdapter(provider({
+    omitReasoningEffortWithToolsModels: ["tool-m"], modelReasoningEfforts: { "tool-m": ["low", "future"] },
+  }));
+  const toolBuilt = await omitWithTools.buildRequest({
+    ...parsedReq("tool-m"),
+    context: {
+      messages: [{ role: "user", content: "hi", timestamp: 0 }],
+      tools: [{ name: "ping", description: "ping", parameters: { type: "object", properties: {} } }],
+    },
+  }, meta);
+  expect(JSON.parse(toolBuilt.body).reasoning_effort).toBeUndefined();
+  expect(toolBuilt.reasoningLog).toEqual({ effectiveEffort: "default" });
+
+  const zed = createZedAdapter({
+    adapter: "zed", baseUrl: "https://cloud.zed.dev", apiKey: "zed-token",
+    modelReasoningEfforts: { "claude-haiku-4-5": ["low", "future"] },
+  });
+  const zedBuilt = await zed.buildRequest({
+    ...parsedReq("claude-haiku-4-5"),
+    _zedAuthContext: { userId: "user-1" },
+  } as never, { headers: new Headers(), translatorBudget: createTranslatorBudget(), providerFetch: (async () => new Response("{}", { status: 500 })) as typeof fetch });
+  expect(zedBuilt.reasoningLog).toEqual({ effectiveEffort: "medium", wireField: "thinking_budget", wireValue: 8192 });
+});
