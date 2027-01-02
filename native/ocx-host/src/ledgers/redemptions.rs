@@ -51,8 +51,8 @@ impl RedemptionLedger {
         self.home_dir.join(GROK_COUPON_LEDGER_FILENAME)
     }
 
-    pub fn anthropic_path(&self, instance: &str) -> PathBuf {
-        anthropic_journal_path(&self.home_dir, instance)
+    pub fn anthropic_path(&self, instance: &str) -> Result<PathBuf, RedemptionError> {
+        Ok(anthropic_journal_path(&self.home_dir, instance)?)
     }
 
     fn lock(&self) -> Result<SidecarLock, RedemptionError> {
@@ -121,8 +121,8 @@ impl RedemptionLedger {
         instance: &str,
         now_ms: i64,
     ) -> Result<AnthropicResetJournal, RedemptionError> {
+        let legacy_path = self.anthropic_path(instance)?;
         let mut canonical = self.read_canonical()?;
-        let legacy_path = self.anthropic_path(instance);
         let legacy = read_anthropic_reset_journal(&legacy_path)?;
         let merged_ops = canonical.anthropic.entry(instance.to_owned()).or_default();
         for (op_id, legacy_rec) in &legacy.operations {
@@ -362,12 +362,13 @@ impl RedemptionLedger {
         journal: &AnthropicResetJournal,
         now_ms: i64,
     ) -> Result<(), RedemptionError> {
+        let legacy_path = self.anthropic_path(instance)?;
         let mut canonical = self.read_canonical()?;
         canonical
             .anthropic
             .insert(instance.to_owned(), journal.operations.clone());
         self.write_canonical(&canonical)?;
-        write_anthropic_reset_journal(&self.anthropic_path(instance), journal, now_ms)?;
+        write_anthropic_reset_journal(&legacy_path, journal, now_ms)?;
         Ok(())
     }
 

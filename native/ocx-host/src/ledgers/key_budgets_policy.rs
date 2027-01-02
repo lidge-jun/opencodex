@@ -319,9 +319,10 @@ fn account_namespace_of<'a>(label: &'a str, routed_provider: &str) -> Option<&'a
 }
 
 fn without_namespace<'a>(model: &'a str, namespace: &str) -> &'a str {
-    let prefix = format!("{}/", namespace.to_lowercase());
-    if model.to_lowercase().starts_with(&prefix) {
-        &model[namespace.len() + 1..]
+    if let Some(slash) = model.find('/')
+        && model[..slash].to_lowercase() == namespace.to_lowercase()
+    {
+        &model[slash + 1..]
     } else {
         model
     }

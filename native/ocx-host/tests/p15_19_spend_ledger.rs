@@ -614,4 +614,69 @@ fn ts_spend_ledger_jsonl_fixtures_and_pool_continuity_parity() {
         conflict_ledger.check_pool_continuity(),
         Some(SpendDenial::PoolHistoryUnresolved)
     );
+
+    // Active 0-token pool reservation pins its entire resolved pool group against forced eviction.
+    let old_alias = "fedcba9876543210fedcba9876543210".to_owned();
+    let mut group_aliases = BTreeMap::new();
+    group_aliases.insert(old_alias.clone(), "openai".to_owned());
+    let seed_line = format!(
+        r#"{{"v":1,"kind":"checkpoint","at":10,"scopes":[{{"scope":"pool","alias":"{old_alias}","settled":40,"unresolved":0,"seenAt":10}}],"sends":[]}}"#
+    );
+    let mut pinned = SpendReservationLedger::open(
+        MemoryJournal {
+            lines: vec![seed_line],
+            fail_appends: false,
+        },
+        "b".repeat(64),
+        SpendReservationPolicy {
+            pool_aliases: Some(group_aliases),
+            canonical_provider_ids: Some(vec!["openai".to_owned()]),
+            pool: SpendScopeLimit {
+                max_tokens: Some(100),
+            },
+            max_tracked_scopes: Some(2),
+            ..SpendReservationPolicy::default()
+        },
+        20,
+    )
+    .unwrap();
+    // Open a live 0-token reservation on `openai`, pinning its group (including `old_alias`).
+    assert!(matches!(
+        pinned
+            .reserve(&SpendReservationRequest {
+                send_id: "zero-pin".to_owned(),
+                scopes: SpendScopes {
+                    pool_id: Some("openai".to_owned()),
+                    ..Default::default()
+                },
+                input_tokens: 0,
+                output_ceiling_tokens: 0,
+                at: 25,
+                already_sent: false,
+            })
+            .unwrap(),
+        SpendReservationDecision::Reserved { .. }
+    ));
+    // Adding a 3rd scope exceeds max_tracked_scopes=2; `old_alias` is pinned so capacity fails closed!
+    let cap = pinned
+        .reserve(&SpendReservationRequest {
+            send_id: "pressure".to_owned(),
+            scopes: SpendScopes {
+                root_id: Some("new-root".to_owned()),
+                ..Default::default()
+            },
+            input_tokens: 1,
+            output_ceiling_tokens: 0,
+            at: 30,
+            already_sent: false,
+        })
+        .unwrap();
+    assert!(matches!(
+        cap,
+        SpendReservationDecision::Denied(SpendDenial::TrackingCapacityExhausted { .. })
+    ));
+    assert_eq!(
+        pinned.snapshot(SpendScope::Pool, "openai").unwrap().settled,
+        40
+    );
 }

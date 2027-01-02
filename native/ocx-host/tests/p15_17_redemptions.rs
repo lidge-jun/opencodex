@@ -272,7 +272,7 @@ fn p10_41_completed_state_never_recedes_on_merge_or_sync() {
         }
     });
     fs::write(
-        ledger.anthropic_path("anthropic"),
+        ledger.anthropic_path("anthropic").unwrap(),
         serde_json::to_string_pretty(&stale_legacy).unwrap(),
     )
     .unwrap();
@@ -282,15 +282,17 @@ fn p10_41_completed_state_never_recedes_on_merge_or_sync() {
         synced.operations["op-sync-1"].status,
         AnthropicResetStatus::Settled
     );
-    let legacy_after = read_anthropic_reset_journal(&ledger.anthropic_path("anthropic")).unwrap();
+    let legacy_after =
+        read_anthropic_reset_journal(&ledger.anthropic_path("anthropic").unwrap()).unwrap();
     assert_eq!(
         legacy_after.operations["op-sync-1"].status,
         AnthropicResetStatus::Settled
     );
     // Verify `resetsLeft: null` survived exact round-trip in legacy mirror JSON.
-    let raw_legacy: Value =
-        serde_json::from_str(&fs::read_to_string(ledger.anthropic_path("anthropic")).unwrap())
-            .unwrap();
+    let raw_legacy: Value = serde_json::from_str(
+        &fs::read_to_string(ledger.anthropic_path("anthropic").unwrap()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         raw_legacy["operations"]["op-sync-1"]["resetsLeft"],
         Value::Null
@@ -666,8 +668,16 @@ fn cross_engine_ts_rust_roundtrip_and_grok_retention_before_capacity() {
         AnthropicBeginDecision::Expired
     );
     let anth_disk: AnthropicResetJournal =
-        read_anthropic_reset_journal(&ledger.anthropic_path("anthropic")).unwrap();
+        read_anthropic_reset_journal(&ledger.anthropic_path("anthropic").unwrap()).unwrap();
     assert_eq!(anth_disk.operations["anth-op-1"].attempts, 2);
+
+    // Path traversal / unknown Anthropic instance ids are rejected before touching disk.
+    for bad in ["../escape", "a/b", "", "anthropic3"] {
+        assert!(matches!(
+            ledger.sync_anthropic(bad, now),
+            Err(RedemptionError::Corrupt(_))
+        ));
+    }
 
     let _ = fs::remove_dir_all(&home);
 }

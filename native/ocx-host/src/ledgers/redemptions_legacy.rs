@@ -71,8 +71,20 @@ pub fn anthropic_org_digest(organization_uuid: &str) -> String {
     sha256_hex(format!("opencodex-anthropic-reset-org\0{lower}").as_bytes())
 }
 
-pub fn anthropic_journal_path(home_dir: &Path, instance: &str) -> PathBuf {
-    home_dir.join(format!("{instance}-reset-grant-ledger.json"))
+pub fn is_valid_anthropic_instance_id(instance: &str) -> bool {
+    matches!(instance, "anthropic" | "anthropic2")
+}
+
+pub fn anthropic_journal_path(
+    home_dir: &Path,
+    instance: &str,
+) -> Result<PathBuf, LegacyLedgerError> {
+    if !is_valid_anthropic_instance_id(instance) {
+        return Err(LegacyLedgerError::Corrupt(format!(
+            "invalid anthropic instance id '{instance}'"
+        )));
+    }
+    Ok(home_dir.join(format!("{instance}-reset-grant-ledger.json")))
 }
 
 pub fn is_unresolved_grok_code(code: &str) -> bool {

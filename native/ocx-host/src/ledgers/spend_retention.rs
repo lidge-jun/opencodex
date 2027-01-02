@@ -235,6 +235,12 @@ impl<J: SpendJournal> SpendReservationLedger<J> {
                 removed += 1;
             }
         }
+        let mut pinned_pool_groups: HashSet<String> = HashSet::new();
+        for (scope, alias) in &active_keys {
+            if *scope == SpendScope::Pool {
+                pinned_pool_groups.insert(self.pool_continuity.resolve(alias));
+            }
+        }
         let mut candidates: Vec<(SpendScope, String, u64)> = Vec::new();
         for ((scope, alias), state) in &self.scopes {
             if state.reserved > 0 || active_keys.contains(&(*scope, alias.clone())) {
@@ -242,6 +248,12 @@ impl<J: SpendJournal> SpendReservationLedger<J> {
             }
             let unbound = *scope == SpendScope::Pool && !self.pool_continuity.known(alias);
             if unbound && state.total() > 0 {
+                continue;
+            }
+            if *scope == SpendScope::Pool
+                && !unbound
+                && pinned_pool_groups.contains(&self.pool_continuity.resolve(alias))
+            {
                 continue;
             }
             let effective = if *scope == SpendScope::Pool && !unbound {

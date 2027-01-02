@@ -52,7 +52,13 @@ impl ApiKeyBudgetRuntime {
             read_unwritten_file(&self.home_dir),
             read_migration_intent_file(&self.home_dir),
         ) {
-            (Ok(saved), Ok(_intent)) => {
+            (Ok(saved), Ok(intent)) => {
+                // Non-empty pending migration intent must be resolved against live config
+                // via `resolve_migration_intent`; fail closed until then.
+                if intent.as_ref().is_some_and(|f| !f.budgets.is_empty()) {
+                    self.saved_state_unreadable = true;
+                    return;
+                }
                 self.saved_state_unreadable = false;
                 for req in saved.requests {
                     if req.missing == Some(true) {
@@ -68,6 +74,49 @@ impl ApiKeyBudgetRuntime {
                 self.saved_state_unreadable = true;
             }
         }
+    }
+
+    /// Resolve a pending `api-key-budgets.migration.json` against the published config's
+    /// `(key_id, budget_id) -> BudgetTarget` map using `intent_reaches`, folding matched
+    /// aliases into `unwritten.json` before removing the intent file.
+    pub fn resolve_migration_intent(
+        &mut self,
+        current_targets: &BTreeMap<(String, String), BudgetTarget>,
+    ) -> Result<usize, KeyBudgetStoreError> {
+        let saved = read_unwritten_file(&self.home_dir)?;
+        let Some(intent) = read_migration_intent_file(&self.home_dir)? else {
+            return Ok(0);
+        };
+        let matched_aliases: Vec<KeyUsageAlias> = intent
+            .budgets
+            .iter()
+            .filter(|b| {
+                current_targets
+                    .get(&(b.key_id.clone(), b.budget_id.clone()))
+                    .is_some_and(|cur| intent_reaches(b, &intent.budgets, cur))
+            })
+            .flat_map(|b| b.aliases.iter().cloned())
+            .collect();
+        let added = matched_aliases.len();
+        self.saved_state_unreadable = false;
+        self.loaded_saved_state = true;
+        for req in saved.requests {
+            if req.missing == Some(true) {
+                self.missing_after_restart
+                    .insert(req.request_id, req.key_id);
+            } else {
+                self.held_before_restart.insert(req.request_id, req.key_id);
+            }
+        }
+        for alias in saved.aliases.into_iter().chain(matched_aliases) {
+            if !self.unwritten_aliases.contains(&alias) {
+                self.unwritten_aliases.push(alias);
+            }
+        }
+        if self.save_unwritten() {
+            write_migration_intent_file(&self.home_dir, &MigrationIntentFile::default())?;
+        }
+        Ok(added)
     }
 
     pub fn record_increments(

@@ -1,16 +1,18 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
 use ocx_host::ledgers::fs_io::random_hex;
 use ocx_host::ledgers::key_budgets::{
-    API_KEY_BUDGETS_JSON_FILENAME, API_KEY_BUDGETS_SQLITE_FILENAME,
-    API_KEY_BUDGETS_UNWRITTEN_FILENAME, ApiKeyBudgetRule, ApiKeyBudgetRuntime, ApiKeyBudgetStore,
-    ApiKeyStatus, BucketTable, BudgetMetric, BudgetPeriod, BudgetTarget, BudgetUnavailableReason,
-    KeyBudgetStoreError, KeyUsageAlias, KeyUsageIncrement, MigratedBudget, SavedUnwrittenRequest,
-    UnwrittenBudgetFile, api_key_status, budget_covers_destination, budget_period_bounds,
-    budget_provider_key, cost_usd_to_micro_usd, format_iso8601_utc_ms, intent_reaches,
-    parse_iso8601_instant_ms, same_budget_provider, usd_to_micro_usd, utc_day_key,
-    write_unwritten_file,
+    API_KEY_BUDGETS_JSON_FILENAME, API_KEY_BUDGETS_MIGRATION_FILENAME,
+    API_KEY_BUDGETS_SQLITE_FILENAME, API_KEY_BUDGETS_UNWRITTEN_FILENAME, ApiKeyBudgetRule,
+    ApiKeyBudgetRuntime, ApiKeyBudgetStore, ApiKeyStatus, BucketShare, BucketTable, BudgetMetric,
+    BudgetPeriod, BudgetTarget, BudgetUnavailableReason, KeyBudgetStoreError, KeyUsageAlias,
+    KeyUsageBucket, KeyUsageIncrement, MigratedBudget, MigrationIntentFile, SavedUnwrittenRequest,
+    UnwrittenBudgetFile, api_key_status, bucket_share, budget_covers_destination,
+    budget_period_bounds, budget_provider_key, cost_usd_to_micro_usd, format_iso8601_utc_ms,
+    intent_reaches, parse_iso8601_instant_ms, same_budget_provider, usd_to_micro_usd, utc_day_key,
+    write_migration_intent_file, write_unwritten_file,
 };
 use serde_json::{Value, json};
 
@@ -388,6 +390,85 @@ fn alias_chaining_ambiguous_namespaces_and_unrecovered_recovery() {
     );
     assert!(rt2.accept_missing_usage("key-1").unwrap());
     assert!(!home.join(API_KEY_BUDGETS_UNWRITTEN_FILENAME).exists());
+
+    // UTF-8 multi-byte case folding (Kelvin sign `\u{212A}` -> "k") must not panic in bucket_share.
+    let utf8_bucket = KeyUsageBucket {
+        provider: "openai-k".to_owned(),
+        model: "\u{212A}/gpt-5".to_owned(),
+        ambiguous: true,
+        requests: 1,
+        tokens: 10,
+        cost_micro_usd: 1_000,
+        unpriced_requests: 0,
+    };
+    let gpt5_budget = ApiKeyBudgetRule {
+        id: "b-utf8".to_owned(),
+        metric: BudgetMetric::Requests,
+        limit: 5.0,
+        period: BudgetPeriod::Total,
+        provider: Some("openai".to_owned()),
+        model: Some("gpt-5".to_owned()),
+    };
+    assert_eq!(
+        bucket_share(&gpt5_budget, &[], &utf8_bucket),
+        Some(BucketShare::Ambiguous)
+    );
+
+    // Non-empty pending `api-key-budgets.migration.json` fails closed until resolved against live config.
+    write_migration_intent_file(
+        &home,
+        &MigrationIntentFile {
+            budgets: vec![MigratedBudget {
+                key_id: "key-1".to_owned(),
+                budget_id: "b-mig".to_owned(),
+                from: BudgetTarget {
+                    provider: Some("old-p".to_owned()),
+                    model: None,
+                },
+                provider: Some("new-p".to_owned()),
+                model: None,
+                aliases: vec![KeyUsageAlias {
+                    key_id: "key-1".to_owned(),
+                    budget_id: "b-mig".to_owned(),
+                    from: BudgetTarget {
+                        provider: Some("old-p".to_owned()),
+                        model: None,
+                    },
+                    to: BudgetTarget {
+                        provider: Some("new-p".to_owned()),
+                        model: None,
+                    },
+                }],
+            }],
+        },
+    )
+    .unwrap();
+    let mut rt3 = ApiKeyBudgetRuntime::new(&home);
+    let mig_rule = ApiKeyBudgetRule {
+        id: "b-mig".to_owned(),
+        metric: BudgetMetric::Requests,
+        limit: 5.0,
+        period: BudgetPeriod::Total,
+        provider: Some("new-p".to_owned()),
+        model: None,
+    };
+    let closed = rt3.budget_statuses("key-1", std::slice::from_ref(&mig_rule), now);
+    assert_eq!(
+        closed[0].unavailable,
+        Some(BudgetUnavailableReason::Storage)
+    );
+    let mut current_targets = BTreeMap::new();
+    current_targets.insert(
+        ("key-1".to_owned(), "b-mig".to_owned()),
+        BudgetTarget {
+            provider: Some("new-p".to_owned()),
+            model: None,
+        },
+    );
+    assert_eq!(rt3.resolve_migration_intent(&current_targets).unwrap(), 1);
+    assert!(!home.join(API_KEY_BUDGETS_MIGRATION_FILENAME).exists());
+    let opened = rt3.budget_statuses("key-1", &[mig_rule], now);
+    assert_eq!(opened[0].unavailable, None);
 
     let _ = fs::remove_dir_all(&home);
 }
