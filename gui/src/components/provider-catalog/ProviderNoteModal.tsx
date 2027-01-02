@@ -47,7 +47,7 @@ export default function ProviderNoteModal({
       onCancel={handleCancel}
     >
       <button type="button" className="modal-backdrop-dismiss" aria-label={t("common.close")} tabIndex={-1} onClick={onClose} />
-      <div className="modal-card provider-note-card" onClick={e => e.stopPropagation()}>
+      <div className="modal-card provider-note-card">
         <div className="modal-head">
           <h3 id={titleId} className="provider-note-title">
             <ProviderIcon name={providerId} adapter={adapter} cls="provider-icon provider-icon-sm" />

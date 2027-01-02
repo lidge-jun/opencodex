@@ -1,4 +1,5 @@
 import type { RefObject } from "react";
+import { useElementKeyDown } from "./shared/use-element-keydown";
 import type { NativeMainTFn } from "../i18n/native-main-copy";
 import { NATIVE_MAIN_ERROR_COPY } from "../i18n/native-main-error-copy";
 import { canApplyNativeMain, canRegisterNativeMain, nativeMainUnavailableCode, type NativeMainAction, type NativeMainErrorCode, type NativeMainSnapshot } from "../native-main-profiles";
@@ -44,6 +45,9 @@ export function NativeMainProfilesView({
 }: NativeMainProfilesViewProps) {
   const disabled = busy || blocked;
   const mutationDisabled = disabled || refreshFailed;
+  useElementKeyDown(confirmationRef, event => {
+    if (event.key === "Escape" && !busy) { event.preventDefault(); onSelect(null); }
+  }, Boolean(action));
   const unavailable = s ? nativeMainUnavailableCode(s) : null;
   const profiles = s?.list?.profiles ?? [];
   const active = profiles.find(item => item.id === s?.doctor.activeProfileId);
@@ -124,10 +128,7 @@ export function NativeMainProfilesView({
         </form>
       </>}
       {action && s && <div ref={confirmationRef} role="group" tabIndex={-1} aria-labelledby={`${id}-confirm-title`}
-        className="notice notice-warn" style={{ marginTop: 12, display: "block" }}
-        onKeyDown={event => {
-          if (event.key === "Escape" && !busy) { event.preventDefault(); onSelect(null); }
-        }}>
+        className="notice notice-warn" style={{ marginTop: 12, display: "block" }}>
         <h3 id={`${id}-confirm-title`} style={{ overflowWrap: "anywhere" }}>{t(action.kind === "switch" ? "nativeMain.switchTo"
           : action.rollback ? "nativeMain.rollback" : "nativeMain.recover", { label: action.kind === "switch" ? action.label : "" })}</h3>
         <p>{t("nativeMain.confirmHint")}</p>

@@ -105,7 +105,7 @@ export function ApiKeysManagePanel({
             <div className="tbl-wrap">
               <table className="tbl">
                 <thead>
-                  <tr><th>{t("api.colName")}</th><th>{t("api.colKey")}</th><th>{t("api.colCreated")}</th><th></th></tr>
+                  <tr><th>{t("api.colName")}</th><th>{t("api.colKey")}</th><th>{t("api.colCreated")}</th><th aria-label={t("api.colActions")} /></tr>
                 </thead>
                 <tbody>
                   {keys.map(k => (

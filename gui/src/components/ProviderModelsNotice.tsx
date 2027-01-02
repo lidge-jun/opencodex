@@ -54,12 +54,28 @@ function restoreOrFallbackFocus(previous: HTMLElement | null): void {
 export default function ProviderModelsNotice(props: ProviderModelsNoticeProps) {
   const t = useT();
   const titleId = useId();
+  const overlay = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const primary = useRef<HTMLButtonElement>(null);
+  const onCloseRef = useRef(props.onClose);
+  useEffect(() => { onCloseRef.current = props.onClose; }, [props.onClose]);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     primary.current?.focus();
-    return () => { restoreOrFallbackFocus(previous); };
+    const node = overlay.current;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onCloseRef.current(); }
+      if (event.key !== "Tab") return;
+      const buttons = dialog.current?.querySelectorAll<HTMLButtonElement>("button:not([disabled])");
+      const first = buttons?.[0], last = buttons?.[buttons.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    };
+    node?.addEventListener("keydown", onKeyDown);
+    return () => {
+      node?.removeEventListener("keydown", onKeyDown);
+      restoreOrFallbackFocus(previous);
+    };
   }, []);
   const pending = props.selection?.status === "pending";
   const unavailable = props.failed || !props.providerKnown;
@@ -70,15 +86,7 @@ export default function ProviderModelsNotice(props: ProviderModelsNoticeProps) {
           : t("prov.modelsNoticeReady");
 
   return (
-    <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby={titleId}
-      onKeyDown={event => {
-        if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); props.onClose(); }
-        if (event.key !== "Tab") return;
-        const buttons = dialog.current?.querySelectorAll<HTMLButtonElement>("button:not([disabled])");
-        const first = buttons?.[0], last = buttons?.[buttons.length - 1];
-        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-      }}>
+    <div ref={overlay} className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby={titleId}>
       <div className="modal-card" ref={dialog}>
         <div className="modal-head"><h2 id={titleId} style={{ fontSize: "var(--text-subtitle)", margin: 0 }}>{t("prov.modelsNoticeTitle")}</h2></div>
         <p><strong style={{ overflowWrap: "anywhere" }}>{props.provider}</strong></p>

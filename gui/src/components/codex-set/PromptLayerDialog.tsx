@@ -64,7 +64,7 @@ export default function PromptLayerDialog({
   return (
     <dialog ref={dialogRef} className="modal-overlay" aria-labelledby={titleId} onCancel={handleCancel}>
       <button type="button" className="modal-backdrop-dismiss" aria-label={t("common.close")} tabIndex={-1} onClick={onClose} />
-      <div className="modal-card codex-set-layer-dialog" onClick={event => event.stopPropagation()} role="document">
+      <div className="modal-card codex-set-layer-dialog" role="document">
         <div className="modal-head">
           <h3 id={titleId}>{labelKey ? t(labelKey) : descriptor.id}</h3>
           {/*

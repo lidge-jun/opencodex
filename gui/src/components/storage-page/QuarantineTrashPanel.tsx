@@ -155,7 +155,7 @@ export function QuarantineTrashPanel({
                 <th className="num">{t("storage.trash.col.size")}</th>
                 <th>{t("storage.trash.col.mode")}</th>
                 <th>{t("storage.trash.col.id")}</th>
-                <th />
+                <th aria-label={t("api.colActions")} />
               </tr>
             </thead>
             <tbody>
@@ -192,9 +192,16 @@ export function QuarantineTrashPanel({
           role="dialog"
           aria-modal="true"
           aria-labelledby="storage-trash-confirm-title"
-          onClick={() => !busy && closeConfirm()}
         >
-          <div className="modal-card" onClick={e => e.stopPropagation()}>
+          <button
+            type="button"
+            className="modal-backdrop-dismiss"
+            aria-label={t("common.close")}
+            tabIndex={-1}
+            disabled={busy}
+            onClick={() => { if (!busy) closeConfirm(); }}
+          />
+          <div className="modal-card">
             <h3 id="storage-trash-confirm-title">{t("storage.trash.confirmTitle")}</h3>
             <p>
               {t("storage.trash.confirmBody", {

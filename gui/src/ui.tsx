@@ -401,7 +401,7 @@ export function Select({
 function SelectPopup({ open, onOpenChange, trigger, label, children, initialFocusRef, width = 354, maxHeight = 520, className, onKeyDown }: {
   open: boolean; onOpenChange: (open: boolean) => void; trigger: ReactNode; label: string; children: ReactNode;
   initialFocusRef?: React.RefObject<HTMLElement | null>; width?: number; maxHeight?: number; className?: string;
-  onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
+  onKeyDown?: (event: globalThis.KeyboardEvent) => void;
 }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
@@ -426,17 +426,23 @@ function SelectPopup({ open, onOpenChange, trigger, label, children, initialFocu
       const target = event.target as Node;
       if (!triggerRef.current?.contains(target) && !popupRef.current?.contains(target)) onOpenChange(false);
     };
-    document.addEventListener("mousedown", outside);
-    document.addEventListener("focusin", outside);
-    return () => { document.removeEventListener("mousedown", outside); document.removeEventListener("focusin", outside); };
-  }, [open, onOpenChange]);
-  const popup = open ? <div ref={popupRef} id={id} role="dialog" aria-label={label}
-    className={cn("select-dropdown select-dropdown-portal", className)}
-    style={inDialog ? { position: "absolute", top: "calc(100% + 4px)", left: 0, width: `min(${width}px, calc(100vw - 16px))`, maxHeight } : { ...position, width: `min(${width}px, calc(100vw - 16px))`, zIndex: "var(--z-popover)" }}
-    onKeyDown={event => {
+    const popupNode = popupRef.current;
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onOpenChange(false); triggerRef.current?.focus(); return; }
       onKeyDown?.(event);
-    }}>
+    };
+    document.addEventListener("mousedown", outside);
+    document.addEventListener("focusin", outside);
+    popupNode?.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", outside);
+      document.removeEventListener("focusin", outside);
+      popupNode?.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open, onKeyDown, onOpenChange]);
+  const popup = open ? <div ref={popupRef} id={id} role="dialog" aria-label={label}
+    className={cn("select-dropdown select-dropdown-portal", className)}
+    style={inDialog ? { position: "absolute", top: "calc(100% + 4px)", left: 0, width: `min(${width}px, calc(100vw - 16px))`, maxHeight } : { ...position, width: `min(${width}px, calc(100vw - 16px))`, zIndex: "var(--z-popover)" }}>
     {children}
   </div> : null;
   return <div className="custom-select" style={{ position: "relative", display: "inline-block" }}>

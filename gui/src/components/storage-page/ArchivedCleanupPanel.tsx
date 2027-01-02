@@ -193,9 +193,16 @@ export function ArchivedCleanupPanel({
           role="dialog"
           aria-modal="true"
           aria-labelledby="storage-cleanup-confirm-title"
-          onClick={() => !busy && closeConfirm()}
         >
-          <div className="modal-card" onClick={e => e.stopPropagation()}>
+          <button
+            type="button"
+            className="modal-backdrop-dismiss"
+            aria-label={t("common.close")}
+            tabIndex={-1}
+            disabled={busy}
+            onClick={() => { if (!busy) closeConfirm(); }}
+          />
+          <div className="modal-card">
             <h3 id="storage-cleanup-confirm-title">{t("storage.cleanup.confirmTitle")}</h3>
             <p>
               {t("storage.cleanup.confirmBody", {

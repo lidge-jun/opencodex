@@ -129,7 +129,7 @@ export default function CustomLayerDialog({
   return (
     <dialog ref={dialogRef} className="modal-overlay" aria-labelledby={titleId} onCancel={handleCancel}>
       <button type="button" className="modal-backdrop-dismiss" aria-label={t("common.close")} tabIndex={-1} onClick={requestClose} />
-      <div className="modal-card codex-set-custom-dialog" onClick={event => event.stopPropagation()} role="document">
+      <div className="modal-card codex-set-custom-dialog" role="document">
         <div className="modal-head">
           <h3 id={titleId}>{layer ? t("codexSet.custom.editTitle") : t("codexSet.custom.newTitle")}</h3>
           {navigation && (

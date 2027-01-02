@@ -1,5 +1,5 @@
 import { OPENVIKING_USAGE_CLIENTS } from "../../../../src/usage/client";
-import { useEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { LaptopIcon } from "@hugeicons/core-free-icons";
 import type { Locale, TFn } from "../../i18n/translation-context";
@@ -33,7 +33,7 @@ function appMark(client: SourceClient) {
   const mark = clientMarks[client];
   return mark ? <img className={clientIconClass(mark)} src={`/provider-icons/${mark}`} alt="" /> : <IconGlobe width={16} height={16} aria-hidden="true" />;
 }
-function onSourceKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+function onSourceKeyDown(event: KeyboardEvent) {
   if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
   const active = event.target as HTMLButtonElement;
   if (active.getAttribute("role") !== "radio") return;

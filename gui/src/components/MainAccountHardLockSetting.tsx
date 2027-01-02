@@ -58,16 +58,22 @@ function HardLockConfirmation({ pending, thresholds, onCancel, onConfirm }: {
     cancelRef.current?.focus();
     return () => { if (dialog?.open) dialog.close(); };
   }, []);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Tab" || pending) return;
+      const from = event.shiftKey ? cancelRef.current : confirmRef.current;
+      const to = event.shiftKey ? confirmRef.current : cancelRef.current;
+      if (document.activeElement === from) { event.preventDefault(); to?.focus(); }
+    };
+    dialog.addEventListener("keydown", onKeyDown);
+    return () => dialog.removeEventListener("keydown", onKeyDown);
+  }, [pending]);
   return (
     <dialog ref={dialogRef} className="modal-overlay" aria-labelledby={`${id}-title`}
       aria-describedby={`${id}-body`} aria-busy={pending || undefined}
-      onCancel={event => { event.preventDefault(); onCancel(); }}
-      onKeyDown={event => {
-        if (event.key !== "Tab" || pending) return;
-        const from = event.shiftKey ? cancelRef.current : confirmRef.current;
-        const to = event.shiftKey ? confirmRef.current : cancelRef.current;
-        if (document.activeElement === from) { event.preventDefault(); to?.focus(); }
-      }}>
+      onCancel={event => { event.preventDefault(); onCancel(); }}>
       <button type="button" className="modal-backdrop-dismiss" tabIndex={-1}
         aria-label={t("common.close")} disabled={pending} onClick={onCancel} />
       <div className="modal-card codex-main-hard-lock-dialog" role="document">

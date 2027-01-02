@@ -412,7 +412,7 @@ export default function ProviderWorkspaceShell({
         </div>
         <div
           className="pws-rail-list"
-          role="listbox"
+          role="listbox" tabIndex={-1}
           aria-label={t("pws.providersAria")}
           onKeyDown={e => {
             const options = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="option"]'));

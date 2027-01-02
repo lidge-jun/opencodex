@@ -154,7 +154,7 @@ function StarOnboardingDialog({
     >
       <button type="button" className="modal-backdrop-dismiss" aria-label={t("common.close")} tabIndex={-1}
         onClick={() => { if (step !== "starring") onClose(); }} />
-      <div className="modal-card star-onboarding" onClick={e => e.stopPropagation()}>
+      <div className="modal-card star-onboarding">
         <span className={`star-onboarding-mark${thanks ? " star-onboarding-mark--done" : ""}`} aria-hidden="true">
           <IconStar {...(thanks ? { fill: "currentColor" } : {})} />
         </span>

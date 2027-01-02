@@ -103,7 +103,6 @@ export default function ModelDisplayNameDialog({
       <form
         className="modal-card model-display-name-dialog"
         role="document"
-        onClick={event => event.stopPropagation()}
         onSubmit={event => {
           event.preventDefault();
           if (saving) return;

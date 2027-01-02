@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useT } from "../i18n/translation-context";
+import { useElementKeyDown } from "./shared/use-element-keydown";
 import { IconX } from "../icons";
 import {
   TELEMETRY_STATUS_CHANGED_EVENT,
@@ -103,20 +104,26 @@ function TelemetrySettingsPanel({
   const blockedByOtherModal = previewOpen && hasOtherOpenModalDialog(PREVIEW_DIALOG_SELECTOR);
   const showPreviewDialog = Boolean(previewOpen && status && !blockedByOtherModal);
 
+  const closePreview = useCallback(() => {
+    if (previewDialogRef.current?.open) {
+      previewDialogRef.current.close?.();
+    }
+    setPreviewOpen(false);
+  }, []);
+
+  useElementKeyDown(previewDialogRef, event => {
+    if (event.key === "Escape") { event.preventDefault(); closePreview(); }
+  }, showPreviewDialog);
+
   useEffect(() => {
     if (!showPreviewDialog) return;
     const dialog = previewDialogRef.current;
     if (dialog && !dialog.open) {
-      if (typeof dialog.showModal === "function") {
-        dialog.showModal();
-      } else {
-        dialog.setAttribute("open", "");
-      }
+      if (typeof dialog.showModal === "function") dialog.showModal();
+      else dialog.setAttribute("open", "");
     }
     previewCloseBtnRef.current?.focus();
-    return () => {
-      if (dialog?.open) dialog.close?.();
-    };
+    return () => { if (dialog?.open) dialog.close?.(); };
   }, [showPreviewDialog]);
 
   useEffect(() => {
@@ -126,13 +133,6 @@ function TelemetrySettingsPanel({
     restoreFocusRef.current = null;
     if (trigger.isConnected) trigger.focus();
   }, [previewOpen]);
-
-  const closePreview = useCallback(() => {
-    if (previewDialogRef.current?.open) {
-      previewDialogRef.current.close?.();
-    }
-    setPreviewOpen(false);
-  }, []);
 
   const effective = status?.effective ?? false;
   const envOverride = status?.envOverride ?? null;
@@ -251,12 +251,6 @@ function TelemetrySettingsPanel({
             event.preventDefault();
             closePreview();
           }}
-          onKeyDown={event => {
-            if (event.key === "Escape") {
-              event.preventDefault();
-              closePreview();
-            }
-          }}
         >
           <button
             type="button"
@@ -265,7 +259,7 @@ function TelemetrySettingsPanel({
             tabIndex={-1}
             onClick={closePreview}
           />
-          <div className="modal-card telemetry-preview-dialog flex flex-col gap-3" onClick={e => e.stopPropagation()}>
+          <div className="modal-card telemetry-preview-dialog flex flex-col gap-3">
             <div className="modal-head">
               <h3 id={previewTitleId} className="m-0">
                 {t("proxyV2.telemetryWhatIsSent")}

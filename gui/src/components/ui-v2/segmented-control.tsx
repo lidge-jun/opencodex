@@ -31,7 +31,7 @@ export function SegmentedControl<V extends string>({
   const refs = useRef<Array<HTMLButtonElement | null>>([]);
   const active = Math.max(0, items.findIndex(item => item.value === value));
 
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
     const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
     if (!step && e.key !== "Home" && e.key !== "End") return;
     e.preventDefault();
@@ -44,7 +44,6 @@ export function SegmentedControl<V extends string>({
     <div
       role="radiogroup"
       aria-label={ariaLabel}
-      onKeyDown={onKeyDown}
       className={cn(
         "ui-v2 relative inline-flex items-center gap-0.5 rounded-control bg-surface p-0.5 ring-1 ring-inset ring-line",
         className,
@@ -64,6 +63,7 @@ export function SegmentedControl<V extends string>({
               title={item.title}
               tabIndex={selected ? 0 : -1}
               onClick={() => onChange(item.value)}
+              onKeyDown={onKeyDown}
               className={cn(
                 "relative inline-flex cursor-pointer items-center justify-center rounded-[calc(var(--radius-control)-2px)] font-medium",
                 "transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-highlight",

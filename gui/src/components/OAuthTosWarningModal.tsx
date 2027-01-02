@@ -62,7 +62,6 @@ export default function OAuthTosWarningModal({
       <button type="button" className="modal-backdrop-dismiss" aria-label={t("common.close")} tabIndex={-1} onClick={onCancel} />
       <div
         className={danger ? "modal-card oauth-tos-card oauth-tos-card--danger" : "modal-card"}
-        onClick={e => e.stopPropagation()}
         style={{ maxWidth: danger ? 520 : 460 }}
       >
         {danger ? (

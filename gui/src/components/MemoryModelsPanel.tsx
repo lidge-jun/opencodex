@@ -200,7 +200,7 @@ function MemoryModelsControls({ apiBase, models }: { apiBase: string; models: Mo
         onCancel={event => { event.preventDefault(); setInfoOpen(false); }}
       >
         <button type="button" className="modal-backdrop-dismiss" aria-label={t("common.close")} tabIndex={-1} onClick={() => setInfoOpen(false)} />
-        <div className="modal-card" onClick={e => e.stopPropagation()}>
+        <div className="modal-card">
           <div className="modal-head">
             <h3 id="memory-models-help-title">{t("memoryModels.title")}</h3>
             <button type="button" className="btn btn-ghost btn-icon" onClick={() => setInfoOpen(false)} aria-label={t("common.close")}><IconX /></button>

@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useElementKeyDown } from "../shared/use-element-keydown";
 import { readJsonOrThrow } from "../../fetch-json";
 import type { TFn } from "../../i18n/translation-context";
 import {
@@ -147,18 +148,17 @@ export function CustomModelDialog({
     ? t("models.customEditTitle", { provider: formatProviderDisplayName(provider, t) })
     : t("models.customAddTitle", { provider: formatProviderDisplayName(provider, t) });
 
+  useElementKeyDown(null, event => { if (event.key === "Escape" && !saving) onClose(); });
+
   return (
     <div
       className="modal-overlay"
       role="dialog"
       aria-modal="true"
       aria-label={isEdit ? title : t("models.customAdd")}
-      onClick={() => { if (!saving) onClose(); }}
-      onKeyDown={event => {
-        if (event.key === "Escape" && !saving) onClose();
-      }}
     >
-      <div className="modal-card" aria-busy={saving || undefined} onClick={event => event.stopPropagation()}>
+      <button type="button" className="modal-backdrop-dismiss" aria-label={t("common.close")} tabIndex={-1} disabled={saving} onClick={() => { if (!saving) onClose(); }} />
+      <div className="modal-card" aria-busy={saving || undefined}>
         <div className="modal-head">
           <h3>{title}</h3>
           <button

@@ -237,7 +237,7 @@ export function ActiveRequestDetailDialog({
       onCancel={event => { event.preventDefault(); onClose(); }}
     >
       <button type="button" className="modal-backdrop-dismiss" aria-label={t("common.close")} tabIndex={-1} onClick={onClose} />
-      <div className="modal-card log-detail-card" onClick={event => event.stopPropagation()} role="document">
+      <div className="modal-card log-detail-card" role="document">
         <div className="modal-head">
           <h3 id="live-request-title" className="flex min-w-0 flex-wrap items-center gap-2.5">
             <span className={finished ? "badge badge-muted" : unavailable ? "badge badge-muted" : pollStale ? "badge badge-amber" : "badge badge-green"}>

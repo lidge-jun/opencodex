@@ -393,7 +393,7 @@ function LogDetailDialog({
   return (
     <dialog ref={dialogRef} className="modal-overlay" aria-labelledby="log-detail-title" onCancel={e => { e.preventDefault(); onClose(); }}>
       <button type="button" className="modal-backdrop-dismiss" aria-label={t("common.close")} tabIndex={-1} onClick={onClose} />
-      <div className="modal-card log-detail-card" onClick={event => event.stopPropagation()} role="document">
+      <div className="modal-card log-detail-card" role="document">
         <div className="modal-head">
           <h3 id="log-detail-title" className="flex min-w-0 flex-wrap items-center gap-2.5">
             <StatusPill status={detail.status} outcome={classifyRequestOutcome(detail)} label={t(outcomeKey(detail))} announce={false} className="h-6 text-[13px]" />

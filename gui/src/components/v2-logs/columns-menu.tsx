@@ -51,7 +51,7 @@ export function ColumnsMenu<K extends string>({ options, visible, onToggle, labe
     itemRefs.current[(index + count) % count]?.focus({ preventScroll: true });
   };
 
-  const onMenuKey = (event: KeyboardEvent<HTMLDivElement>) => {
+  const onMenuKey = (event: KeyboardEvent<HTMLButtonElement>) => {
     const current = itemRefs.current.findIndex(item => item === event.currentTarget.ownerDocument.activeElement);
     if (event.key === "Tab") setOpen(false);
     else if (event.key === "ArrowDown") { event.preventDefault(); focusItem(current + 1); }
@@ -82,7 +82,6 @@ export function ColumnsMenu<K extends string>({ options, visible, onToggle, labe
           id={menuId}
           role="menu"
           aria-label={menuLabel}
-          onKeyDown={onMenuKey}
           className="absolute right-0 top-[calc(100%+6px)] z-30 flex w-52 flex-col gap-0.5 rounded-[10px] bg-raised p-1 shadow-md ring-1 ring-line dark:bg-surface-2"
         >
           {options.map((option, index) => (
@@ -94,6 +93,7 @@ export function ColumnsMenu<K extends string>({ options, visible, onToggle, labe
               aria-checked={visible[option.key]}
               tabIndex={-1}
               onClick={() => onToggle(option.key)}
+              onKeyDown={onMenuKey}
               className="ui-v2 flex h-[var(--ocx-control-h)] w-full cursor-pointer items-center gap-2 rounded-[6px] px-2 text-left text-[13px] text-fg hover:bg-accent-soft focus-visible:bg-accent-soft focus-visible:outline-none"
             >
               <span aria-hidden className="grid size-4 shrink-0 place-items-center text-fg">

@@ -330,6 +330,7 @@
   background: rgba(0, 0, 0, 0.45); display: flex; align-items: center; justify-content: center;
 }
 .dialog {
+  position: relative; z-index: 1;
   background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--radius); padding: 24px; width: 90%; max-width: 420px;
   box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 16px;
