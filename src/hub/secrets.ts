@@ -1,13 +1,16 @@
+import { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { atomicWriteFileNoFollow, isMissingPathError } from "../config/atomic-write";
 import { getConfigDir } from "../config/paths";
+import { preparePrivateSqliteDatabase } from "../lib/private-sqlite-path";
 import { parseJsonStore } from "../state/format-guard";
 import {
   HubMissingSecretRefError,
   HubSecretLeakError,
   HubSecretsCorruptError,
+  HubSecretsLockContendedError,
   HubStoreValidationError,
   type HubSecretEntry,
   type HubSecretRef,
@@ -15,11 +18,68 @@ import {
 } from "./types";
 
 export const HUB_SECRETS_FILENAME = "hub-secrets.json";
+export const HUB_SECRETS_LOCK_FILENAME = "hub-secrets.lock.sqlite";
 export const HUB_SECRETS_FORMAT_VERSION = 1;
 const HUB_SECRET_REF_RE = /^hubsec_[0-9a-f]{32}$/;
+const HUB_SECRETS_LOCK_BUSY_TIMEOUT_MS = 5000;
+const activeSecretsLockHomes = new Set<string>();
 
 export function hubSecretsPathForHome(homeDir = getConfigDir()): string {
   return join(homeDir, HUB_SECRETS_FILENAME);
+}
+
+export function hubSecretsLockPathForHome(homeDir = getConfigDir()): string {
+  return join(homeDir, HUB_SECRETS_LOCK_FILENAME);
+}
+
+function isSqliteBusyError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const code = (error as { code?: unknown }).code;
+  return code === "SQLITE_BUSY" || code === "SQLITE_LOCKED" || /database is locked/i.test(error.message);
+}
+
+export function withHubSecretsLock<T>(
+  homeDir: string,
+  fn: () => T,
+  options: { readonly busyTimeoutMs?: number } = {},
+): T {
+  mkdirSync(homeDir, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") chmodSync(homeDir, 0o700);
+  const canonicalHome = realpathSync(homeDir);
+  if (activeSecretsLockHomes.has(canonicalHome)) {
+    throw new HubSecretsLockContendedError();
+  }
+  const lockPath = hubSecretsLockPathForHome(canonicalHome);
+  preparePrivateSqliteDatabase(lockPath);
+  const busyTimeoutMs = options.busyTimeoutMs ?? HUB_SECRETS_LOCK_BUSY_TIMEOUT_MS;
+  const lockDb = new Database(lockPath);
+  let txOpen = false;
+  try {
+    if (process.platform !== "win32") chmodSync(lockPath, 0o600);
+    lockDb.exec(`PRAGMA busy_timeout = ${busyTimeoutMs};`);
+    try {
+      lockDb.exec("BEGIN IMMEDIATE");
+    } catch (error) {
+      if (isSqliteBusyError(error)) throw new HubSecretsLockContendedError();
+      throw error;
+    }
+    txOpen = true;
+    lockDb.exec("CREATE TABLE IF NOT EXISTS hub_secrets_lock (id INTEGER PRIMARY KEY CHECK (id = 1)) STRICT;");
+    activeSecretsLockHomes.add(canonicalHome);
+    try {
+      const result = fn();
+      lockDb.exec("COMMIT");
+      txOpen = false;
+      return result;
+    } finally {
+      activeSecretsLockHomes.delete(canonicalHome);
+    }
+  } finally {
+    if (txOpen) {
+      try { lockDb.exec("ROLLBACK"); } catch { /* preserve primary failure */ }
+    }
+    try { lockDb.close(); } catch { /* best-effort close */ }
+  }
 }
 
 export function isValidHubSecretRef(value: string): value is HubSecretRef {

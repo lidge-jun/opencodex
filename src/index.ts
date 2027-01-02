@@ -33,6 +33,7 @@ export {
   HubPlanFingerprintMismatchError,
   HubSecretLeakError,
   HubSecretsCorruptError,
+  HubSecretsLockContendedError,
   HubStoreValidationError,
   isHubTargetState,
   type CreateHubItemInput,
@@ -65,9 +66,11 @@ export {
 export {
   HUB_SECRETS_FILENAME,
   HUB_SECRETS_FORMAT_VERSION,
+  HUB_SECRETS_LOCK_FILENAME,
   deleteHubSecrets,
   gcOrphanHubSecrets,
   getHubSecret,
+  hubSecretsLockPathForHome,
   hubSecretsPathForHome,
   isValidHubSecretRef,
   mintHubSecretRef,
@@ -75,6 +78,7 @@ export {
   putHubSecrets,
   readHubSecretsFile,
   resolveHubSecrets,
+  withHubSecretsLock,
   type HubSecretGcResult,
   type PutHubSecretOptions,
 } from "./hub/secrets";

@@ -16,6 +16,7 @@ import {
   HubMissingSecretRefError,
   HubSecretLeakError,
   HubSecretsCorruptError,
+  HubSecretsLockContendedError,
   HubStoreValidationError,
   createHubItem,
   createHubItemWithSecrets,
@@ -25,6 +26,7 @@ import {
   getHubItem,
   getHubSecret,
   hubRecoveryPathForHome,
+  hubSecretsLockPathForHome,
   hubSecretsPathForHome,
   isValidHubSecretRef,
   ocxDbBackupDirForHome,
@@ -39,6 +41,7 @@ import {
 } from "../../src/index";
 import { StateStoreForwardFormatError } from "../../src/state/format-guard";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { repoRoot } from "../helpers/repo-root";
 
 let home = "";
 
@@ -320,10 +323,11 @@ describe("hub secret isolation", () => {
     syncHubRecoveryFileFromDb(handle, home, 1700000010700);
     createVerifiedOcxDbBackup(handle, { fromVersion: 2, toVersion: 2, nowUnixMs: 1700000010800 });
 
-    // Scan live WAL, main DB, all DB backups, and hub-recovery.json BEFORE closing (so WAL is populated).
+    // Scan live WAL, main DB, lock DB, all DB backups, and hub-recovery.json BEFORE closing (so WAL is populated).
     const pathsToScan: string[] = [
       dbPath,
       `${dbPath}-wal`,
+      hubSecretsLockPathForHome(home),
       hubRecoveryPathForHome(home),
     ];
     const backupDir = ocxDbBackupDirForHome(home);
@@ -345,6 +349,119 @@ describe("hub secret isolation", () => {
     expect(secretsText).toContain(plantedSecrets[2]!);
     expect(secretsText).not.toContain(plantedSecrets[0]!);
 
+    handle.close();
+  });
+
+  test("serializes orphan GC with secret-first writes across in-process and concurrent cross-process callers", async () => {
+    const dbPath = ocxDbPathForHome(home);
+    const handle = openOcxDb({ path: dbPath });
+    const genuineOrphanRef = putHubSecret(home, "ocx_stale_orphan_before_write", {
+      label: "stale",
+      nowUnixMs: 1700000020000,
+    });
+
+    const blockingGcScript = `
+      import { openOcxDb } from "./src/state/db/open.ts";
+      import { gcOrphanHubSecretsForDb } from "./src/hub/store.ts";
+      const [dbPath, homeDir] = process.argv.slice(1);
+      const h = openOcxDb({ path: dbPath });
+      try {
+        const res = gcOrphanHubSecretsForDb(h, homeDir);
+        console.log(JSON.stringify(res));
+      } finally {
+        h.close();
+      }
+    `;
+    const contendedProbeScript = `
+      import { withHubSecretsLock } from "./src/hub/secrets.ts";
+      const [homeDir] = process.argv.slice(1);
+      try {
+        withHubSecretsLock(homeDir, () => "unexpected", { busyTimeoutMs: 50 });
+        process.exit(0);
+      } catch (err) {
+        console.log(err?.code ?? err?.name ?? String(err));
+        process.exit(2);
+      }
+    `;
+
+    let crossProcessProbeCode = "";
+    let concurrentChild: ReturnType<typeof Bun.spawn> | null = null;
+
+    const created = createHubItemWithSecrets(handle, home, {
+      id: "mcp-race-safe",
+      kind: "mcp_server",
+      name: "race-safe",
+      secrets: { API_TOKEN: "ocx_race_safe_secret_value_1" },
+      buildSpec: refs => ({ env: refs }),
+      nowUnixMs: 1700000020100,
+      onBeforeDbWrite: () => {
+        // Same-process re-entrant GC fails closed instead of reaping the in-flight secret.
+        expect(() => gcOrphanHubSecretsForDb(handle, home)).toThrow(HubSecretsLockContendedError);
+
+        // Separate OS process cannot acquire the lock while secret-first write is mid-flight.
+        const probe = Bun.spawnSync([process.execPath, "-e", contendedProbeScript, home], {
+          cwd: repoRoot(),
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        expect(probe.exitCode).toBe(2);
+        crossProcessProbeCode = probe.stdout.toString().trim();
+
+        // Separate OS process running GC blocks on the lock until parent commits ocx.db.
+        concurrentChild = Bun.spawn([process.execPath, "-e", blockingGcScript, dbPath, home], {
+          cwd: repoRoot(),
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+      },
+    });
+
+    expect(crossProcessProbeCode).toBe("HUB_SECRETS_LOCK_CONTENDED");
+    expect(concurrentChild).not.toBeNull();
+    const childExit = await concurrentChild!.exited;
+    const childStdout = await new Response(concurrentChild!.stdout as ReadableStream).text();
+    const childStderr = await new Response(concurrentChild!.stderr as ReadableStream).text();
+    expect(childExit, childStderr).toBe(0);
+    const gcOutcome = JSON.parse(childStdout.trim()) as {
+      removedRefs: string[];
+      retainedCount: number;
+      wroteFile: boolean;
+    };
+    expect(gcOutcome.removedRefs).toEqual([genuineOrphanRef]);
+    expect(gcOutcome.retainedCount).toBe(1);
+
+    const createdRef = created.mintedRefs.API_TOKEN!;
+    expect(resolveHubSecrets(home, [createdRef])).toEqual({
+      [createdRef]: "ocx_race_safe_secret_value_1",
+    });
+
+    // Also verify updateHubItemWithSecrets serializes concurrent GC during rotation.
+    let updateChild: ReturnType<typeof Bun.spawn> | null = null;
+    const updated = updateHubItemWithSecrets(handle, home, created.item.id, {
+      secrets: { API_TOKEN: "ocx_race_safe_secret_value_2" },
+      buildSpec: refs => ({ env: refs }),
+      nowUnixMs: 1700000020200,
+      onBeforeDbWrite: () => {
+        expect(() => gcOrphanHubSecretsForDb(handle, home)).toThrow(HubSecretsLockContendedError);
+        updateChild = Bun.spawn([process.execPath, "-e", blockingGcScript, dbPath, home], {
+          cwd: repoRoot(),
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+      },
+    });
+
+    expect(updateChild).not.toBeNull();
+    const updateChildExit = await updateChild!.exited;
+    const updateChildStderr = await new Response(updateChild!.stderr as ReadableStream).text();
+    expect(updateChildExit, updateChildStderr).toBe(0);
+
+    const rotatedRef = updated.mintedRefs.API_TOKEN!;
+    expect(rotatedRef).not.toBe(createdRef);
+    expect(resolveHubSecrets(home, [rotatedRef])).toEqual({
+      [rotatedRef]: "ocx_race_safe_secret_value_2",
+    });
+    expect(() => resolveHubSecrets(home, [createdRef])).toThrow(HubMissingSecretRefError);
     handle.close();
   });
 });

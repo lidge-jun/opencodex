@@ -126,6 +126,7 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   credential("dashboard-sessions", "dashboard-sessions.json", "src/server/persistent-gui-session.ts"),
   credential("hub-management-session", "hub-management-session.json", "src/client/hub-session.ts"),
   credential("hub-secrets", "hub-secrets.json", "src/hub/secrets.ts"),
+  coordination("hub-secrets-lock", "hub-secrets.lock.sqlite", "src/hub/secrets.ts"),
   credential("quota-pool-identity", "quota-pool-identity.json", "src/quota-pool/identity.ts"),
   credential("telemetry-profile", "telemetry-profile.json", "src/telemetry/profile/state.ts"),
   credential("remote-workspace-device", "remote-workspace-device.json", "src/remote-control/workspace-device.ts"),

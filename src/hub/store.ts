@@ -7,6 +7,7 @@ import {
   gcOrphanHubSecrets,
   isValidHubSecretRef,
   putHubSecrets,
+  withHubSecretsLock,
   type HubSecretGcResult,
 } from "./secrets";
 import {
@@ -411,33 +412,35 @@ export function createHubItemWithSecrets(
   if (input.secrets && secretKeys.length > 0) {
     assertNoPlaintextSecretLeak([input.kind, input.name, input.description ?? null], input.secrets, canonicalHubJson);
   }
-  // SECURITY: Write secret file FIRST so ocx.db never commits a dangling secret_ref.
-  const mintedRefs = secretKeys.length > 0
-    ? putHubSecrets(homeDir, input.secrets!, { nowUnixMs: input.nowUnixMs })
-    : {};
-  let spec: unknown;
-  try {
-    spec = input.buildSpec(mintedRefs);
-    if (input.secrets && secretKeys.length > 0) {
-      assertNoPlaintextSecretLeak([spec], input.secrets, canonicalHubJson);
+  // SECURITY: Hold cross-process secret lock from secret-file write through ocx.db commit so GC cannot reap in-flight refs.
+  return withHubSecretsLock(homeDir, () => {
+    const mintedRefs = secretKeys.length > 0
+      ? putHubSecrets(homeDir, input.secrets!, { nowUnixMs: input.nowUnixMs })
+      : {};
+    let spec: unknown;
+    try {
+      spec = input.buildSpec(mintedRefs);
+      if (input.secrets && secretKeys.length > 0) {
+        assertNoPlaintextSecretLeak([spec], input.secrets, canonicalHubJson);
+      }
+    } catch (error) {
+      deleteHubSecrets(homeDir, Object.values(mintedRefs));
+      throw error;
     }
-  } catch (error) {
-    deleteHubSecrets(homeDir, Object.values(mintedRefs));
-    throw error;
-  }
-  input.onBeforeDbWrite?.(mintedRefs);
-  const item = createHubItem(handle, {
-    id: input.id,
-    kind: input.kind,
-    name: input.name,
-    description: input.description,
-    enabled: input.enabled,
-    spec,
-    secretRefs: Object.values(mintedRefs),
-    nowUnixMs: input.nowUnixMs,
-    engine: input.engine,
+    input.onBeforeDbWrite?.(mintedRefs);
+    const item = createHubItem(handle, {
+      id: input.id,
+      kind: input.kind,
+      name: input.name,
+      description: input.description,
+      enabled: input.enabled,
+      spec,
+      secretRefs: Object.values(mintedRefs),
+      nowUnixMs: input.nowUnixMs,
+      engine: input.engine,
+    });
+    return { item, mintedRefs };
   });
-  return { item, mintedRefs };
 }
 
 export function updateHubItemWithSecrets(
@@ -450,47 +453,49 @@ export function updateHubItemWithSecrets(
   if (secretKeys.length > 0 && !patch.buildSpec) {
     throw new HubStoreValidationError("updateHubItemWithSecrets requires buildSpec when secrets are provided");
   }
-  const existing = getHubItem(handle, id);
-  if (!existing) throw new HubStoreValidationError(`hub_item ${id} does not exist`);
-  if (patch.keepSecretRefs !== undefined) {
-    const owned = new Set<string>(existing.secretRefs);
-    for (const ref of patch.keepSecretRefs) {
-      if (!owned.has(ref)) {
-        throw new HubStoreValidationError(`keepSecretRefs contains ref ${ref} not owned by hub_item ${id}`);
-      }
-    }
-  }
   if (patch.secrets && secretKeys.length > 0) {
     assertNoPlaintextSecretLeak([patch.description ?? null], patch.secrets, canonicalHubJson);
   }
-  const mintedRefs = secretKeys.length > 0
-    ? putHubSecrets(homeDir, patch.secrets!, { nowUnixMs: patch.nowUnixMs })
-    : {};
-  let spec: unknown;
-  try {
-    spec = patch.buildSpec ? patch.buildSpec(mintedRefs) : undefined;
-    if (patch.secrets && secretKeys.length > 0 && spec !== undefined) {
-      assertNoPlaintextSecretLeak([spec], patch.secrets, canonicalHubJson);
+  return withHubSecretsLock(homeDir, () => {
+    const existing = getHubItem(handle, id);
+    if (!existing) throw new HubStoreValidationError(`hub_item ${id} does not exist`);
+    if (patch.keepSecretRefs !== undefined) {
+      const owned = new Set<string>(existing.secretRefs);
+      for (const ref of patch.keepSecretRefs) {
+        if (!owned.has(ref)) {
+          throw new HubStoreValidationError(`keepSecretRefs contains ref ${ref} not owned by hub_item ${id}`);
+        }
+      }
     }
-  } catch (error) {
-    deleteHubSecrets(homeDir, Object.values(mintedRefs));
-    throw error;
-  }
-  patch.onBeforeDbWrite?.(mintedRefs);
-  const nextRefs = secretKeys.length > 0 || patch.keepSecretRefs !== undefined
-    ? [...(patch.keepSecretRefs ?? []), ...Object.values(mintedRefs)]
-    : undefined;
-  const updated = updateHubItem(handle, id, {
-    description: patch.description,
-    enabled: patch.enabled,
-    spec,
-    secretRefs: nextRefs,
-    nowUnixMs: patch.nowUnixMs,
-    engine: patch.engine,
+    const mintedRefs = secretKeys.length > 0
+      ? putHubSecrets(homeDir, patch.secrets!, { nowUnixMs: patch.nowUnixMs })
+      : {};
+    let spec: unknown;
+    try {
+      spec = patch.buildSpec ? patch.buildSpec(mintedRefs) : undefined;
+      if (patch.secrets && secretKeys.length > 0 && spec !== undefined) {
+        assertNoPlaintextSecretLeak([spec], patch.secrets, canonicalHubJson);
+      }
+    } catch (error) {
+      deleteHubSecrets(homeDir, Object.values(mintedRefs));
+      throw error;
+    }
+    patch.onBeforeDbWrite?.(mintedRefs);
+    const nextRefs = secretKeys.length > 0 || patch.keepSecretRefs !== undefined
+      ? [...(patch.keepSecretRefs ?? []), ...Object.values(mintedRefs)]
+      : undefined;
+    const updated = updateHubItem(handle, id, {
+      description: patch.description,
+      enabled: patch.enabled,
+      spec,
+      secretRefs: nextRefs,
+      nowUnixMs: patch.nowUnixMs,
+      engine: patch.engine,
+    });
+    // SECURITY: Remove superseded secrets ONLY AFTER ocx.db commits the new refs.
+    patch.onBeforeSecretDelete?.(updated.orphanedSecretRefs);
+    return { item: updated.item, mintedRefs, deletedSecretRefs: deleteHubSecrets(homeDir, updated.orphanedSecretRefs) };
   });
-  // SECURITY: Remove superseded secrets ONLY AFTER ocx.db commits the new refs.
-  patch.onBeforeSecretDelete?.(updated.orphanedSecretRefs);
-  return { item: updated.item, mintedRefs, deletedSecretRefs: deleteHubSecrets(homeDir, updated.orphanedSecretRefs) };
 }
 
 export function deleteHubItemWithSecrets(
@@ -499,13 +504,15 @@ export function deleteHubItemWithSecrets(
   id: string,
   options: { readonly onBeforeSecretDelete?: (orphanedRefs: readonly HubSecretRef[]) => void } = {},
 ): DeleteHubItemWithSecretsResult {
-  // SECURITY: Delete from ocx.db FIRST; secret cleanup runs only after DB commit succeeds.
-  const outcome = deleteHubItem(handle, id);
-  if (!outcome.deleted) return { deleted: false, deletedSecretRefs: [] };
-  options.onBeforeSecretDelete?.(outcome.orphanedSecretRefs);
-  return { deleted: true, deletedSecretRefs: deleteHubSecrets(homeDir, outcome.orphanedSecretRefs) };
+  // SECURITY: Delete from ocx.db FIRST under the shared lock; secret cleanup runs only after DB commit succeeds.
+  return withHubSecretsLock(homeDir, () => {
+    const outcome = deleteHubItem(handle, id);
+    if (!outcome.deleted) return { deleted: false, deletedSecretRefs: [] };
+    options.onBeforeSecretDelete?.(outcome.orphanedSecretRefs);
+    return { deleted: true, deletedSecretRefs: deleteHubSecrets(homeDir, outcome.orphanedSecretRefs) };
+  });
 }
 
 export function gcOrphanHubSecretsForDb(handle: OcxDbHandle, homeDir: string): HubSecretGcResult {
-  return gcOrphanHubSecrets(homeDir, collectReferencedSecretRefs(handle));
+  return withHubSecretsLock(homeDir, () => gcOrphanHubSecrets(homeDir, collectReferencedSecretRefs(handle)));
 }

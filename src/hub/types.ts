@@ -186,6 +186,7 @@ export interface HubReconcileInput {
   readonly desired: HubDesiredTarget;
   readonly record: HubTargetRecord | null;
   readonly observation: HubTargetObservation;
+  readonly previousLocationObservation?: HubTargetObservation;
 }
 
 export interface HubReconcilePlanItem {
@@ -239,6 +240,14 @@ export class HubSecretsCorruptError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "HubSecretsCorruptError";
+  }
+}
+
+export class HubSecretsLockContendedError extends Error {
+  readonly code = "HUB_SECRETS_LOCK_CONTENDED";
+  constructor(message = "hub-secrets coordination lock is currently held") {
+    super(message);
+    this.name = "HubSecretsLockContendedError";
   }
 }
 

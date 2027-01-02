@@ -5,11 +5,13 @@ import { canonicalHubJson } from "./store";
 import {
   HubMissingSecretRefError,
   HubPlanFingerprintMismatchError,
+  type HubDesiredTarget,
   type HubReconcileAction,
   type HubReconcileInput,
   type HubReconcilePlan,
   type HubReconcilePlanItem,
   type HubSecretRef,
+  type HubTargetRecord,
   type HubTargetState,
 } from "./types";
 
@@ -54,12 +56,20 @@ function resolveShadowingPath(input: HubReconcileInput): string | null {
   return findAgentsOverrideShadow(input.desired.targetPath);
 }
 
+function sameTargetLocation(record: HubTargetRecord, desired: HubDesiredTarget): boolean {
+  return (
+    normalizePosixPath(record.targetPath) === normalizePosixPath(desired.targetPath)
+    && record.targetKey === desired.targetKey
+  );
+}
+
 function buildPlanItem(
   input: HubReconcileInput,
   classifiedState: HubTargetState,
   action: HubReconcileAction,
   reason: string,
   shadowedByPath: string | null,
+  locationMatchesRecord: boolean,
   missingSecretRefs: readonly HubSecretRef[] = [],
 ): HubReconcilePlanItem {
   const profileId = input.desired.profileId ?? input.record?.profileId ?? DEFAULT_PROFILE_ID;
@@ -69,11 +79,11 @@ function buildPlanItem(
     profileId,
     targetPath: input.desired.targetPath,
     targetKey: input.desired.targetKey,
-    previousState: input.record?.state ?? null,
+    previousState: locationMatchesRecord ? input.record!.state : null,
     classifiedState,
     action,
     reason,
-    writtenSha256: input.record?.writtenSha256 ?? null,
+    writtenSha256: locationMatchesRecord ? input.record!.writtenSha256 : null,
     observedSha256: input.observation.observedSha256,
     desiredSha256: input.desired.desiredSha256,
     shadowedByPath,
@@ -84,20 +94,21 @@ function buildPlanItem(
 export function classifyHubTarget(input: HubReconcileInput): HubReconcilePlanItem {
   const { desired, record, observation } = input;
   const missingRefs = desired.missingSecretRefs ?? [];
+  const locationMatchesRecord = record !== null && sameTargetLocation(record, desired);
 
   if (!observation.supported) {
-    return buildPlanItem(input, "unsupported", "noop", "target-unsupported", null);
+    return buildPlanItem(input, "unsupported", "noop", "target-unsupported", null, locationMatchesRecord);
   }
 
   const recoveryActive =
     observation.recoveryPending === true
-    || (record?.state === "recovering" && observation.recoverySettled !== true);
+    || (locationMatchesRecord && record.state === "recovering" && observation.recoverySettled !== true);
   if (recoveryActive) {
-    return buildPlanItem(input, "recovering", "recover", "recovery-pending", null);
+    return buildPlanItem(input, "recovering", "recover", "recovery-pending", null, locationMatchesRecord);
   }
 
   const shadowedByPath = resolveShadowingPath(input);
-  const ownedWrittenSha = record?.writtenSha256 ?? null;
+  const ownedWrittenSha = locationMatchesRecord ? record.writtenSha256 : null;
   const hashMatchesOwned =
     observation.entryExists
     && ownedWrittenSha !== null
@@ -106,48 +117,91 @@ export function classifyHubTarget(input: HubReconcileInput): HubReconcilePlanIte
 
   if (shadowedByPath !== null) {
     if (!desired.enabled && hashMatchesOwned) {
-      return buildPlanItem(input, "shadowed", "remove", "shadowed-hash-matched-remove", shadowedByPath);
+      return buildPlanItem(input, "shadowed", "remove", "shadowed-hash-matched-remove", shadowedByPath, locationMatchesRecord);
     }
-    return buildPlanItem(input, "shadowed", "noop", "shadowed-by-override", shadowedByPath);
+    return buildPlanItem(input, "shadowed", "noop", "shadowed-by-override", shadowedByPath, locationMatchesRecord);
   }
 
   if (!observation.entryExists) {
     if (!desired.enabled) {
-      return buildPlanItem(input, "absent", "noop", "already-absent", null);
+      return buildPlanItem(input, "absent", "noop", "already-absent", null, locationMatchesRecord);
     }
     if (missingRefs.length > 0) {
-      return buildPlanItem(input, "absent", "blocked", "missing-secret-ref", null, missingRefs);
+      return buildPlanItem(input, "absent", "blocked", "missing-secret-ref", null, locationMatchesRecord, missingRefs);
     }
-    return buildPlanItem(input, "absent", "create", "create-missing-entry", null);
+    return buildPlanItem(input, "absent", "create", "create-missing-entry", null, locationMatchesRecord);
   }
 
   if (ownedWrittenSha === null) {
-    return buildPlanItem(input, "foreign", "noop", "foreign-entry-unowned", null);
+    return buildPlanItem(input, "foreign", "noop", "foreign-entry-unowned", null, locationMatchesRecord);
   }
 
   if (!hashMatchesOwned) {
-    return buildPlanItem(input, "drifted", "preserve", "drifted-hash-mismatch", null);
+    return buildPlanItem(input, "drifted", "preserve", "drifted-hash-mismatch", null, locationMatchesRecord);
   }
 
   if (!desired.enabled) {
-    return buildPlanItem(input, "applied", "remove", "hash-matched-remove", null);
+    return buildPlanItem(input, "applied", "remove", "hash-matched-remove", null, locationMatchesRecord);
   }
   if (missingRefs.length > 0) {
-    return buildPlanItem(input, "applied", "blocked", "missing-secret-ref", null, missingRefs);
+    return buildPlanItem(input, "applied", "blocked", "missing-secret-ref", null, locationMatchesRecord, missingRefs);
   }
   if (desired.desiredSha256 !== null && desired.desiredSha256 === ownedWrittenSha) {
-    return buildPlanItem(input, "applied", "noop", "already-applied", null);
+    return buildPlanItem(input, "applied", "noop", "already-applied", null, locationMatchesRecord);
   }
-  return buildPlanItem(input, "applied", "update", "hash-matched-update", null);
+  return buildPlanItem(input, "applied", "update", "hash-matched-update", null, locationMatchesRecord);
+}
+
+function classifyRelocatedOldTarget(input: HubReconcileInput): HubReconcilePlanItem | null {
+  const { desired, record, previousLocationObservation } = input;
+  if (record === null || sameTargetLocation(record, desired)) return null;
+  if (record.writtenSha256 === null && record.state !== "recovering") return null;
+
+  const oldDesired: HubDesiredTarget = {
+    itemId: desired.itemId,
+    clientId: desired.clientId,
+    profileId: record.profileId,
+    targetPath: record.targetPath,
+    targetKey: record.targetKey,
+    enabled: false,
+    desiredSha256: null,
+  };
+  if (previousLocationObservation !== undefined) {
+    return classifyHubTarget({
+      desired: oldDesired,
+      record,
+      observation: previousLocationObservation,
+    });
+  }
+  return {
+    itemId: oldDesired.itemId,
+    clientId: oldDesired.clientId,
+    profileId: record.profileId,
+    targetPath: record.targetPath,
+    targetKey: record.targetKey,
+    previousState: record.state,
+    classifiedState: record.state,
+    action: "preserve",
+    reason: "relocated-old-location-unobserved",
+    writtenSha256: record.writtenSha256,
+    observedSha256: record.observedSha256,
+    desiredSha256: null,
+    shadowedByPath: record.shadowedByPath,
+    missingSecretRefs: [],
+  };
+}
+
+function compareCodeUnits(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function comparePlanItems(a: HubReconcilePlanItem, b: HubReconcilePlanItem): number {
   return (
-    a.itemId.localeCompare(b.itemId)
-    || a.clientId.localeCompare(b.clientId)
-    || a.profileId.localeCompare(b.profileId)
-    || a.targetPath.localeCompare(b.targetPath)
-    || a.targetKey.localeCompare(b.targetKey)
+    compareCodeUnits(a.itemId, b.itemId)
+    || compareCodeUnits(a.clientId, b.clientId)
+    || compareCodeUnits(a.profileId, b.profileId)
+    || compareCodeUnits(a.targetPath, b.targetPath)
+    || compareCodeUnits(a.targetKey, b.targetKey)
   );
 }
 
@@ -157,7 +211,13 @@ export function computeHubPlanFingerprint(items: readonly HubReconcilePlanItem[]
 }
 
 export function buildHubReconcilePlan(inputs: readonly HubReconcileInput[]): HubReconcilePlan {
-  const items = inputs.map(classifyHubTarget).sort(comparePlanItems);
+  const items: HubReconcilePlanItem[] = [];
+  for (const input of inputs) {
+    items.push(classifyHubTarget(input));
+    const oldLocationCleanup = classifyRelocatedOldTarget(input);
+    if (oldLocationCleanup !== null) items.push(oldLocationCleanup);
+  }
+  items.sort(comparePlanItems);
   return {
     planFingerprint: computeHubPlanFingerprint(items),
     items,

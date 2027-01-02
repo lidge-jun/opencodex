@@ -230,7 +230,7 @@ describe("hub ownership reconciler (7-state rules)", () => {
         enabled: true,
         desiredSha256: "sha-1",
       },
-      record: ownedRecord({ state: "recovering" }),
+      record: ownedRecord({ clientId: "codex", targetPath: "/tmp/codex.toml", state: "recovering" }),
       observation: { supported: true, entryExists: true, observedSha256: "sha-written-v1" },
     });
     expect(recovering.classifiedState).toBe("recovering");
@@ -340,5 +340,114 @@ describe("hub ownership reconciler (7-state rules)", () => {
     );
     expect(outcome.executed.map(e => e.result)).toEqual(["create:item-a"]);
     expect(outcome.skipped.map(s => `${s.classifiedState}:${s.itemId}`)).toEqual(["foreign:item-b"]);
+  });
+
+  test("binds ownership hashes strictly to recorded targetPath and targetKey and reconciles old location cleanup separately", () => {
+    const oldRecord = ownedRecord({
+      itemId: "item-relocate",
+      clientId: "claude-code",
+      targetPath: "/workspace/old-claude.json",
+      targetKey: "github",
+      writtenSha256: "sha-identical-content",
+      observedSha256: "sha-identical-content",
+    });
+
+    // Case 1: targetPath changed, and new location already holds an independent entry with the exact same hash.
+    const pathMovedInput: HubReconcileInput = {
+      desired: {
+        itemId: "item-relocate",
+        clientId: "claude-code",
+        targetPath: "/workspace/new-claude.json",
+        targetKey: "github",
+        enabled: true,
+        desiredSha256: "sha-updated-v2",
+      },
+      record: oldRecord,
+      observation: {
+        supported: true,
+        entryExists: true,
+        observedSha256: "sha-identical-content",
+      },
+      previousLocationObservation: {
+        supported: true,
+        entryExists: true,
+        observedSha256: "sha-identical-content",
+      },
+    };
+
+    const singleNew = classifyHubTarget(pathMovedInput);
+    expect(singleNew.classifiedState).toBe("foreign");
+    expect(singleNew.action).toBe("noop");
+    expect(singleNew.writtenSha256).toBeNull();
+    expect(singleNew.previousState).toBeNull();
+
+    const planMoved = buildHubReconcilePlan([pathMovedInput]);
+    expect(planMoved.items).toHaveLength(2);
+    const newPlan = planMoved.items.find(i => i.targetPath === "/workspace/new-claude.json")!;
+    const oldPlan = planMoved.items.find(i => i.targetPath === "/workspace/old-claude.json")!;
+    expect(newPlan.classifiedState).toBe("foreign");
+    expect(newPlan.action).toBe("noop");
+    expect(oldPlan.classifiedState).toBe("applied");
+    expect(oldPlan.action).toBe("remove");
+    expect(oldPlan.reason).toBe("hash-matched-remove");
+
+    // Case 2: targetKey changed on the same file, new key has identical content, old key drifted -> both preserved.
+    const keyRenamedPlan = buildHubReconcilePlan([
+      {
+        desired: {
+          itemId: "item-relocate",
+          clientId: "claude-code",
+          targetPath: "/workspace/old-claude.json",
+          targetKey: "github-v2",
+          enabled: false,
+          desiredSha256: null,
+        },
+        record: oldRecord,
+        observation: {
+          supported: true,
+          entryExists: true,
+          observedSha256: "sha-identical-content",
+        },
+        previousLocationObservation: {
+          supported: true,
+          entryExists: true,
+          observedSha256: "sha-user-edited-old",
+        },
+      },
+    ]);
+    expect(keyRenamedPlan.items).toHaveLength(2);
+    const newKeyItem = keyRenamedPlan.items.find(i => i.targetKey === "github-v2")!;
+    const oldKeyItem = keyRenamedPlan.items.find(i => i.targetKey === "github")!;
+    expect(newKeyItem.classifiedState).toBe("foreign");
+    expect(newKeyItem.action).toBe("noop");
+    expect(oldKeyItem.classifiedState).toBe("drifted");
+    expect(oldKeyItem.action).toBe("preserve");
+
+    // Case 3: relocated without observing old location fails closed (preserves old location) while creating empty new location.
+    const unobservedOldPlan = buildHubReconcilePlan([
+      {
+        desired: {
+          itemId: "item-relocate",
+          clientId: "claude-code",
+          targetPath: "/workspace/fresh-claude.json",
+          targetKey: "github",
+          enabled: true,
+          desiredSha256: "sha-fresh",
+        },
+        record: oldRecord,
+        observation: {
+          supported: true,
+          entryExists: false,
+          observedSha256: null,
+        },
+      },
+    ]);
+    expect(unobservedOldPlan.items).toHaveLength(2);
+    const freshItem = unobservedOldPlan.items.find(i => i.targetPath === "/workspace/fresh-claude.json")!;
+    const unobservedOld = unobservedOldPlan.items.find(i => i.targetPath === "/workspace/old-claude.json")!;
+    expect(freshItem.classifiedState).toBe("absent");
+    expect(freshItem.action).toBe("create");
+    expect(unobservedOld.action).toBe("preserve");
+    expect(unobservedOld.reason).toBe("relocated-old-location-unobserved");
   });
 });
