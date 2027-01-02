@@ -205,7 +205,7 @@ their existing visibility rules.
 
 ## Owned catalog convergence
 
-Visibility, selected-model and preset writes refresh owned catalogs after persistence. Explicit sync also refreshes OpenCode, Kilo, Command Code and default-profile Hermes. Catalog changes, explicit sync and unattended refresh include DeepSeek Harness Desktop (`dsh`) and TUI (`dsh-tui`). Pi and Aside stay server-owned. The shared file refresh loads the filtered roster once on demand, skips unowned clients and reports refusals independently. Background refreshes wait for one another and for requested refreshes. Requested refreshes wait only for background work.
+Visibility, selected-model and preset writes refresh owned catalogs after persistence. Explicit sync also refreshes OpenCode, Kilo, Command Code and default-profile Hermes. Catalog changes, explicit sync and unattended refresh include OMP, OpenClaw, Kimi, Gajae, ZCode, Prime, DeepSeek Harness Desktop (`dsh`) and TUI (`dsh-tui`). Pi and Aside stay server-owned. The shared file refresh loads the filtered roster once on demand, skips unowned clients and reports refusals independently. Background refreshes wait for one another and for requested refreshes. Requested refreshes wait only for background work.
 Management requests capture the client registration before dispatch. Saves that converge the Codex catalog schedule delivery 500 ms after convergence, even with an unchanged catalog or scheduled refresh disabled. A configuration mismatch allows one retry after 500 ms with fresh settings while the same owner and revision remain current. A new delivery supersedes pending and in-flight saves. Replacing the registration invalidates them and prevents late convergence from scheduling work on the next server.
 Both save delivery and a scheduled change to the served set call `syncEnabledClientIntegrations` unattended from `src/server/background-lifecycle.ts`. They skip Cline and Gentle Shell, respect hub and sibling restrictions, and refresh only existing Grok fences, selected Desktop gateway profiles matching the last applied bytes (preserving static, hybrid or discovery mode), and owned file and Aside blocks. Hermes updates its managed `providers.opencodex` range byte-wise. Hand edits and never-connected blocks remain untouched.
 The coordinated writer's synchronous `guard` rejects stale deliveries and revoked or released owners. A later delivery may select a surviving owner. The projection's configuration snapshot must remain current except for Desktop's applied fingerprint and timestamp. Grok rechecks its complete fence and refuses symlinked config or backup paths inside the synchronous injector, then revalidates admission and unchanged regular-file bytes in the no-follow writer's pre-rename hook without copying a backup.
@@ -228,6 +228,9 @@ save refreshes enabled native clients and already-owned file integrations when t
 is available; otherwise the operator refreshes the integration or client catalog explicitly.
 
 ## Model output limits
+
+OpenClaw exports declared reasoning support, maps selectable efforts onto its thinking levels,
+and includes a known output limit as `maxTokens`.
 
 OpenCode, Kilo, Pi-family clients, OMP and Gajae use the catalog row's `maxOutputTokens` before generated metadata (including provider aliases).
 `toExportModel` in `src/server/management/model-rows.ts` and `opencodeCatalogFromProxyRows` in `src/cli/opencode.ts` carry it as `maxTokens`.
@@ -270,7 +273,8 @@ All registered integrations consume the shared catalog, including [Anthropic see
 | ZCode | `modalities.input` (text/image only) |
 | Cline | `modalities.input`, `supportsVision` |
 | Hermes | `supports_vision` (see below) |
-| OpenClaw | `input`, filtered to declared text/image/video/audio; omitted when none remain |
+| OpenClaw | `input` filtered to declared text/image/video/audio, omitted when none remain |
+| GitHub Copilot CLI | `capabilities.supports.vision` for declared input modalities |
 | Kimi Code | `capabilities` gets `image_in` for declared image input and `thinking` when an effort ladder is exported; omitted when neither applies. A declared ladder becomes `support_efforts` limited to Kimi Code's `low`/`medium`/`high`/`xhigh`/`max` in that order (`ultra` and other values dropped), and a declared default in it becomes `default_effort`; an empty or unsupported ladder, or an explicit `supportsReasoning`/`supportsReasoningEffort: false`, emits no effort fields (#8095) |
 | MiniMax Code | No per-model image capability field emitted |
 | Raycast | `abilities.vision.supported` |
@@ -434,28 +438,23 @@ fingerprint-only tests are supplementary; they cannot prove the status and write
 
 ## Local destinations on a hub
 
-A client running on the proxy's own machine has two destinations, and they are resolved
-separately by `src/lib/local-destinations.ts`. Inference (`localInferenceDestination`) is
-`127.0.0.1` on the unauthenticated loopback listener's effective port when that listener is
-enabled, otherwise the public port on the bind address — `127.0.0.1` for a loopback or wildcard
-bind, and the tailnet or LAN address otherwise, where no loopback data socket exists at all. So
-`ocx claude`, the `system-env` injection, the Claude Desktop profile, the Cursor gateway value,
-the gateway-model cache, the routed vision self-fetch and the API-access loopback fallback all go
-through that resolver rather than composing the port themselves. Management
-(`localManagementOrigin`) is the hub's loopback `hub.managementIngress` when enabled, otherwise
-the public bind address, and the caller supplies the management credential. `fetchClaudeCodeState`
-is that resolver's caller: it sends the local admin token to the management ingress, or — with no
-ingress — to the bind address, and either destination is host-local and never reaches an exported
-client configuration. Management authentication has no loopback bypass and the data-loopback
-listener serves no `/api/*`, so these two must never be collapsed into one base URL, and an admin
-credential must never be written into an exported client configuration.
+In `src/lib/local-destinations.ts`, `localInferenceDestination` resolves the dedicated keyless listener to
+`127.0.0.1` on its effective port. Otherwise it uses the public port on `[::1]` for IPv6 loopback,
+`127.0.0.1` for localhost, IPv4 loopback or a wildcard, and the bound IP for a tailnet or LAN.
+`ocx claude`, system environment injection, Claude Desktop, Cursor, the gateway cache, routed vision
+and the API-access loopback fallback use this resolver. Wildcard and network binds require data-plane
+admission even when dialed over loopback. Callers use `OPENCODEX_API_AUTH_TOKEN`, the service token
+file or `apiKeys` in that order, or report that they cannot authenticate.
 
-Both resolvers share the same fallback shape, and the inference one additionally reports whether
-its destination demands data-plane admission: the loopback listener and a genuinely loopback bind
-need no credential, while a wildcard or tailnet bind does. Each caller either attaches that
-credential — the `OPENCODEX_API_AUTH_TOKEN` / service-token-file / `apiKeys` ladder, never the
-admin token — or logs that it is degrading. Composing `http://127.0.0.1:<public port>` by hand is
-what produced a dead socket on a tailnet-bound hub in the first place.
+`localManagementOrigin` selects the hub's enabled `hub.managementIngress` or the public bind.
+`fetchClaudeCodeState` sends its local admin token there. Management always requires authentication.
+The dedicated inference listener serves no `/api/*` routes. Exported configurations never contain admin credentials.
+
+The management export route checks the registry's `loopbackOnly` flag. The CLI and OpenCode launcher
+read `X-OpenCodex-Inference` from the authenticated catalog. A numeric loopback authority selects a keyless
+endpoint with the non-secret `opencodex-loopback` placeholder for OpenCode, Kilo, Hermes and OpenClaw.
+`admission` keeps the public endpoint and uses an environment reference for the header. Older servers
+without this metadata retain the public endpoint and credential references. Owned CLI refresh requires matching listener policy.
 
 ## Aside profile ownership
 
@@ -531,7 +530,7 @@ Kilo owns only `provider.opencodex` in the first existing global file among `kil
 `kilo.jsonc`. Parse accepts one leading UTF-8 BOM, JSONC comments (including CR, LF and CRLF line endings) and trailing
 commas after actual members, but refuses a comma in an otherwise empty container; serialize rewrites the whole file as pretty JSON, so comments in other keys are
 not preserved. Kilo and OpenCode participate in the implicit owned-catalog fan-out; unowned, removed or hand-edited blocks are never claimed or overwritten. Remote admission uses
-the same `{env:OPENCODEX_KILO_API_KEY}` / `x-opencodex-api-key` rule as OpenCode. OpenCode refuses an unset `{env:…}` reference before sending (#9069), so the callers that resolve the destination from the serving process's own admission policy, `exportContextOf` (managed integration and refresh) and `/api/client-config`, set `keylessInference` whenever `shouldInjectApiAuthHeader` is false (the enabled unauthenticated loopback listener, or a plain loopback bind, #9293), and the export then writes the non-secret `opencodex-loopback` placeholder as `apiKey` in both generations; never a loopback URL alone (an SSH forward to an authenticated listener has one too), so the CLI-built `ocx export --client opencode` and the launcher, which pair a probed endpoint with saved config, keep the reference.
+the same `{env:OPENCODEX_KILO_API_KEY}` / `x-opencodex-api-key` rule as OpenCode.
 All candidate files are inspected through the no-follow, bounded parser before status or
 any operation that adds or replaces a block. If another candidate defines
 `provider.opencodex`, status reports a conflict with every competing path in

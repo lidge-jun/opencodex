@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { INTEGRATION_CLIENTS, type IntegrationClientId } from "../../src/integrations/registry";
+import { refreshOwnedCatalogIntegrations } from "../../src/integrations/catalog-refresh";
 import { readIntegrationState } from "../../src/integrations/state";
 import { createIntegrationStateStore } from "../../src/integrations/store";
 import {
@@ -133,7 +134,9 @@ describe.each(Object.entries(FILES) as [IntegrationClientId, UserFile[]][])("%s"
     });
     expect(unified()).toBe("on");
     expect(unified(10999)).toBe("modified");
-    if (clientId !== "hermes") expect(await refreshIntegrationCoordinated(input(10999))).toMatchObject({ ok: true, changed: true });
+    if (clientId === "openclaw" || clientId === "kimi") {
+      expect(await refreshOwnedCatalogIntegrations(input(10999))).toEqual([{ client: clientId, ok: true, changed: true }]);
+    } else if (clientId !== "hermes") expect(await refreshIntegrationCoordinated(input(10999))).toMatchObject({ ok: true, changed: true });
     // Hermes refreshes an edited file only when asked to (structure/clients/hermes.md).
     else expect(await applyIntegrationCoordinated(input(10999))).toMatchObject({ ok: true, changed: true });
     expect(read().join("\n")).toContain("10999");

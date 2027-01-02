@@ -17,6 +17,7 @@ const CATALOG_REFRESH_CLIENTS: readonly IntegrationClientId[] = [
   "github-copilot",
   // No model list, but the endpoint moves with the port.
   "gemini-cli",
+  "omp", "openclaw", "kimi", "gajae", "zcode", "prime",
 ];
 
 const CATALOG_REFRESH_EXCLUSIONS = {

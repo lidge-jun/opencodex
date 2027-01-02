@@ -6,6 +6,9 @@ import { sanitizeModelPriceReferencesForDisplay } from "../../config/schema/leaf
 
 
 
+import { INFERENCE_HEADER } from "../../clients/config-export/inference";
+import { localInferenceDestination } from "../../lib/local-destinations";
+import { managementInferencePort } from "./context";
 import { configuredProviderRoster } from "../../codex/catalog/provider-models";
 import { isPassiveRead } from "../../lib/passive-read";
 
@@ -116,7 +119,10 @@ if (url.pathname === "/api/models" && req.method === "GET") {
     triggerPriceCatalogRefresh();
     // A passive read (a Remote Link Child, #9865) projects the configured roster without discovery.
     const roster = isPassiveRead() ? { models: configuredProviderRoster(config) } : {};
-    return jsonResponse(await listManagementModelRows(config, { allowSuperseded: true, ...roster }));
+    const response = jsonResponse(await listManagementModelRows(config, { allowSuperseded: true, ...roster }));
+    const destination = localInferenceDestination(config, managementInferencePort(ctx));
+    response.headers.set(INFERENCE_HEADER, destination.requiresAdmissionToken ? "admission" : `${new URL(destination.origin).hostname}:${destination.port}`);
+    return response;
   }
   return null;
 }
