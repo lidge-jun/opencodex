@@ -2870,6 +2870,7 @@
 1	a Windows ocx that cannot be contained in a kill-on-close job is refused before it runs
 2	a Windows probe recognizes the caller drive's registration for %s
 2	a Windows probe refuses the package drive's false match for %s
+1	a Windows save runs its permission commands off the event loop, one save at a time
 1	a Windows update kill still fails while the PID refuses the probe or stays the same live process
 1	a Windows update kill whose target exited before taskkill reached it is a completed stop
 1	a ZCode change interrupted in a data root the settings name only later is settled under that file's lock
@@ -10756,6 +10757,7 @@
 1	server tool start fences thinking repair before message completion
 1	server trust refusal reports trust_pending and CLI trust refusal reports trust_declined
 1	server-class overload keeps the 502 it had
+1	server.stop(true) keeps the writer lease until a running provider quota save lands
 1	server.stop(true) resolves promptly when no flight is in progress
 1	server.stop(true) waits for a timed-out ACL child to exit before home removal
 1	server.stop(true) waits for the config-dir ACL flight the startup loadConfig started

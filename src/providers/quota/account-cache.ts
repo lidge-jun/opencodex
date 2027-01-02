@@ -227,7 +227,7 @@ export function hydrateAccountQuotaCache(): void {
   }
 }
 
-export function persistAccountQuotaCache(): void {
+export function persistAccountQuotaCache(dropUnlanded = false): void {
   schedulePersistAccountQuotas(function* () {
     const now = Date.now();
     const store = loadAuthStore();
@@ -246,7 +246,7 @@ export function persistAccountQuotaCache(): void {
         }
       } else if (quota) yield [key, quota] as [string, ProviderQuota];
     }
-  }, () => kiroPersistableVerdicts());
+  }, () => kiroPersistableVerdicts(), dropUnlanded);
 }
 let lastReconciledGeneration = 0;
 let liveAccountQuotaKeys = new Set<string>();
@@ -554,7 +554,7 @@ export function reconcileProviderAccountQuotaRows(context: GenerationContext): n
   liveAccountQuotaKeys = new Set(context.oauthAccountKeys);
   liveProviderQuotaKeys = new Set(context.providerNames);
   lastReconciledGeneration = context.generation;
-  if (removed > 0) persistAccountQuotaCache();
+  if (removed > 0) persistAccountQuotaCache(true);
   return removed;
 }
 
@@ -596,7 +596,7 @@ export function clearAccountQuotaCache(provider?: string): void {
   for (const key of [...accountQuotaInflight.keys()]) {
     if (key.startsWith(prefix)) accountQuotaInflight.delete(key);
   }
-  persistAccountQuotaCache();
+  persistAccountQuotaCache(true);
 }
 
 /** Drop one account's cached bars and any joined probe so a reset is not ranked from the old window. */
@@ -610,7 +610,7 @@ export function forgetCachedProviderAccountQuota(provider: string, accountId: st
   for (const flight of [...accountQuotaInflight.keys()]) {
     if (flight === key || flight.startsWith(key + "\u0000")) accountQuotaInflight.delete(flight);
   }
-  persistAccountQuotaCache();
+  persistAccountQuotaCache(true);
 }
 
 /**

@@ -160,6 +160,15 @@ its writer lease, even if the configured home has changed. Completion, failure, 
 cancels pending snapshots. Clearing one account removes its rows, evidence and history from
 each home's captured snapshot. A queued save keeps its place. An active save is replaced
 through the same admission and drain path. An unfired timer keeps its deadline. Provider cancellation discards the pending row and verdict callbacks.
+On Windows both writers publish through the asynchronous atomic writer once admission returns, so the
+permission commands for the private temporary file run as awaited child processes instead of holding
+the event loop. The provider writer reads its rows when admission returns. Its saves run one at a
+time, and a save still waiting behind a running one is replaced by a newer snapshot of the same file.
+Clearing one provider, forgetting one account or reconciling removed accounts invalidates provider
+saves that have not landed and then schedules the replacement: a waiting save never starts and a
+running one is refused at its rename. Before releasing its writer lease, server shutdown waits for the
+fired Codex saves of the startup home and for the fired provider saves, and looks at both again after
+each provider save it had to wait for. Other platforms keep the synchronous provider write inside admission.
 Atomic replacement and account identity checks stay with the existing writer and producer.
 
 tests/codex-integration/codex-quota-persistence.test.ts and

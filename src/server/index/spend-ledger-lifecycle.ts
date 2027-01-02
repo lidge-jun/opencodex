@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { drainQuotaPersistence } from "../../codex/quota-persistence";
+import { drainAccountQuotaPersistence } from "../../providers/account-quota-disk";
 import { flushConfigDirHardeningAndReaps } from "../../config/paths";
 import { forgetRunningConfig } from "../../config/newer-version";
 import type { OcxSpendConfig } from "../../types/config";
@@ -114,7 +115,9 @@ export function acquireSpendLedgerServerLifecycle(configDir: string): SpendLedge
     async finishStop(listenersStopped) {
       // The startup home can differ from the current home. A failed listener stop still owns its lease.
       try {
-        await drainQuotaPersistence(configDir);
+        // A Codex save whose timer fires while a provider save is awaited still needs its own drain.
+        do await drainQuotaPersistence(configDir);
+        while (await drainAccountQuotaPersistence() && listenersStopped);
         if (listenersStopped) release();
       } finally {
         await flushConfigDirHardeningAndReaps(configDir);
