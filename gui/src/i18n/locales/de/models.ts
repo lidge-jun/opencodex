@@ -207,6 +207,7 @@ export const models: Record<keyof typeof source, string> = {
   "models.discoveryFailedHttp": "Die Modellerkennung ist fehlgeschlagen (HTTP {status}).",
   "models.discoveryFailedBlocked": "Die Modellerkennung wurde durch die Zielrichtlinie blockiert.",
   "models.discoveryFailedInvalidResponse": "Die Modellerkennung lieferte eine ungültige Antwort.",
+  "models.discoveryFailedResponseTooLarge": "Die Antwort der Modellerkennung ist zu groß.",
   "models.discoveryFailedNetwork": "Die Modellerkennung ist an einem Netzwerkfehler gescheitert.",
   "models.discoveryFailedProvider": "Der Anbieter meldete einen Fehler bei der Modellerkennung.",
   "models.discoveryFailedGeneric": "Die Modellerkennung ist fehlgeschlagen.",

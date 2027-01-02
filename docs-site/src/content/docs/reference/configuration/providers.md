@@ -1690,7 +1690,7 @@ This is seed order, not a promise of final picker order. `selectedModels`, `disa
 provider-disabled policy still apply. `authMode: "forward"` keeps its separate branch and does
 not use this routed static seed. These rules do not change live-discovery failure fallback.
 
-Live discovery rejects more than 4 MiB or 2,000 raw model rows before caching;
+Live discovery rejects more than 16 MiB or 2,000 raw model rows before caching;
 built-in presets may use lower limits and filter to chat-eligible rows. Oversized or malformed results
 follow stale/configured fallback. A valid zero-eligible result remains authoritative and is not
 silently replaced or truncated.

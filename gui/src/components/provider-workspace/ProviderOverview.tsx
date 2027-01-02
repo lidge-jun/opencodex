@@ -6,7 +6,7 @@ import { IconAlert, IconCheck } from "../../icons";
 import { binProviderStatus, usesUnverifiedVertexCredentials, type WorkspaceItem } from "../../provider-workspace/catalog";
 import { formatRequestCount, formatTokenCount } from "../../provider-workspace/usage";
 import { modelVisible } from "../../model-visibility";
-import { discoveryFailureLabel, type ModelRow } from "../../pages/model-options";
+import { discoveryFailureLabel, retainedDiscoveryFailureText, type ModelRow } from "../../pages/model-options";
 import type { ProviderQuotaReportView } from "../../provider-workspace/report";
 import type { AccountQuotaReading, ProviderUsageTotals } from "./types";
 import { authModeLabel } from "./ProviderRail";
@@ -221,7 +221,7 @@ export default function ProviderOverview({
       : modelsStepState === "pending"
         ? t("pws.firstResponse.modelsPending")
         : modelsStepState === "ready-discovery-failed"
-          ? t("pws.firstResponse.modelsReadyDiscoveryFailed", { count: enabledRows.length })
+          ? retainedDiscoveryFailureText(t, enabledRows.length, discoveryFailure)
           : modelsStepState === "ready"
             ? t("pws.firstResponse.modelsReady", { count: enabledRows.length })
             : modelsStepState === "all-off"

@@ -331,7 +331,7 @@ export function buildVertexProviderModelsRequest(
 
 type VertexPublisherModelListing =
   | { ok: true; value: unknown }
-  | { ok: false; reason: "incomplete"; diagnostic: string; httpStatus?: number };
+  | { ok: false; reason: "incomplete"; diagnostic: string; httpStatus?: number; responseTooLarge?: true };
 
 /** Wrap a discovery response so the bytes actually read from its body can be counted. */
 export function countDiscoveryResponseBytes(response: Response): { response: Response; bytes: () => number } {
@@ -381,15 +381,15 @@ export async function collectVertexPublisherModelPages(
   let bytes = limits.firstPageBytes ?? new TextEncoder().encode(JSON.stringify(firstValue)).byteLength;
   const seenTokens = new Set<string>();
   const signal = limits.signal ?? vertexDiscoveryDeadline();
-  const incomplete = (diagnostic: string, httpStatus?: number): VertexPublisherModelListing =>
-    ({ ok: false, reason: "incomplete", httpStatus, diagnostic: `${diagnostic} after ${seenTokens.size + 1} page(s) and ${rows.length} row(s)` });
+  const incomplete = (diagnostic: string, httpStatus?: number, responseTooLarge?: true): VertexPublisherModelListing =>
+    ({ ok: false, reason: "incomplete", httpStatus, ...(responseTooLarge && { responseTooLarge }), diagnostic: `${diagnostic} after ${seenTokens.size + 1} page(s) and ${rows.length} row(s)` });
 
   while (token !== undefined) {
     if (token === null) return incomplete("returned a malformed nextPageToken");
     if (seenTokens.has(token)) return incomplete("repeated a nextPageToken");
     if (seenTokens.size + 1 >= VERTEX_DISCOVERY_MAX_PAGES) return incomplete(`exceeded the ${VERTEX_DISCOVERY_MAX_PAGES}-request page limit`);
     if (rows.length > maxRows) return incomplete(`exceeded the ${maxRows}-row model limit`);
-    if (bytes >= maxBytes) return incomplete(`exceeded the ${maxBytes}-byte listing limit`);
+    if (bytes >= maxBytes) return incomplete(`exceeded the ${maxBytes}-byte listing limit`, undefined, true);
     seenTokens.add(token);
     const pageUrl = new URL(firstUrl);
     pageUrl.searchParams.set("pageToken", token);
@@ -404,7 +404,9 @@ export async function collectVertexPublisherModelPages(
       const read = await readBoundedDiscoveryJson(counted.response, maxBytes - bytes);
       bytes += counted.bytes();
       if (!read.ok) {
-        return incomplete(read.reason === "response_too_large" ? `exceeded the ${maxBytes}-byte listing limit` : "returned an invalid page");
+        return read.reason === "response_too_large"
+          ? incomplete(`exceeded the ${maxBytes}-byte listing limit`, undefined, true)
+          : incomplete("returned an invalid page");
       }
       const value = read.value;
       page = value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;

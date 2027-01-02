@@ -41,6 +41,7 @@ import { ModelsAbout } from "../components/v2-models/models-about";
 import { ModelsProviderRail } from "../components/v2-models/models-provider-rail";
 import { ProviderMark } from "../components/v2-models/provider-mark";
 import { ModelsActionToast, ModelsCollapseBar, ModelsEmptyCatalogState } from "../components/models/ModelsProviderFilters";
+import { ProviderDiscoveryCard } from "./models-provider-hints";
 import { useModelsPickerOrder } from "../components/models/use-models-picker-order";
 import { computeContextWindowPatch, MODELS_SUBTITLE_TKEY, type CachedModelsPage } from "../components/models-page/models-catalog-api";
 import { useModelsCatalogState, useModelsTabState } from "../components/models-page/use-models-catalog-state";
@@ -289,7 +290,7 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
       );
     })();
     return (
-      <div key={provider} className="card models-provider-card">
+      <ProviderDiscoveryCard key={provider} discovery={discoveryFailure} retained={rows.length}>
         <div className={`row group-head models-provider-head${isCollapsed ? "" : " open"}`}>
           <button
             type="button"
@@ -343,7 +344,7 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
               recentIds={recentIds} catalogData={catalogData} st={st} t={t} isVisible={isVisible} publishFeedback={publishFeedback} />
           </div>
         )}
-      </div>
+      </ProviderDiscoveryCard>
     );
   };
 

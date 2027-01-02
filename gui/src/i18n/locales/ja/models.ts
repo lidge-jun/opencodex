@@ -208,6 +208,7 @@ export const models: Record<keyof typeof source, string> = {
   "models.discoveryFailedHttp": "モデル検出に失敗しました（HTTP {status}）。",
   "models.discoveryFailedBlocked": "モデル検出は宛先ポリシーによりブロックされました。",
   "models.discoveryFailedInvalidResponse": "モデル検出が無効な応答を返しました。",
+  "models.discoveryFailedResponseTooLarge": "モデル検出の応答が大きすぎます。",
   "models.discoveryFailedNetwork": "ネットワークエラーによりモデル検出に失敗しました。",
   "models.discoveryFailedProvider": "プロバイダーがモデル検出エラーを報告しました。",
   "models.discoveryFailedGeneric": "モデル検出に失敗しました。",

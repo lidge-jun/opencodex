@@ -1,13 +1,15 @@
 import { expect, test } from "bun:test";
 import {
   parseModelInventory,
+  parseProviderDiscoveryMap,
   countModelInventory,
   parseModelSelection,
   parseCustomModelInventory,
   parseCustomModelCreated,
   catalogRefreshPending,
 } from "../src/provider-workspace/model-inventory";
-import type { ModelRow } from "../src/pages/model-options";
+import { discoveryFailureLabel, type ModelRow } from "../src/pages/model-options";
+import { models } from "../src/i18n/locales/en/models";
 
 const row = (overrides: Partial<ModelRow> = {}): ModelRow => ({
   provider: "vendor", id: "model", namespaced: "vendor/model", disabled: false, ...overrides,
@@ -167,3 +169,19 @@ for (const liveModelCounts of [null, [], "", 0, false, { vendor: 1.5 }, { vendor
     expect(() => parseModelSelection({ selected: {}, available: {}, liveModelCounts })).toThrow();
   });
 }
+
+test("oversized discovery responses are distinguished from invalid responses", () => {
+  const parsed = parseProviderDiscoveryMap([
+    { name: "large", discovery: { status: "failed", reason: "response_too_large" } },
+    { name: "malformed", discovery: { status: "failed", reason: "invalid_response" } },
+  ]);
+  const t: Parameters<typeof discoveryFailureLabel>[0] = key => (models as Record<string, string>)[key] ?? key;
+  const large = parsed.large!;
+  const malformed = parsed.malformed!;
+  if (large.status !== "failed" || malformed.status !== "failed") throw new Error("Expected failed discovery");
+  expect(discoveryFailureLabel(t, large)).toBe("Model discovery response is too large.");
+  expect(discoveryFailureLabel(t, malformed)).toBe("Model discovery returned an invalid response.");
+  expect(() => parseProviderDiscoveryMap([
+    { name: "unknown", discovery: { status: "failed", reason: "unknown" } },
+  ])).toThrow("Invalid provider discovery reason");
+});

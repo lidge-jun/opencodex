@@ -4,7 +4,7 @@ export type ProviderDiscoverySummary =
   | { status: "failed"; reason: "http"; httpStatus: number }
   | {
       status: "failed";
-      reason: "blocked" | "invalid_response" | "network" | "provider";
+      reason: "blocked" | "invalid_response" | "response_too_large" | "network" | "provider";
       httpStatus?: never;
     };
 

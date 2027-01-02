@@ -18,6 +18,8 @@ export function discoveryFailureLabel(
       return t("models.discoveryFailedBlocked");
     case "invalid_response":
       return t("models.discoveryFailedInvalidResponse");
+    case "response_too_large":
+      return t("models.discoveryFailedResponseTooLarge");
     case "network":
       return t("models.discoveryFailedNetwork");
     case "provider":
@@ -25,6 +27,16 @@ export function discoveryFailureLabel(
     default:
       return t("models.discoveryFailedGeneric");
   }
+}
+
+export function retainedDiscoveryFailureText(
+  t: TFn,
+  count: number,
+  discovery: Extract<ProviderDiscoverySummary, { status: "failed" }> | undefined,
+): string {
+  const retained = t("pws.firstResponse.modelsReadyDiscoveryFailed", { count });
+  if (discovery?.reason !== "response_too_large") return retained;
+  return retained + " — " + discoveryFailureLabel(t, discovery);
 }
 
 /** Effective per-1M-token price of a row and where it came from; absent on the row means unknown. */

@@ -208,6 +208,7 @@ export const models: Record<keyof typeof source, string> = {
   "models.discoveryFailedHttp": "Model keşfi başarısız oldu (HTTP {status}).",
   "models.discoveryFailedBlocked": "Model keşfi engellendi.",
   "models.discoveryFailedInvalidResponse": "Model keşfi geçersiz bir yanıt döndürdü.",
+  "models.discoveryFailedResponseTooLarge": "Model keşfi yanıtı çok büyük.",
   "models.discoveryFailedNetwork": "Model keşfi ağ hatası nedeniyle başarısız oldu.",
   "models.discoveryFailedProvider": "Sağlayıcı bir model keşfi hatası bildirdi.",
   "models.discoveryFailedGeneric": "Model keşfi başarısız oldu.",

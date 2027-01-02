@@ -207,6 +207,7 @@ export const models: Record<keyof typeof source, string> = {
   "models.discoveryFailedHttp": "A descoberta de modelos falhou (HTTP {status}).",
   "models.discoveryFailedBlocked": "A descoberta de modelos foi bloqueada pela política do destino.",
   "models.discoveryFailedInvalidResponse": "A descoberta de modelos retornou uma resposta inválida.",
+  "models.discoveryFailedResponseTooLarge": "A resposta da descoberta de modelos é muito grande.",
   "models.discoveryFailedNetwork": "A descoberta de modelos falhou por erro de rede.",
   "models.discoveryFailedProvider": "O provedor informou um erro na descoberta de modelos.",
   "models.discoveryFailedGeneric": "A descoberta de modelos falhou.",

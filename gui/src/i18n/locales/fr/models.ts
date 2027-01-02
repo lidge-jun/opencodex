@@ -207,6 +207,7 @@ export const models: Record<keyof typeof source, string> = {
   "models.discoveryFailedHttp": "Échec de la détection des modèles (HTTP {status}).",
   "models.discoveryFailedBlocked": "La détection des modèles a été bloquée par la politique de destination.",
   "models.discoveryFailedInvalidResponse": "La détection des modèles a renvoyé une réponse non valide.",
+  "models.discoveryFailedResponseTooLarge": "La réponse de la détection des modèles est trop volumineuse.",
   "models.discoveryFailedNetwork": "La détection des modèles a échoué en raison d’une erreur réseau.",
   "models.discoveryFailedProvider": "Le fournisseur a signalé une erreur de détection des modèles.",
   "models.discoveryFailedGeneric": "Échec de la détection des modèles.",

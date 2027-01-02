@@ -1,3 +1,4 @@
+import { Children, type ReactNode } from "react";
 import { IconInfo } from "../icons";
 import { useT } from "../i18n/translation-context";
 import { navigateHash } from "../hash-routing";
@@ -42,6 +43,35 @@ export function DiscoveryDependencyHint() {
           {t("models.openProviderSettings")}
         </button>
       </span>
+    </div>
+  );
+}
+
+export function RetainedDiscoveryFailureHint({ discovery, retained }: {
+  discovery?: Extract<ProviderDiscoverySummary, { status: "failed" }>;
+  retained: number;
+}) {
+  const t = useT();
+  if (!discovery || retained === 0) return null;
+  return (
+    <div className="row muted text-label leading-body" role="status" style={{ alignItems: "flex-start", gap: 8, padding: "0 14px 10px" }}>
+      <IconInfo width={15} height={15} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+      <span>{discoveryFailureLabel(t, discovery)}</span>
+    </div>
+  );
+}
+
+export function ProviderDiscoveryCard({ discovery, retained, children }: {
+  discovery?: Extract<ProviderDiscoverySummary, { status: "failed" }>;
+  retained: number;
+  children: ReactNode;
+}) {
+  const [header, ...body] = Children.toArray(children);
+  return (
+    <div className="card models-provider-card">
+      {header}
+      <RetainedDiscoveryFailureHint discovery={discovery} retained={retained} />
+      {body}
     </div>
   );
 }

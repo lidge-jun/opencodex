@@ -206,6 +206,7 @@ export const models = {
   "models.discoveryFailedHttp": "Model discovery failed (HTTP {status}).",
   "models.discoveryFailedBlocked": "Model discovery was blocked by the destination policy.",
   "models.discoveryFailedInvalidResponse": "Model discovery returned an invalid response.",
+  "models.discoveryFailedResponseTooLarge": "Model discovery response is too large.",
   "models.discoveryFailedNetwork": "Model discovery failed due to a network error.",
   "models.discoveryFailedProvider": "The provider reported a model discovery error.",
   "models.discoveryFailedGeneric": "Model discovery failed.",
