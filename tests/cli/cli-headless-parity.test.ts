@@ -615,7 +615,6 @@ describe("headless GUI parity CLI", () => {
       ["/api/keys", "ocx access"],
       ["/api/keys/rotate", "ocx access key rotate"],
       ["/api/keys/rotate/commit", "ocx access key rotate commit"],
-      ["/api/machine", "ocx connect/status/sync/disconnect"],
       ["/api/session/logout", "(none — GUI current-session logout)"],
       ["/api/session/remember", "(none — GUI remembered-device exchange; the CLI holds no browser cookie jar)"],
       ["/api/logs", "ocx observe"],
@@ -645,6 +644,7 @@ describe("headless GUI parity CLI", () => {
       // `ocx route policy`, and `ocx inspect routing-analytics` reads the analytics.
       ["/api/routing-profiles", "ocx route policy"],
       ["/api/fallback", "ocx fallback"],
+      ["/api/feature-safety", "(none — read-only kill-switch diagnostics surfaced on #engine; runtime summary via ocx status --runtime)"],
       ["/api/routing-analytics", "ocx inspect routing-analytics"],
       ["/api/connections", "ocx integration connections"],
       // Remote Workspace is one product family in both surfaces. The current CLI owns
