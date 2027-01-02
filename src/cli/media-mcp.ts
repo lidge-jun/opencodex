@@ -13,8 +13,10 @@ import { TRANSCRIPTION_MODELS } from "../lib/transcription-models";
 import { readBoundedDataJson, type DataClientDeps } from "./access-data-client";
 import { registerTranscribeTool, TRANSCRIBE_INSTRUCTIONS } from "./media-mcp-audio";
 import { failed, mediaProxyConfig, mediaProxyTarget } from "./media-mcp-target";
+import { estimateMediaCost } from "../usage/media-cost";
+import { takeOption } from "./runtime-api";
 
-const imageResult = z.object({ data: z.array(z.object({ b64_json: z.string() })).length(1) });
+const imageResult = z.object({ data: z.array(z.object({ b64_json: z.string() })).length(1), usage: z.unknown().optional() });
 
 export function parseMediaModels(args: string[]): string[] | undefined {
   if (args[0] !== "mcp" || args.length < 3 || args.length % 2 !== 1) return;
@@ -87,12 +89,17 @@ function registerImageTool(server: McpServer, models: string[], deps: DataClient
         return failed("Image relay did not confirm the requested model.");
       }
       const json = await readBoundedDataJson(response, { maxBytes: 16 * 1024 * 1024, signal });
-      const data = imageResult.parse(json).data[0]!.b64_json;
+      const result = imageResult.parse(json);
+      const data = result.data[0]!.b64_json;
       const bytes = decodeValidatedImageBase64(data);
       const ext = sniffImageExtension(bytes);
       if (!ext) return failed("The relay did not return a supported inline image.");
       signal.throwIfAborted();
-      return { content: [{ type: "image", data: bytes.toString("base64"), mimeType: "image/" + (ext === "jpg" ? "jpeg" : ext) }] };
+      const estimate = input.model.startsWith("gpt-image-") ? estimateMediaCost(input.model, result.usage) : undefined;
+      return {
+        content: [{ type: "image", data: bytes.toString("base64"), mimeType: "image/" + (ext === "jpg" ? "jpeg" : ext) }],
+        ...(estimate ? { _meta: { "opencodex/mediaCost": estimate } } : {}),
+      };
     } catch (error) {
       if (error instanceof ProviderCapabilityError) return failed(error.message);
       return failed("No usable image received. Check the local proxy and usage before retrying. The request may have been billed.");
@@ -104,7 +111,26 @@ function registerImageTool(server: McpServer, models: string[], deps: DataClient
   });
 }
 
+function mediaCost(args: string[]): number {
+  try {
+    const model = takeOption(args, "--model");
+    const raw = takeOption(args, "--usage");
+    if (model && raw && raw.length <= 16_384 && !args.length) {
+      const estimate = estimateMediaCost(model, JSON.parse(raw));
+      if (estimate) {
+        console.log(JSON.stringify(estimate));
+        return 0;
+      }
+    }
+  } catch {
+    // Never echo a possibly sensitive payload.
+  }
+  console.error("Expected a supported model and complete usage: ocx media cost --model <id> --usage <json>");
+  return 1;
+}
+
 export async function runMediaMcp(args: string[]): Promise<number> {
+  if (args[0] === "cost") return mediaCost(args.slice(1));
   const models = parseMediaModels(args);
   if (!models) {
     console.error("Usage: ocx media mcp --model <id> [--model <id> ...]");

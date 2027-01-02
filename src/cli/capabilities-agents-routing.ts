@@ -41,11 +41,21 @@ function action(path: string, args: string, summary: string, options: Options): 
 }
 
 export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
+  { command: ["media", "cost"], usage: "ocx media cost --model <id> --usage <json>",
+    summary: "Estimate OpenAI standard media cost locally from usage counters. Prints JSON.", routes: [], mutates: false, json: "none",
+    flags: [{ name: "--model", value: "string", required: true, summary: "Exact media model ID." },
+      { name: "--usage", value: "string", required: true, summary: "Usage JSON only, without prompts, credentials or media." }],
+    bannerLines: ["ocx media cost             Estimate media cost from counters without sending a request"],
+    details: ["Use the usage object for gpt-image-2.6-flare, gpt-image-2.6-sunburst, gpt-realtime-2.1 or gpt-realtime-2.1-mini.",
+      "For gpt-live-1.2 use total durationSeconds, optional standbySeconds and optional videoSeconds during active time. Use whole seconds. Backend calls and tools are separate.",
+      "Example: ocx media cost --model gpt-live-1.2 --usage '{\"durationSeconds\":60,\"videoSeconds\":30}'",
+      "Rates: https://developers.openai.com/api/docs/pricing/ (standard, not batch). Missing or inconsistent breakdowns return an error."] },
   { command: ["media", "mcp"], usage: "ocx media mcp --model <id> [--model <id> ...]",
     summary: "Serve generate_image and transcribe_audio over stdio on the local proxy.", routes: [], mutates: true, json: "none",
     flags: [{ name: "--model", value: "string", required: true, summary: "Allowed image or transcription model ID. Repeat to allow additional models." }],
     bannerLines: ["ocx media mcp              Serve image and transcription tools over stdio for allowed models"],
     details: ["Generation uses the existing image route and can incur charges. Returns inline images only. No automatic retries.",
+      "With supported image usage, _meta.opencodex/mediaCost reports the estimated standard OpenAI API equivalent in USD.",
       "A transcription model, such as gemini-transcribe-1, adds transcribe_audio: it reads one local audio file, sends it to the transcription route with a configured data key and returns the text."] },
 
   { command: ["message", "sessions"], summary: "Discover already-loaded Codex sessions locally or on an explicitly enrolled peer.", routes: [],

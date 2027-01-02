@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 80.
+Declared capabilities: 81.
 
 ### `ocx combo test`
 
@@ -151,6 +151,26 @@ State-changing: yes. JSON mode: `payload`.
 - suggest may spend a model call; it writes no settings unless --apply is explicitly supplied. Preserve unsized/unassigned/already-set outcomes.
 - Default-sync edits return actual normalized model/effort/prompt/guidance/default-sync state; they do not promise a client catalog rewrite. Clearing a model also clears dependent settings under server validation.
 
+### `ocx media cost`
+
+Usage: `ocx media cost --model <id> --usage <json>`
+
+Estimate OpenAI standard media cost locally from usage counters. Prints JSON.
+
+State-changing: no. JSON mode: `none`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--model` | string | Exact media model ID. |
+| `--usage` | string | Usage JSON only, without prompts, credentials or media. |
+
+- Use the usage object for gpt-image-2.6-flare, gpt-image-2.6-sunburst, gpt-realtime-2.1 or gpt-realtime-2.1-mini.
+- For gpt-live-1.2 use total durationSeconds, optional standbySeconds and optional videoSeconds during active time. Use whole seconds. Backend calls and tools are separate.
+- Example: ocx media cost --model gpt-live-1.2 --usage '{"durationSeconds":60,"videoSeconds":30}'
+- Rates: https://developers.openai.com/api/docs/pricing/ (standard, not batch). Missing or inconsistent breakdowns return an error.
+
 ### `ocx media mcp`
 
 Usage: `ocx media mcp --model <id> [--model <id> ...]`
@@ -166,6 +186,7 @@ Drives no management route.
 | `--model` | string | Allowed image or transcription model ID. Repeat to allow additional models. |
 
 - Generation uses the existing image route and can incur charges. Returns inline images only. No automatic retries.
+- With supported image usage, _meta.opencodex/mediaCost reports the estimated standard OpenAI API equivalent in USD.
 - A transcription model, such as gemini-transcribe-1, adds transcribe_audio: it reads one local audio file, sends it to the transcription route with a configured data key and returns the text.
 
 ### `ocx message sessions`

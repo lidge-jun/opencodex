@@ -159,7 +159,8 @@ test("stdio media tools use one attested local relay POST, validate images, and 
         started.resolve();
         await release.promise;
       }
-      return Response.json({ data: [{ b64_json: TINY_PNG }] }, {
+      return Response.json({ data: [{ b64_json: TINY_PNG }],
+        usage: { input_tokens: 100, input_tokens_details: { text_tokens: 100 }, output_tokens: 1000 } }, {
         headers: { [STRICT_IMAGE_MODEL_RESPONSE_HEADER]: payload.model ?? "" },
       });
     },
@@ -174,9 +175,9 @@ test("stdio media tools use one attested local relay POST, validate images, and 
     writeFileSync(configPath, JSON.stringify(config));
     writeRuntimeRecord(home, proxy.port, attestationSecret);
     // A prompt for the local relay must not take the environment's HTTP proxy; nothing answers on this one.
-    client = await connectStdioClient(home, proxy.port, ["demo", "second"], { HTTP_PROXY: "http://127.0.0.1:9", http_proxy: "http://127.0.0.1:9" });
+    client = await connectStdioClient(home, proxy.port, ["demo", "gpt-image-2.6-flare"], { HTTP_PROXY: "http://127.0.0.1:9", http_proxy: "http://127.0.0.1:9" });
     expect((await client.listTools()).tools.map(t => t.name).sort()).toEqual(["generate_image", "list_media_models"]);
-    expect((await client.callTool({ name: "list_media_models" })).content).toEqual([{ type: "text", text: '["demo","second"]' }]);
+    expect((await client.callTool({ name: "list_media_models" })).content).toEqual([{ type: "text", text: '["demo","gpt-image-2.6-flare"]' }]);
     const call = (extra = {}) => client!.callTool({ name: "generate_image", arguments: { model: "demo", prompt: "circle", ...extra } });
     for (const args of [{ model: "other" }, { prompt: " " }, { n: 2 }, { provider: "override" }]) {
       expect((await call(args)).isError).toBe(true);
@@ -201,6 +202,10 @@ test("stdio media tools use one attested local relay POST, validate images, and 
     release.resolve();
     expect((await pending).isError).toBeFalsy();
     expect(posts).toHaveLength(6);
+    const priced = await call({ model: "gpt-image-2.6-flare" });
+    expect(priced._meta?.["opencodex/mediaCost"]).toMatchObject({ estimatedUsd: 0.0305 });
+    expect(priced.content).toEqual([{ type: "image", data: TINY_PNG, mimeType: "image/png" }]);
+    expect(posts).toHaveLength(7);
     expect(unexpected).toBe(0);
   } finally {
     release.resolve();
