@@ -34,7 +34,8 @@ takes the attached body once. A policy candidate after a failed one and a JEV de
 The ordinary passthrough relay keeps parsed input for continuation storage.
 A translated adapter keeps its serialized request for an identical resend. `releaseSettledRequestBody` in
 `src/server/responses/adapter-send.ts` drops that body at the first text or tool call of a streamed answer, after which a
-later leg rebuilds it. An answer buffered for a non-streaming client keeps the body until the turn ends.
+later leg rebuilds it. The first leg of an answer buffered for a non-streaming client does not release it; a continuation
+leg does, in both modes.
 `src/server/responses/passthrough-delivery.ts` passes only request headers to long-lived inspection and quota callbacks.
 The combo guard reads the outbound request during setup. A web-search bridge keeps the body for continuation;
 opt-in deferred reset selection clears its recovery closure, options and setup references as soon as preflight settles
