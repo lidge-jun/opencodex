@@ -458,11 +458,12 @@ El trabajo se hace en segundo plano y a baja velocidad. Un archivo sin comprimir
 
 ```bash
 ocx storage ledger status    # size, saved space, and why nothing is saved if a check fails
+ocx storage ledger fields    # per-field byte and line breakdown (supports --json)
 ocx storage ledger print     # every row as plain JSON lines, for scripts
 ocx storage ledger restore   # shows what a restore would do and changes nothing
 ```
 
-Los tres comandos muestran, por orden, el tamaño y el ahorro (o el motivo de un fallo), todas las filas como líneas JSON, y lo que haría una restauración, sin cambiar nada. Para devolver el historial a un único `usage.jsonl`, ejecute `ocx stop` y después `ocx storage ledger restore --yes`.
+Los cuatro comandos muestran, por orden, el tamaño y el ahorro (o el motivo de un fallo), el desglose de bytes y líneas por campo (`fields [--json]`), todas las filas como líneas JSON, y lo que haría una restauración, sin cambiar nada. `fields` lee tanto `usage.jsonl` como `usage-segments/` en flujo continuo, reparte cada byte almacenado entre campos atribuidos, bytes de formato (`framingBytes`) y bytes sin analizar (`unparsedBytes`), y solo emite nombres de campos estáticos del esquema (agrupando claves desconocidas en `<unknown>`), sin mostrar nunca valores, identificadores, rutas ni prompts. Para devolver el historial a un único `usage.jsonl`, ejecute `ocx stop` y después `ocx storage ledger restore --yes`.
 
 - **Antes de volver a una versión anterior**, desactive la opción, ejecute `ocx stop` y después `ocx storage ledger restore --yes`. Una versión anterior solo lee `usage.jsonl`, así que mostraría solo las filas más recientes. No se borra nada, y una versión más nueva vuelve a mostrarlo todo. El comando de restauración también se detiene mientras haya un `ocx batch` en marcha, porque aún podría escribir en el historial. Añada `--ignore-running` si ese comando usa otra carpeta.
 - **Dos instalaciones en la misma carpeta**: la compresión espera mientras una instalación que no puede leer los archivos comprimidos haya usado esta carpeta en los últimos 30 días. El comando de estado la nombra.

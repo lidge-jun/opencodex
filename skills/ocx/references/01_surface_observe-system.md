@@ -207,9 +207,9 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx storage ledger`
 
-Usage: `ocx storage ledger [status] [--json] | ocx storage ledger print | ocx storage ledger restore [--yes] [--ignore-running] [--json]`
+Usage: `ocx storage ledger [status] [--json] | ocx storage ledger fields [--json] | ocx storage ledger print | ocx storage ledger restore [--yes] [--ignore-running] [--json]`
 
-Show, print or restore the compressed request history.
+Show, analyze, print or restore the compressed request history.
 
 State-changing: yes. JSON mode: `payload`.
 
@@ -219,9 +219,10 @@ Drives no management route.
 |---|---|---|
 | `--yes` | boolean | Required for restore, which rewrites usage.jsonl. |
 | `--ignore-running` | boolean | Restore although another OpenCodex command may be writing to the history. |
-| `--json` | boolean | Emit the status or restore result as JSON. |
+| `--json` | boolean | Emit the status, field breakdown, or restore result as JSON. |
 
-- Works on the files in the OpenCodex home; no management HTTP. Status and print also work while the proxy runs.
+- Works on the files in the OpenCodex home; no management HTTP. Status, fields, and print also work while the proxy runs.
+- Fields streams the history and reports per-field byte and line counts using only static schema field names, never emitting field values or dynamic keys.
 - Restore puts all rows back into one plain usage.jsonl. It refuses while the proxy or an `ocx batch` runs, and without --yes it only says what it would do. Run it before going back to a version that cannot read compressed history.
 - Print writes the whole history to standard output, one JSON row per line, whether or not it is compressed.
 
