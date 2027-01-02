@@ -1070,6 +1070,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ocx-providers"
+version = "0.0.0"
+dependencies = [
+ "ocx-wire",
+ "sha2",
+ "url",
+]
+
+[[package]]
 name = "ocx-wire"
 version = "0.0.0"
 dependencies = [
