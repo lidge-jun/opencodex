@@ -45,7 +45,7 @@ interface ExchangeOptions {
   onPhysicalDispatch?: (frameText: string) => void;
   /** A separate post-send signal. A local send failure may still fall back to HTTP. */
   onFrameSent?: (serviceTier: unknown, model?: unknown) => void;
-  recoverPhysicalSend?: (send: () => Promise<void>) => Promise<boolean>;
+  recoverPhysicalSend?: (send: () => Promise<void>, fullText: string) => Promise<boolean>;
   onContinuationDispatch?: (frame: { body: Record<string, unknown>; text: string; explicitReasoningOverride?: boolean }) => void;
   /** Bun version string the caller gated on; stamped onto the stage record. */
   bunVersion?: string;
@@ -147,13 +147,22 @@ function refusalErrorBody(source: unknown): Record<string, string> {
   };
 }
 
+function takeRecoveryFrame(plan: IncrementalPlan): () => string {
+  const { fullFrameText, deferredCreate } = plan;
+  clearIncrementalPlanFrames(plan);
+  plan.delta = false;
+  plan.sentBytes = plan.fullBytes;
+
+  return deferredCreate ?? (() => fullFrameText);
+}
+
 /** The sole SSE exchange state machine for both one-shot and retained sockets. */
 export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
   const { session, url, init, prepared, onQuota, beforeDispatch, bunVersion, nativeControl, beforeContinuation, preOutputRefusalHold } = options;
   const metadataContext = options.metadataContext ?? {};
   const { headers } = prepared;
   let frameText = prepared.frameText;
-  let incrementalPlan = options.incrementalPlan;
+  const incrementalPlan = options.incrementalPlan;
   let recoveryAdmissionPending = false;
   const signal = init.signal ?? undefined;
   // Socket callbacks run outside the request's async context, so its send admission is bound here,
@@ -872,14 +881,15 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
           }
         }
         if (continuationRefused && incrementalPlan && normalized.payload.response === undefined) {
-          frameText = incrementalPlan.fullFrameText; clearIncrementalPlanFrames(incrementalPlan);
-          incrementalPlan = { ...incrementalPlan, frameText: "", fullFrameText: "", delta: false, sentBytes: incrementalPlan.fullBytes };
+          const recoverFrame = takeRecoveryFrame(incrementalPlan);
           if (signal?.aborted) { onAbort(); return; }
           recoveryAdmissionPending = true;
           void (async () => {
             await beforeContinuation?.();
             if (terminal || responseCommitted) return;
             if (signal?.aborted) { onAbort(); return; }
+
+            frameText = recoverFrame();
             const send = async () => {
               if (codexWsFrameExceedsMessageLimit(frameText, session.advertisedMessageLimit())) {
                 terminal = true;
@@ -902,10 +912,11 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
               const sending = frameText; ws.send(sending);
               noteFrameSent(incrementalPlan, sending);
               options.onFrameSent?.(prepared.serviceTier, prepared.model);
-              recordIncrementalDispatch(incrementalPlan!);
+              recordIncrementalDispatch(incrementalPlan);
               sentAt = Date.now();
             };
-            const allowed = options.recoverPhysicalSend ? await options.recoverPhysicalSend(send) : (await send(), true);
+
+            const allowed = options.recoverPhysicalSend ? await options.recoverPhysicalSend(send, frameText) : (await send(), true);
             if (!allowed) {
               settle({ kind: "neutral", closeCode: numericCloseCode(), stage: "protocol-refusal" });
               terminal = true;
