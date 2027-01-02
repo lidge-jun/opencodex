@@ -31,6 +31,7 @@ const DOMAINS: Record<string, readonly string[]> = {
   routing: [],
   server: [],
   service: [],
+  state: [],
   storage: [],
   update: [],
   usage: [],

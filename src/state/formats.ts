@@ -92,6 +92,7 @@ const RUNTIME = { root: "runtime" } as const;
 export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   // Configuration and installation ownership.
   authoritative("config", "config.json", "src/config/persist-unlocked.ts", { format: 2 }),
+  authoritative("ocx-db", "ocx.db", "src/state/db/open.ts"),
   authoritative("config-mutation", "config-mutation.sqlite", "src/config/mutation-lock.ts"),
   authoritative("config-owner", ".opencodex-owner.json", "src/lib/config-ownership-create.mjs"),
   authoritative("config-uninstall", ".opencodex-uninstall.json", "src/lib/config-ownership-create.mjs"),

@@ -1,0 +1,15 @@
+{
+  "manifestVersion": 1,
+  "database": "ocx",
+  "applicationId": 1329813572,
+  "currentSchemaVersion": 1,
+  "minReaderVersion": 1,
+  "migrations": [
+    {
+      "version": 1,
+      "name": "0001_init",
+      "file": "0001_init.sql",
+      "sha256": "1c5a4a2ce6531ea31515b74fc43a0a1a71dc2a1e64c253ba0583867c5fcf3e00"
+    }
+  ]
+}

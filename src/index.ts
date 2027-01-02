@@ -8,6 +8,55 @@ export { createGoogleAdapter } from "./adapters/google";
 export { createOpenAIChatAdapter } from "./adapters/openai-chat";
 export { createResponsesPassthroughAdapter } from "./adapters/openai-responses/passthrough";
 export { loadConfig, saveConfig } from "./config";
+export {
+  OCX_APPLICATION_ID,
+  OCX_CURRENT_SCHEMA_VERSION,
+  OCX_DB_FILENAME,
+  OCX_MIN_READER_VERSION,
+  OCX_SCHEMA_TABLES,
+  OcxDbBackupError,
+  OcxDbForeignDatabaseError,
+  OcxDbMigrationChecksumError,
+  OcxDbReadOnlyError,
+  withWriteTransaction,
+  type OcxDbEngine,
+  type OcxDbHandle,
+  type OcxDbVersionState,
+  type OcxStorePhase,
+} from "./state/db/connection";
+export {
+  createVerifiedOcxDbBackup,
+  type OcxDbBackupOptions,
+  type OcxDbBackupReceipt,
+} from "./state/db/backup";
+export {
+  defaultOcxMigrationsDir,
+  loadOcxMigrationManifest,
+  loadOcxMigrations,
+  migrateOcxDb,
+  sha256LfNormalized,
+  validateOcxMigrations,
+  type OcxMigrationEntry,
+  type OcxMigrationManifest,
+  type OcxMigrationManifestEntry,
+  type OcxMigrationOptions,
+  type OcxMigrationOutcome,
+} from "./state/db/migrate";
+export {
+  ocxDbBackupDirForHome,
+  ocxDbPathForHome,
+  openOcxDb,
+  probeOcxDbVersion,
+  type OcxDbOpenOptions,
+  type OcxDbVersionProbe,
+} from "./state/db/open";
+export {
+  verifyOcxDb,
+  verifyOcxDbPath,
+  type OcxAppliedMigrationRecord,
+  type OcxDbVerifyOptions,
+  type OcxDbVerifyReport,
+} from "./state/db/verify";
 export type { ProviderAdapter } from "./adapters/base";
 export type {
   OcxConfig,
