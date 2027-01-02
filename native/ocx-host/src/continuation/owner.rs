@@ -101,7 +101,6 @@ pub(crate) struct ConnectionReplayScopeRecord {
     pub(crate) owner_key: String,
     pub(crate) own_thread: String,
     pub(crate) expires_at: i64,
-    pub(crate) closed: bool,
     pub(crate) entry_ids: Vec<String>,
 }
 
@@ -112,11 +111,24 @@ pub struct ConnectionScopeRegistry {
 }
 
 impl ConnectionScopeRegistry {
+    pub fn len(&self) -> usize {
+        self.records.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.records.is_empty()
+    }
+
+    pub fn prune_expired(&mut self, now_ms: i64) {
+        self.records.retain(|_, rec| now_ms < rec.expires_at);
+    }
+
     pub fn mint(
         &mut self,
         own_thread: Option<&str>,
         now_ms: i64,
     ) -> io::Result<Option<ConnectionReplayScopeHandle>> {
+        self.prune_expired(now_ms);
         let Some(thread) = normalized_client_thread_id(own_thread) else {
             return Ok(None);
         };
@@ -128,7 +140,6 @@ impl ConnectionScopeRegistry {
                 owner_key,
                 own_thread: thread.to_owned(),
                 expires_at: now_ms.saturating_add(CONNECTION_REPLAY_SCOPE_TTL_MS),
-                closed: false,
                 entry_ids: Vec::new(),
             },
         );
@@ -138,7 +149,7 @@ impl ConnectionScopeRegistry {
     pub fn is_live(&self, handle: ConnectionReplayScopeHandle, now_ms: i64) -> bool {
         self.records
             .get(&handle.id)
-            .is_some_and(|rec| !rec.closed && now_ms < rec.expires_at)
+            .is_some_and(|rec| now_ms < rec.expires_at)
     }
 
     pub fn scope_for_thread(
@@ -148,7 +159,7 @@ impl ConnectionScopeRegistry {
         now_ms: i64,
     ) -> Option<ConnectionReplayScopeHandle> {
         let rec = self.records.get(&handle.id)?;
-        if rec.closed || now_ms >= rec.expires_at {
+        if now_ms >= rec.expires_at {
             return None;
         }
         (normalized_client_thread_id(own_thread) == Some(rec.own_thread.as_str())).then_some(handle)
@@ -171,7 +182,7 @@ impl ConnectionScopeRegistry {
         let Some(rec) = self.records.get(&handle.id) else {
             return false;
         };
-        if rec.closed || now_ms >= rec.expires_at {
+        if now_ms >= rec.expires_at {
             return false;
         }
         if response_id.is_empty() || response_id.len() > RESPONSE_ID_MAX_BYTES {
@@ -199,7 +210,6 @@ impl ConnectionScopeRegistry {
 
     pub(crate) fn note_entry(&mut self, handle: ConnectionReplayScopeHandle, id: &str) {
         if let Some(rec) = self.records.get_mut(&handle.id)
-            && !rec.closed
             && !rec.entry_ids.iter().any(|existing| existing == id)
         {
             rec.entry_ids.push(id.to_owned());
@@ -216,14 +226,10 @@ impl ConnectionScopeRegistry {
         &mut self,
         handle: ConnectionReplayScopeHandle,
     ) -> Vec<String> {
-        let Some(rec) = self.records.get_mut(&handle.id) else {
-            return Vec::new();
-        };
-        if rec.closed {
-            return Vec::new();
-        }
-        rec.closed = true;
-        std::mem::take(&mut rec.entry_ids)
+        self.records
+            .remove(&handle.id)
+            .map(|rec| rec.entry_ids)
+            .unwrap_or_default()
     }
 }
 

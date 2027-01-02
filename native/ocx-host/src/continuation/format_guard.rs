@@ -191,14 +191,15 @@ pub fn scan_min_reader_in_corrupt_text(
             .chars()
             .take_while(|c| c.is_ascii_digit())
             .collect();
-        if let Ok(found) = digits.parse::<u64>()
-            && found > max_supported
-        {
-            return Err(ForwardFormatError {
-                store_id: store_id.to_owned(),
-                found,
-                supported: max_supported,
-            });
+        if !digits.is_empty() {
+            let found = digits.parse::<u64>().unwrap_or(u64::MAX);
+            if found > max_supported {
+                return Err(ForwardFormatError {
+                    store_id: store_id.to_owned(),
+                    found,
+                    supported: max_supported,
+                });
+            }
         }
     }
     Ok(())

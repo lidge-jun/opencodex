@@ -418,6 +418,15 @@ fn connection_scope_respects_cold_snapshot_ids_and_preserves_other_scopes_on_fai
         ),
         ExpandOutcome::Expanded { .. }
     ));
+
+    // Releasing a scope frees its registry record and clears owner_key; expiry prunes stale scopes
+    assert_eq!(store.connection_scopes().len(), 2);
+    store.release_connection_scope(s1);
+    assert_eq!(store.connection_scopes().owner_key(s1), None);
+    assert_eq!(store.connection_scopes().len(), 1);
+    store.sweep_expired(now2 + ocx_host::continuation::owner::CONNECTION_REPLAY_SCOPE_TTL_MS + 1);
+    assert!(store.connection_scopes().is_empty());
+    assert_eq!(store.connection_scopes().owner_key(s2), None);
 }
 
 #[cfg(unix)]

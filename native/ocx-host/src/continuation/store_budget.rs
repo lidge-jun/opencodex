@@ -260,6 +260,7 @@ impl ContinuationStore {
         for id in expired {
             self.delete_entry(&id, true);
         }
+        self.connection_scopes.prune_expired(now_ms);
         count
     }
 

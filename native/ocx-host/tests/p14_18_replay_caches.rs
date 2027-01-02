@@ -191,6 +191,57 @@ fn reasoning_replay_cache_lru_ttl_dedup_scoping_and_opaque_rejections() {
         t0 + MAX_REPLAY_AGE_MS + 1_000 + OPAQUE_BLOB_REJECTION_TTL_MS,
     ));
     assert!(!cache.opaque_blob_rejection_memoized(Some(&scope_a)));
+
+    // Pinned-clock >64-entry tie-eviction must deterministically evict oldest, never newest
+    let pinned = t0 + MAX_REPLAY_AGE_MS + 10_000 + OPAQUE_BLOB_REJECTION_TTL_MS;
+    cache.set_clock_for_tests(Some(pinned));
+    for i in 0..70 {
+        let s = make_scope(
+            Some("p1"),
+            &format!("tie-thread-{i}"),
+            Some("destination:aaa"),
+            Some("credential:111"),
+            "deepseek-reasoner",
+        );
+        cache.commit_serving_identity(Some(&s));
+        cache.remember_opaque_blob_rejection(
+            Some(&s),
+            None,
+            OpaqueBlobRejectionEvidence::SuccessfulRetry,
+        );
+    }
+    let newest_s = make_scope(
+        Some("p1"),
+        "tie-thread-69",
+        Some("destination:aaa"),
+        Some("credential:111"),
+        "deepseek-reasoner",
+    );
+    let newest_diff = make_scope(
+        Some("p1"),
+        "tie-thread-69",
+        Some("destination:bbb"),
+        Some("credential:111"),
+        "deepseek-reasoner",
+    );
+    let oldest_s = make_scope(
+        Some("p1"),
+        "tie-thread-0",
+        Some("destination:aaa"),
+        Some("credential:111"),
+        "deepseek-reasoner",
+    );
+    let oldest_diff = make_scope(
+        Some("p1"),
+        "tie-thread-0",
+        Some("destination:bbb"),
+        Some("credential:111"),
+        "deepseek-reasoner",
+    );
+    assert!(cache.serving_identity_changed(Some(&newest_diff)));
+    assert!(cache.opaque_blob_rejection_memoized(Some(&newest_s)));
+    assert!(!cache.serving_identity_changed(Some(&oldest_diff)));
+    assert!(!cache.opaque_blob_rejection_memoized(Some(&oldest_s)));
 }
 
 #[test]

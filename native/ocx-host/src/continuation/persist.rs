@@ -272,10 +272,8 @@ impl ContinuationStore {
             (0, 0)
         };
 
-        let headroom = self
-            .config
-            .max_stored_response_bytes
-            .saturating_sub(self.stored_response_bytes) as isize
+        let headroom = self.config.max_stored_response_bytes as isize
+            - self.stored_response_bytes as isize
             - cold_bytes as isize;
         let delta_bytes = candidate.size_bytes as isize - existing_bytes as isize;
         let bytes_to_free = delta_bytes - headroom;
@@ -389,7 +387,10 @@ impl ContinuationStore {
                 && next_records <= self.config.delta_thresholds.max_records
                 && !age_exceeded
             {
-                if append_delta_journal(&path, &chunk.bytes, create_new)? {
+                if matches!(
+                    append_delta_journal(&path, &chunk.bytes, create_new),
+                    Ok(true)
+                ) {
                     self.journal_bytes = next_bytes;
                     self.journal_records = next_records;
                     for id in chunk.put_ids {

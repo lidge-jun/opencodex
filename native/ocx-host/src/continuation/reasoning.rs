@@ -103,12 +103,14 @@ struct ServingIdentityEntry {
     identity: String,
     bytes: usize,
     at: i64,
+    seq: u64,
 }
 
 #[derive(Debug, Clone)]
 struct OpaqueBlobRejectionEntry {
     bytes: usize,
     at: i64,
+    seq: u64,
     fingerprints: Option<HashSet<String>>,
 }
 
@@ -122,6 +124,7 @@ pub struct ReasoningReplayCache {
     total_bytes: usize,
     serving_identity_total_bytes: usize,
     opaque_blob_rejection_total_bytes: usize,
+    next_seq: u64,
     clock_override: Option<i64>,
 }
 
@@ -309,12 +312,15 @@ impl ReasoningReplayCache {
             return;
         }
         self.delete_serving_identity(&key);
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
         self.serving_identities.insert(
             key,
             ServingIdentityEntry {
                 identity,
                 bytes,
                 at,
+                seq,
             },
         );
         self.serving_identity_total_bytes = self.serving_identity_total_bytes.saturating_add(bytes);
@@ -325,7 +331,7 @@ impl ReasoningReplayCache {
             let Some(oldest) = self
                 .serving_identities
                 .iter()
-                .min_by_key(|(_, e)| e.at)
+                .min_by_key(|(_, e)| (e.at, e.seq))
                 .map(|(k, _)| k.clone())
             else {
                 break;
@@ -425,11 +431,14 @@ impl ReasoningReplayCache {
         }
         let bytes = key_bytes.saturating_add(merged.as_ref().map_or(0, HashSet::len) * 64);
         self.delete_opaque_blob_rejection(&key);
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
         self.opaque_blob_rejections.insert(
             key,
             OpaqueBlobRejectionEntry {
                 bytes,
                 at,
+                seq,
                 fingerprints: merged,
             },
         );
@@ -442,7 +451,7 @@ impl ReasoningReplayCache {
             let Some(oldest) = self
                 .opaque_blob_rejections
                 .iter()
-                .min_by_key(|(_, e)| e.at)
+                .min_by_key(|(_, e)| (e.at, e.seq))
                 .map(|(k, _)| k.clone())
             else {
                 break;
