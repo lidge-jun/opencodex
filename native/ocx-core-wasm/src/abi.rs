@@ -11,7 +11,15 @@ use crate::circuit_breaker::{
     CircuitBreakerConfig, CircuitBreakerSnapshot, CircuitOutcome, evaluate_admission,
     peek_availability, record_outcome,
 };
-use crate::input::from_javascript_value;
+use crate::client_patch::{
+    DotenvPatchRequest, JsonPatchRequest, TomlPatchRequest, patch_dotenv_request,
+    patch_jsonc_request, patch_toml_request,
+};
+use crate::cost::{
+    SumProviderCostsRequest, SumProviderCostsResponse, UsageCostRequest, evaluate_usage_cost,
+    provider_cost_total, sum_provider_costs,
+};
+use crate::input::{from_exact_json_value, from_javascript_value};
 use crate::pool::{PoolSelectionRequest, fail_over_after_429, select_account};
 use crate::protocol::{
     ProtocolDecodeSseRequest, ProtocolEvaluateTurnRequest, decode_sse_chunks,
@@ -82,6 +90,17 @@ fn parse_input<T: for<'de> Deserialize<'de>>(input: &str) -> Result<T, String> {
     from_javascript_value(value).map_err(|_| "JSON input has the wrong shape".to_string())
 }
 
+fn parse_exact_object_input<T: for<'de> Deserialize<'de>>(input: &str) -> Result<T, String> {
+    let value: Value = serde_json::from_str(input).map_err(|err| {
+        format!(
+            "invalid JSON input at line {} column {}",
+            err.line(),
+            err.column()
+        )
+    })?;
+    from_exact_json_value(value).map_err(|_| "JSON input has the wrong shape".to_string())
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DispatchEnvelope {
@@ -149,7 +168,7 @@ struct BodyVetoInput {
 
 /// Dispatch one versioned JSON command envelope `{"op": "...", "payload": ...}`.
 pub fn dispatch_json(input: &str) -> String {
-    let envelope: DispatchEnvelope = match parse_input(input) {
+    let envelope: DispatchEnvelope = match parse_exact_object_input(input) {
         Ok(env) => env,
         Err(message) => return error_json("invalid_json", message),
     };
@@ -168,6 +187,11 @@ pub fn dispatch_json(input: &str) -> String {
         "protocol_decode_sse" => protocol_decode_sse_json(&payload_str),
         "protocol_inspect_body_veto" => protocol_inspect_body_veto_json(&payload_str),
         "protocol_evaluate_turn" => protocol_evaluate_turn_json(&payload_str),
+        "client_patch_jsonc" => client_patch_jsonc_json(&payload_str),
+        "client_patch_toml" => client_patch_toml_json(&payload_str),
+        "client_patch_dotenv" => client_patch_dotenv_json(&payload_str),
+        "calculate_usage_cost" => calculate_usage_cost_json(&payload_str),
+        "sum_provider_costs" => sum_provider_costs_json(&payload_str),
         _ => error_json("unknown_op", "unsupported ABI operation"),
     }
 }
@@ -323,4 +347,55 @@ pub fn protocol_evaluate_turn_json(input: &str) -> String {
         Err(message) => return error_json("invalid_json", message),
     };
     AbiResponse::success(evaluate_turn_sequence(&req))
+}
+
+pub fn client_patch_jsonc_json(input: &str) -> String {
+    let req: JsonPatchRequest = match parse_exact_object_input(input) {
+        Ok(req) => req,
+        Err(message) => return error_json("invalid_json", message),
+    };
+    match patch_jsonc_request(&req) {
+        Ok(result) => AbiResponse::success(result),
+        Err(err) => error_json(err.code_str(), err.message),
+    }
+}
+
+pub fn client_patch_toml_json(input: &str) -> String {
+    let req: TomlPatchRequest = match parse_exact_object_input(input) {
+        Ok(req) => req,
+        Err(message) => return error_json("invalid_json", message),
+    };
+    match patch_toml_request(&req) {
+        Ok(result) => AbiResponse::success(result),
+        Err(err) => error_json(err.code_str(), err.message),
+    }
+}
+
+pub fn client_patch_dotenv_json(input: &str) -> String {
+    let req: DotenvPatchRequest = match parse_exact_object_input(input) {
+        Ok(req) => req,
+        Err(message) => return error_json("invalid_json", message),
+    };
+    match patch_dotenv_request(&req) {
+        Ok(result) => AbiResponse::success(result),
+        Err(err) => error_json(err.code_str(), err.message),
+    }
+}
+
+pub fn calculate_usage_cost_json(input: &str) -> String {
+    let req: UsageCostRequest = match parse_input(input) {
+        Ok(req) => req,
+        Err(message) => return error_json("invalid_json", message),
+    };
+    AbiResponse::success(evaluate_usage_cost(&req))
+}
+
+pub fn sum_provider_costs_json(input: &str) -> String {
+    let req: SumProviderCostsRequest = match parse_input(input) {
+        Ok(req) => req,
+        Err(message) => return error_json("invalid_json", message),
+    };
+    let cost = sum_provider_costs(&req.readings);
+    let total = cost.as_ref().map(provider_cost_total);
+    AbiResponse::success(SumProviderCostsResponse { cost, total })
 }

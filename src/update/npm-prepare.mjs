@@ -425,8 +425,8 @@ function stagedPackageRefusal(options, stage, target, stagedPackage) {
   return refusal ? failure("verify", "staged-package-refused", refusal) : undefined;
 }
 
-function stateRefusal({ stateHome }, packageDir, packageVersion) {
-  const refusal = stateCompatibilityRefusal({ packageDir, packageVersion, stateHome });
+function stateRefusal({ stateHome, packageDir: currentPackageDir }, packageDir, packageVersion) {
+  const refusal = stateCompatibilityRefusal({ packageDir, packageVersion, stateHome, currentPackageDir });
   return refusal ? failure("compatibility", "state-incompatible", refusal) : undefined;
 }
 

@@ -492,24 +492,22 @@ async fn r1_11_unterminated_tail_is_framed_before_new_records() {
 fn entry(id: &str) -> RequestLogEntry {
     RequestLogEntry {
         request_id: id.to_owned(),
-        logical_request_id: id.to_owned(),
-        timestamp: "2026-12-19T00:00:00.000Z".to_owned(),
+        logical_request_id: Some(id.to_owned()),
+        timestamp: 1_797_638_400_000,
         provider: "p1".to_owned(),
         model: "m1".to_owned(),
-        requested_model: "p1/m1".to_owned(),
+        requested_model: Some("p1/m1".to_owned()),
         status: 200,
+        duration_ms: 0,
         terminal_status: Some("completed".to_owned()),
-        close_reason: "terminal".to_owned(),
+        close_reason: Some("terminal".to_owned()),
         error_code: None,
         terminal_source: Some("upstream".to_owned()),
         usage_status: "unreported".to_owned(),
         usage: None,
         total_tokens: None,
         attempts: vec![],
-        spend: Some(SpendSummary {
-            sends: 1,
-            settled: 1,
-            unresolved: 0,
-        }),
+        spend: Some(SpendSummary::new(1, 1, 0)),
+        extra: Default::default(),
     }
 }

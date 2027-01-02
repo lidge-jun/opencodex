@@ -34,7 +34,8 @@
  * cannot resolve those, and pretending otherwise is what made the original figures
  * unreproducible.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD";
 
@@ -248,4 +249,86 @@ export function distinctRoutes(scanned: readonly ScannedRoute[]): {
     pairs.add(`${r.method} ${r.path}`);
   }
   return { pairs: [...pairs].sort(), unresolved };
+}
+
+export interface ScannedPathConstantRoute {
+  readonly method: string;
+  readonly path: string;
+  readonly line: number;
+  readonly constantName: string;
+}
+
+function literalPathConstants(absoluteFile: string): Map<string, string> {
+  const src = readFileSync(absoluteFile, "utf8");
+  const found = new Map<string, string>();
+  for (const match of src.matchAll(/(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*"(\/[^"]*)"/g)) {
+    found.set(match[1]!, match[2]!);
+  }
+  return found;
+}
+
+function importedPathConstants(absoluteFile: string): Map<string, string> {
+  const src = readFileSync(absoluteFile, "utf8");
+  const found = new Map<string, string>();
+  for (const match of src.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*"([^"]+)"/g)) {
+    const specifier = match[2]!;
+    if (!specifier.startsWith(".")) continue;
+    const base = resolve(dirname(absoluteFile), specifier);
+    const resolved = [`${base}.ts`, `${base}/index.ts`].find(existsSync);
+    if (!resolved) continue;
+    const exported = literalPathConstants(resolved);
+    for (const raw of match[1]!.split(",")) {
+      const name = raw.trim().split(/\s+as\s+/).pop()!.trim();
+      if (name && exported.has(name)) found.set(name, exported.get(name)!);
+    }
+  }
+  return found;
+}
+
+export function scanPathConstantRoutes(absoluteFile: string): ScannedPathConstantRoute[] {
+  const source = readFileSync(absoluteFile, "utf8");
+  if (!/pathname\s*(?:===|!==)\s*[A-Za-z_$]/.test(source)) return [];
+  const constants = new Map([...importedPathConstants(absoluteFile), ...literalPathConstants(absoluteFile)]);
+  const lines = source.split("\n");
+  const found: ScannedPathConstantRoute[] = [];
+  let depth = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const rawLine = stripCommentsAndStrings(lines[i] ?? "");
+    const guard = /pathname\s*(===|!==)\s*([A-Za-z_$][\w$]*)/.exec(rawLine);
+    if (!guard) {
+      depth += depthDelta(rawLine);
+      continue;
+    }
+    const operator = guard[1]!;
+    const constantName = guard[2]!;
+    const path = constants.get(constantName);
+    if (!path || !path.startsWith("/api/")) {
+      depth += depthDelta(rawLine);
+      continue;
+    }
+    const earlyReturnScope = operator === "!==" && /return\s+null/.test(rawLine);
+    const window: string[] = [rawLine];
+    if (earlyReturnScope) {
+      let scanDepth = depth + depthDelta(rawLine);
+      for (let j = i + 1; j < lines.length && scanDepth >= depth; j += 1) {
+        const nextLine = stripCommentsAndStrings(lines[j] ?? "");
+        if (/pathname\s*(?:===|!==)\s*/.test(nextLine)) break;
+        window.push(nextLine);
+        scanDepth += depthDelta(nextLine);
+      }
+    } else {
+      for (let j = i + 1; j <= Math.min(i + 3, lines.length - 1); j += 1) {
+        const nextLine = stripCommentsAndStrings(lines[j] ?? "");
+        if (/pathname\s*(?:===|!==)\s*/.test(nextLine)) break;
+        window.push(nextLine);
+      }
+    }
+    const methods = new Set([...window.join(" ").matchAll(/method\s*===?\s*"([A-Z]+)"/g)].map(m => m[1]!));
+    for (const match of window.join(" ").matchAll(/method\s*!==\s*"([A-Z]+)"/g)) methods.add(match[1]!);
+    for (const method of methods) {
+      found.push({ method, path, line: i + 1, constantName });
+    }
+    depth += depthDelta(rawLine);
+  }
+  return found;
 }

@@ -1,7 +1,8 @@
 # Rust builds across worktrees
 
-The desktop shell, ocx-child, remote-workspace-helper and `goat2/` have separate Cargo
-roots. Keep their lockfiles and release profiles independent. Each dev profile
+The desktop shell, the unified `native/` workspace (`ocx-protocol`, `ocx-core-wasm`, `ocx-acp`,
+`ocx-child`, `ocx-host`, `remote-workspace-helper`), and `goat2/` have separate Cargo roots. Keep
+their lockfiles and release profiles independent. Each dev profile
 turns off debug info and incremental compilation. Tests inherit dev. This avoids
 per-worktree incremental state and large macOS debug bundles, at the cost of
 source locations in backtraces and potentially slower repeated edits to a crate.
@@ -200,7 +201,7 @@ sources or another commit:
 
     bun install --frozen-lockfile
     RUSTUP_TOOLCHAIN=1.95 cargo build --locked --manifest-path native/ocx-host/Cargo.toml --bin ocx-host
-    bun scripts/ci/native-parity.ts --rust-bin native/ocx-host/target/debug/ocx-host
+    bun scripts/ci/native-parity.ts --rust-bin native/target/debug/ocx-host
 
 The engines run in a Linux network namespace that has no way to the public network. Without one, for example
 on macOS, the harness refuses to start. Add `--allow-open-egress` to run it without the block.
@@ -209,7 +210,7 @@ on macOS, the harness refuses to start. Add `--allow-open-egress` to run it with
 difference that is not in the list and on a listed one that no longer occurs. So a change that fixes ocx-host also
 removes its lines. With the fix committed and the host built from that commit, this rewrites the list:
 
-    bun native/ocx-e2e/verifier/run-m1.ts --engine-a ts --engine-b rust --rust-bin native/ocx-host/target/debug/ocx-host --update-known-differences
+    bun native/ocx-e2e/verifier/run-m1.ts --engine-a ts --engine-b rust --rust-bin native/target/debug/ocx-host --update-known-differences
 
 A new difference goes to a group named "new", which the check always refuses. So does another value at a listed place.
 Fix ocx-host instead of listing a difference that your change caused. Otherwise move each line to a group with a

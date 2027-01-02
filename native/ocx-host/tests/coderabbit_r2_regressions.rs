@@ -411,7 +411,7 @@ async fn r2_08_combo_local_retry_streak_reserves_sends_for_later_targets() {
                 adapter: "openai-responses".to_owned(),
                 base_url: format!("http://127.0.0.1:{port}/v1"),
                 auth_mode: Some("key".to_owned()),
-                api_key: Some(format!("key-{id}")),
+                api_key: Some(format!("key-{id}").into()),
                 models: None,
                 transient_retry_on_5xx: Some(TransientRetryConfig {
                     enabled: attempts > 1,
@@ -513,7 +513,11 @@ async fn r2_10_deterministic_cancel_and_control_at_synthetic_terminal_send() {
             .upstream
             .post_responses(
                 &target.provider.base_url,
-                target.provider.api_key.as_deref(),
+                target
+                    .provider
+                    .api_key
+                    .as_ref()
+                    .map(ocx_host::SecretString::expose_secret),
                 Some(true),
                 Bytes::from_static(b"{}"),
                 &cancel,
@@ -529,6 +533,7 @@ async fn r2_10_deterministic_cancel_and_control_at_synthetic_terminal_send() {
             state: Arc::clone(&state),
             turn_guard,
             request_id: format!("req_{tag}"),
+            request_start: Instant::now(),
             requested_model: "p1/m1".to_owned(),
             log_provider: "p1".to_owned(),
             log_model: "m1".to_owned(),
@@ -581,11 +586,11 @@ async fn r2_10_deterministic_cancel_and_control_at_synthetic_terminal_send() {
 
     let cancelled = run_case(true, "r2_10_cancel").await;
     assert_eq!(cancelled.status, 499);
-    assert_eq!(cancelled.close_reason, "client_cancel");
+    assert_eq!(cancelled.close_reason.as_deref(), Some("client_cancel"));
 
     let control = run_case(false, "r2_10_control").await;
     assert_eq!(control.status, 502);
-    assert_eq!(control.close_reason, "terminal");
+    assert_eq!(control.close_reason.as_deref(), Some("terminal"));
     assert_eq!(control.terminal_status.as_deref(), Some("incomplete"));
     assert_eq!(control.error_code.as_deref(), Some("adapter_eof"));
 }

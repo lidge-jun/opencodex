@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = [
+  "ocx-protocol",
+  "ocx-wire",
+  "ocx-config",
+  "ocx-core-wasm",
+  "ocx-acp",
+  "ocx-child",
+  "ocx-host",
+  "remote-workspace-helper",
+]
+exclude = [
+  "goat2",
+]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+disallowed_methods = "deny"
+
+[profile.dev]
+debug = false
+incremental = false
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = "s"
+strip = "symbols"
+
+[profile.release.build-override]
+strip = false

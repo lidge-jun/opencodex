@@ -36,6 +36,18 @@ multi-account pool selection, and a sans-IO circuit breaker.
 - `native/ocx-core-wasm/src/credential.rs` computes the same digest as `credentialGeneration` in
   `src/oauth/store.ts`. It is a library function and has no ABI operation, so credentials do not
   cross the WASM boundary.
+- `native/ocx-core-wasm/src/client_patch/mod.rs` provides pure, zero-I/O, format-preserving surgical
+  patchers for JSON/JSONC/JSON5 (`jsonc.rs`, `jsonc_scan.rs`), TOML root keys, section keys, and
+  `[table]` blocks (`toml.rs`, `toml_lex.rs`, `toml_validate.rs`), and `.env` files (`dotenv.rs`),
+  exposed over the JSON ABI via `client_patch_jsonc`, `client_patch_toml`, and `client_patch_dotenv`.
+  Each patcher preserves comments, sibling key order, indentation, quoting, BOM, and line endings,
+  guarantees 0-byte round-trip restoration when removing owned entries (with SHA-256 absent-EOF-newline
+  provenance), and fails closed without corruption on duplicate keys, comment conflicts, or malformed syntax.
+- `native/ocx-core-wasm/src/cost.rs` implements pure token-to-cost math (base/cache read/5m & 1h
+  cache write, optional reasoning/audio/image modalities, long-context tier thresholds, custom user
+  overlays, missing-price handling, credit billing, provider-reported cost summation, and
+  `> 2^32` integer-safe token counts with `<= 1e-6` USD parity against `src/usage/{cost,entry-cost,provider-cost}.ts`),
+  exposed via `calculate_usage_cost` and `sum_provider_costs` in `abi.rs`.
 - `native/ocx-core-wasm/src/input.rs` reads ABI requests as the TypeScript mirror does: every number is
   a double, and objects and enum strings are not accepted in any other form.
 - `native/ocx-core-wasm/src/abi.rs` exposes versioned JSON-in / JSON-out operations
@@ -98,8 +110,9 @@ multi-account pool selection, and a sans-IO circuit breaker.
   `ts-fallback` when `.wasm` is absent): server background lifecycle warmup
   (`src/server/background-lifecycle.ts`), scalar-only `coreBrain` health diagnostics on
   `GET /api/system/health` (`src/server/management/system-routes.ts`), account circuit-breaker
-  evaluation (`src/providers/account-pool/circuit-state.ts`), and hinted upstream error
-  body replay-veto inspection (`src/lib/turn-replay-receipt.ts`).
+  evaluation (`src/providers/account-pool/circuit-state.ts`), hinted upstream error
+  body replay-veto inspection (`src/lib/turn-replay-receipt.ts`), and pure usage cost helpers
+  (`src/usage/cost.ts`, `src/usage/entry-cost.ts`, `src/usage/provider-cost.ts`).
 
 ## Shared file and wire formats
 
@@ -157,7 +170,8 @@ tests/e2e-style/parity-harness-recorder.test.ts checks the real HTTP exchange an
   and runs the release step against packed tarballs.
 - `native/ocx-core-wasm/tests/` covers circuit-breaker lifecycles, pool preflight and quota
   parsing, the inputs that `goat2-usage` alone answers differently (`quota_goat2.rs`),
-  protocol JSON ABI, the `ocx-core-wasm-wasi` stdin/stdout binary, and the shared golden corpus in
+  protocol JSON ABI, surgical client config patching across all supported formats (`client_patch.rs`),
+  the `ocx-core-wasm-wasi` stdin/stdout binary, and the shared golden corpus in
   `native/ocx-e2e/vectors/wasm/golden_parity_vectors.json`.
 - `native/ocx-e2e/vectors/` holds the answers both languages must give for account selection, 429
   failover, quota parsing, the circuit breaker and credential generations.

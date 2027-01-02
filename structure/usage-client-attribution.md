@@ -317,10 +317,11 @@ The unfiltered totals survive a restart. `src/usage/saved-totals.ts` writes them
 `usage-totals-cache.json` in the OpenCodex home after a cold rebuild and again after 4 MiB of new rows, in
 the background, with yields, as a private temporary file and a rename. The first unfiltered read of a process
 restores them and folds only newer rows; `usage.jsonl` stays the only authority. The file is ignored
-unless its checksum holds and the same code wrote it: format, summary shape, package and Bun version, and
-the source files in `src/usage/` when they are on disk. Then the rules for totals in memory apply: ledger
-identity, size, times and the 64 KiB digest, time zone, and prices. A change to normalization or folding outside
-`src/usage/` that ships without a new version has to raise `USAGE_SUMMARY_SHAPE_VERSION`. Totals are not
+unless its checksum holds and its explicit cache identity matches: format (`FORMAT_VERSION`), summary shape
+(`USAGE_SUMMARY_SHAPE_VERSION`), and calculation version (`USAGE_TOTALS_CALC_VERSION`), independent of
+package or Bun version upgrades. Then the rules for totals in memory apply: ledger identity, size, times
+and the 64 KiB digest, time zone, and prices. A change to normalization, pricing, or folding semantics bumps
+`USAGE_TOTALS_CALC_VERSION` (or `USAGE_SUMMARY_SHAPE_VERSION` for shape changes). Totals are not
 saved by a passive read, while the last row is unfinished, when a number is not finite (a row without a valid time),
 or while a provider pricing callback is registered. A failed write changes nothing: the next process scans.
 

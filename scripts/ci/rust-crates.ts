@@ -20,7 +20,7 @@ import { withoutGitRepositoryEnv } from "../git-repository-env";
 export const CHECKED_BY_CI_YML: readonly string[] = ["native/ocx-child", "native/remote-workspace-helper"];
 /** Discovery must find these. Moving one out of its place fails the job instead of dropping its check. */
 export const REQUIRED_CRATES: readonly string[] = [
-  "native/ocx-acp", "native/ocx-core-wasm", "native/ocx-host", "native/ocx-protocol",
+  "native/ocx-acp", "native/ocx-config", "native/ocx-core-wasm", "native/ocx-host", "native/ocx-protocol", "native/ocx-wire",
 ];
 export const FAMILY_ROOT = "native/goat2";
 /**
@@ -34,6 +34,8 @@ export const EXTRA_INPUTS: Readonly<Record<string, readonly string[]>> = {
   "native/ocx-acp": ["tests/fixtures/agy-acp/", ".github/actions/setup-project-bun/"],
   // native/ocx-core-wasm/tests/shared_vectors.rs reads the answers it shares with the Bun suite.
   "native/ocx-core-wasm": ["native/ocx-e2e/vectors/"],
+  // native/ocx-config/tests/reader_and_ledger.rs validates contracts/config-fields.json.
+  "native/ocx-config": ["contracts/config-fields.json"],
 };
 /** A change to the check itself selects every crate. */
 export const CHECK_INPUTS: readonly string[] = [
@@ -41,11 +43,24 @@ export const CHECK_INPUTS: readonly string[] = [
 ];
 
 /** One package: its folder, the folder whose files can change its build, and the folders it depends on. */
-export interface Crate { dir: string; unit: string; dependencies: string[] }
+export interface Crate { dir: string; unit: string; dependencies: string[]; workspaceFiles?: string[] }
 type Table = Record<string, unknown>;
 const isTable = (value: unknown): value is Table => typeof value === "object" && value !== null && !Array.isArray(value);
 const tables = (value: unknown): Table[] => isTable(value) ? Object.values(value).filter(isTable) : [];
 const within = (dir: string, root: string): boolean => dir === root || dir.startsWith(root + "/");
+const matchesInput = (path: string, input: string): boolean => input.endsWith("/") ? path.startsWith(input) : path === input;
+const stringList = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+
+function matchesWorkspacePattern(workspaceDir: string, dir: string, pattern: string): boolean {
+  const normalized = posix.join(workspaceDir, pattern).replace(/\/+$/, "");
+  return new Bun.Glob(normalized).match(dir);
+}
+
+function isWorkspaceMember(workspaceDir: string, workspace: Table, dir: string): boolean {
+  if (!within(dir, workspaceDir) || dir === workspaceDir) return false;
+  if (stringList(workspace.exclude).some(pattern => within(dir, posix.join(workspaceDir, pattern).replace(/\/+$/, "")) || matchesWorkspacePattern(workspaceDir, dir, pattern))) return false;
+  return stringList(workspace.members).some(pattern => matchesWorkspacePattern(workspaceDir, dir, pattern));
+}
 
 /** The directories a manifest's path dependencies name, relative to the repository root. */
 export function pathDependencies(dir: string, manifest: Table): string[] {
@@ -58,18 +73,24 @@ export function pathDependencies(dir: string, manifest: Table): string[] {
 
 /**
  * Every package under native/, with those ci.yml checks: a crate here may depend on one of them. The
- * members of a workspace form one unit with its manifest and lockfile, and so do the goat2 crates.
+ * members of a workspace inherit its manifest and lockfile, and the goat2 crates form one family unit.
  */
 export function discoverCrates(paths: readonly string[], read: (path: string) => string): Crate[] {
   const manifests = paths.filter(path => path.startsWith("native/") && path.endsWith("/Cargo.toml")).sort()
     .map(path => ({ dir: posix.dirname(path), manifest: Bun.TOML.parse(read(path)) as Table }));
-  const unitOf = (dir: string): string => within(dir, FAMILY_ROOT) ? FAMILY_ROOT
-    : manifests.find(entry => isTable(entry.manifest.workspace) && within(dir, entry.dir))?.dir ?? dir;
+  const workspaces = manifests.filter(entry => isTable(entry.manifest.workspace));
+  const workspacesOf = (dir: string) => workspaces.filter(entry =>
+    within(dir, FAMILY_ROOT) ? entry.dir === FAMILY_ROOT : isWorkspaceMember(entry.dir, entry.manifest.workspace as Table, dir));
   const crates = manifests.filter(({ manifest }) => isTable(manifest.package)).map(({ dir, manifest }) => {
-    const unit = unitOf(dir);
-    // A member can inherit a dependency from its workspace manifest, and a patch applies to all members.
-    const shared = manifests.filter(entry => isTable(entry.manifest.workspace) && within(dir, entry.dir));
-    return { dir, unit, dependencies: [...new Set([{ dir, manifest }, ...shared].flatMap(entry => pathDependencies(entry.dir, entry.manifest)))] };
+    const unit = within(dir, FAMILY_ROOT) ? FAMILY_ROOT : dir;
+    const shared = workspacesOf(dir);
+    const workspaceFiles = within(dir, FAMILY_ROOT) ? [] : shared.flatMap(entry => [entry.dir + "/Cargo.toml", entry.dir + "/Cargo.lock"]);
+    return {
+      dir,
+      unit,
+      dependencies: [...new Set([{ dir, manifest }, ...shared].flatMap(entry => pathDependencies(entry.dir, entry.manifest)))],
+      ...(workspaceFiles.length ? { workspaceFiles } : {}),
+    };
   });
   for (const { dir } of crates) {
     // The names reach a shell and a step output, so anything that is not a plain path is refused.
@@ -80,18 +101,20 @@ export function discoverCrates(paths: readonly string[], read: (path: string) =>
   return crates;
 }
 
-/** Path prefixes whose change selects the crate: its unit and those of its path dependencies, transitively. */
+/** Path prefixes and workspace files whose change selects the crate, transitively across path dependencies. */
 export function crateInputs(crate: Crate, crates: readonly Crate[]): string[] {
   const units = new Set<string>();
+  const files = new Set<string>();
   const queue = [crate.unit];
   for (let unit = queue.pop(); unit !== undefined; unit = queue.pop()) {
     if (units.has(unit)) continue;
     units.add(unit);
     for (const member of crates.filter(candidate => candidate.unit === unit)) {
+      for (const file of member.workspaceFiles ?? []) files.add(file);
       queue.push(...member.dependencies.map(dir => crates.find(candidate => candidate.dir === dir)?.unit ?? dir));
     }
   }
-  return [...[...units].map(unit => unit + "/"), ...(EXTRA_INPUTS[crate.dir] ?? [])];
+  return [...[...units].map(unit => unit + "/"), ...files, ...(EXTRA_INPUTS[crate.dir] ?? [])];
 }
 
 /** The crates this workflow checks that a change reaches, or all of them when changed is null. */
@@ -101,7 +124,7 @@ export function selectCrates(crates: readonly Crate[], changed: readonly string[
   const every = changed.some(path => CHECK_INPUTS.includes(path));
   const withFamily = changed.some(path => path.startsWith(FAMILY_ROOT + "/")) ? CHECKED_WITH_FAMILY : [];
   return crates.filter(crate => withFamily.includes(crate.dir)
-    || (checked.includes(crate) && (every || crateInputs(crate, crates).some(input => changed.some(path => path.startsWith(input))))))
+    || (checked.includes(crate) && (every || crateInputs(crate, crates).some(input => changed.some(path => matchesInput(path, input))))))
     .map(crate => crate.dir);
 }
 
@@ -127,7 +150,7 @@ export function selectsParity(crates: readonly Crate[], changed: readonly string
   if (changed === null || changed.some(path => CHECK_INPUTS.includes(path))) return true;
   const engine = crates.find(crate => crate.dir === PARITY_ENGINE);
   if (!engine) throw new Error("no manifest for " + PARITY_ENGINE);
-  return [...crateInputs(engine, crates), ...PARITY_INPUTS].some(input => changed.some(path => path.startsWith(input)));
+  return [...crateInputs(engine, crates), ...PARITY_INPUTS].some(input => changed.some(path => matchesInput(path, input)));
 }
 
 /** The crate that one suite of scripts/ci/netns-parity-e2e.ts builds and starts. */
@@ -142,7 +165,7 @@ export function selectsNetnsParity(crates: readonly Crate[], changed: readonly s
   if (changed === null || changed.some(path => CHECK_INPUTS.includes(path))) return true;
   const child = crates.find(crate => crate.dir === NETNS_CRATE);
   if (!child) throw new Error("no manifest for " + NETNS_CRATE);
-  return [...crateInputs(child, crates), ...NETNS_INPUTS].some(input => changed.some(path => path.startsWith(input)));
+  return [...crateInputs(child, crates), ...NETNS_INPUTS].some(input => changed.some(path => matchesInput(path, input)));
 }
 
 function git(args: string[]): string[] {

@@ -18,7 +18,7 @@ import { rustToolchainEnv } from "../helpers/rust-toolchain-env";
 
 const PACKAGED = ["native/ocx-child/Cargo.toml", "native/remote-workspace-helper/Cargo.toml"];
 /** What may ship. The files list in package.json is the only protection: npm packs target/ despite .npmignore. */
-const SHIPPED = /^native\/(?:(?:ocx-acp|ocx-child|remote-workspace-helper)\/(?:Cargo\.(?:toml|lock)|build\.rs|src\/.+\.(?:rs|json))|ocx-child\/(?:SHA256SUMS|tests\/link_websocket\.rs)|goat2\/(?:Cargo\.toml|LICENSE|NOTICE|PROVENANCE\.md|LICENSES\/[^/]+\.txt|crates\/[^/]+\/(?:Cargo\.toml|src\/.+\.rs)|packages\/[^/]+\/[^/]+\.json)|native-set\.json|ocx_core\.wasm|bin\/ocx-acp)$/;
+const SHIPPED = /^native\/(?:Cargo\.(?:toml|lock)|(?:ocx-acp|ocx-child|ocx-config|ocx-core-wasm|ocx-host|ocx-protocol|ocx-wire|remote-workspace-helper)\/(?:Cargo\.toml|README\.md|build\.rs|src\/.+\.(?:rs|json))|ocx-child\/(?:SHA256SUMS|tests\/link_websocket\.rs)|goat2\/(?:Cargo\.toml|LICENSE|NOTICE|PROVENANCE\.md|LICENSES\/[^/]+\.txt|crates\/[^/]+\/(?:Cargo\.toml|src\/.+\.rs)|packages\/[^/]+\/[^/]+\.json)|native-set\.json|ocx_core\.wasm|bin\/ocx-acp)$/;
 const CARGO_MS = 60_000;
 const cargo = rustToolchainEnv("cargo");
 const npm = Bun.which("npm");
@@ -58,7 +58,7 @@ describe.skipIf(skipped)("the Rust sources in the npm package", () => {
   test("only manifests and sources are packed", () => {
     expect(files.length).toBeGreaterThan(0);
     expect(files.filter(path => !SHIPPED.test(path))).toEqual([]);
-    for (const path of ["native/ocx-acp/target/debug/ocx-acp-probe", "native/goat2/target/debug/x.rs", "native/goat2/family.lock"]) expect(SHIPPED.test(path), path).toBe(false);
+    for (const path of ["native/target/debug/ocx-acp-probe", "native/ocx-acp/target/debug/ocx-acp-probe", "native/goat2/target/debug/x.rs", "native/goat2/family.lock"]) expect(SHIPPED.test(path), path).toBe(false);
     // The upstream sources go out with their license and notices.
     for (const name of ["LICENSE", "NOTICE", "PROVENANCE.md"]) expect(files).toContain("native/goat2/" + name);
     // Cargo builds a crate without its build script in silence when the file is missing.
@@ -84,7 +84,9 @@ describe.skipIf(skipped)("the Rust sources in the npm package", () => {
           expect(existsSync(path), path).toBe(true);
         }
       }
-      if (manifest.includes("ocx-child")) expect(local.map(entry => entry.name).sort()).toEqual(["goat2-secret-redaction", "goat2-usage", "ocx-acp", "opencodex-child"]);
+      if (manifest.includes("ocx-child")) expect(local.map(entry => entry.name).sort()).toEqual([
+        "goat2-secret-redaction", "goat2-usage", "ocx-acp", "ocx-config", "ocx-core-wasm", "ocx-host", "ocx-protocol", "ocx-wire", "opencodex-child", "opencodex-remote-workspace-helper",
+      ]);
     }, 2 * CARGO_MS);
 
     test.skipIf(process.env.OCX_PACKAGED_RUST_CHECK !== "1")(manifest + " compiles from the packed files", () => {

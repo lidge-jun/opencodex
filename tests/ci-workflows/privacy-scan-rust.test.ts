@@ -16,7 +16,7 @@ const windows = (name: string, separator: string) => ["C:", "Users", name, "x"].
 describe("privacy scan: Rust sources", () => {
   test("Rust files are scanned", () => {
     for (const file of [FILE, "native/goat2/core/src/lib.rs", "desktop/src-tauri/src/startup.rs"]) expect(shouldScan(file)).toBe(true);
-    expect(shouldScan("native/ocx-acp/Cargo.lock")).toBe(false);
+    expect(shouldScan("native/Cargo.lock")).toBe(false);
   });
 
   test("a person's home directory is a finding on each platform", () => {

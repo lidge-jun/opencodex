@@ -229,7 +229,7 @@ describe("release promotion check: stable", () => {
   }));
 
   test("one changed digest of any lockfile refuses the same commit", () => withRepo(repo => {
-    expect(LOCKFILES).toEqual(expect.arrayContaining(["bun.lock", "gui/bun.lock", "desktop/src-tauri/Cargo.lock", "native/ocx-protocol/Cargo.lock"]));
+    expect(LOCKFILES).toEqual(expect.arrayContaining(["bun.lock", "gui/bun.lock", "desktop/src-tauri/Cargo.lock", "native/Cargo.lock"]));
     for (const path of LOCKFILES) {
       const result = repo.stable(repo.evidence(value => { value.lockfiles[path] = "0".repeat(64); }));
       expect(result.status, path).toBe(1);

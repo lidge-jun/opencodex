@@ -1,0 +1,797 @@
+{
+  "engine": "ts",
+  "port": 10110,
+  "hostname": "127.0.0.1",
+  "defaultProvider": "synthetic-openai",
+  "runtimeRole": "hub",
+  "hub": {
+    "managementPublicOrigin": "https://hub.example.invalid:8443",
+    "dataPublicOrigin": "https://data.example.invalid:8443",
+    "managementIngress": {
+      "enabled": true,
+      "port": 10111
+    }
+  },
+  "dashboardTrustedProxy": {
+    "origin": "https://dash.example.invalid",
+    "proxyAddresses": ["127.0.0.1"],
+    "trustHeaders": ["x-forwarded-host", "x-forwarded-proto"]
+  },
+  "remoteGui": {
+    "allowInsecureHttp": false,
+    "allowedTailscaleUsers": ["operator@example.test"]
+  },
+  "unauthenticatedLoopbackListener": {
+    "enabled": true,
+    "port": 10112
+  },
+  "subscriptionReserve": {
+    "enabled": true,
+    "soft": 0.6,
+    "hard": 0.8,
+    "targets": ["synthetic-openai/gpt-5.4"]
+  },
+  "chatgptDesktop": {
+    "appServerShim": false,
+    "spendCredits": false
+  },
+  "codexNativeSteering": true,
+  "codexNativeInjection": true,
+  "codexClientCompaction": true,
+  "codexDesktopAuthless": false,
+  "codexFailureWindow": true,
+  "codexMainAccountHardLock": false,
+  "codexMainAccountHardLockFallback": {
+    "enabled": true,
+    "model": "synthetic-openai/gpt-5.4",
+    "reasoningEffort": "medium"
+  },
+  "codexMainAccountHardLockThresholds": {
+    "short": 85,
+    "long": 90
+  },
+  "codexModelVisibility": {
+    "mode": "exclude",
+    "routes": ["synthetic-openai/legacy-model"]
+  },
+  "codexPinnedTransientPolicy": "detour-new-threads",
+  "codexPool": {
+    "creditsLast": true,
+    "excludedPlans": ["free"],
+    "poolOnly": false,
+    "requestOwnedAffinity": true,
+    "startIdleWindows": false,
+    "lowQuotaProtection": {
+      "enabled": true,
+      "threshold": 10,
+      "windows": {
+        "short": true,
+        "weekly": true
+      },
+      "actions": {
+        "notify": true,
+        "pause": false,
+        "desktop": false
+      }
+    }
+  },
+  "codexPreserveSignedInAccount": true,
+  "codexProviderDisplayName": "Synthetic Codex",
+  "codexQuotaActivationHolds": {
+    "acct-alpha": {
+      "fiveHour": 1767312000000,
+      "weekly": 1767916800000
+    }
+  },
+  "codexQuotaAutoRefresh": {
+    "acct-alpha": {
+      "fiveHour": true,
+      "weekly": true,
+      "lastFiveHourResetAt": 1767225600000,
+      "nextFiveHourResetAt": 1767243600000,
+      "lastWeeklyResetAt": 1766620800000,
+      "nextWeeklyResetAt": 1767225600000
+    }
+  },
+  "codexReserveEnabled": true,
+  "codexReserveMigration": 1,
+  "codexRoleCapability": {
+    "artificialAnalysis": {
+      "apiKey": "synthetic-aa-key-0001"
+    },
+    "huggingFace": {
+      "enabled": false
+    }
+  },
+  "codexRoleTiers": {
+    "fast": ["synthetic-openai/gpt-5.4-mini"],
+    "standard": ["synthetic-openai/gpt-5.4"],
+    "frontier": ["synthetic-openai/gpt-5.4"]
+  },
+  "codexShimAutoRestore": false,
+  "codexUseRemainingQuotaAccountIds": ["acct-alpha"],
+  "codexWsIncrementalUpload": true,
+  "codexWsReuseAcrossTurns": true,
+  "codexAccountAutoSwitchThresholds": {
+    "acct-alpha": 15
+  },
+  "codexAccountNamespaces": {
+    "synthetic-ns": "acct-alpha"
+  },
+  "codexAccountPauseState": {
+    "acct-alpha": {
+      "revision": "rev-0001",
+      "details": {
+        "reason": "subscription_inactive",
+        "pausedAt": 1767225600000
+      }
+    }
+  },
+  "codexAccountPickerEnabled": true,
+  "codexAccountPriorities": {
+    "acct-alpha": 1
+  },
+  "codexAccountPriorityFailback": true,
+  "codexAccounts": [
+    {
+      "id": "acct-alpha",
+      "egress": {
+        "proxy": "http://127.0.0.1:18080",
+        "noProxy": ["127.0.0.1", "localhost"]
+      }
+    }
+  ],
+  "codexAuthMethod": "auto",
+  "activeCodexAccountPinned": "acct-alpha",
+  "pausedCodexAccountIds": ["acct-beta"],
+  "creditCodexAccountIds": ["acct-alpha"],
+  "accountAutoPausePolicyRevisions": {
+    "synthetic-openai": "22222222-2222-4222-8222-222222222222"
+  },
+  "agentTaskRecovery": {
+    "enabled": true,
+    "model": "synthetic-openai/gpt-5.4-mini",
+    "timeoutMs": 30000,
+    "retries": 1,
+    "cacheEntries": 64
+  },
+  "agyDelegation": {
+    "enabled": false,
+    "binaryPath": "/usr/local/bin/agy-synthetic",
+    "executionMode": "plan",
+    "defaultTimeoutMs": 60000,
+    "maxConcurrentTasks": 2,
+    "allowedWorkspaces": ["/tmp/synthetic-workspace"]
+  },
+  "anthropicAccountPool": {
+    "nativeMessages": true
+  },
+  "apiKeys": [
+    {
+      "id": "key-synthetic-1",
+      "key": "ocx-synthetic-client-key-0001",
+      "name": "Synthetic Test Key",
+      "createdAt": "2026-12-01T00:00:00.000Z",
+      "disabled": false,
+      "expiresAt": "2028-12-01T00:00:00.000Z",
+      "allowedProviders": ["synthetic-openai"],
+      "allowedModels": ["synthetic-openai/gpt-5.4"],
+      "allowMeteredComboTargets": true,
+      "budgets": [
+        {
+          "id": "budget-1",
+          "metric": "usd",
+          "period": "month",
+          "limit": 100,
+          "provider": "synthetic-openai",
+          "model": "gpt-5.4"
+        }
+      ],
+      "pendingRotation": {
+        "id": "rot-1",
+        "key": "ocx-synthetic-client-key-0002",
+        "createdAt": "2026-12-15T00:00:00.000Z",
+        "expiresAt": "2028-12-15T00:00:00.000Z"
+      }
+    }
+  ],
+  "apiSurfaces": {
+    "openaiResponses": true
+  },
+  "appOwnedMemoryBudgetMb": 512,
+  "asideProfileSync": {
+    "allProfiles": false,
+    "legacyProfileId": 1,
+    "profiles": {
+      "1": true
+    }
+  },
+  "autoReviewOverride": {
+    "enabled": false
+  },
+  "autoSpeed": {
+    "enabled": true,
+    "defaultSpeed": "auto",
+    "quotaReservePercent": 15
+  },
+  "blockedModelRedirects": {
+    "synthetic-openai/blocked-model": "synthetic-openai/gpt-5.4"
+  },
+  "catalogAutoRefresh": {
+    "enabled": false,
+    "intervalMinutes": 60
+  },
+  "claudeCode": {
+    "cliModelVisibility": {
+      "mode": "include",
+      "routes": ["synthetic-openai/gpt-5.4"]
+    },
+    "desktopModelVisibility": {
+      "mode": "exclude",
+      "routes": ["synthetic-openai/legacy-model"]
+    },
+    "desktopProfile": {
+      "version": 1,
+      "appliedAt": "2026-12-01T00:00:00.000Z",
+      "appliedFingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "defaults": {
+        "fable": null,
+        "haiku": null,
+        "sonnet": "synthetic-openai/gpt-5.4",
+        "opus": null
+      },
+      "assignments": {
+        "synthetic-openai/gpt-5.4": {
+          "family": "sonnet",
+          "alias": "claude-opus-4-8-20261201"
+        }
+      }
+    }
+  },
+  "clientIntegrations": {
+    "codex": false,
+    "claude-desktop": false,
+    "grok": false
+  },
+  "comboSuggestionExcludedProviders": ["synthetic-excluded"],
+  "combos": {
+    "synthetic-combo": {
+      "strategy": "jev",
+      "targets": [
+        {
+          "provider": "synthetic-openai",
+          "model": "gpt-5.4"
+        }
+      ],
+      "cooldownReprobe": {
+        "enabled": true,
+        "intervalMs": 30000
+      },
+      "decisionQuotaTiers": {
+        "moderate": 50,
+        "limited": 70,
+        "nearlyExhausted": 90
+      },
+      "sessionPin": {
+        "ttlMs": 600000,
+        "effort": "per-turn"
+      }
+    }
+  },
+  "compactionAdditionalInstructions": "Preserve all open tool call state.",
+  "compactionOverflowShrink": true,
+  "compactionProtection": {
+    "historyMaxTokens": 64000,
+    "maxRapidCompactions": 3,
+    "sourceModels": ["synthetic-openai/gpt-5.4"]
+  },
+  "compactionRecovery": {
+    "enabled": true,
+    "model": "synthetic-openai/gpt-5.4",
+    "allowDevinInvalidArgument": false
+  },
+  "compactionRouting": {
+    "model": "synthetic-openai/gpt-5.4-mini",
+    "reasoningEffort": "low",
+    "sourceModels": ["synthetic-openai/gpt-5.4"],
+    "triggers": ["manual", "auto"]
+  },
+  "completeOnMaxOutputTokens": false,
+  "configRebaseProvenance": {
+    "revision": 1
+  },
+  "contextCapValue": 200000,
+  "cursorEffortRows": true,
+  "defaultModelAliases": true,
+  "deniedModels": ["synthetic-openai/denied-model"],
+  "desktopCompatibility": {
+    "startOnProxyStart": false,
+    "routedProviderUnlock": false
+  },
+  "dropCodexSafetyBuffering": false,
+  "emptyCompletionRetry": true,
+  "experimentalRealtimeWsBaseUrl": "ws://127.0.0.1:18081",
+  "fallback": {
+    "model": true,
+    "provider": true,
+    "providers": {
+      "synthetic-openai": {
+        "model": true,
+        "provider": false
+      }
+    },
+    "routes": {
+      "synthetic-openai/gpt-5.4": {
+        "model": false,
+        "provider": true
+      }
+    },
+    "devices": {
+      "device-synthetic-1": {
+        "model": true,
+        "provider": true,
+        "localFallback": false
+      }
+    }
+  },
+  "fastRows": true,
+  "googleAntigravityStaticCatalogVersion": 2,
+  "grokExcludedModels": ["grok-legacy"],
+  "helperModelDefaultsVersion": 1,
+  "injectionEffort": "medium",
+  "injectionModel": "synthetic-openai/gpt-5.4",
+  "linkRequestCompression": true,
+  "managementUsageMaxReadBytes": 33554432,
+  "maxConcurrentInboundBodyBytes": 67108864,
+  "maxInboundBodyBytes": 16777216,
+  "maxUpstreamBodyBytes": 16777216,
+  "memoryModels": {
+    "extract": {
+      "model": "synthetic-openai/gpt-5.4-mini",
+      "reasoningEffort": "low"
+    },
+    "consolidation": {
+      "model": "synthetic-openai/gpt-5.4",
+      "reasoningEffort": "medium"
+    }
+  },
+  "metricsExport": {
+    "enabled": true
+  },
+  "modelPinnedEfforts": {
+    "synthetic-openai/gpt-5.4": "high"
+  },
+  "multiAgentGuidanceEnabled": true,
+  "multiAgentSurfaceAdvisoryVersion": 1,
+  "nativeMainRefresh": "opencodex",
+  "nativeReasoningRetention": {
+    "accountSwitch": true,
+    "modelSwitch": false
+  },
+  "oauthOpenBrowser": false,
+  "omitDisabledNativeModels": true,
+  "omoClientExport": {
+    "api": "openai-responses"
+  },
+  "openaiBatch": {
+    "enabled": false
+  },
+  "openaiBatchAccess": "read-only",
+  "openaiProviderTierVersion": 2,
+  "opencodeClientExport": {
+    "headerTimeoutMs": 60000,
+    "chunkTimeoutMs": 60000,
+    "timeoutMs": 300000
+  },
+  "plaintextV2AgentMessages": false,
+  "pool": {
+    "cacheAffinity": true,
+    "kernel": true,
+    "credentialGroups": [
+      {
+        "id": "group-1",
+        "credentials": ["openai:acct-alpha"],
+        "note": "Synthetic credential group"
+      }
+    ]
+  },
+  "preferModelAliasIds": false,
+  "privacy": {
+    "maskEmails": true
+  },
+  "protocols": {
+    "unrepresentable": "reject",
+    "forcedToolChoice": "auto",
+    "rollout": {
+      "nativeChatCombos": true,
+      "managedMessagesNative": true,
+      "managedMessagesNativeOAuth": false,
+      "directEncoders": true,
+      "antigravityDirect": false,
+      "geminiNativeAntigravity": false,
+      "shadowPlan": false
+    }
+  },
+  "providerContextCapValues": {
+    "synthetic-openai": 200000
+  },
+  "providerContextCaps": {
+    "synthetic-openai": 180000
+  },
+  "providerDefaultModelsVersion": 1,
+  "quotaResetNotify": {
+    "enabled": false,
+    "allowPrivateNetwork": false,
+    "command": ["echo", "reset"],
+    "kinds": ["scheduled", "surprise"],
+    "pollSeconds": 60,
+    "timeoutMs": 5000,
+    "webhookUrl": "https://hooks.example.invalid/reset"
+  },
+  "reasoningRetention": {
+    "enabled": true,
+    "maxContextPercent": 25,
+    "maxTokens": 16000
+  },
+  "replayRefusalRetryable": true,
+  "resetCreditAutoRedeem": {
+    "enabled": false,
+    "leadTimeMinutes": 30
+  },
+  "responseStatePersistence": "disk",
+  "routedCatalogDefaults": {
+    "defaultVerbosity": "medium",
+    "includeAppsUsageInstructions": true,
+    "includePluginUsageInstructions": true,
+    "includeSkillsUsageInstructions": true
+  },
+  "serviceHealthRecovery": {
+    "enabled": true
+  },
+  "showCodexCredits": true,
+  "skills": {
+    "catalog_refresh": "per_session"
+  },
+  "spend": {
+    "retentionDays": 30,
+    "root": {
+      "maxTokens": 1000000
+    },
+    "pool": {
+      "maxTokens": 500000
+    },
+    "identity": {
+      "maxTokens": 250000
+    }
+  },
+  "streamMode": "auto",
+  "subagentAnyModel": false,
+  "subagentModelFallbackByModel": {
+    "synthetic-openai/gpt-5.4": ["synthetic-openai/gpt-5.4-mini"]
+  },
+  "subagentModels": ["synthetic-openai/gpt-5.4-mini"],
+  "subagentModelsVersion": 1,
+  "syncCodexSubagentDefaults": true,
+  "telemetry": {
+    "decision": "declined",
+    "decidedAt": "2026-12-01T00:00:00.000Z",
+    "noticeShownAt": "2026-12-01T00:00:00.000Z"
+  },
+  "ultraFastAccountIds": ["acct-alpha"],
+  "ultraFastTier": false,
+  "upstreamHistorySlim": "codex",
+  "upstreamHostCircuitThreshold": 5,
+  "upstreamRequestCompression": "gzip",
+  "usageLedgerCompression": true,
+  "usageLedgerMaxBytes": 52428800,
+  "workflowBudget": {
+    "maxConcurrentChildren": 4,
+    "maxDistinctChildren": 8,
+    "maxPhysicalSends": 16
+  },
+  "providers": {
+    "synthetic-openai": {
+      "adapter": "openai-responses",
+      "baseUrl": "http://127.0.0.1:19001/v1",
+      "alias": "soai",
+      "aliasTemplate": "{alias}/{model}",
+      "accountAutoPause": {
+        "enabled": true,
+        "consecutiveFailures": 3
+      },
+      "accountPoolStrategy": "sticky-cache",
+      "allowEncryptedV2AgentTasks": true,
+      "allowPrivateNetwork": true,
+      "annotateEmptyToolOutputs": false,
+      "anthropicAccountPool": {
+        "nativeMessages": false
+      },
+      "anthropicImageContextRecovery": false,
+      "anthropicOAuthInstance": "anthropic2",
+      "anthropicOAuthUserInstructions": false,
+      "anthropicStableImageHistory": false,
+      "apiKeyPoolStrategy": "round-robin",
+      "apiKeyPool": [
+        {
+          "id": "pool-key-1",
+          "key": "ocx-synthetic-provider-pool-0001",
+          "label": "Primary Pool Key",
+          "disabled": false,
+          "addedAt": 1767225600000,
+          "pauseRevision": "rev-key-1",
+          "pauseDetails": {
+            "reason": "account_permission_denied",
+            "pausedAt": 1767225600000
+          }
+        }
+      ],
+      "arkKimiResponsesModels": ["kimi-synthetic"],
+      "autoReviewModel": "gpt-5.4-mini",
+      "autoReviewModelOverrides": {
+        "gpt-5.4": "gpt-5.4-mini"
+      },
+      "cacheAffinity": "session",
+      "chatCompletionsPath": "/chat/completions",
+      "codexToolMode": "shell",
+      "connectTimeoutMs": 10000,
+      "decodesNativeCompactionBlobs": true,
+      "defaultAliases": true,
+      "directGeminiWireRenames": false,
+      "dropResponsesReasoningItems": false,
+      "embeddingModels": ["text-embedding-synthetic"],
+      "estimateMissingUsage": true,
+      "fastEnabled": true,
+      "fastWire": {
+        "kind": "service-tier",
+        "canonicalToWire": {
+          "priority": "priority"
+        },
+        "foreignCallerTiers": "verbatim",
+        "betas": ["fast-beta-1"]
+      },
+      "foldDeveloperRoleToSystem": false,
+      "forwardAdvisorTool": false,
+      "githubCopilotHost": "github.com",
+      "googleToolSchemaPolicy": "compatible",
+      "hideRawReasoning": false,
+      "inferContextWindow": true,
+      "initialModelSelection": {
+        "version": 1,
+        "status": "ready",
+        "registrationId": "11111111-1111-4111-8111-111111111111",
+        "modelCount": 2
+      },
+      "inputModalities": ["text", "image"],
+      "mcpMaxResultBytes": 65536,
+      "mcpMaxSchemaBytes": 32768,
+      "mcpMaxTools": 32,
+      "messagePhaseInference": true,
+      "modelAliases": {
+        "gpt-5.4": "primary-gpt"
+      },
+      "modelCapabilities": {
+        "gpt-5.4": {
+          "contextTier": "long_context",
+          "deepseekImageFiles": false,
+          "defaultThinkingEnabled": true,
+          "inputModalities": ["text", "image"],
+          "maxImagesPerRequest": 4,
+          "mistralMaxImages": 4,
+          "responsesCustomTools": true,
+          "responsesOutputEncryptedContent": true,
+          "responsesWebSearchContentTypes": true,
+          "supportsReasoning": true,
+          "supportsReasoningEffort": true,
+          "supportsThinkingToggle": true,
+          "toolCalling": true,
+          "video": {
+            "processing": "static"
+          }
+        }
+      },
+      "modelCapabilityProbes": {
+        "gpt-5.4": {
+          "inputModalities": true,
+          "probedAt": "2026-12-01T00:00:00.000Z",
+          "reasoningEfforts": true
+        }
+      },
+      "modelContextTiers": {
+        "gpt-5.4": "long_context"
+      },
+      "modelCosts": {
+        "gpt-5.4": {
+          "input": 2.5,
+          "output": 10,
+          "cacheRead": 0.25,
+          "cacheWrite": 3.125,
+          "promptLengthPricing": {
+            "thresholdTokens": 128000,
+            "comparison": "gt",
+            "mode": "custom",
+            "rates": {
+              "input": 5,
+              "output": 20,
+              "cacheRead": 0.5,
+              "cacheWrite": 6.25
+            }
+          }
+        }
+      },
+      "modelDiscovery": {
+        "profile": "codex-catalog",
+        "skipInvalidRows": true
+      },
+      "modelDisplayNames": {
+        "gpt-5.4": "Synthetic GPT 5.4"
+      },
+      "modelPinnedReasoningEfforts": {
+        "gpt-5.4": "medium"
+      },
+      "modelPriceReferences": {
+        "gpt-5.4": {
+          "provider": "openai",
+          "modelId": "gpt-5.4"
+        }
+      },
+      "modelReasoningEffortsAuthoritative": true,
+      "modelSupportsServiceTier": {
+        "gpt-5.4": true
+      },
+      "modelSuppressSyntheticMax": {
+        "gpt-5.4": false
+      },
+      "modelThinkingDisplay": {
+        "gpt-5.4": "summarized"
+      },
+      "noJsonSchemaModels": ["legacy-model"],
+      "noProxy": ["127.0.0.1"],
+      "noStructuredOutputModels": ["legacy-model"],
+      "omitImageDetail": false,
+      "omitReasoningEffortWithToolsModels": ["legacy-model"],
+      "perMessageEffort": true,
+      "pinnedReasoningEffort": "medium",
+      "preserveResponsesInputItemIds": true,
+      "preserveResponsesMessageMetadata": true,
+      "preserveResponsesReasoningContent": true,
+      "projectResponsesLiteHostedSearchHistory": false,
+      "promoteAdditionalTools": true,
+      "proxy": "http://127.0.0.1:18082",
+      "quotaPolling": false,
+      "rawReasoningAsSummary": false,
+      "requestPacing": {
+        "enabled": true,
+        "keySelection": "round-robin",
+        "requestsPerMinute": 60,
+        "minIntervalMs": 100,
+        "maxConcurrentRequests": 4,
+        "keys": {
+          "requestsPerMinute": 30,
+          "minIntervalMs": 200,
+          "maxConcurrentRequests": 2
+        },
+        "models": {
+          "gpt-5.4": {
+            "requestsPerMinute": 20,
+            "minIntervalMs": 250,
+            "maxConcurrentRequests": 2
+          }
+        }
+      },
+      "requiresAdjacentResponsesToolResults": false,
+      "requiresPairedResponsesToolResults": false,
+      "responseTierAuthoritative": true,
+      "responsesItemIdRepair": {
+        "message": ["gpt-5.4"],
+        "reasoning": ["gpt-5.4"],
+        "repairInvalidIds": true,
+        "repairMissingTerminalIds": true
+      },
+      "responsesPath": "/responses",
+      "responsesSnapshotRepair": true,
+      "restrictToLocalInteractive": false,
+      "retainModels": ["gpt-5.4"],
+      "retryOn429": {
+        "enabled": true,
+        "attempts": 2,
+        "intervalMs": 500,
+        "maxIntervalMs": 2000,
+        "respectRetryAfter": true
+      },
+      "retryOnReset": {
+        "enabled": true,
+        "replacements": 1
+      },
+      "singleLeadingSystemMessage": false,
+      "stallTimeoutSec": 60,
+      "statelessResponses": false,
+      "supportsNativeCompactEndpoint": true,
+      "supportsNativeCompactionTrigger": true,
+      "supportsServiceTier": true,
+      "terminalContinuationGuard": true,
+      "thinkingDisplay": "auto",
+      "transientRetryOn5xx": {
+        "enabled": true,
+        "attempts": 2,
+        "holdMaxMs": 1000,
+        "overloadBackoff": "extended"
+      },
+      "turnTimeoutMs": 120000,
+      "unsupportedHostedTools": ["code_interpreter"],
+      "unsupportedHostedToolsWithClientTools": ["file_search"],
+      "upstreamHttpVersion": "http1.1",
+      "upstreamWebsocket": false,
+      "upstreamWebsocketCooldown": true,
+      "userReasoningEffortModels": ["gpt-5.4"],
+      "videoApi": "openai",
+      "webSearchBridge": {
+        "enabled": false,
+        "backend": "openai",
+        "endpoint": "https://search.example.invalid/v1/search",
+        "maxSearches": 3,
+        "timeoutMs": 5000
+      },
+      "xaiResponsesDefaultVersion": 1,
+      "xaiResponsesXSearch": false,
+      "zaiResponsesDefaultVersion": 1
+    },
+    "synthetic-openrouter": {
+      "adapter": "openai-chat",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "openRouterRouting": {
+        "order": ["openai"],
+        "only": ["openai"],
+        "allowFallbacks": true
+      },
+      "modelOpenRouterRouting": {
+        "gpt-5.4": {
+          "order": ["openai"],
+          "only": ["openai"],
+          "allowFallbacks": false
+        }
+      }
+    },
+    "synthetic-vercel": {
+      "adapter": "openai-chat",
+      "baseUrl": "https://ai-gateway.vercel.sh/v1",
+      "vercelGatewayRouting": {
+        "order": ["openai"],
+        "only": ["openai"],
+        "sort": "ttft"
+      },
+      "modelVercelGatewayRouting": {
+        "gpt-5.4": {
+          "order": ["openai"],
+          "only": ["openai"],
+          "sort": "cost"
+        }
+      }
+    },
+    "synthetic-anthropic": {
+      "adapter": "anthropic",
+      "baseUrl": "http://127.0.0.1:19004/v1",
+      "allowPrivateNetwork": true,
+      "apiKeyTransport": "bearer"
+    },
+    "synthetic-command-code": {
+      "adapter": "command-code",
+      "baseUrl": "http://127.0.0.1:19005/v1",
+      "allowPrivateNetwork": true,
+      "projectContext": "on"
+    },
+    "openai": {
+      "adapter": "openai-responses",
+      "authMode": "forward",
+      "baseUrl": "https://chatgpt.com/backend-api/codex",
+      "codexAccountMode": "pool",
+      "codexDaybreakModel": "gpt-5.4"
+    },
+    "google-antigravity": {
+      "adapter": "google",
+      "authMode": "oauth",
+      "googleMode": "cloud-code-assist",
+      "baseUrl": "https://daily-cloudcode-pa.googleapis.com",
+      "tlsProfile": "antigravity-browser"
+    }
+  }
+}

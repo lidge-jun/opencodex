@@ -6,6 +6,9 @@ rust-version = "1.95"
 license = "MIT"
 publish = false
 
+[package.metadata.ocx]
+layer = 2
+
 [[bin]]
 name = "ocx-acp-capture-mcp"
 path = "src/bin/ocx-acp-capture-mcp.rs"
@@ -42,22 +45,5 @@ rustix = { version = "1", features = ["fs", "process"] }
 [target.'cfg(windows)'.dependencies]
 process-wrap = { version = "11.1.0", default-features = false, features = ["tokio1", "job-object", "creation-flags", "kill-on-drop"] }
 
-[lints.rust]
-unsafe_code = "forbid"
-
-[profile.dev]
-# Tests inherit this profile. Avoid debug bundles and incremental state per worktree.
-debug = false
-incremental = false
-
-[profile.release]
-codegen-units = 1
-lto = "thin"
-opt-level = "s"
-strip = "symbols"
-
-[profile.release.build-override]
-strip = false
-
-[lints.clippy]
-disallowed_methods = "deny"
+[lints]
+workspace = true

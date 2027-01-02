@@ -13,6 +13,7 @@ use crate::config::RoutePlan;
 use crate::management::RespBody;
 use crate::preflight::{PreflightOutcome, PreflightReady, preflight_sse_stream};
 use crate::relay::start_sse_response;
+use crate::secret::SecretString;
 use crate::state::HostState;
 use crate::turn_guard::{
     InFlightAttempt, PreResponseGuard, build_coordinator, build_passthrough_response,
@@ -24,6 +25,7 @@ mod response;
 use response::{Attempt, Failure, Outcome, cancelled};
 
 pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Response<RespBody> {
+    let request_start = Instant::now();
     let request_id = state.next_request_id();
 
     let payload_val: Value = match serde_json::from_slice::<Value>(&raw_body) {
@@ -69,7 +71,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                 .combo_cooldowns()
                 .filter_plan(&combo_id, &mut plan, Instant::now())
     {
-        return refuse_cooling_combo(&state, &plan, &refusal, &request_id);
+        return refuse_cooling_combo(&state, &plan, &refusal, &request_id, request_start);
     }
 
     // Admission and the drain check must be atomic.
@@ -87,6 +89,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         turn_guard,
         cancel.clone(),
         request_id.clone(),
+        request_start,
         plan.requested_model.clone(),
         plan.log_provider.clone(),
         plan.log_model.clone(),
@@ -185,7 +188,11 @@ async fn dispatch(
                 .upstream
                 .post_responses(
                     &target.provider.base_url,
-                    target.provider.api_key.as_deref(),
+                    target
+                        .provider
+                        .api_key
+                        .as_ref()
+                        .map(SecretString::expose_secret),
                     allow_private,
                     upstream_body.clone(),
                     &cancel,
@@ -278,11 +285,13 @@ async fn dispatch(
                 PreflightReady::direct(upstream)
             };
             let target_owned = target.clone();
+            let request_start = guard.request_start();
             let (turn_guard, prior_attempts) = guard.disarm();
             return start_sse_response(
                 state,
                 turn_guard,
                 request_id,
+                request_start,
                 plan,
                 prior_attempts,
                 target_owned,
@@ -328,10 +337,12 @@ fn finish_failed_turn(
         code: Some("all_targets_failed".to_owned()),
         terminal_source: None,
     });
+    let request_start = guard.request_start();
     let (_turn_guard, attempts) = guard.disarm();
     record_non_stream_final(
         state,
         request_id,
+        request_start,
         plan,
         status.as_u16(),
         terminal_source.map(|_| "failed".to_owned()),

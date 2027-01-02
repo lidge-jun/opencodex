@@ -15,6 +15,7 @@
  * - a hook seam so caller tests run hermetically (no schtasks, PowerShell or FFI).
  */
 import { loadConfig } from "../config";
+import { resolveShutdownTimeoutMs } from "../lib/shutdown-budget";
 import { endpointsToProve, type ProbeEndpoint } from "../cli/uninstall-plan";
 import { probeEndpointLiveness, type EndpointLiveness } from "../server/proxy-liveness";
 import type { PendingTeardownPartA } from "../config/pending-teardown";
@@ -39,7 +40,9 @@ export function windowsStopRemainingMs(now: () => number = windowsStopClock.now)
 export function configuredShutdownTimeoutMs(): number | undefined {
   try {
     const value = loadConfig().shutdownTimeoutMs;
-    return typeof value === "number" && value > 0 ? value : undefined;
+    return typeof value === "number" && Number.isFinite(value) && value > 0
+      ? resolveShutdownTimeoutMs(value)
+      : undefined;
   } catch {
     return undefined;
   }

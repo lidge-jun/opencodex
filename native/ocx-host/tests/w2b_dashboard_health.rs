@@ -150,7 +150,7 @@ async fn dashboard_reads_are_authenticated_and_never_leak_secrets() {
     let mut cfg = make_host_config(9, 10);
     let p1 = cfg.providers.get_mut("p1").unwrap();
     // Split so that the privacy scan does not read the fake key as a real one.
-    p1.api_key = Some(concat!("sk-", "live-SECRET-0123456789").to_owned());
+    p1.api_key = Some(concat!("sk-", "live-SECRET-0123456789").into());
     // Userinfo and fragments are refused at startup; dashboard.rs unit tests cover them.
     p1.base_url = "http://127.0.0.1:9/v1?token=qs-secret".to_owned();
     let p2 = cfg.providers.get_mut("p2").unwrap();
@@ -290,45 +290,25 @@ async fn combos_report_one_random_write_fence_per_host() {
 
 fn entry(id: &str, at: SystemTime, tokens: u64) -> RequestLogEntry {
     let ms = at.duration_since(UNIX_EPOCH).unwrap().as_millis() as i64;
-    let (secs, millis) = (ms.div_euclid(1000), ms.rem_euclid(1000));
-    let days = secs.div_euclid(86_400);
-    let sod = secs.rem_euclid(86_400);
-    // Civil date via the same algorithm the host uses (days -> y/m/d).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
     RequestLogEntry {
         request_id: id.to_owned(),
-        logical_request_id: id.to_owned(),
-        timestamp: format!(
-            "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{millis:03}Z",
-            sod / 3600,
-            sod % 3600 / 60,
-            sod % 60
-        ),
+        logical_request_id: Some(id.to_owned()),
+        timestamp: ms,
         provider: "p1".to_owned(),
         model: "m1".to_owned(),
-        requested_model: "p1/m1".to_owned(),
+        requested_model: Some("p1/m1".to_owned()),
         status: 200,
+        duration_ms: 0,
         terminal_status: Some("completed".to_owned()),
-        close_reason: "terminal".to_owned(),
+        close_reason: Some("terminal".to_owned()),
         error_code: None,
         terminal_source: Some("upstream".to_owned()),
         usage_status: "reported".to_owned(),
         usage: Some(UsageTotals::from_counts(tokens, 0, Some(tokens))),
         total_tokens: Some(tokens),
         attempts: vec![],
-        spend: Some(SpendSummary {
-            sends: 1,
-            settled: 1,
-            unresolved: 0,
-        }),
+        spend: Some(SpendSummary::new(1, 1, 0)),
+        extra: Default::default(),
     }
 }
 

@@ -1,6 +1,7 @@
 //! Settlement before a response is streamed. Cancellation leaves the in-flight
 //! attempt armed so the guard can record it when the handler exits.
 
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 use bytes::Bytes;
@@ -178,10 +179,12 @@ impl Attempt<'_> {
             true,
             Some(code.to_owned()),
         ));
+        let request_start = self.guard.request_start();
         let (_turn_guard, attempts) = self.guard.disarm();
         record_non_stream_final(
             self.state,
             self.request_id,
+            request_start,
             self.plan,
             502,
             Some("failed".to_owned()),
@@ -286,6 +289,7 @@ impl Attempt<'_> {
             status: status.as_u16(),
             duration_ms: self.started_at.elapsed().as_millis() as u64,
             send_count: 1,
+            recovery_kinds: Vec::new(),
             usage_status: if usage.is_some() {
                 "reported"
             } else {
@@ -297,11 +301,14 @@ impl Attempt<'_> {
             stream_aborted: false,
             error_code: None,
             settled: true,
+            extra: BTreeMap::new(),
         });
+        let request_start = self.guard.request_start();
         let (_turn_guard, attempts) = self.guard.disarm();
         record_non_stream_final(
             self.state,
             self.request_id,
+            request_start,
             self.plan,
             status.as_u16(),
             Some("completed".to_owned()),
@@ -361,10 +368,12 @@ impl Attempt<'_> {
                 Some(status.as_u16()),
             );
         }
+        let request_start = self.guard.request_start();
         let (_turn_guard, attempts) = self.guard.disarm();
         record_non_stream_final(
             self.state,
             self.request_id,
+            request_start,
             self.plan,
             status.as_u16(),
             None,
