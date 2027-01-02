@@ -3,6 +3,7 @@
 pub mod attestation;
 pub mod combo_cooldown;
 pub mod config;
+pub mod continuation;
 pub mod dashboard;
 pub mod diagnostics;
 pub mod drain;
