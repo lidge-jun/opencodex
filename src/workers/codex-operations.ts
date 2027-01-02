@@ -18,7 +18,7 @@ import {
 import { listCodexAgentRoles } from "../codex/subagent-model-fallback";
 import { atomicWriteFileNoFollowUnclaimed, syncParentDirectory } from "../config/atomic-write";
 import { clientWriteRefusal } from "../features/kill-switches";
-import { stripGrokConfig } from "../grok/inject";
+import { runGrokRoutingRestore } from "./grok-restore";
 import { assertIntegrationWriteOwnership } from "../integrations/config-io";
 import { IntegrationWriterLockBusyError, withIntegrationWriterLock } from "../integrations/writer-lock";
 import {
@@ -43,7 +43,7 @@ class RoleCasConflictError extends Error {
 export async function handleRoutingRestore(id: string, rawParams: Record<string, unknown>): Promise<FileEditorResponse> {
   const parsed = parseRoutingRestoreParams(rawParams);
   if (!parsed.ok) return errorResponse(id, "INVALID_REQUEST", parsed.message, false);
-  const { targets, revalidateDesiredState, removeProviderTable, grokHome } = parsed.value;
+  const { targets, revalidateDesiredState, removeProviderTable } = parsed.value;
   const result: Record<string, unknown> = { targets };
   let earlierMutated = false;
 
@@ -97,7 +97,7 @@ export async function handleRoutingRestore(id: string, rawParams: Record<string,
   }
 
   if (targets.includes("grok")) {
-    const grok = stripGrokConfig(grokHome ? { grokHome } : {});
+    const grok = runGrokRoutingRestore(parsed.value);
     result.grok = { ok: grok.ok, changed: grok.changed, message: sanitizeWorkerText(grok.message) };
     if (!grok.ok) {
       if (earlierMutated) {
