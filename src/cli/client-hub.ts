@@ -93,13 +93,13 @@ function normalizeValueArgs(args: readonly string[]): string[] {
   });
 }
 
-function takeRepeatedOption(args: string[], flag: string, usage: string): string[] {
+function takeRepeatedOption(args: string[], flag: string, usage: string, allowLeadingDash = false): string[] {
   const values: string[] = [];
   for (;;) {
     const index = args.indexOf(flag);
     if (index < 0) break;
     const value = args[index + 1];
-    if (value === undefined || value.startsWith("--")) {
+    if (value === undefined || (!allowLeadingDash && value.startsWith("--"))) {
       throw new CliUsageError(`${flag} requires a value`, usage);
     }
     args.splice(index, 2);
@@ -197,7 +197,7 @@ function formatItemDetail(item: HubItemRow): string[] {
     lines.push(`headerKeys: ${item.secretHeaderKeys.map(terminalSafeText).join(", ")}`);
   }
   for (const target of item.targets ?? []) {
-    lines.push(`target ${terminalSafeText(target.clientId)}/${terminalSafeText(target.profileId)}: ${target.state} (desired=${target.desiredEnabled ? "on" : "off"})`);
+    lines.push(`target ${terminalSafeText(target.clientId)}/${terminalSafeText(target.profileId)}: ${terminalSafeText(target.state)} (desired=${target.desiredEnabled ? "on" : "off"})`);
   }
   return lines;
 }
@@ -209,7 +209,7 @@ function buildAddCandidate(kind: CliHubKind, name: string, args: string[], usage
     const url = integrationOption(args, "--url");
     const cwd = integrationOption(args, "--cwd");
     const transport = integrationOption(args, "--transport") ?? (url ? "http" : "stdio");
-    const cmdArgs = takeRepeatedOption(args, "--arg", usage);
+    const cmdArgs = takeRepeatedOption(args, "--arg", usage, true);
     const envPairs = parseKeyValuePairs(takeRepeatedOption(args, "--env", usage), "--env", usage);
     const headerPairs = parseKeyValuePairs(takeRepeatedOption(args, "--header", usage), "--header", usage);
     const envKeys = takeRepeatedOption(args, "--env-key", usage);
@@ -313,7 +313,7 @@ async function handleKindToggle(
     deps,
   );
   printData(applied, json, [
-    `${terminalSafeText(kind)} "${terminalSafeText(item.name)}" switched ${desiredEnabled ? "on" : "off"} (fingerprint ${plan.planFingerprint.slice(0, 12)}).`,
+    `${terminalSafeText(kind)} "${terminalSafeText(item.name)}" switched ${desiredEnabled ? "on" : "off"} (fingerprint ${terminalSafeText(plan.planFingerprint.slice(0, 12))}).`,
   ]);
   return 0;
 }
@@ -403,7 +403,7 @@ export async function handleClientImportCommand(
     await runtimeRequest<Record<string, unknown>>("/api/hub/link/draft", { method: "DELETE" }, deps);
     const out = { dryRun: true, ...preview, draftCleared: true };
     printData(out, json, [
-      `Dry-run preview (${preview.items.length} item(s), ${preview.collisions.length} collision(s), fingerprint ${preview.previewFingerprint.slice(0, 12)}).`,
+      `Dry-run preview (${preview.items.length} item(s), ${preview.collisions.length} collision(s), fingerprint ${terminalSafeText(preview.previewFingerprint.slice(0, 12))}).`,
       ...preview.items.map(item => `  ${terminalSafeText(item.kind)}/${terminalSafeText(item.name)} (desired=off)`),
     ]);
     return 0;

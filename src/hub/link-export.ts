@@ -147,16 +147,12 @@ function collectSecretValuesToGuard(
     if (secret.length > 0) values.add(secret);
   }
   if (options.homeDir) {
-    try {
-      const doc = readHubSecretsFile(options.homeDir);
-      for (const item of items) {
-        for (const ref of item.secretRefs) {
-          const entry = doc.entries[ref];
-          if (entry && entry.value.length > 0) values.add(entry.value);
-        }
+    const doc = readHubSecretsFile(options.homeDir);
+    for (const item of items) {
+      for (const ref of item.secretRefs) {
+        const entry = doc.entries[ref];
+        if (entry && entry.value.length > 0) values.add(entry.value);
       }
-    } catch {
-      /* read-only defense-in-depth; corrupt or missing secret file does not block key-only export */
     }
   }
   return [...values];

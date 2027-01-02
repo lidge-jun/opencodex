@@ -42,7 +42,7 @@ export const CLIENT_COMMAND_USAGE = `Usage:
   Exit codes: 0 done or nothing to fix, 1 needs attention or failed, 2 usage, 4 not found, 5 refused.`;
 
 /** Verbs that `ocx integration client` gained with this command. Its older verbs keep their own output. */
-const NEW_VERBS: ReadonlySet<string> = new Set(["on", "off", "recover", "profiles", "doctor"]);
+const NEW_VERBS: ReadonlySet<string> = new Set(["on", "off", "recover", "profiles", "doctor", "mcp", "skill", "prompt", "import", "share"]);
 export const isClientCommandVerb = (verb: string | undefined): boolean => verb !== undefined && NEW_VERBS.has(verb);
 
 const READ = { readTimeoutMs: 10_000 };

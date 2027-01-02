@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { importClientHubItems } from "../../src/hub/import";
@@ -188,6 +188,18 @@ describe("hub deep-link parser security rules", () => {
         schema: 1,
         items: [{ kind: "mcp", name: "m", spec: { command: "npx", args: ["${UNCLOSED"] } }],
       }), "HUB_LINK_VAR_EXPANSION_FORBIDDEN"],
+      ["command substitution $(whoami)", encodeRawLink({
+        schema: 1,
+        items: [{ kind: "mcp", name: "m", spec: { command: "npx", args: ["$(whoami)"] } }],
+      }), "HUB_LINK_VAR_EXPANSION_FORBIDDEN"],
+      ["Windows %ProgramFiles(x86)% expansion", encodeRawLink({
+        schema: 1,
+        items: [{ kind: "mcp", name: "m", spec: { command: "cmd", args: ["%ProgramFiles(x86)%"] } }],
+      }), "HUB_LINK_VAR_EXPANSION_FORBIDDEN"],
+      ["path separator in spec.filename", encodeRawLink({
+        schema: 1,
+        items: [{ kind: "prompt", name: "p", spec: { content: "hi", filename: "../evil.md" } }],
+      }), "HUB_LINK_INVALID_ITEM"],
     ];
     for (const [label, link, expectedCode] of cases) {
       let caught: unknown;
@@ -333,6 +345,10 @@ describe("hub secret-free link export", () => {
       expect(parsed.items).toHaveLength(1);
       expect(parsed.items[0]!.spec.env).toEqual(["VAULT_TOKEN"]);
       expect(parsed.items[0]!.spec.headers).toEqual(["Authorization", "X-Tenant"]);
+
+      // Corrupt hub-secrets.json must fail closed instead of silently disabling secret-leak checks.
+      writeFileSync(hubSecretsPathForHome(ocxHome), "{corrupt-json");
+      expect(() => exportHubItemsToLink([item], { homeDir: ocxHome })).toThrow("invalid JSON");
     } finally {
       handle.close();
     }

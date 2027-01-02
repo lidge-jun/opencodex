@@ -6,9 +6,9 @@ export const HUB_LINK_MAX_ITEMS = 8;
 export const HUB_LINK_PREFIX = "ocx://v1/import";
 
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
-const VAR_BRACE_RE = /\$\{/;
+const VAR_BRACE_RE = /\$\{|\$\(/;
 const VAR_DOLLAR_RE = /\$(?:[A-Za-z_0-9][A-Za-z0-9_]*|\$)/;
-const VAR_PERCENT_RE = /%[A-Za-z_][A-Za-z0-9_]*%/;
+const VAR_PERCENT_RE = /%[A-Za-z0-9_ ().+-]+%/;
 const ENV_OR_HEADER_KEY_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
 const HUB_SECRET_REF_INLINE_RE = /hubsec_[0-9a-f]{32}/i;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
@@ -250,7 +250,12 @@ function normalizeLinkSpec(
   const spec: Record<string, unknown> = {};
   for (const field of ["transport", "format", "filename"] as const) {
     const val = requireOptionalNonEmptyString(specSource, field, index);
-    if (val !== undefined) spec[field] = val;
+    if (val !== undefined) {
+      if (field === "filename" && (val.includes("/") || val.includes("\\") || val === "." || val === ".." || CONTROL_CHAR_RE.test(val))) {
+        throw new HubLinkError("HUB_LINK_INVALID_ITEM", 400, `items[${index}].spec.filename must be a bare filename`);
+      }
+      spec[field] = val;
+    }
   }
   if (specSource.command !== undefined) {
     if (typeof specSource.command !== "string") {

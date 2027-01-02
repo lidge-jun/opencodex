@@ -387,7 +387,7 @@ export async function handleHubRoutes(ctx: ManagementContext): Promise<Response 
   const { method } = req;
 
   if (!pathname.startsWith("/api/hub/")) return null;
-  if (ctx.principal !== undefined && ctx.principal !== "gui-session" && ctx.principal !== "admin-token") {
+  if (ctx.principal !== "gui-session" && ctx.principal !== "admin-token") {
     return hubJson(ctx, { error: "hub management authority required", code: "HUB_AUTH_REQUIRED" }, 403);
   }
 

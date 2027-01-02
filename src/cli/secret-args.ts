@@ -13,6 +13,8 @@
  */
 const SECRET_OPTIONS = [
   "--code",
+  "--env",
+  "--header",
   "--headers",
   "--api-key",
   "--key",

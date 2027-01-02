@@ -153,6 +153,11 @@ export function applyDefaultHubPlanTarget(
   if (!existingItem) {
     throw new HubStoreValidationError(`hub_item ${planItem.itemId} does not exist`);
   }
+  if (planItem.action === "recover") {
+    throw new HubStoreValidationError(
+      `recover action for ${planItem.itemId} on ${planItem.clientId}/${planItem.profileId} requires explicit recovery settlement`,
+    );
+  }
   const enabling = planItem.action === "create" || planItem.action === "update";
   const updatedTarget = upsertHubTarget(handle, {
     itemId: planItem.itemId,

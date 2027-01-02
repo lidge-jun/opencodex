@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handleClientCommand } from "../../src/cli/client-command";
 import type { RouteToDeps } from "../../src/cli/route-to";
+import { redactSecretArgs } from "../../src/cli/secret-args";
 import { HubLinkDraftStore } from "../../src/hub/link-draft";
 import { HUB_LINK_PREFIX } from "../../src/hub/link-parser";
 import { hubRecoveryPathForHome } from "../../src/hub/recovery-file";
@@ -113,7 +114,7 @@ describe("hub management routes auth, CSRF, and zero-GET-mutation boundaries", (
       expect(res.status, badGet).toBe(405);
     }
 
-    // 5. Restricted capability principal is refused with 403.
+    // 5. Restricted or missing principal is refused fail-closed with 403.
     const restrictedReq = new Request(`${origin}/api/hub/items`, {
       method: "GET",
       headers: { Host: "127.0.0.1:10192" },
@@ -126,6 +127,14 @@ describe("hub management routes auth, CSRF, and zero-GET-mutation boundaries", (
       "local-read-capability",
     );
     expect(restrictedRes?.status).toBe(403);
+    const missingPrincipalRes = await handleManagementAPI(
+      restrictedReq,
+      new URL(restrictedReq.url),
+      config,
+      deps,
+      undefined,
+    );
+    expect(missingPrincipalRes?.status).toBe(403);
   });
 });
 
@@ -171,13 +180,17 @@ describe("hub routes and CLI end-to-end lifecycle", () => {
     const lastJson = () => JSON.parse(logs.at(-1)!) as Record<string, any>;
 
     try {
-      // 1. Add MCP server with secret via CLI; verify redacted output.
+      // 1. Add MCP server with leading-dash --arg and secret via CLI; verify redacted output & secret-arg scrubbing.
+      expect(redactSecretArgs(["--env", `GITHUB_TOKEN=${plantedSecret}`, "--header", "Authorization=Bearer_topsecret"])).toEqual([
+        "--env", "<redacted>", "--header", "<redacted>",
+      ]);
       expect(await handleClientCommand([
-        "mcp", "add", "github", "--command", "npx", "--arg", "-y", "--arg", "gh-mcp",
+        "mcp", "add", "github", "--command", "npx", "--arg", "-y", "--arg", "--stdio", "--arg", "gh-mcp",
         "--env", `GITHUB_TOKEN=${plantedSecret}`, "--json",
       ], cliDeps)).toBe(0);
       const added = lastJson();
       expect(added.imported).toHaveLength(1);
+      expect(added.imported[0].redactedSpec.args).toEqual(["-y", "--stdio", "gh-mcp"]);
       expect(added.imported[0].secretEnvKeys).toEqual(["GITHUB_TOKEN"]);
       expect(JSON.stringify(added)).not.toContain(plantedSecret);
 

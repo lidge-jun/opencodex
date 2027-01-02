@@ -1,5 +1,6 @@
 import type { OcxDbHandle } from "../state/db/connection";
 import type { HubImportCandidate } from "./client-discovery";
+import { assertNoPlaintextSecretLeak } from "./secrets";
 import {
   canonicalHubJson,
   createHubItemWithSecrets,
@@ -223,6 +224,14 @@ export function previewClientHubImport(
     const batchKey = `${kind}\0${name}`;
     const { envKeys, headerKeys } = candidateSecretKeys(candidate);
     const incoming = redactHubSpecForDisplay(candidate.spec, envKeys, headerKeys);
+    const secrets = buildSecretsPayload(candidate);
+    if (Object.keys(secrets).length > 0) {
+      assertNoPlaintextSecretLeak(
+        [kind, name, candidate.description ?? null, incoming.redactedSpec],
+        secrets,
+        canonicalHubJson,
+      );
+    }
     const existing = handle ? getHubItemByKindAndName(handle, kind, name) : null;
     const batchPrev = seenBatch.get(batchKey);
     if (!existing && !batchPrev) {
