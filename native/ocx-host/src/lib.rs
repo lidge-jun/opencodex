@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod attestation;
+pub mod child_supervisor;
 pub mod combo_cooldown;
 pub mod config;
 pub mod dashboard;
