@@ -222,4 +222,11 @@ and holds zero secrets.
   aborts with zero migration statements run.
 - All write transactions use `BEGIN IMMEDIATE`. All live stores remain on the `legacy` phase until
   per-store cutover work begins.
-- Covered by `tests/state/ocx-db-foundation.test.ts` and `native/ocx-store/tests/store_foundation.rs`.
+- Schema-1 `state_doc` DAOs for client integrations (`src/state/db/dao/integrations.ts`) and remote
+  links (`src/state/db/dao/remote-link.ts`) share `src/state/db/dao/state-doc-codec.ts`, enforce
+  zero secret storage (snapshot paths and `api_key_id` references only), preserve unknown fields and
+  `tombstone.ext` verbatim, apply safe-integer ceilings for `STRICT` integer columns, and provide
+  shadow comparison, conflict recording, legacy reconciliation, and legacy file export while keeping
+  every `store_state` row on `legacy` by default.
+- Covered by `tests/state/ocx-db-foundation.test.ts`, `tests/state/db-dao-integrations.test.ts`,
+  `tests/state/db-dao-remote-link.test.ts`, and `native/ocx-store/tests/store_foundation.rs`.
