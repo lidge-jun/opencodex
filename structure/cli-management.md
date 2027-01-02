@@ -105,7 +105,7 @@ The same leaf also declares `agy-task` (`status`, `enable`, `disable`, `config`,
 
 ## Parity gates
 
-`bun scripts/export-route-registry.ts` writes the complete management inventory to stdout as JSON in declaration order. tests/server/route-registry-export.test.ts compares two executions with the live array.
+`bun scripts/export-route-registry.ts` writes the complete management inventory to stdout as JSON in declaration order. tests/server/route-registry-export.test.ts compares two executions with the live array. `--write` and `--check` maintain `contracts/management-routes.json` and validate `contracts/background-jobs.json`, reconciled by `tests/server/management-route-registry.test.ts` and `tests/server/management-contracts-ledger.test.ts`.
 
 Every management route in `src/server/management/route-registry.ts` is declared by a capability or carries an exemption. tests/cli/cli-capabilities.test.ts enforces this without an allowlist. A route waiting for a command uses `deferred-verb` and names a tracked document.
 

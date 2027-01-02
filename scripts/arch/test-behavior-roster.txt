@@ -31412,6 +31412,9 @@
 1	every bare turn of a multi-step loop is backfilled; parallel calls share one item
 1	shell, computer and patch calls count as tool calls; a hosted search does not
 1	the sanitizer applies it only for plaintext-required destinations
+# background jobs ledger contract
+1	every background job started in background-lifecycle.ts is owned in contracts/background-jobs.json
+1	rejects unowned background jobs, anonymous timers, workers, and stale entries
 # background shell shutdown drain
 1	activeRegistryMetrics exposes cursor background-shell admission scalars
 1	drainAndShutdown awaits the global background-shell drain
@@ -46845,6 +46848,10 @@
 1	rejects allowlisted host on a different public port
 1	still rejects a different Origin host
 1	still rejects same-scheme cross-port Origins
+# management route ledger contract
+1	committed contracts/management-routes.json matches generator output and CLI --check passes
+1	enforces phase, auth, engine, partial pending[], and mandatory blockerId on blocked routes
+1	rejects an added TS route missing from contracts/management-routes.json
 # management route registry reconciliation
 1	Codex CLI HTTP apply requires a GUI session and trusted loopback before admission
 2	HTTP admission %s schedules no worker and only contention advertises retry
@@ -46852,6 +46859,7 @@
 1	a gated registry child leaves concurrent management requests responsive
 1	a multi-method disjunction expands into one route per method
 1	a pure delegation guard is not a route, but a guard that works is still read
+1	contracts/management-routes.json matches every registered and scanned route with complete ownership
 1	dashboard plan uses the shared proof-bound production inspection path
 1	data-key reveal is declared as a dashboard-session-only read
 1	every declared literal route's path appears in its owner module
