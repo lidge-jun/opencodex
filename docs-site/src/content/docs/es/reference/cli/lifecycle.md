@@ -237,7 +237,32 @@ ok` cuando cada cuenta conocida está sana, o `OAuth health: warning` con una l�
 ```bash
 ocx status
 ocx status --json
+ocx status --runtime
+ocx status --runtime --json
 ```
+
+#### `ocx status --runtime [--json]`
+
+`ocx status --runtime` y `ocx status --runtime --json` devuelven un resumen pasivo y de solo
+lectura del entorno de ejecución (`schema: "ocx.system-runtime/1"`, `schemaVersion: 1`) sin
+lanzar sondeos nuevos, compilar WASM ni escribir archivos. El resumen cubre la identidad del
+motor activo (`engine`, `version`, `buildSha`, `startedAt`, `protocol`, `runtimeRole`), la
+selección de motor y sus bloqueos, el estado de `homeLease`, los diagnósticos pasivos del
+núcleo WASM y los metadatos de su manifiesto, los conteos de procesos hijos administrados y
+Remote Link, las versiones de formato del manifiesto de almacenamiento y el estado de
+actualización y reversión.
+
+- **Lectura en vivo y respaldo sin conexión**: cuando `runtime-port.json` identifica un proxy
+  en ejecución verificado, la CLI consulta `GET /api/system/runtime` mediante una capacidad de
+  lectura local vinculada con atestación de respuesta (`source: "proxy"`). Si ningún proxy
+  responde o el proxy en ejecución no tiene esta ruta, recurre a metadatos locales sin conexión
+  (`source: "local"`, `startedAt: null` y contadores no observados como `null` o `"unknown"`).
+  Los archivos `config.json` malformados o de un esquema más reciente se leen de forma pasiva
+  con código de salida 0, `stderr` vacío y sin escribir copias de respaldo.
+- **Privacidad y alcance remoto**: la salida omite rutas del sistema de archivos, correos de
+  cuentas, tokens, claves API e identificadores de enlaces. Si el proxy responde con un resumen
+  reducido de `scope: "remote"`, tanto `--json` como la salida legible muestran solo esos campos
+  reducidos.
 
 Forma de ejemplo abreviada:
 

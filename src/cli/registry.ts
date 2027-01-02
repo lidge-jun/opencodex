@@ -37,6 +37,8 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
     "Paid submit and approve require openaiBatch.enabled=true and refuse agent-driven runs. Approve also requires interactive confirmation with a default of No. No running proxy or open chat required."),
   command("skills", "<list|get> [options]", "Read version-matched operating guides bundled with this CLI.",
     "Try: ocx skills get ocx. Reads offline without starting the proxy or installing a harness skill."),
+  command("engine", "report [--json]", "Emit a redacted diagnostic summary of engine, state, lease, service and exit-code health.",
+    "Read-only and offline-safe: masks secrets, tokens, headers and user home paths before printing."),
   command("codex-provider", "<status|allow <id> [--yes]|revoke <id>>", "Explicitly allow or revoke local routing management for a custom Codex provider.",
     "Consent is bound to the selected CODEX_HOME and provider ID. Only base_url is managed; transport settings and history are preserved."),
   command("message", "<sessions|send|mcp|claude-sessions|enable|disable|status|hosts|serve> [options]",

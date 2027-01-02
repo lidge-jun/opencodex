@@ -1,4 +1,5 @@
 import type { OcxProviderCost, OcxUsage } from "../types/request";
+import { sumProviderCostsWithBrain } from "../lib/ocx-core-brain";
 import { withMissingCreditReading } from "./credit-billing";
 
 export function providerCostTotal(cost: OcxProviderCost): number {
@@ -30,6 +31,8 @@ export function withIncompleteCharges(usage: OcxUsage | undefined): OcxUsage | u
 
 /** A total is known only when every counted attempt reported its charge. */
 export function sumProviderCosts(readings: readonly (OcxProviderCost | undefined)[]): OcxProviderCost | undefined {
+  const bridged = sumProviderCostsWithBrain(readings);
+  if (bridged !== undefined) return bridged ?? undefined;
   if (readings.length === 0) return undefined;
   const sum = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   for (const reading of readings) {

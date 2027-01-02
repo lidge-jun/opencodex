@@ -526,34 +526,27 @@ opencodex wrote names a local port the running proxy does not serve. `ocx sync` 
 immediately, and a running owner proxy may also re-point it on its own once nothing answers on that
 port. A sibling's status does not report it, because its routing names the proxy it runs beside.
 
-When a live proxy has already passed the identity/liveness check, `ocx status` prefers that process's
-attested startup-health report for restart safety and service viability. This avoids false negatives
-from a shell-local service-manager probe that lacks the running service's manager environment. The
-live report is schema-validated; if it is unavailable or malformed, status falls back to the local
-service and shim diagnostics. `ocx doctor` uses the same live-first rule for its **Codex restart safety**
-section, so the two commands should agree on restart protection. If you are diagnosing a discrepancy,
-compare the reported live startup verdict with the local service details rather than treating the shell
-probe as more authoritative.
+When a live proxy has already passed the identity/liveness check, `ocx status` prefers that process's attested startup-health report for restart safety and service viability. This avoids false negatives from a shell-local service-manager probe that lacks the running service's manager environment. The live report is schema-validated; if it is unavailable or malformed, status falls back to the local service and shim diagnostics. `ocx doctor` uses the same live-first rule for its **Codex restart safety** section, so the two commands should agree on restart protection. If you are diagnosing a discrepancy, compare the reported live startup verdict with the local service details rather than treating the shell probe as more authoritative.
 
-The live read allows the bounded service probe to finish: up to 6.5 seconds on macOS/Linux
-and 16.5 seconds on Windows when the diagnostic cache is cold or expired. Cached reads return
-promptly. A timeout still falls back to local diagnostics; a healthy `/healthz` alone does not
-establish restart protection.
+The live read allows the bounded service probe to finish: up to 6.5 seconds on macOS/Linux and 16.5 seconds on Windows when the diagnostic cache is cold or expired. Cached reads return promptly. A timeout still falls back to local diagnostics; a healthy `/healthz` alone does not establish restart protection.
 
-The `clients=pending-restart(...)` diagnostic lists Codex CLI clients that predate the routing
-injection. On macOS, Electron renderer, utility, and crashpad helpers under Codex.app's framework
-are excluded from that client list, including helpers whose executable paths contain spaces.
+The `clients=pending-restart(...)` diagnostic lists Codex CLI clients that predate the routing injection. On macOS, Electron renderer, utility, and crashpad helpers under Codex.app's framework are excluded from that client list, including helpers whose executable paths contain spaces.
 
-Human output also includes an **OAuth health** block after the OAuth logins summary: `OAuth health:
-ok` when every known account is healthy, or `OAuth health: warning` with one redacted line per
-non-healthy account (provider, masked account id, status such as reauthentication required, rate or
-quota limited, or refresh conflict) plus an optional `Action:` hint. Account ids are redacted; tokens
-and emails are never printed. The `--json` contract does not currently include this health block.
+Human output also includes an **OAuth health** block after the OAuth logins summary: `OAuth health: ok` when every known account is healthy, or `OAuth health: warning` with one redacted line per non-healthy account (provider, masked account id, status such as reauthentication required, rate or quota limited, or refresh conflict) plus an optional `Action:` hint. Account ids are redacted; tokens and emails are never printed. The `--json` contract does not currently include this health block.
 
 ```bash
 ocx status
 ocx status --json
+ocx status --runtime
+ocx status --runtime --json
 ```
+
+#### `ocx status --runtime [--json]`
+
+`ocx status --runtime` and `ocx status --runtime --json` emit a passive, read-only runtime summary (`schema: "ocx.system-runtime/1"`, `schemaVersion: 1`) without launching new probes, compiling WASM, or writing files. It reports active engine identity (`engine`, `version`, `buildSha`, `startedAt`, `protocol`, `runtimeRole`), engine selection and blockers, home lease state, passive WASM core diagnostics and manifest metadata, managed child and Remote Link counts, storage state-manifest format versions, and update/rollback status.
+
+- **Live versus offline fallback**: when `runtime-port.json` names a verified live proxy, the CLI reads `GET /api/system/runtime` over a bound local read capability with response attestation (`source: "proxy"`). When no proxy answers or the running proxy predates the route, it falls back to offline local metadata (`source: "local"`, `startedAt: null`, unobserved live counters as `null` or `"unknown"`). Malformed or newer-schema `config.json` files are read passively with exit 0, empty stderr, and no backup files written.
+- **Privacy and remote scope**: output excludes filesystem paths, account emails, tokens, API keys, and link identifiers. If the live proxy returns a reduced `scope: "remote"` summary (see [`GET /api/system/runtime`](/reference/management-api/#system-lifecycle)), both `--json` and human output render only those reduced fields.
 
 Abbreviated example shape:
 
