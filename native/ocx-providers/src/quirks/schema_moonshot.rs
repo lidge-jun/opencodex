@@ -2,7 +2,7 @@
 //! Mirrors `normalizeMoonshotToolParameters` in `src/adapters/openai-chat/tool-schema.ts`.
 //! Operates directly on `ocx_wire::JsonValue` to preserve ECMAScript object key ordering.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use ocx_wire::{JsString, JsonObject, JsonValue};
 
@@ -112,9 +112,88 @@ fn has_non_ref_keys(obj: &JsonObject) -> bool {
     obj.iter().any(|(k, _)| k.as_ref() != "$ref")
 }
 
-fn serialized_json_bytes_up_to(value: &JsonValue, limit: usize) -> usize {
-    let s = value.to_json_string();
-    s.len().min(limit.saturating_add(1))
+fn json_quoted_string_bytes(s: &JsString) -> usize {
+    let mut bytes = 2usize; // opening and closing quotes
+    if let Some(utf8) = s.as_str() {
+        for &b in utf8.as_bytes() {
+            bytes += match b {
+                b'"' | b'\\' | 0x08 | 0x0c | b'\n' | b'\r' | b'\t' => 2,
+                0x00..=0x1f => 6, // \u00XX
+                _ => 1,
+            };
+        }
+    } else if let Some(units) = s.as_utf16() {
+        let mut i = 0;
+        while i < units.len() {
+            let u = units[i];
+            if (0xD800..=0xDBFF).contains(&u)
+                && units
+                    .get(i + 1)
+                    .is_some_and(|&n| (0xDC00..=0xDFFF).contains(&n))
+            {
+                bytes += 4; // valid surrogate pair encodes to 4 UTF-8 bytes
+                i += 2;
+            } else if (0xD800..=0xDFFF).contains(&u) {
+                bytes += 6; // lone surrogate escaped as \uXXXX
+                i += 1;
+            } else if u == u16::from(b'"')
+                || u == u16::from(b'\\')
+                || matches!(u, 0x08 | 0x0c | 0x0a | 0x0d | 0x09)
+            {
+                bytes += 2;
+                i += 1;
+            } else if u < 0x20 {
+                bytes += 6;
+                i += 1;
+            } else if let Some(ch) = char::from_u32(u32::from(u)) {
+                bytes += ch.len_utf8();
+                i += 1;
+            } else {
+                bytes += 6;
+                i += 1;
+            }
+        }
+    }
+    bytes
+}
+
+/// Iterative, zero-allocation JSON serialized byte counter stopping immediately past `limit`.
+pub fn serialized_json_bytes_up_to(value: &JsonValue, limit: usize) -> usize {
+    let mut pending: Vec<&JsonValue> = vec![value];
+    let mut bytes = 0usize;
+    while let Some(item) = pending.pop() {
+        if bytes > limit {
+            break;
+        }
+        match item {
+            JsonValue::Null => bytes = bytes.saturating_add(4),
+            JsonValue::Bool(true) => bytes = bytes.saturating_add(4),
+            JsonValue::Bool(false) => bytes = bytes.saturating_add(5),
+            JsonValue::Number(_) => {
+                bytes = bytes.saturating_add(item.to_json_string().len());
+            }
+            JsonValue::String(s) => {
+                bytes = bytes.saturating_add(json_quoted_string_bytes(s));
+            }
+            JsonValue::Array(arr) => {
+                bytes = bytes.saturating_add(2 + arr.len().saturating_sub(1));
+                for child in arr {
+                    pending.push(child);
+                }
+            }
+            JsonValue::Object(obj) => {
+                bytes = bytes.saturating_add(2 + obj.len().saturating_sub(1));
+                for (key, child) in obj.iter() {
+                    bytes = bytes.saturating_add(json_quoted_string_bytes(key.as_ref()) + 1);
+                    if bytes > limit {
+                        break;
+                    }
+                    pending.push(child);
+                }
+            }
+        }
+    }
+    bytes
 }
 
 #[derive(Debug, Clone)]
@@ -132,6 +211,7 @@ impl Default for MoonshotInlineByteBudget {
 
 struct NormalizeState<'a> {
     active_refs: HashSet<String>,
+    inline_size_cache: HashMap<*const JsonValue, usize>,
     inline_byte_budget: &'a mut MoonshotInlineByteBudget,
     remaining_expansions: usize,
     remaining_nodes: usize,
@@ -205,7 +285,16 @@ fn normalize_node(
             return ref_only_object(ref_str);
         }
 
-        let inline_bytes = serialized_json_bytes_up_to(target, MOONSHOT_MAX_INLINED_SCHEMA_BYTES);
+        let target_ptr = target as *const JsonValue;
+        let inline_bytes = match state.inline_size_cache.get(&target_ptr) {
+            Some(&cached) => cached,
+            None => {
+                let measured =
+                    serialized_json_bytes_up_to(target, MOONSHOT_MAX_INLINED_SCHEMA_BYTES);
+                state.inline_size_cache.insert(target_ptr, measured);
+                measured
+            }
+        };
         if inline_bytes > state.inline_byte_budget.remaining {
             return ref_only_object(ref_str);
         }
@@ -344,6 +433,7 @@ pub fn normalize_moonshot_tool_parameters(
     let rooted = ensure_root_object_type(parameters);
     let mut state = NormalizeState {
         active_refs: HashSet::new(),
+        inline_size_cache: HashMap::new(),
         inline_byte_budget,
         remaining_expansions: MOONSHOT_MAX_REF_EXPANSIONS,
         remaining_nodes: MOONSHOT_MAX_SCHEMA_NODES,
@@ -354,8 +444,4 @@ pub fn normalize_moonshot_tool_parameters(
     } else {
         rooted
     }
-}
-
-pub fn copy_key(key: &JsString) -> JsString {
-    key.clone()
 }

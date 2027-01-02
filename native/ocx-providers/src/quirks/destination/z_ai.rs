@@ -26,7 +26,7 @@ pub fn is_canonical_zai_destination(base_url: &str) -> bool {
         return false;
     };
     let host_lower = host.to_ascii_lowercase();
-    if host_lower != "z.ai" && !host_lower.ends_with(".z.ai") {
+    if host_lower != "z.ai" && !is_subdomain(&host_lower, ".z.ai") {
         return false;
     }
     let path = parsed.path().trim_end_matches('/');
@@ -100,12 +100,29 @@ fn has_summary_keyword(instruction: &str) -> bool {
     false
 }
 
+fn is_subdomain(host_lower: &str, dot_suffix: &str) -> bool {
+    host_lower.len() > dot_suffix.len()
+        && host_lower.ends_with(dot_suffix)
+        && !host_lower.starts_with('.')
+}
+
+fn find_ascii_case_insensitive(haystack: &[u8], needle_lower: &[u8]) -> Option<usize> {
+    if needle_lower.is_empty() || haystack.len() < needle_lower.len() {
+        return None;
+    }
+    haystack
+        .windows(needle_lower.len())
+        .position(|w| w.eq_ignore_ascii_case(needle_lower))
+}
+
 fn has_conversation_envelope(transcript: &str) -> bool {
-    let lower = transcript.to_ascii_lowercase();
-    let Some(open_pos) = lower.find("<conversation>") else {
+    let bytes = transcript.as_bytes();
+    let open = b"<conversation>";
+    let close = b"</conversation>";
+    let Some(open_pos) = find_ascii_case_insensitive(bytes, open) else {
         return false;
     };
-    lower[open_pos + "<conversation>".len()..].contains("</conversation>")
+    find_ascii_case_insensitive(&bytes[open_pos + open.len()..], close).is_some()
 }
 
 /// Protects emergency checkpoint summaries on Z.AI's `glm-5.3-flash` at `high`/`max` effort

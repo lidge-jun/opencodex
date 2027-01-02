@@ -9,16 +9,21 @@ use ocx_providers::quirks::cache::{
     MISTRAL_DEFAULT_MAX_IMAGES, apply_prompt_cache_key, prepare_chat_images,
     violates_min_image_edge,
 };
+use ocx_providers::quirks::destination::deepseek::relax_deepseek_artifact_schema;
 use ocx_providers::quirks::reasoning::{
-    apply_chat_reasoning_replay, apply_chat_reasoning_wire_policy, apply_reasoning_split,
+    REASONING_EFFORT_OMIT_SENTINEL, apply_chat_reasoning_replay, apply_chat_reasoning_wire_policy,
+    apply_reasoning_split, map_reasoning_effort,
 };
 use ocx_providers::quirks::roles::{
     apply_explicit_chat_developer_role, apply_single_leading_system_messages,
 };
 use ocx_providers::quirks::sampling::apply_sampling_quirks;
 use ocx_providers::quirks::schema::{
-    sanitize_chat_tools_in_doc, strip_responses_only_encrypted_marker,
-    strip_unicode_property_patterns,
+    sanitize_chat_tools_in_doc, sanitize_zen_tool_parameters,
+    strip_responses_only_encrypted_marker, strip_unicode_property_patterns,
+};
+use ocx_providers::quirks::schema_moonshot::{
+    MoonshotInlineByteBudget, normalize_moonshot_tool_parameters, serialized_json_bytes_up_to,
 };
 use ocx_providers::quirks::tools::{
     apply_auto_tool_choice_only, apply_model_suffix_strip, apply_parallel_tool_calls,
@@ -376,4 +381,157 @@ fn cache_key_and_image_constraints_positive_and_negative() {
     assert!(violates_min_image_edge(32, 64, Some(64)));
     assert!(!violates_min_image_edge(64, 64, Some(64)));
     assert!(!violates_min_image_edge(16, 16, None));
+}
+
+#[test]
+fn deep_nested_1024_schema_does_not_overflow_stack_across_all_four_walkers() {
+    // Build a 1000-level nested schema (within ocx_wire DEFAULT_MAX_DEPTH = 1024)
+    let depth = 500; // 500 pairs of {properties: {x: ...}} = 1000 object nesting levels
+    let mut raw = String::with_capacity(depth * 24 + 128);
+    for _ in 0..depth {
+        raw.push_str(r#"{"type":"object","properties":{"x":"#);
+    }
+    raw.push_str(r#"{"type":["string","null"],"encrypted":true,"pattern":"\\p{L}+"}"#);
+    for _ in 0..depth {
+        raw.push_str("}}");
+    }
+    let doc = JsonDoc::parse_str(&raw).expect("parse 1000-deep schema");
+    let root = doc.root();
+
+    let s1 = strip_responses_only_encrypted_marker(root);
+    assert!(!s1.to_json_string().contains("encrypted"));
+
+    let s2 = strip_unicode_property_patterns(&s1);
+    assert!(!s2.to_json_string().contains(r"\p{L}"));
+
+    let s3 = sanitize_zen_tool_parameters(root);
+    assert!(s3.to_json_string().contains(r#""nullable":true"#));
+
+    let s4 = relax_deepseek_artifact_schema(root);
+    assert!(!s4.to_json_string().contains("pattern"));
+}
+
+#[test]
+fn moonshot_inline_byte_budget_stops_early_and_preserves_ref_when_over_budget() {
+    let big_leaf = "x".repeat(4096);
+    let raw = format!(
+        r##"{{"type":"object","$defs":{{"big":{{"type":"string","description":"{big_leaf}"}}}},"properties":{{"a":{{"$ref":"#/$defs/big","minLength":1}},"b":{{"$ref":"#/$defs/big","minLength":2}}}}}}"##
+    );
+    let doc = JsonDoc::parse_str(&raw).unwrap();
+    // Early-exit counter reports > limit without allocating full string
+    assert!(serialized_json_bytes_up_to(doc.root(), 128) > 128);
+
+    // Budget allows only one expansion (~4130 bytes), so second ref stays as bare `$ref`
+    let mut budget = MoonshotInlineByteBudget { remaining: 5000 };
+    let normalized = normalize_moonshot_tool_parameters(doc.root(), &mut budget);
+    let out = normalized.to_json_string();
+    assert!(out.contains(r#""minLength":1"#));
+    assert!(out.contains(r##""b":{"$ref":"#/$defs/big"}"##));
+}
+
+#[test]
+fn reasoning_wire_policy_parity_omit_disabled_toggle_registry_and_new_levels() {
+    // 1. __omit__ strips stale reasoning_effort from doc
+    let mut omit_map = OrderedMap::new();
+    omit_map.insert("high", REASONING_EFFORT_OMIT_SENTINEL.to_owned());
+    let mut p_omit = generic_provider();
+    p_omit.reasoning_effort_map = Some(omit_map);
+    let mut d_omit = JsonDoc::parse_str(r#"{"model":"m","reasoning_effort":"high"}"#).unwrap();
+    assert!(apply_chat_reasoning_wire_policy(
+        &mut d_omit,
+        &p_omit,
+        None,
+        "m",
+        Some("high"),
+        None
+    ));
+    assert!(d_omit.get("reasoning_effort").is_none());
+
+    // 2. supportsReasoningEffort: false strips reasoning_effort & reasoning without leaking
+    let mut caps_no_eff = OrderedMap::new();
+    caps_no_eff.insert(
+        "m",
+        ModelCapabilities {
+            supports_reasoning: Some(true),
+            supports_reasoning_effort: Some(false),
+            ..Default::default()
+        },
+    );
+    let mut p_no_eff = generic_provider();
+    p_no_eff.model_capabilities = Some(caps_no_eff);
+    let mut d_no_eff = JsonDoc::parse_str(
+        r#"{"model":"m","reasoning_effort":"high","reasoning":{"effort":"high"}}"#,
+    )
+    .unwrap();
+    assert!(apply_chat_reasoning_wire_policy(
+        &mut d_no_eff,
+        &p_no_eff,
+        None,
+        "m",
+        Some("high"),
+        None
+    ));
+    assert!(d_no_eff.get("reasoning_effort").is_none());
+    assert!(d_no_eff.get("reasoning").is_none());
+
+    // 3. Non-independent thinkingToggleModels does NOT leak reasoning_effort on strength "high"
+    let mut p_toggle = generic_provider();
+    p_toggle.thinking_toggle_models = Some(vec!["m".to_owned()]);
+    let mut d_toggle = JsonDoc::parse_str(r#"{"model":"m","reasoning_effort":"high"}"#).unwrap();
+    assert!(apply_chat_reasoning_wire_policy(
+        &mut d_toggle,
+        &p_toggle,
+        None,
+        "m",
+        Some("high"),
+        None
+    ));
+    assert!(d_toggle.get("reasoning_effort").is_none());
+
+    // 4. Independent thinking toggle + omitReasoningEffortWithToolsModels keeps thinking.type while dropping reasoning_effort
+    let mut caps_indep = OrderedMap::new();
+    caps_indep.insert(
+        "m",
+        ModelCapabilities {
+            supports_reasoning: Some(true),
+            supports_thinking_toggle: Some(true),
+            supports_reasoning_effort: Some(true),
+            ..Default::default()
+        },
+    );
+    let mut p_indep = generic_provider();
+    p_indep.thinking_toggle_models = Some(vec!["m".to_owned()]);
+    p_indep.omit_reasoning_effort_with_tools_models = Some(vec!["m".to_owned()]);
+    p_indep.model_capabilities = Some(caps_indep);
+    let mut d_indep = JsonDoc::parse_str(
+        r#"{"model":"m","reasoning_effort":"high","tools":[{"type":"function","function":{"name":"f"}}]}"#,
+    )
+    .unwrap();
+    assert!(apply_chat_reasoning_wire_policy(
+        &mut d_indep,
+        &p_indep,
+        None,
+        "m",
+        Some("high"),
+        None
+    ));
+    assert!(d_indep.get("reasoning_effort").is_none());
+    assert_eq!(
+        d_indep
+            .get_path(&["thinking", "type"])
+            .and_then(|v| v.as_str()),
+        Some("enabled")
+    );
+
+    // 5. Provider-defined new reasoning level passes through when listed, drops when unlisted
+    let mut p_new = generic_provider();
+    p_new.reasoning_efforts = Some(vec!["low".to_owned(), "superdeep".to_owned()]);
+    assert_eq!(
+        map_reasoning_effort(&p_new, "m", Some("superdeep")).as_deref(),
+        Some("superdeep")
+    );
+    assert_eq!(
+        map_reasoning_effort(&p_new, "m", Some("unlisted_level")),
+        None
+    );
 }

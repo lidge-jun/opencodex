@@ -168,10 +168,14 @@ fn is_nonneg_decimal(s: &str) -> bool {
 }
 
 /// Pure-Rust IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`) -> Unix epoch ms.
+/// Enforces RFC 7231 4-digit year bounds (`1970..=9999`) and checked arithmetic.
 fn parse_imf_fixdate_ms(raw: &str) -> Option<u64> {
     let rest = raw.split_once(',')?.1.trim();
     let parts: Vec<&str> = rest.split_ascii_whitespace().collect();
     if parts.len() != 5 || parts[4] != "GMT" {
+        return None;
+    }
+    if parts[0].len() != 2 || !parts[0].bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let day: u32 = parts[0].parse().ok()?;
@@ -190,9 +194,15 @@ fn parse_imf_fixdate_ms(raw: &str) -> Option<u64> {
         "Dec" => 12,
         _ => return None,
     };
+    if parts[2].len() != 4 || !parts[2].bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
     let year: i64 = parts[2].parse().ok()?;
+    if !(1970..=9999).contains(&year) {
+        return None;
+    }
     let time_parts: Vec<&str> = parts[3].split(':').collect();
-    if time_parts.len() != 3 {
+    if time_parts.len() != 3 || time_parts.iter().any(|p| p.len() != 2) {
         return None;
     }
     let hour: u64 = time_parts[0].parse().ok()?;
@@ -202,21 +212,25 @@ fn parse_imf_fixdate_ms(raw: &str) -> Option<u64> {
         return None;
     }
     let days = days_from_civil(year, month, day)?;
-    if days < 0 {
-        return None;
-    }
-    let total_secs = (days as u64) * 86_400 + hour * 3_600 + min * 60 + sec;
-    Some(total_secs * 1000)
+    let days_u64 = u64::try_from(days).ok()?;
+    let total_secs = days_u64
+        .checked_mul(86_400)?
+        .checked_add(hour.checked_mul(3_600)?)?
+        .checked_add(min.checked_mul(60)?)?
+        .checked_add(sec)?;
+    total_secs.checked_mul(1000)
 }
 
 fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {
-    let y = year - i64::from(month <= 2);
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = (y - era * 400) as u64;
+    let y = year.checked_sub(i64::from(month <= 2))?;
+    let era = if y >= 0 { y } else { y.checked_sub(399)? } / 400;
+    let yoe = u64::try_from(y.checked_sub(era.checked_mul(400)?)?).ok()?;
     let m = u64::from(month);
     let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + u64::from(day) - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(era * 146_097 + doe as i64 - 719_468)
+    era.checked_mul(146_097)?
+        .checked_add(i64::try_from(doe).ok()?)?
+        .checked_sub(719_468)
 }
 
 /// Classifies measured Mistral refusal headers (mirrors `mistralMinuteRefusal`).
@@ -253,7 +267,7 @@ pub fn mistral_minute_refusal(headers: &[(&str, &str)]) -> MistralMinuteRefusal 
 #[derive(Debug, Clone)]
 struct RecoveryState {
     generation: u64,
-    probe_in_flight: bool,
+    active_probe_generation: Option<u64>,
 }
 
 /// Pure, deterministic-clock Mistral budget pacer (zero wall-clock sleeps).
@@ -317,7 +331,7 @@ impl<C: Clock> MistralBudgetPacer<C> {
                 let idle_key = self
                     .recoveries
                     .iter()
-                    .find(|(_, st)| !st.probe_in_flight)
+                    .find(|(_, st)| st.active_probe_generation.is_none())
                     .map(|(k, _)| k.to_owned());
                 match idle_key {
                     Some(k) => {
@@ -333,7 +347,7 @@ impl<C: Clock> MistralBudgetPacer<C> {
                     identity.to_owned(),
                     RecoveryState {
                         generation: 1,
-                        probe_in_flight: false,
+                        active_probe_generation: None,
                     },
                 );
             }
@@ -372,7 +386,7 @@ impl<C: Clock> MistralBudgetPacer<C> {
             };
         };
 
-        if state.probe_in_flight {
+        if state.active_probe_generation.is_some() {
             let remaining = deadline.saturating_sub(now);
             if remaining == 0 {
                 return PacingDecision::Overload {
@@ -385,7 +399,7 @@ impl<C: Clock> MistralBudgetPacer<C> {
             };
         }
 
-        state.probe_in_flight = true;
+        state.active_probe_generation = Some(state.generation);
         PacingDecision::Admit {
             probe_generation: Some(state.generation),
         }
@@ -394,7 +408,10 @@ impl<C: Clock> MistralBudgetPacer<C> {
     pub fn release_probe(&mut self, identity: &str, generation: u64, success: bool) {
         let now = self.clock.now_ms();
         let should_clear = if let Some(state) = self.recoveries.get_mut(identity) {
-            state.probe_in_flight = false;
+            if state.active_probe_generation != Some(generation) {
+                return;
+            }
+            state.active_probe_generation = None;
             success && state.generation == generation
         } else {
             false

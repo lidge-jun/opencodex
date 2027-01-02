@@ -167,7 +167,7 @@ fn mistral_deterministic_clock_pacing_and_refusal_classification() {
         MistralMinuteRefusal::Unknown
     );
 
-    // Retry-After seconds & RFC 7231 IMF-fixdate parsing
+    // Retry-After seconds, RFC 7231 IMF-fixdate, and malformed overflow-year rejection
     assert_eq!(
         parse_retry_after_ms(&[("Retry-After", "2.5")], 1000),
         Some(2500)
@@ -180,6 +180,17 @@ fn mistral_deterministic_clock_pacing_and_refusal_classification() {
         ),
         Some(4_000)
     );
+    for malformed in [
+        "Sun, 06 Nov 999999999999999 08:49:37 GMT",
+        "Sun, 06 Nov -9223372036854775808 08:49:37 GMT",
+        "Sun, 06 Nov 1969 08:49:37 GMT",
+        "Sun, 06 Nov 10000 08:49:37 GMT",
+    ] {
+        assert_eq!(
+            parse_retry_after_ms(&[("Retry-After", malformed)], 1000),
+            None
+        );
+    }
 
     // Deterministic clock pacer: zero sleeps!
     let clock = ManualClock::new(10_000);
@@ -209,7 +220,7 @@ fn mistral_deterministic_clock_pacing_and_refusal_classification() {
         }
     );
 
-    // Advance deterministic clock past deadline -> admits single recovery probe
+    // Advance deterministic clock past deadline -> admits single recovery probe (gen 1)
     pacer.clock().advance(5_000);
     assert_eq!(
         pacer.plan_acquire(&id, DEFAULT_MAX_WAIT_MS),
@@ -224,13 +235,47 @@ fn mistral_deterministic_clock_pacing_and_refusal_classification() {
             max_remaining_ms: 10_000
         }
     );
-    // Release probe on success clears recovery state
+    // A newer 429 arrives while probe gen 1 is in flight -> bumps generation to 2
+    pacer.observe(&id, &[("retry-after", "2")], 429);
+    // Stale probe gen 1 releasing with success MUST NOT clear gen 2 recovery!
     pacer.release_probe(&id, 1, true);
+    assert_eq!(
+        pacer.plan_acquire(&id, DEFAULT_MAX_WAIT_MS),
+        PacingDecision::WaitMs(2_000)
+    );
+    pacer.clock().advance(2_000);
+    assert_eq!(
+        pacer.plan_acquire(&id, DEFAULT_MAX_WAIT_MS),
+        PacingDecision::Admit {
+            probe_generation: Some(2)
+        }
+    );
+    // Duplicate/stale gen 1 release MUST NOT clear active probe gen 2
+    pacer.release_probe(&id, 1, true);
+    assert_eq!(
+        pacer.plan_acquire(&id, 5_000),
+        PacingDecision::WaitForProbe {
+            max_remaining_ms: 5_000
+        }
+    );
+    // Releasing active probe gen 2 with success clears recovery state
+    pacer.release_probe(&id, 2, true);
     assert_eq!(
         pacer.plan_acquire(&id, DEFAULT_MAX_WAIT_MS),
         PacingDecision::Admit {
             probe_generation: None
         }
+    );
+
+    // Eviction floor (`evicted_until`): filling past MAX_IDENTITIES (128) forces unknown identity to wait
+    let mut evict_pacer = MistralBudgetPacer::new(ManualClock::new(1_000));
+    for i in 0..130 {
+        let k = format!("id-{i}");
+        evict_pacer.observe(&k, &[("retry-after", "10")], 429);
+    }
+    assert_eq!(
+        evict_pacer.plan_acquire("brand-new-identity", DEFAULT_MAX_WAIT_MS),
+        PacingDecision::WaitMs(10_000)
     );
 }
 

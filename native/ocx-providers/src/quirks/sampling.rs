@@ -87,11 +87,14 @@ pub fn applies_openai_reasoning_sampling_rules(provider: &ProviderConfig) -> boo
         return false;
     };
     let host = host.to_ascii_lowercase();
+    let has_subdomain = |suffix: &str| {
+        host.len() > suffix.len() && host.ends_with(suffix) && !host.starts_with('.')
+    };
     host == "api.openai.com"
         || host == "api.githubcopilot.com"
-        || host.ends_with(".githubcopilot.com")
-        || host.ends_with(".openai.azure.com")
-        || host.ends_with(".cognitiveservices.azure.com")
+        || has_subdomain(".githubcopilot.com")
+        || has_subdomain(".openai.azure.com")
+        || has_subdomain(".cognitiveservices.azure.com")
 }
 
 fn strip_trailing_iso_date(value: &str) -> &str {

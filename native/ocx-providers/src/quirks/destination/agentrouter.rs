@@ -28,7 +28,10 @@ pub fn is_agentrouter_endpoint(base_url: &str) -> bool {
         return false;
     };
     let lower = host.to_ascii_lowercase();
-    let host_ok = lower == "agentrouter.org" || lower.ends_with(".agentrouter.org");
+    let host_ok = lower == "agentrouter.org"
+        || (lower.len() > ".agentrouter.org".len()
+            && lower.ends_with(".agentrouter.org")
+            && !lower.starts_with('.'));
     if !host_ok {
         return false;
     }

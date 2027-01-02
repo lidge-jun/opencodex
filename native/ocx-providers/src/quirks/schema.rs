@@ -1,6 +1,6 @@
 //! OpenAI-Chat tool schema sanitization over `ocx_wire::JsonDoc` preserving ECMAScript key ordering.
-//! Mirrors `src/adapters/openai-chat/tool-schema.ts`, `src/adapters/responses-tool-schema.ts`,
-//! and `src/adapters/openai-chat/deepseek-artifact-schema.ts`.
+//! All tree walkers use explicit heap stacks (zero unbounded call-stack recursion).
+//! Mirrors `src/adapters/openai-chat/tool-schema.ts` and `src/adapters/responses-tool-schema.ts`.
 
 use std::collections::HashSet;
 
@@ -16,28 +16,14 @@ use crate::quirks::destination::opencode::should_sanitize_zen_tool_parameters;
 use crate::quirks::schema_moonshot::{
     MoonshotInlineByteBudget, normalize_moonshot_tool_parameters,
 };
+use crate::quirks::schema_walk::sanitize_zen_schema_map;
 use crate::quirks::schema_xai::{is_xai_schema_target, normalize_xai_tool_parameters};
 
-const SCHEMA_NAME_BAG_KEYS: &[&str] = &[
-    "properties",
-    "patternProperties",
-    "$defs",
-    "definitions",
-    "dependencies",
-    "dependentSchemas",
-    "dependentRequired",
-];
-const SCHEMA_LITERAL_VALUE_KEYS: &[&str] = &["const", "default", "enum", "examples"];
-const PRESERVED_PATTERN_SUBTREES: &[&str] = &[
-    "patternProperties",
-    "not",
-    "oneOf",
-    "if",
-    "contains",
-    "$defs",
-    "definitions",
-];
-const ZEN_SCHEMA_MAP_KEYS: &[&str] = &["properties", "$defs", "definitions"];
+pub use crate::quirks::schema_walk::{
+    sanitize_zen_tool_parameters, strip_responses_only_encrypted_marker,
+    strip_unicode_property_patterns,
+};
+
 const AZURE_CHAT_FORBIDDEN_ROOT_KEYS: &[&str] =
     &["oneOf", "anyOf", "allOf", "enum", "const", "not"];
 
@@ -59,126 +45,6 @@ pub fn lookup_local_json_pointer<'a>(root: &'a JsonValue, ref_str: &str) -> Opti
     Some(current)
 }
 
-/// Strips Responses-only `encrypted` markers outside name-bags and literal value payloads.
-pub fn strip_responses_only_encrypted_marker(node: &JsonValue) -> JsonValue {
-    strip_encrypted_rec(node, false)
-}
-
-fn strip_encrypted_rec(node: &JsonValue, in_name_bag: bool) -> JsonValue {
-    match node {
-        JsonValue::Array(items) => JsonValue::Array(
-            items
-                .iter()
-                .map(|i| strip_encrypted_rec(i, false))
-                .collect(),
-        ),
-        JsonValue::Object(obj) => {
-            let mut out = JsonObject::new();
-            for (k, v) in obj.iter() {
-                let ks = k.to_string_lossy();
-                if in_name_bag {
-                    out.set(k.as_ref(), strip_encrypted_rec(v, false));
-                } else if ks != "encrypted" {
-                    if SCHEMA_LITERAL_VALUE_KEYS.contains(&ks.as_ref()) {
-                        out.set(k.as_ref(), v.clone());
-                    } else {
-                        let child_bag = SCHEMA_NAME_BAG_KEYS.contains(&ks.as_ref());
-                        out.set(k.as_ref(), strip_encrypted_rec(v, child_bag));
-                    }
-                }
-            }
-            JsonValue::Object(out)
-        }
-        other => other.clone(),
-    }
-}
-
-fn uses_unicode_property_escape(pattern: &str) -> bool {
-    let bytes = pattern.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] != b'\\' {
-            i += 1;
-            continue;
-        }
-        match bytes.get(i + 1) {
-            Some(b'\\') => i += 2,
-            Some(b'p' | b'P') if bytes.get(i + 2) == Some(&b'{') => return true,
-            _ => i += 1,
-        }
-    }
-    false
-}
-
-fn rewrite_nul_escapes(pattern: &str) -> String {
-    let bytes = pattern.as_bytes();
-    let mut out: Option<String> = None;
-    let mut copied = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] != b'\\' {
-            i += 1;
-            continue;
-        }
-        if bytes.get(i + 1) == Some(&b'0') && !bytes.get(i + 2).is_some_and(u8::is_ascii_digit) {
-            let buf = out.get_or_insert_with(String::new);
-            buf.push_str(&pattern[copied..i]);
-            buf.push_str("\\x00");
-            copied = i + 2;
-        }
-        i += 2;
-    }
-    match out {
-        Some(mut buf) => {
-            buf.push_str(&pattern[copied..]);
-            buf
-        }
-        None => pattern.to_owned(),
-    }
-}
-
-/// Removes Unicode property escapes (`\p{...}`, `\P{...}`) from scalar `pattern` fields in
-/// ordinary positive positions and rewrites `\0` to `\x00`.
-pub fn strip_unicode_property_patterns(node: &JsonValue) -> JsonValue {
-    strip_patterns_rec(node, false)
-}
-
-fn strip_patterns_rec(node: &JsonValue, in_name_bag: bool) -> JsonValue {
-    match node {
-        JsonValue::Array(items) => {
-            JsonValue::Array(items.iter().map(|i| strip_patterns_rec(i, false)).collect())
-        }
-        JsonValue::Object(obj) => {
-            let mut out = JsonObject::new();
-            for (k, v) in obj.iter() {
-                let ks = k.to_string_lossy();
-                if !in_name_bag
-                    && ks == "pattern"
-                    && let Some(pat) = v.as_str()
-                {
-                    if uses_unicode_property_escape(pat) {
-                        continue;
-                    }
-                    let rewritten = rewrite_nul_escapes(pat);
-                    out.set(k.as_ref(), JsonValue::from(rewritten));
-                    continue;
-                }
-                if !in_name_bag
-                    && (PRESERVED_PATTERN_SUBTREES.contains(&ks.as_ref())
-                        || SCHEMA_LITERAL_VALUE_KEYS.contains(&ks.as_ref()))
-                {
-                    out.set(k.as_ref(), v.clone());
-                    continue;
-                }
-                let child_bag = !in_name_bag && SCHEMA_NAME_BAG_KEYS.contains(&ks.as_ref());
-                out.set(k.as_ref(), strip_patterns_rec(v, child_bag));
-            }
-            JsonValue::Object(out)
-        }
-        other => other.clone(),
-    }
-}
-
 pub fn ensure_root_object_type(parameters: &JsonValue) -> JsonValue {
     let Some(obj) = parameters.as_object() else {
         let mut out = JsonObject::new();
@@ -192,58 +58,6 @@ pub fn ensure_root_object_type(parameters: &JsonValue) -> JsonValue {
     let mut out = obj.clone();
     out.set("type", JsonValue::from("object"));
     JsonValue::Object(out)
-}
-
-fn sanitize_zen_schema_map(value: &JsonValue) -> JsonValue {
-    let Some(obj) = value.as_object() else {
-        return sanitize_zen_tool_parameters(value);
-    };
-    let mut out = JsonObject::new();
-    for (k, v) in obj.iter() {
-        out.set(k.as_ref(), sanitize_zen_tool_parameters(v));
-    }
-    JsonValue::Object(out)
-}
-
-pub fn sanitize_zen_tool_parameters(value: &JsonValue) -> JsonValue {
-    match value {
-        JsonValue::Array(items) => {
-            JsonValue::Array(items.iter().map(sanitize_zen_tool_parameters).collect())
-        }
-        JsonValue::Object(obj) => {
-            let mut out = JsonObject::new();
-            for (k, v) in obj.iter() {
-                let ks = k.to_string_lossy();
-                if ks == "encrypted" {
-                    continue;
-                }
-                if ks == "required" && v.as_array().is_some_and(|a| a.is_empty()) {
-                    continue;
-                }
-                if ks == "type"
-                    && let Some(arr) = v.as_array()
-                {
-                    let has_null = arr.iter().any(|e| e.as_str() == Some("null"));
-                    let first_non_null = arr.iter().find(|e| e.as_str() != Some("null"));
-                    if has_null {
-                        out.set("nullable", JsonValue::Bool(true));
-                    }
-                    if let Some(t) = first_non_null {
-                        out.set("type", t.clone());
-                    }
-                    continue;
-                }
-                let next = if ZEN_SCHEMA_MAP_KEYS.contains(&ks.as_ref()) {
-                    sanitize_zen_schema_map(v)
-                } else {
-                    sanitize_zen_tool_parameters(v)
-                };
-                out.set(k.as_ref(), next);
-            }
-            JsonValue::Object(out)
-        }
-        other => other.clone(),
-    }
 }
 
 struct ClaudeRefBudget {
@@ -482,7 +296,6 @@ pub fn is_claude_model_id(model_id: &str) -> bool {
 
 /// Applies the complete OpenAI-Chat tool schema sanitization pipeline to `doc["tools"]` in place,
 /// preserving JS object key ordering (including numeric keys `"2"`, `"10"`, `"a"`).
-/// Returns `true` if any tool was modified or omitted.
 pub fn sanitize_chat_tools_in_doc(
     doc: &mut JsonDoc,
     provider: &ProviderConfig,

@@ -26,10 +26,13 @@ pub fn is_canonical_azure_destination(base_url: &str) -> bool {
         return false;
     };
     let lower = host.to_ascii_lowercase();
-    let host_ok = lower.ends_with(".openai.azure.com")
-        || lower.ends_with(".cognitiveservices.azure.com")
-        || lower.ends_with(".services.ai.azure.com")
-        || lower.ends_with(".ai.azure.com");
+    let has_subdomain = |suffix: &str| {
+        lower.len() > suffix.len() && lower.ends_with(suffix) && !lower.starts_with('.')
+    };
+    let host_ok = has_subdomain(".openai.azure.com")
+        || has_subdomain(".cognitiveservices.azure.com")
+        || has_subdomain(".services.ai.azure.com")
+        || has_subdomain(".ai.azure.com");
     if !host_ok {
         return false;
     }

@@ -1,7 +1,7 @@
-//! DeepSeek destination rules and Artifact tool-schema relaxation.
+//! DeepSeek destination rules and iterative Artifact tool-schema relaxation.
 //! Mirrors `src/adapters/openai-chat/deepseek-artifact-schema.ts`.
 
-use ocx_wire::{JsonObject, JsonValue};
+use ocx_wire::{JsString, JsonObject, JsonValue};
 use url::Url;
 
 use crate::definition::ProviderConfig;
@@ -61,35 +61,88 @@ pub fn is_deepseek_artifact_target(
     is_canonical_deepseek_destination(&provider.base_url)
 }
 
-/// DeepSeek rejects Artifact regex (`pattern`) and `anyOf` union constraints outside name-bags.
-pub fn relax_deepseek_artifact_schema(schema: &JsonValue) -> JsonValue {
-    relax_rec(schema, false)
+enum RelaxContainer {
+    Array(Vec<JsonValue>),
+    Object(JsonObject),
 }
 
-fn relax_rec(value: &JsonValue, in_names: bool) -> JsonValue {
-    match value {
-        JsonValue::Array(items) => {
-            JsonValue::Array(items.iter().map(|i| relax_rec(i, false)).collect())
-        }
-        JsonValue::Object(obj) => {
-            let mut out = JsonObject::new();
-            for (k, v) in obj.iter() {
-                let ks = k.to_string_lossy();
-                if !in_names && (ks == "pattern" || ks == "anyOf") {
-                    continue;
+enum RelaxTask<'a> {
+    Visit(&'a JsonValue, bool),
+    PushArrayItem,
+    FinishArray,
+    SetObjectEntry(JsString),
+    FinishObject,
+}
+
+/// DeepSeek rejects Artifact regex (`pattern`) and `anyOf` union constraints outside name-bags.
+/// Uses an explicit heap stack so deeply nested schemas cannot overflow the call stack.
+pub fn relax_deepseek_artifact_schema(schema: &JsonValue) -> JsonValue {
+    let mut containers: Vec<RelaxContainer> = Vec::new();
+    let mut values: Vec<JsonValue> = Vec::new();
+    let mut tasks: Vec<RelaxTask<'_>> = vec![RelaxTask::Visit(schema, false)];
+
+    while let Some(task) = tasks.pop() {
+        match task {
+            RelaxTask::Visit(value, in_names) => match value {
+                JsonValue::Array(items) => {
+                    containers.push(RelaxContainer::Array(Vec::with_capacity(items.len())));
+                    tasks.push(RelaxTask::FinishArray);
+                    for item in items.iter().rev() {
+                        tasks.push(RelaxTask::PushArrayItem);
+                        tasks.push(RelaxTask::Visit(item, false));
+                    }
                 }
-                if in_names
-                    || NAME_BAGS.contains(&ks.as_ref())
-                    || SCHEMA_CHILDREN.contains(&ks.as_ref())
+                JsonValue::Object(obj) => {
+                    containers.push(RelaxContainer::Object(JsonObject::new()));
+                    tasks.push(RelaxTask::FinishObject);
+                    let entries: Vec<(JsString, &JsonValue)> =
+                        obj.iter().map(|(k, v)| (k.into_owned(), v)).collect();
+                    for (k, v) in entries.into_iter().rev() {
+                        let ks = k.to_string_lossy();
+                        if !in_names && (ks == "pattern" || ks == "anyOf") {
+                            continue;
+                        }
+                        if in_names
+                            || NAME_BAGS.contains(&ks.as_ref())
+                            || SCHEMA_CHILDREN.contains(&ks.as_ref())
+                        {
+                            let next_names = !in_names && NAME_BAGS.contains(&ks.as_ref());
+                            tasks.push(RelaxTask::SetObjectEntry(k));
+                            tasks.push(RelaxTask::Visit(v, next_names));
+                        } else {
+                            values.push(v.clone());
+                            tasks.push(RelaxTask::SetObjectEntry(k));
+                        }
+                    }
+                }
+                other => values.push(other.clone()),
+            },
+            RelaxTask::PushArrayItem => {
+                if let (Some(val), Some(RelaxContainer::Array(arr))) =
+                    (values.pop(), containers.last_mut())
                 {
-                    let next_names = !in_names && NAME_BAGS.contains(&ks.as_ref());
-                    out.set(k.as_ref(), relax_rec(v, next_names));
-                } else {
-                    out.set(k.as_ref(), v.clone());
+                    arr.push(val);
                 }
             }
-            JsonValue::Object(out)
+            RelaxTask::FinishArray => {
+                if let Some(RelaxContainer::Array(arr)) = containers.pop() {
+                    values.push(JsonValue::Array(arr));
+                }
+            }
+            RelaxTask::SetObjectEntry(key) => {
+                if let (Some(val), Some(RelaxContainer::Object(obj))) =
+                    (values.pop(), containers.last_mut())
+                {
+                    obj.set(key, val);
+                }
+            }
+            RelaxTask::FinishObject => {
+                if let Some(RelaxContainer::Object(obj)) = containers.pop() {
+                    values.push(JsonValue::Object(obj));
+                }
+            }
         }
-        other => other.clone(),
     }
+
+    values.pop().unwrap_or(JsonValue::Null)
 }

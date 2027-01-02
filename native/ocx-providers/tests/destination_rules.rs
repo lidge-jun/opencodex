@@ -170,6 +170,19 @@ fn five_cell_matrix_across_all_nine_destinations() {
             c.name
         );
     }
+
+    // Degenerate leading-dot subdomains MUST NOT match any destination
+    for degenerate in [
+        "https://.z.ai/v1",
+        "https://.openai.azure.com/openai/v1",
+        "https://.agentrouter.org/v1",
+    ] {
+        assert_eq!(
+            classify_destination(&cfg(degenerate)),
+            DestinationKind::Unknown,
+            "degenerate leading-dot host {degenerate} MUST NOT match"
+        );
+    }
 }
 
 #[test]
