@@ -20,6 +20,7 @@ import {
 } from "./reasoning-effort-diagnostic";
 export { hasConflictingReasoningEffortCode, isReasoningEffortRejection };
 import { resolveProviderApiKey } from "./api-key-resolve";
+import { readCacheStoreJson, writeCacheStoreJson } from "../state/db/dao/cache-phase";
 
 const FILENAME = "reasoning-metadata-cache.json";
 const SUPPORT_FILENAME = "reasoning-support-cache.json";
@@ -182,7 +183,13 @@ function supportKey(providerKey: string, credential: string, modelId: string, ef
 
 function loadSnapshot(): MetadataSnapshot | null {
   if (snapshotMemo !== undefined) return snapshotMemo;
-  const parsed = readJsonFile<MetadataSnapshot>(FILENAME);
+  const parsed = readCacheStoreJson<MetadataSnapshot>({
+    store: "reasoning-metadata",
+    docKey: "metadata",
+    configDir: getConfigDir(),
+    includeExpired: true,
+    readLegacy: () => readJsonFile<MetadataSnapshot>(FILENAME),
+  });
   snapshotMemo = parsed && (parsed.version === 1 || parsed.version === 2) && parsed.providers && typeof parsed.providers === "object"
     ? parsed
     : null;
@@ -228,7 +235,13 @@ function loadSupport(): Map<string, number> {
     return supportMemo;
   }
   const rows = new Map<string, number>();
-  const parsed = readJsonFile<SupportSnapshot>(SUPPORT_FILENAME);
+  const parsed = readCacheStoreJson<SupportSnapshot>({
+    store: "reasoning-metadata",
+    docKey: "support",
+    configDir: getConfigDir(),
+    includeExpired: true,
+    readLegacy: () => readJsonFile<SupportSnapshot>(SUPPORT_FILENAME),
+  });
   // Version 1 rows had no credential identity and are deliberately invalidated: accepting them
   // would preserve destination-wide refusals written by a lower-entitlement account.
   if (parsed && parsed.version === 2 && parsed.rows && typeof parsed.rows === "object") {
@@ -326,6 +339,29 @@ export function reasoningEffortsFromMetadata(provider: OcxProviderConfig, modelI
 
 const supportEvidence = new Map<string, string>();
 
+function persistSupportSnapshot(dir: string, rows: Map<string, number>): void {
+  const out: SupportSnapshot["rows"] = {};
+  let maxAt = 0;
+  for (const [rowKey, at] of rows) {
+    const evidenceText = supportEvidence.get(rowKey);
+    out[rowKey] = {
+      effort: JSON.parse(rowKey)[3] ?? "",
+      at,
+      ...(evidenceText ? { evidence: evidenceText } : {}),
+    };
+    if (at > maxAt) maxAt = at;
+  }
+  const payload: SupportSnapshot = { version: 2, rows: out };
+  writeCacheStoreJson({
+    store: "reasoning-metadata",
+    docKey: "support",
+    configDir: dir,
+    value: payload,
+    expiresAtMs: maxAt > 0 ? maxAt + SUPPORT_TTL_MS : null,
+    writeLegacy: () => atomicWriteFile(join(dir, SUPPORT_FILENAME), JSON.stringify(payload) + "\n"),
+  });
+}
+
 /** Record that the upstream refused a rung. */
 export function recordUnsupportedReasoningEffort(
   provider: OcxProviderConfig,
@@ -350,16 +386,7 @@ export function recordUnsupportedReasoningEffort(
     const generation = persistGeneration;
     void withConfigDirHardeningSettled(dir, () => {
       if (generation !== persistGeneration) return;
-      const out: SupportSnapshot["rows"] = {};
-      for (const [rowKey, at] of rows) {
-        const evidenceText = supportEvidence.get(rowKey);
-        out[rowKey] = {
-          effort: JSON.parse(rowKey)[3] ?? "",
-          at,
-          ...(evidenceText ? { evidence: evidenceText } : {}),
-        };
-      }
-      atomicWriteFile(join(dir, SUPPORT_FILENAME), JSON.stringify({ version: 2, rows: out }) + "\n");
+      persistSupportSnapshot(dir, rows);
     }).catch(() => {
       // Best-effort persistence only.
     });
@@ -376,13 +403,7 @@ export async function flushReasoningSupportCache(): Promise<void> {
   const generation = persistGeneration;
   await withConfigDirHardeningSettled(dir, () => {
     if (generation !== persistGeneration) return;
-    const rows = loadSupport();
-    const out: SupportSnapshot["rows"] = {};
-    for (const [rowKey, at] of rows) {
-      const evidenceText = supportEvidence.get(rowKey);
-      out[rowKey] = { effort: JSON.parse(rowKey)[3] ?? "", at, ...(evidenceText ? { evidence: evidenceText } : {}) };
-    }
-    atomicWriteFile(join(dir, SUPPORT_FILENAME), JSON.stringify({ version: 2, rows: out }) + "\n");
+    persistSupportSnapshot(dir, loadSupport());
   }).catch(() => {
     // Best-effort persistence only.
   });
@@ -495,7 +516,18 @@ export async function refreshReasoningMetadata(options: { force?: boolean; waitM
     // The last await is the network read; publication waits out an overlapping optional config-root ACL
     // flight and a timed-out admission fails this refresh unpublished.
     const dir = getConfigDir();
-    await withConfigDirHardeningSettled(dir, () => atomicWriteFile(join(dir, FILENAME), JSON.stringify(next) + "\n"));
+    await withConfigDirHardeningSettled(dir, () =>
+      writeCacheStoreJson({
+        store: "reasoning-metadata",
+        docKey: "metadata",
+        configDir: dir,
+        value: next,
+        expiresAtMs: next.fetchedAt + CACHE_TTL_MS,
+        updatedAtMs: next.fetchedAt,
+        strictWrite: true,
+        writeLegacy: () => atomicWriteFile(join(dir, FILENAME), JSON.stringify(next) + "\n"),
+      }),
+    );
     snapshotMemo = next;
     return { ok: true, reason: "refreshed", providers: Object.keys(providers).length, models };
   })();

@@ -10,6 +10,7 @@ import { resolveProviderModelDiscovery } from "../providers/model-discovery";
 import { discoveryProfileIdentity } from "../providers/model-discovery-config";
 import { routedProviderConfig } from "../providers/routed-config";
 import { encodeRoutedModelId } from "../providers/slug-codec";
+import { readCacheStoreJson, writeCacheStoreJson } from "../state/db/dao/cache-phase";
 import type { OcxProviderConfig } from "../types";
 
 /** Native ids with a slash from each provider's last live model list, kept across restarts. */
@@ -62,15 +63,29 @@ function idsWorthKeeping(ids: readonly unknown[]): string[] {
     .sort().slice(0, MAX_IDS);
 }
 
+function readLegacyLiveModelIds(dir: string): { version?: unknown; providers?: unknown } | null {
+  try {
+    const path = join(dir, FILE_NAME);
+    const stat = statSync(path);
+    if (!stat.isFile() || stat.size > MAX_FILE_BYTES) return null;
+    return JSON.parse(readFileSync(path, "utf8")) as { version?: unknown; providers?: unknown };
+  } catch {
+    return null;
+  }
+}
+
 /** The saved file, or nothing at all: a file this module could not have written is not half used. */
 function readStore(dir: string): Store {
   const store: Store = new Map();
   try {
-    const path = join(dir, FILE_NAME);
-    const stat = statSync(path);
-    if (!stat.isFile() || stat.size > MAX_FILE_BYTES) return store;
-    const file = JSON.parse(readFileSync(path, "utf8")) as { version?: unknown; providers?: unknown };
-    if (file?.version !== 1 || !Array.isArray(file.providers) || file.providers.length > MAX_PROVIDERS) return store;
+    const file = readCacheStoreJson<{ version?: unknown; providers?: unknown }>({
+      store: "codex-discovered-models",
+      docKey: "live-model-ids",
+      configDir: dir,
+      includeExpired: true,
+      readLegacy: () => readLegacyLiveModelIds(dir),
+    });
+    if (!file || file.version !== 1 || !Array.isArray(file.providers) || file.providers.length > MAX_PROVIDERS) return store;
     for (const row of file.providers) {
       if (typeof row?.name !== "string" || typeof row.destination !== "string" || !Array.isArray(row.ids)
         || row.ids.length > MAX_IDS || store.has(row.name)) return new Map();
@@ -106,10 +121,20 @@ export function rememberLiveModelIds(provider: string, destination: string | und
       store.delete(provider);
       if (next) store.set(provider, next);
       while (store.size > MAX_PROVIDERS) store.delete(store.keys().next().value!);
-      const content = JSON.stringify({ version: 1, providers: [...store].map(([name, entry]) => ({ name, ...entry })) }) + "\n";
+      const payload = { version: 1, providers: [...store].map(([name, entry]) => ({ name, ...entry })) };
+      const content = JSON.stringify(payload) + "\n";
       if (Buffer.byteLength(content, "utf8") > MAX_FILE_BYTES) return;
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
-      atomicWriteFile(join(dir, FILE_NAME), content);
+      writeCacheStoreJson({
+        store: "codex-discovered-models",
+        docKey: "live-model-ids",
+        configDir: dir,
+        value: payload,
+        expiresAtMs: null,
+        writeLegacy: () => {
+          mkdirSync(dir, { recursive: true, mode: 0o700 });
+          atomicWriteFile(join(dir, FILE_NAME), content);
+        },
+      });
     }
     stores.set(dir, store);
   } catch { /* The in-memory live list still serves this process. */ }
