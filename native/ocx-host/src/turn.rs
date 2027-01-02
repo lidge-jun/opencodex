@@ -263,8 +263,8 @@ async fn dispatch(
                             &error,
                             usage,
                         ));
-                        let retry_local =
-                            has_more_local_retries && (500..=599).contains(&error.status);
+                        let retry_local = has_more_local_retries
+                            && matches!(error.status, 500 | 502..=504 | 520..=522);
                         last_error_response = Some(Failure::preflight(error));
                         // Discard uncommitted output before the next attempt.
                         let _ = coord.reset_attempt_commit_gate();

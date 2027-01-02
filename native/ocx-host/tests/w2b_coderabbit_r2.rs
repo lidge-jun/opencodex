@@ -395,21 +395,24 @@ data: {"type":"response.failed","response":{"status":"failed","output":[],"error
 }
 
 #[tokio::test]
-async fn rate_limit_skips_same_target_5xx_retries() {
-    let home = TestHome::new("sse_429");
-    let hits = Arc::new(AtomicUsize::new(0));
-    let p1 = sse_upstream(
-        hits.clone(),
-        "",
-        &[br#"event: error
-data: {"type":"error","status":429,"error":{"code":"rate_limit_exceeded"}}
-
-"#],
-    )
-    .await;
-    let server = spawn_host(&home, retry_config(p1)).await;
-    let (st, _) = stream_turn(server.port()).await;
-    assert_eq!(st, StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(hits.load(Ordering::SeqCst), 1);
-    server.shutdown().await;
+async fn same_target_sse_retries_only_transient_statuses() {
+    for (status, attempts) in [(429, 1), (507, 1), (529, 1), (503, 2)] {
+        let home = TestHome::new("sse_retry");
+        let hits = Arc::new(AtomicUsize::new(0));
+        let observed = hits.clone();
+        let p1 = start_raw_upstream(move |mut sock, _| {
+            observed.fetch_add(1, Ordering::SeqCst);
+            async move {
+                let frame = format!("event: error\ndata: {{\"type\":\"error\",\"status\":{status}}}\n\n");
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n", frame.len());
+                sock.write_all(head.as_bytes()).await.unwrap();
+                sock.write_all(frame.as_bytes()).await.unwrap();
+            }
+        }).await;
+        let server = spawn_host(&home, retry_config(p1)).await;
+        let (st, _) = stream_turn(server.port()).await;
+        assert_eq!(st.as_u16(), status);
+        assert_eq!(hits.load(Ordering::SeqCst), attempts, "status {status}");
+        server.shutdown().await;
+    }
 }
