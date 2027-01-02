@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "sourceFile": "src/server/background-lifecycle.ts",
+  "jobs": [
+    {"name":"memory-watchdog","phase":"13","ownerTask":"P13-09","trigger":"always-on","startSymbols":["startMemoryWatchdog"],"sourceFile":"src/server/background-lifecycle.ts"},
+    {"name":"state-store-sweeper","phase":"13","ownerTask":"P13-09","trigger":"always-on","startSymbols":["startStateStoreSweeper"],"sourceFile":"src/server/background-lifecycle.ts"},
+    {"name":"usage-index-maintenance","phase":"13","ownerTask":"P13-36","trigger":"always-on","startSymbols":["startUsageIndexMaintenance"],"sourceFile":"src/server/background-lifecycle.ts"},
+    {"name":"request-history-maintenance","phase":"13","ownerTask":"P13-36","trigger":"always-on","startSymbols":["createRequestHistoryMaintenance"],"sourceFile":"src/server/background-lifecycle.ts"},
+    {"name":"storage-cleanup-scheduler","phase":"13","ownerTask":"P13-36","trigger":"opt-in","startSymbols":["startStorageCleanupScheduler","scheduleStorageCleanupStartupRun"],"sourceFile":"src/server/background-lifecycle.ts"},
+    {"name":"quota-reset-poller","phase":"15","ownerTask":"P15-15","trigger":"opt-in","startSymbols":["startQuotaResetPoller"],"sourceFile":"src/server/background-lifecycle.ts"},
+    {"name":"quota-reset-activation","phase":"15","ownerTask":"P15-15","trigger":"opt-in","startSymbols":["syncQuotaResetActivation"],"sourceFile":"src/server/background-lifecycle.ts"},
+    {"name":"catalog-auto-refresh","phase":"16","ownerTask":"P16-19","trigger":"default-on","startSymbols":["startCatalogAutoRefresh"],"sourceFile":"src/server/background-lifecycle.ts"},
+    {"name":"codex-update-record-cleanup","phase":"13","ownerTask":"P13-39","trigger":"one-shot-delayed","startSymbols":["timer:codexUpdateRecordCleanup"],"sourceFile":"src/server/background-lifecycle.ts"},
+    {"name":"telemetry-scheduler","phase":"16","ownerTask":"P16-23","trigger":"opt-in","startSymbols":["startTelemetryScheduler"],"sourceFile":"src/server/background-lifecycle.ts"},
+    {"name":"telemetry-env-opt-out-refresh","phase":"16","ownerTask":"P16-23","trigger":"conditional","startSymbols":["timer:telemetryEnvOptOutRefresh"],"sourceFile":"src/server/background-lifecycle.ts"},
+    {"name":"telemetry-profile-scheduler","phase":"16","ownerTask":"P16-23","trigger":"opt-in","startSymbols":["startProfileScheduler"],"sourceFile":"src/server/background-lifecycle.ts"},
+    {"name":"usage-ledger-compaction","phase":"13","ownerTask":"P13-36","trigger":"opt-in","startSymbols":["startConfiguredLedgerCompaction"],"sourceFile":"src/server/background-lifecycle.ts"},
+    {"name":"codex-low-quota-protection","phase":"15","ownerTask":"P15-15","trigger":"per-lease","startSymbols":["registerCodexLowQuotaProtection"],"sourceFile":"src/server/background-lifecycle.ts"},
+    {"name":"api-key-cooldown-persistence","phase":"15","ownerTask":"P15-07","trigger":"per-lease","startSymbols":["installApiKeyCooldownPersistence"],"sourceFile":"src/server/background-lifecycle.ts"}
+  ]
+}

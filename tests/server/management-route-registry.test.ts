@@ -12,7 +12,8 @@ import type { ManagementContext } from "../../src/server/management/context";
 import { initializeNodeLauncherContext, NODE_LAUNCH_CONTEXT_ENV, NODE_LAUNCH_PROOF_PREFIX } from "../../src/cli/launcher-context";
 import { SIBLING_REFUSED_MANAGEMENT_PATHS, siblingRefusesManagementRequest } from "../../src/server/management/sibling-guard";
 import { markSiblingStart, resetSiblingStartForTests } from "../../src/codex/sibling-start";
-import { scanRoutes, distinctRoutes } from "../helpers/management-route-scan";
+import { scanRoutes, scanPathConstantRoutes, distinctRoutes } from "../helpers/management-route-scan";
+import { validateManagementRouteLedger } from "../../scripts/lib/management-route-ledger";
 import { repoRoot as resolveRepoRoot } from "../helpers/repo-root";
 import { INTERNAL_DEADLINE_MS, SPAWN_BUDGET_MS } from "../helpers/test-budget";
 
@@ -51,6 +52,7 @@ function routeCarryingFiles(): string[] {
     // Mounted outside the `??` chain (management-api.ts:284, :289), which is why a scan
     // scoped to `src/server/management/` misses 29 route literals entirely.
     "src/codex/auth-api/routes.ts",
+    "src/codex/main-device-reauth-api.ts",
     "src/codex/native-profile-api.ts",
   ];
   for (const f of readdirSync(join(repoRoot, "src/server/management")).sort()) {
@@ -385,56 +387,12 @@ describe("management route registry reconciliation", () => {
     // for identifier path guards directly and require at least the narrowed method to be
     // declared. Widened methods stay opt-in per file: a guard that only narrows GET still
     // answers POST, and this check must not invent routes a single guard does not prove.
-    const literalConstants = (absoluteFile: string): Map<string, string> => {
-      const src = readFileSync(absoluteFile, "utf8");
-      const found = new Map<string, string>();
-      for (const match of src.matchAll(/(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*"(\/[^"]*)"/g)) {
-        found.set(match[1]!, match[2]!);
-      }
-      return found;
-    };
-    const importedConstants = (absoluteFile: string): Map<string, string> => {
-      const src = readFileSync(absoluteFile, "utf8");
-      const found = new Map<string, string>();
-      for (const match of src.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*"([^"]+)"/g)) {
-        const specifier = match[2]!;
-        if (!specifier.startsWith(".")) continue;
-        const base = resolve(dirname(absoluteFile), specifier);
-        const resolved = [`${base}.ts`, `${base}/index.ts`].find(existsSync);
-        if (!resolved) continue;
-        const exported = literalConstants(resolved);
-        for (const raw of match[1]!.split(",")) {
-          const name = raw.trim().split(/\s+as\s+/).pop()!.trim();
-          if (name && exported.has(name)) found.set(name, exported.get(name)!);
-        }
-      }
-      return found;
-    };
     const declared = new Set(MANAGEMENT_ROUTES.map(route => key(route.method, route.path)));
     const undeclared: string[] = [];
     for (const file of routeCarryingFiles()) {
-      const absoluteFile = join(repoRoot, file);
-      const source = readFileSync(absoluteFile, "utf8");
-      if (!/pathname\s*(?:===|!==)\s*[A-Za-z_$]/.test(source)) continue;
-      const constants = new Map([...importedConstants(absoluteFile), ...literalConstants(absoluteFile)]);
-      const lines = source.split("\n");
-      for (let i = 0; i < lines.length; i++) {
-        const guard = /pathname\s*(===|!==)\s*([A-Za-z_$][\w$]*)/.exec(lines[i] ?? "");
-        if (!guard) continue;
-        const path = constants.get(guard[2]!);
-        if (!path || !path.startsWith("/api/")) continue;
-        const window: string[] = [];
-        for (let j = i; j <= Math.min(i + 3, lines.length - 1); j++) {
-          const line = lines[j] ?? "";
-          if (j > i && /pathname\s*(?:===|!==)\s*/.test(line)) break;
-          window.push(line.replace(/\/\/.*$/, ""));
-        }
-        const methods = new Set([...window.join(" ").matchAll(/method\s*===?\s*"([A-Z]+)"/g)].map(m => m[1]!));
-        for (const match of window.join(" ").matchAll(/method\s*!==\s*"([A-Z]+)"/g)) methods.add(match[1]!);
-        for (const method of methods) {
-          if (!declared.has(key(method, path))) {
-            undeclared.push(`${key(method, path)} at ${file}:${i + 1} (${guard[2]})`);
-          }
+      for (const hit of scanPathConstantRoutes(join(repoRoot, file))) {
+        if (!declared.has(key(hit.method, hit.path))) {
+          undeclared.push(`${key(hit.method, hit.path)} at ${file}:${hit.line} (${hit.constantName})`);
         }
       }
     }
@@ -570,6 +528,21 @@ describe("management route registry reconciliation", () => {
     // deletion, so a lingering one means the deletion never happened.
     expect(MANAGEMENT_ROUTES.filter(r => r.exempt?.reason === "dead")).toEqual([]);
     expect(MANAGEMENT_ROUTES.some(r => r.path === "/api/routing-analytics")).toBe(true);
+  });
+
+  test("contracts/management-routes.json matches every registered and scanned route with complete ownership", () => {
+    const ledger = JSON.parse(readFileSync(join(repoRoot, "contracts/management-routes.json"), "utf8"));
+    const scannedPairs = new Set<string>();
+    for (const file of routeCarryingFiles()) {
+      const abs = join(repoRoot, file);
+      for (const pair of distinctRoutes(scanRoutes(abs)).pairs) scannedPairs.add(pair);
+      for (const hit of scanPathConstantRoutes(abs)) scannedPairs.add(key(hit.method, hit.path));
+    }
+    expect(validateManagementRouteLedger(ledger, MANAGEMENT_ROUTES, { scannedPairs, repoRoot })).toEqual([]);
+    expect(ledger.routes).toHaveLength(MANAGEMENT_ROUTES.length);
+    for (const entry of [...ledger.routes, ...ledger.nonRegistryPaths]) {
+      if (entry.engine === "blocked") expect(entry.blockerId).toMatch(/^[a-z][a-z0-9-]*$/);
+    }
   });
 });
 
