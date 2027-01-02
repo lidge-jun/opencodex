@@ -455,6 +455,7 @@ fn usage_counts(usage: Option<&AcpUsage>) -> (u64, u64) {
 
 fn chat_finish_reason(stop: TurnStopReason) -> &'static str {
     match stop {
+        TurnStopReason::ToolUse => "tool_calls",
         TurnStopReason::EndTurn => "stop",
         TurnStopReason::MaxTokens => "length",
         TurnStopReason::Refusal => "content_filter",
@@ -463,6 +464,7 @@ fn chat_finish_reason(stop: TurnStopReason) -> &'static str {
 
 fn messages_stop_reason(stop: TurnStopReason) -> &'static str {
     match stop {
+        TurnStopReason::ToolUse => "tool_use",
         TurnStopReason::EndTurn => "end_turn",
         TurnStopReason::MaxTokens => "max_tokens",
         TurnStopReason::Refusal => "refusal",
@@ -471,7 +473,9 @@ fn messages_stop_reason(stop: TurnStopReason) -> &'static str {
 
 fn responses_terminal_meta(stop: TurnStopReason) -> (&'static str, &'static str, Value) {
     match stop {
-        TurnStopReason::EndTurn => ("completed", "response.completed", Value::Null),
+        TurnStopReason::ToolUse | TurnStopReason::EndTurn => {
+            ("completed", "response.completed", Value::Null)
+        }
         TurnStopReason::MaxTokens => (
             "incomplete",
             "response.incomplete",
@@ -601,6 +605,12 @@ pub fn write_fallback_http_response<W: Write>(
     account_id: &str,
     outcome: &TurnOutcome,
 ) -> io::Result<()> {
+    if outcome.stop_reason == TurnStopReason::ToolUse {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Local ACP fallback does not accept tool turns.",
+        ));
+    }
     let safe_account = sanitize_header_account_id(account_id);
     let id_suffix = random_hex(8).unwrap_or_else(|_| "0000000000000000".to_owned());
     let created_sec = now_epoch_ms() / 1000;

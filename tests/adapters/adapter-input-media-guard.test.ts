@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ProviderAdapter } from "../../src/adapters/base";
-import { withInputMediaGuard } from "../../src/adapters/input-media-guard";
+import { chatUserAudioAdapter, withInputMediaGuard } from "../../src/adapters/input-media-guard";
 import { createRegisteredAdapter } from "../../src/adapters/registry";
 import { registerAntigravityDiscoveredWireModels } from "../../src/providers/antigravity-models";
 import { parseRequest } from "../../src/responses/parser";
@@ -259,6 +259,12 @@ describe("runtime registry and native passthrough exceptions", () => {
     const built = await chat.buildRequest(request([AUDIO]));
     expect(built.body).toContain("input_audio");
     expect(built.body).toContain("YWJj");
+    // The Chat ingress admits audio for exactly the adapters whose boundary above carries it.
+    const ingress = (adapter: string, mayChange = false) => chatUserAudioAdapter(
+      { provider: { adapter, baseUrl: "https://example.invalid/v1" }, modelId: "m" }, mayChange);
+    expect(ingress("openai-chat")).toBe("openai-chat");
+    expect(ingress("agy-acp")).toBe("agy-acp");
+    expect([ingress("openai-chat", true), ingress("agy-acp", true), ingress("anthropic")]).toEqual([undefined, undefined, undefined]);
 
     const google = (extra: Partial<OcxProviderConfig> = {}) => withTestTranslatorBudget(createRegisteredAdapter({
       adapter: "google", baseUrl: "https://example.invalid", authMode: "key", apiKey: "test-placeholder", ...extra,

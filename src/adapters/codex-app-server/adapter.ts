@@ -1,11 +1,13 @@
 // Separate `Codex (App Server)` (`codex-app-server`) ProviderAdapter speaking official `codex app-server`
 // JSON-RPC over stdio.
+import { dirname } from "node:path";
 import {
-  codexAppServerFailure, createTurnOutput, invalidRequest, isRecord, MAX_HELD_OUTPUT_EVENTS, MAX_HELD_OUTPUT_CODE_UNITS,
+  classifyTurnError, codexAppServerFailure, createTurnOutput, invalidRequest, isRecord, MAX_HELD_OUTPUT_EVENTS, MAX_HELD_OUTPUT_CODE_UNITS,
   type CodexAppServerFailureCode, type ErrorEvent,
 } from "./turn-output";
 
-import { CodexTurn, parkedTurns } from "./parked-turn";
+import { CodexTurn, parkedTurns, type EarlyFrame } from "./parked-turn";
+import { markProxyError } from "../../lib/client-error-body";
 import { SendBudgetExhaustedError } from "../../lib/upstream-retry";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../types";
 import type { IncomingMeta, ProviderAdapter } from "../base";
@@ -24,7 +26,7 @@ import {
   type CodexTurnWorkspace,
 } from "./client";
 import {
-  codexAppServerTurnPolicyRefusal,
+  automatedCodexTurn, codexAppServerTurnPolicyRefusal,
   type CodexAppServerSelectionMode,
   type CodexAppServerSelectionTrigger,
 } from "./policy";
@@ -37,7 +39,7 @@ import {
 import {
   CODEX_FRAME_REFUSAL,
   CodexAppServerInputError,
-  buildCodexTurnPlan,
+  prepareCodexTurn, checkCodexFrame,
   codexTurnFrameBytes,
   modelMediaRefusal,
   type CodexTurnPlan,
@@ -61,6 +63,7 @@ export { MAX_HELD_OUTPUT_CODE_UNITS, MAX_HELD_OUTPUT_EVENTS } from "./turn-outpu
 /** An app-server that predates a native input or turn option rejects `turn/start` as invalid. */
 function turnStartRejection(error: unknown, plan: CodexTurnPlan): ErrorEvent | undefined {
   if (!(error instanceof CodexAppServerRpcError)) return undefined;
+  if (classifyTurnError(error.data) !== "codex_app_server_protocol") return undefined;
   if (error.rpcCode !== RPC_INVALID_PARAMS && error.rpcCode !== RPC_INVALID_REQUEST) return undefined;
   if (!plan.carriesMedia && !plan.carriesOptions) return undefined;
   const reason = `JSON-RPC ${error.rpcCode} ${error.rpcCode === RPC_INVALID_PARAMS ? "Invalid params" : "Invalid Request"}`;
@@ -72,8 +75,10 @@ function turnStartRejection(error: unknown, plan: CodexTurnPlan): ErrorEvent | u
 function classifyRpcFailure(error: unknown): CodexAppServerFailureCode {
   if (error instanceof CodexAppServerTimeoutError) return "codex_app_server_timeout";
   if (error instanceof CodexAppServerRpcError) {
-    if (error.rpcCode === -32000 || error.rpcCode === 401) return "codex_app_server_auth_required";
-    if (error.rpcCode === 429) return "codex_app_server_rate_limited";
+    const classified = classifyTurnError(error.data);
+    if (classified !== "codex_app_server_protocol") return classified;
+    if (error.rpcCode === -32000) return "codex_app_server_auth_required";
+    return classifyTurnError({ httpStatusCode: error.rpcCode });
   }
   return "codex_app_server_protocol";
 }
@@ -94,6 +99,55 @@ interface CodexAppServerAdapterDeps {
   hostEnv?: NodeJS.ProcessEnv;
   clientVersion?: string;
   turnTimeoutMs?: number;
+}
+
+function selectTurnProfile(deps: CodexAppServerAdapterDeps, incoming: IncomingMeta): CodexAppServerProfile | ErrorEvent {
+  const automated = automatedCodexTurn(incoming);
+  let selectedProfileName: string | undefined;
+  try {
+    selectedProfileName = deps.profileName ?? getSelectedCodexAppServerProfile({ configDir: deps.configDir });
+  } catch {
+    if (!automated) return codexAppServerFailure("codex_app_server_profile_unavailable");
+  }
+  let profile: CodexAppServerProfile | undefined;
+  if (selectedProfileName) {
+    try {
+      profile = getCodexAppServerProfile(selectedProfileName, deps);
+    } catch {
+      profile = undefined;
+    }
+  }
+
+  const policyRefusal = codexAppServerTurnPolicyRefusal({
+    authKind: profile?.authKind ?? "unknown",
+    selectionMode: automated ? "pool_failover" : deps.selectionMode ?? "manual",
+    profileName: selectedProfileName,
+    candidateProfiles: deps.candidateProfiles,
+    triggeredBy: automated ? "error_failover" : deps.triggeredBy,
+    allowOpenAiCodexPoolFallback: incoming.comboAttempt || deps.allowOpenAiCodexPoolFallback,
+  });
+  if (policyRefusal) {
+    return markProxyError<ErrorEvent>({
+      type: "error",
+      status: policyRefusal.status,
+      errorType: policyRefusal.errorType,
+      code: policyRefusal.code,
+      message: policyRefusal.message,
+      retryable: false,
+    }, undefined, policyRefusal.code);
+  }
+  return profile ?? codexAppServerFailure("codex_app_server_profile_unavailable");
+}
+
+class TurnProfileRefusal extends Error {
+  constructor(readonly event: ErrorEvent) {
+    super(event.message);
+  }
+}
+
+function spawnFailure(error: unknown): ErrorEvent {
+  if (error instanceof InvalidProviderEgressError) return codexAppServerFailure("codex_app_server_invalid_proxy");
+  return codexAppServerFailure("codex_app_server_unavailable", CODEX_APP_SERVER_INSTALL_HINT);
 }
 
 export function createCodexAppServerAdapter(
@@ -118,65 +172,45 @@ export function createCodexAppServerAdapter(
     async runTurn(parsed: OcxParsedRequest, incoming: IncomingMeta, emit: (event: AdapterEvent) => void) {
       if (incoming.abortSignal?.aborted) return;
 
-      const selectedProfileName = deps.profileName ?? getSelectedCodexAppServerProfile({ configDir: deps.configDir });
-      let profile: CodexAppServerProfile | undefined;
-      if (selectedProfileName) {
-        try {
-          profile = getCodexAppServerProfile(selectedProfileName, {
-            configDir: deps.configDir,
-            profilesRoot: deps.profilesRoot,
-            defaultCodexHome: deps.defaultCodexHome,
-          });
-        } catch {
-          profile = undefined;
-        }
-      }
-
-      const policyRefusal = codexAppServerTurnPolicyRefusal({
-        authKind: profile?.authKind ?? "unknown",
-        selectionMode: deps.selectionMode ?? "manual",
-        profileName: selectedProfileName,
-        candidateProfiles: deps.candidateProfiles,
-        triggeredBy: deps.triggeredBy,
-        allowOpenAiCodexPoolFallback: deps.allowOpenAiCodexPoolFallback,
-      });
-      if (policyRefusal) {
-        emit({
-          type: "error",
-          status: policyRefusal.status,
-          errorType: policyRefusal.errorType,
-          code: policyRefusal.code,
-          message: policyRefusal.message,
-          retryable: false,
-        });
+      const profile = selectTurnProfile(deps, incoming);
+      if ("type" in profile) {
+        emit(profile);
         return;
       }
 
       let plan: CodexTurnPlan;
       try {
-        plan = buildCodexTurnPlan(parsed);
+        const prepared = prepareCodexTurn(parsed, provider);
+        plan = prepared.plan;
+        if (!plan.tools?.results.size && prepared.media.needsFit) await prepared.media.fit(incoming.abortSignal);
+        if (incoming.abortSignal?.aborted || plan.tools?.owner.signal.aborted) return;
+        checkCodexFrame(plan);
       } catch (error) {
+        if (incoming.abortSignal?.aborted) return;
         if (!(error instanceof CodexAppServerInputError)) throw error;
         emit(invalidRequest(error.code, error.message));
         return;
       }
 
-      if (!profile) {
-        emit(codexAppServerFailure("codex_app_server_profile_unavailable"));
-        return;
-      }
+      const heartbeat = setInterval(() => {
+        if (!incoming.abortSignal?.aborted && !plan.tools?.owner.signal.aborted) emit({ type: "heartbeat" });
+      }, 15_000);
+      try {
+        if (plan.tools?.results.size) {
+          await parkedTurns.resume(plan.tools, profile, incoming, emit);
+          return;
+        }
+        const binary = resolveBinary();
+        const executable = binary ? readCodexAppServerExecutable(binary) : undefined;
+        if (!executable) {
+          emit(codexAppServerFailure("codex_app_server_unavailable", CODEX_APP_SERVER_INSTALL_HINT));
+          return;
+        }
 
-      if (plan.tools?.results.size) {
-        return parkedTurns.resume(plan.tools, profile.name, incoming, emit);
+        await driveTurn(executable, profile, parsed, plan, incoming, emit);
+      } finally {
+        clearInterval(heartbeat);
       }
-      const binary = resolveBinary();
-      const executable = binary ? readCodexAppServerExecutable(binary) : undefined;
-      if (!executable) {
-        emit(codexAppServerFailure("codex_app_server_unavailable", CODEX_APP_SERVER_INSTALL_HINT));
-        return;
-      }
-
-      await driveTurn(executable, profile, parsed, plan, incoming, emit);
     },
   };
 
@@ -191,21 +225,21 @@ export function createCodexAppServerAdapter(
     let client: CodexAppServerClient;
     try {
       client = await CodexAppServerClient.spawn({
-        binary,
-        profile,
-        provider,
+        binary, profile, provider,
         configDir: deps.configDir,
         hostEnv: deps.hostEnv,
         clientVersion: deps.clientVersion,
         spawn: deps.spawn,
         createWorkspace: deps.createWorkspace,
+        beforeSpawn: () => {
+          const pinned = { ...deps, profileName: profile.name, profilesRoot: dirname(profile.codexHome) };
+          const current = selectTurnProfile(pinned, incoming);
+          if ("type" in current) throw new TurnProfileRefusal(current);
+          profile = current;
+        },
       });
     } catch (error) {
-      if (error instanceof InvalidProviderEgressError) {
-        emit(codexAppServerFailure("codex_app_server_invalid_proxy"));
-        return;
-      }
-      emit(codexAppServerFailure("codex_app_server_unavailable", CODEX_APP_SERVER_INSTALL_HINT));
+      emit(error instanceof TurnProfileRefusal ? error.event : spawnFailure(error));
       return;
     }
 
@@ -214,12 +248,6 @@ export function createCodexAppServerAdapter(
     let startingThread = false;
     const isolationRefusal = () => invalidRequest("unsupported_capability",
       "The installed Codex CLI did not confirm isolated dynamic tools. Update the CLI or remove tools.");
-    // Reject early requests until turn/start has established the authoritative turn id.
-    if (tools) client.onToolCall(id => {
-      if (!client.writeFrame(buildServerRequestDeclineFrame(id, "item/tool/call"))) {
-        finish({ event: codexAppServerFailure("codex_app_server_protocol") });
-      }
-    });
     let settled = false;
     let cancelling = false;
     let interruptSent = false;
@@ -229,13 +257,13 @@ export function createCodexAppServerAdapter(
     const readOutput = createTurnOutput();
     // Output waits for the turn/start result, so a rejection is always the first thing reported.
     let accepted = false;
-    const earlyTerminals = new Map<string, AdapterEvent>();
+    const earlyFrames: EarlyFrame[] = [];
     let sawOutput = false;
     const heldOutput: AdapterEvent[] = [];
     let heldCodeUnits = 0;
-    const canHold = (event: AdapterEvent, id = ""): boolean => {
-      heldCodeUnits += id.length + retainedEventCodeUnits(event);
-      if (earlyTerminals.size + heldOutput.length < MAX_HELD_OUTPUT_EVENTS && heldCodeUnits <= MAX_HELD_OUTPUT_CODE_UNITS) {
+    const canHold = (units: number): boolean => {
+      heldCodeUnits += units;
+      if (earlyFrames.length + heldOutput.length < MAX_HELD_OUTPUT_EVENTS && heldCodeUnits <= MAX_HELD_OUTPUT_CODE_UNITS) {
         return true;
       }
       finish({ event: codexAppServerFailure("codex_app_server_protocol", "too much output before the turn was accepted") });
@@ -243,7 +271,7 @@ export function createCodexAppServerAdapter(
     };
     const emitOutput = (event: AdapterEvent): void => {
       if (!accepted) {
-        if (settled || !canHold(event)) return;
+        if (settled || !canHold(retainedEventCodeUnits(event))) return;
         heldOutput.push(event);
         return;
       }
@@ -298,17 +326,20 @@ export function createCodexAppServerAdapter(
       }
     };
 
+    if (tools) client.onToolCall((rpcId, params) => {
+      if (turnStarted && !settled && !cancelling) {
+        if (canHold(JSON.stringify([rpcId, params]).length)) earlyFrames.push({ type: "StdoutToolCall", rpcId, params });
+      } else if (!client.writeFrame(buildServerRequestDeclineFrame(rpcId, "item/tool/call"))) {
+        finish({ event: codexAppServerFailure("codex_app_server_protocol") });
+      }
+    });
+
     const unsubscribeNotify = client.onNotification((method, params) => {
       if (settled || !threadId || !turnStarted) return;
-      // Until turn/start identifies the isolated turn, no terminal notification is authoritative.
-      // Keep the first terminal per candidate so a later foreign completion cannot erase it.
-      if (tools && !accepted && !cancelling && (method === "turn/completed" || method === "error")) {
-        if (!isRecord(params) || params.threadId !== threadId) return;
-        const id = method === "turn/completed" && isRecord(params.turn) ? params.turn.id : params.turnId;
-        if (typeof id !== "string" || !id.trim() || earlyTerminals.has(id)) return;
-        const event = readOutput(method, params, threadId, id);
-        if (event?.type !== "error" && event?.type !== "done") return;
-        if (canHold(event, id)) earlyTerminals.set(id, event);
+      if (tools && !accepted && !cancelling) {
+        if (isRecord(params) && params.threadId === threadId && canHold(method.length + JSON.stringify(params).length)) {
+          earlyFrames.push({ type: "Notification", method, params });
+        }
         return;
       }
       if (!turnId && isRecord(params) && params.threadId === threadId) {
@@ -450,17 +481,11 @@ export function createCodexAppServerAdapter(
             onResult: result => {
               acceptTurn(result);
               if (!tools || !accepted || settled || cancelling || !threadId || !turnId) return;
-              const terminal = earlyTerminals.get(turnId);
-              earlyTerminals.clear();
-              if (terminal) {
-                finish({ event: terminal });
-                return;
-              }
               // Transfer the listeners synchronously, before the next line in this stdout chunk.
               unsubscribeNotify();
               unsubscribeDisconnect();
-              const custody = new CodexTurn(client, threadId, turnId, tools, profile.name, turnTimeoutMs, readOutput);
-              toolResponse = custody.start(incoming, emit);
+              const custody = new CodexTurn(client, threadId, turnId, tools, profile, turnTimeoutMs, readOutput);
+              toolResponse = custody.start(incoming, emit, earlyFrames);
               finish({});
             },
           });

@@ -4,7 +4,7 @@ import type { NativeResponseControl } from "./native-response-control";
 import { codexWsCallerKey, codexWsIncrementalUploadEnabled } from "./codex-ws-incremental";
 import { PROVIDER_HEADER_DEADLINE as HEADER_DEADLINE, type ProviderHeaderDeadline as HeaderDeadline } from "../../lib/provider-admission-wait";
 import type { CodexWsPreOutputRefusalHold } from "./codex-ws-wire";
-import { CodexWsCooldownTurn, codexWsUpstreamFetch, currentBunRuntimeIdentity, shouldUseCodexWsUpstream, type BunRuntimeGateInput } from "./ws-upstream";
+import { CodexWsCooldownTurn, PRE_PARSED_CODEX_WS_BODY, codexWsUpstreamFetch, currentBunRuntimeIdentity, shouldUseCodexWsUpstream, type BunRuntimeGateInput } from "./ws-upstream";
 import type { OcxProviderConfig } from "../../types";
 import { requestPacingMaxConcurrentRequests, trackProviderRequestSlotBody, waitForProviderRequestSlot, type ProviderRequestSlot } from "../../providers/request-pacing";
 import { withUpstreamHttpVersion } from "../../lib/upstream-http-version";
@@ -183,6 +183,19 @@ function providerTransport(provider: OcxProviderConfig, options: ProviderFetchOp
   return { providerName, customExecutor, base, transport, egressBinding, egressFor, preconnect, dispatch };
 }
 
+function attachPreParsedWsInit(
+  resolvedWsInit: RequestInit,
+  originalBody: BodyInit | null | undefined,
+  parsedWsBody: Record<string, unknown> | undefined,
+  binding: string | undefined,
+): RequestInit {
+  return {
+    ...resolvedWsInit,
+    [TURN_STATE_BINDING_INIT]: binding,
+    ...(parsedWsBody && resolvedWsInit.body === originalBody ? { [PRE_PARSED_CODEX_WS_BODY]: parsedWsBody } : {}),
+  } as RequestInit;
+}
+
 /** Compose provider pacing and transport admission; receipts run only at executor entry. */
 export function providerFetch(
   provider: OcxProviderConfig,
@@ -270,8 +283,9 @@ export function providerFetch(
     init = redeemOutboundTurnState(init, turnStateBinding(providerName, sendHeaders(init)));
     if (observe && init && original?.body !== init.body) init = { ...init, ...httpObservation(original, init) };
     const upstreamWebsocket = provider.upstreamWebsocket;
+    let parsedWsBody: Record<string, unknown> | undefined;
     if (!options.httpOnly && typeof input === "string" && init
-      && shouldUseCodexWsUpstream(input, init, runtime, upstreamWebsocket)) {
+      && shouldUseCodexWsUpstream(input, init, runtime, upstreamWebsocket, parsed => { parsedWsBody = parsed; })) {
       const keyedPacing = provider.requestPacing?.enabled
         && (provider.requestPacing.keys || provider.requestPacing.keySelection === "round-robin");
       if (keyedPacing || (options.providerName && requestPacingMaxConcurrentRequests(provider, options.modelId) > 0)) {
@@ -317,8 +331,9 @@ export function providerFetch(
         if (!slimmed || slimmed === wsInit) return wsInit;
         return { ...slimmed, ...httpObservation(wsInit, slimmed) };
       };
+      const consumeParsed = () => { const value = parsedWsBody; parsedWsBody = undefined; return value; };
       const wsSend = codexWsExecutor((url: Parameters<typeof globalThis.fetch>[0], wsInit?: RequestInit) => codexWsUpstreamFetch(String(url),
-        { ...finalWsInit(url, wsInit ?? init), [TURN_STATE_BINDING_INIT]: turnStateBinding(providerName, sendHeaders(wsInit ?? init)) } as RequestInit,
+        attachPreParsedWsInit(finalWsInit(url, wsInit ?? init), init.body, consumeParsed(), turnStateBinding(providerName, sendHeaders(wsInit ?? init))),
         fallback, runtime, options.onCodexWsQuota, options.beforeDispatch, options.nativeControl,
         async () => { (await waitForPacing(init.signal ?? undefined))?.release(); }, notifyOnce, options.preOutputRefusalHold,
         options.onContinuationDispatch, explicitWsProxy, options.codexWsCaller,
@@ -328,12 +343,7 @@ export function providerFetch(
           recoveryDispatch = body => { dispatch(); options.onRecoveryPhysicalDispatch?.(body); };
           try { await send(); } finally { recoveryDispatch = undefined; }
         }, estimatedInputTokens) : false, options.providerName, observe && ((serviceTier, model) => observe({ serviceTier, model })),
-        provider.upstreamWebsocketCooldown === true ? {
-          enabled: true,
-          provider,
-          account: options.account,
-          turn: cooldownTurn,
-        } : undefined),
+        provider.upstreamWebsocketCooldown === true ? { enabled: true, provider, account: options.account, turn: cooldownTurn } : undefined),
         { provider, http: markEgressTransparentExecutor(fallback) });
       if (!options.dispatchOverride) return wsSend(input, init);
       const dispatchInit = { ...init, ...httpObservation(init), [PHYSICAL_DISPATCH]: notifyOnce };

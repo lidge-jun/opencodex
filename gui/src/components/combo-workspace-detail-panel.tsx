@@ -410,12 +410,11 @@ export function DetailPanel({
             </div>
             {draft.strategy === "jev" && (
               <ComboJevDecisionSection
-                accountNamespaces={accountNamespaces}
+                {...{ accountNamespaces, providers }}
                 idPrefix="cwi-edit"
                 apiBase={apiBase}
                 combo={draft}
                 combos={combos}
-                providers={providers}
                 models={models}
                 decisionProvider={draft.decisionProvider ?? null}
                 decisionModel={draft.decisionModel ?? null}

@@ -814,7 +814,8 @@ receive the field and return their own error instead of the proxy guessing their
 Non-streaming output has `object: "chat.completion"`. Streaming output uses SSE objects with
 `object: "chat.completion.chunk"`, choice deltas, a terminal choice with `finish_reason`, and
 `data: [DONE]`. Tool-call and usage information are translated back where the source events carry
-them.
+them. On a native Chat route, the upstream may end its stream with a bare `data: [DONE]` line that has
+no blank line after it. Any other incomplete event at the end of the stream is an error.
 
 Error responses and streamed error frames on this endpoint use proxy-written messages. The proxy
 classifies a provider failure into a fixed condition, such as rate limited, quota or credits
@@ -860,6 +861,19 @@ Once a slot is reserved, the proxy has ten minutes to wait in the provider queue
 These endpoints speak the Anthropic Messages dialect used by Claude Code and compatible clients.
 Most requests are translated to Responses, routed normally, then translated back to Anthropic JSON
 or Anthropic SSE.
+
+On translated requests, refusal text in the messages of a Responses upstream arrives as `text`, and
+a completed turn has `stop_reason: "refusal"`. A completed turn with a client function call has
+`tool_use`. A completed turn with `end_turn: false` and no such call is an error, also when it contains
+a refusal. After OpenCodex normalizes the upstream's reason, an incomplete turn has `max_tokens` for
+`max_output_tokens` and `refusal` for `content_filter`. A reason it does not recognize is an error.
+The request's provider credentials are masked in this refusal text.
+
+When the upstream streams, its refusal deltas are held and sent when the turn ends in one of these
+ways, after the other content. The refusal text in the final response replaces them, unless it is
+missing or only the beginning of what was streamed. Text that appears only in other refusal events
+is not used, and a function call counts only if the stream announced it with
+`response.output_item.added`. A failed turn sends an error without the held text.
 
 When a translated request goes to the OpenAI Responses API at `api.openai.com`, a `max_tokens` from 1 to 15 is sent as 16,
 the minimum that API accepts. The answer can then have up to 16 tokens. Other values are not changed.

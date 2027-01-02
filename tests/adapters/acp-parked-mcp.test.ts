@@ -146,13 +146,17 @@ describe("parked tool calls", () => {
     // The results of one conversation do not find the turn of the other.
     expect(d.pool().pinnedAccount({ owner: owners[0]!, parsed: followUp(ask(), first[1]!.events, () => "x") })).toBeUndefined();
 
-    const second = await Promise.all(owners.map((owner, index) =>
-      d.request(owner, followUp(ask(), first[index]!.events, name => "owner" + index + "-" + name))));
+    const second = await Promise.all(owners.map((owner, index) => {
+      const follow = followUp(ask(), first[index]!.events, name => "owner" + index + "-" + name);
+      if (index === 1) follow.context.messages.splice(-1, 0, { role: "developer", content: "<recalled_memories>note</recalled_memories>", timestamp: 1 });
+      return d.request(owner, follow);
+    }));
     second.forEach((result, index) => {
       expect(result.resumption).toBe("in_place");
       expect(result.pid).toBe(first[index]!.pid!);
       const seen = d.entries().filter(entry => entry.pid === result.pid && entry.result).map(entry => entry.result!.text).sort();
-      expect(seen).toEqual(["owner" + index + "-read", "owner" + index + "-shell"]);
+      if (index === 1) expect(seen.join("")).toContain("<recalled_memories>note</recalled_memories>");
+      expect(seen.map(value => value.split("\n")[0])).toEqual(["owner" + index + "-read", "owner" + index + "-shell"]);
     });
   });
 

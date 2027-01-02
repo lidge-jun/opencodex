@@ -47,7 +47,6 @@ function buildAssistantPrefixMessage(emittedText: string, emittedTools: readonly
 
 function goLive(ctx: CursorTurnCtx, pending: string): LiveCursorChild | undefined {
   if (!isLiveAcpChildUsable(ctx.child)) return undefined;
-  ctx.detachTurn();
   const seenToolCalls = ctx.batcher.allSeenIds();
   let rawConfigOptions = ctx.lastConfigOptions;
   const parked = parkLiveAcpChild({
@@ -74,7 +73,8 @@ function goLive(ctx: CursorTurnCtx, pending: string): LiveCursorChild | undefine
     get rawConfigOptions() { return rawConfigOptions; },
     set rawConfigOptions(value: unknown) { rawConfigOptions = value; },
     modes: ctx.lastModes,
-    allowsImage: ctx.allowsImage, supportsResume: ctx.supportsResume, supportsLoad: ctx.supportsLoad,
+    allowsEmbeddedContext: ctx.allowsEmbeddedContext,
+    allowsImage: ctx.allowsImage, allowsAudio: ctx.allowsAudio, supportsResume: ctx.supportsResume, supportsLoad: ctx.supportsLoad,
     toolsKey: ctx.turn.toolsKey, executableIdentity: ctx.turn.executableIdentity,
     profileKey: ctx.turn.profileKey, seenToolCalls, claim: parked.claim, release: parked.release,
   };
@@ -82,7 +82,6 @@ function goLive(ctx: CursorTurnCtx, pending: string): LiveCursorChild | undefine
 
 async function keepAfterToolCancel(
   ctx: CursorTurnCtx,
-  emittedTools: readonly CursorCapturedTool[],
   terminal: AdapterEvent,
 ): Promise<void> {
   const { turn } = ctx;
@@ -93,7 +92,7 @@ async function keepAfterToolCancel(
     onFrame: frame => handlePostCancelFrame(ctx, frame),
   });
   const replyUsage = mergeContextCheckpoint(
-    settlement.reply ? mapCursorAcpUsage(settlement.reply.usage) : undefined,
+    mapCursorAcpUsage(settlement.reply?.usage) ?? ctx.promptReplyUsage ?? ctx.provisionalUsage,
     ctx.contextCheckpoint,
   );
   if (replyUsage && terminal.type === "done") terminal.usage = replyUsage;
@@ -103,7 +102,7 @@ async function keepAfterToolCancel(
     await turn.workspace.remove().catch(() => { /* best-effort workspace removal */ });
     return;
   }
-  const allEmitted = [...emittedTools, ...ctx.batcher.batchTools.filter(b => !emittedTools.includes(b))];
+  const allEmitted = ctx.batcher.allCapturedTools();
   const prefixMessages = [...turn.parsed.context.messages, buildAssistantPrefixMessage(ctx.emittedText, allEmitted)];
   const lv = settlement.replied ? goLive(ctx, settlement.tail) : undefined;
   const baseKeep = {
@@ -156,24 +155,25 @@ function finishCursorTurn(
   if (ctx.settled) return;
   ctx.settled = true;
   ctx.cancelWaitCleanup();
+  ctx.detachTurn();
   clearTimeout(ctx.turnTimer);
   ctx.turn.incoming.abortSignal?.removeEventListener("abort", ctx.onAbort);
   const owner = ctx.turn.parsed._acpResumeOwner;
   const alive = !aborted && !ctx.turn.incoming.abortSignal?.aborted;
-  const keepTool = Boolean(owner) && alive && terminal?.type === "done" && terminal.stopReason === "tool_use"
+  const drainTools = alive && terminal?.type === "done" && terminal.stopReason === "tool_use"
     && Boolean(ctx.batcher.getPending()) && Boolean(ctx.sessionId);
-  const keepEndTurn = Boolean(owner) && alive && !keepTool && terminal?.type === "done" && !terminal.stopReason
+  const keepEndTurn = Boolean(owner) && alive && !drainTools && terminal?.type === "done" && !terminal.stopReason
     && ctx.promptReplied && Boolean(ctx.sessionId);
   let endLive: LiveCursorChild | undefined;
   const reaped = (
-    keepTool ? keepAfterToolCancel(ctx, ctx.batcher.allCapturedTools(), terminal!)
+    drainTools ? keepAfterToolCancel(ctx, terminal!)
       : keepEndTurn ? keepAfterEndTurn(ctx).then(lv => { endLive = lv; })
       : aborted && !ctx.spawnFailed ? ctx.turn.reap(ctx.child, true).then(() => ctx.turn.workspace.remove())
       : ctx.turn.cleanup(ctx.turn.workspace, ctx.spawnFailed ? undefined : ctx.child)
   ).catch(error => {
     if (!refusal || !(error instanceof CursorAcpCleanupError)) throw error;
   });
-  if (!keepTool && !keepEndTurn) {
+  if (!drainTools && !keepEndTurn) {
     try { ctx.child.stdout?.destroy(); } catch { /* already closed */ }
   }
   void reaped.then(() => {
@@ -202,7 +202,8 @@ function createCursorTurnCtx(
   const ctx: CursorTurnCtx = {
     turn, child, resumeFrom: turn.resumeFrom, outstanding: new Map(), nextId: live?.nextId ?? 1,
     supportsResume: live?.supportsResume ?? false, supportsLoad: live?.supportsLoad ?? false,
-    allowsImage: live?.allowsImage ?? false, systemOnSession: false,
+    allowsEmbeddedContext: live?.allowsEmbeddedContext ?? false,
+    allowsImage: live?.allowsImage ?? false, allowsAudio: live?.allowsAudio ?? false, systemOnSession: false,
     sessionId: live ? turn.resumeFrom?.sessionId : undefined,
     lastConfigOptions: rawOptions, lastModes: live?.modes, configState: parsedState,
     hasModelSelector: hasModelConfigOption(parsedState),
@@ -240,7 +241,7 @@ function createCursorTurnCtx(
       },
       onSettleDeferred: deferred => {
         if (deferred.kind === "cancelled") return failCursorTurn(ctx, "cursor_acp_cancelled");
-        if (turn.tools.required) return failCursorTurn(ctx, "cursor_acp_protocol", "required client tool was not called");
+        if (turn.tools.required) return failCursorTurn(ctx, "required_tool_contract_unsatisfied");
         const usage = mergeContextCheckpoint(deferred.usage ?? ctx.provisionalUsage, ctx.contextCheckpoint);
         finishCursorTurn(ctx, { type: "done", ...(usage ? { usage } : {}), ...(deferred.stopReason ? { stopReason: deferred.stopReason } : {}) });
       },
@@ -277,6 +278,7 @@ export async function driveCursorTurn(turn: CursorTurnParams): Promise<void> {
     pump: ctx.pump,
     abortSignal: turn.incoming.abortSignal,
     onAbort: ctx.onAbort,
+    onHeartbeat: () => turn.emit({ type: "heartbeat" }),
     onChildError: error => {
       ctx.spawnFailed = cursorSpawnCreatedNoProcess(child, error);
       failCursorTurn(ctx, "cursor_acp_unavailable", CURSOR_ACP_INSTALL_HINT);

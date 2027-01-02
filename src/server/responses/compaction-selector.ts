@@ -94,7 +94,10 @@ export function resolveExactBareModelRoute(config: OcxConfig, selector: string):
   }
   if (custom) {
     try { return routeConcreteModel(config, qualifyProviderModel(custom.provider, selector)); }
-    catch { return undefined; }
+    catch (error) {
+      if (isAgyProviderTarget(config, custom.provider)) return undefined;
+      throw error;
+    }
   }
   return undefined;
 }

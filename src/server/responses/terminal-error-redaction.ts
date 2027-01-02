@@ -191,6 +191,22 @@ function createRedactionTools(outboundHeaders: Record<string, string>, maskCrede
   return { redactDiagnostic, maskExtensionLines, maskUnstructuredBlock, redactUpstreamCopyBlock };
 }
 
+/**
+ * The refusal mask of the SSE rewrite below, for a translation that reads refusal text itself.
+ * The headers are read on use, because a replacement stream can refresh the credential.
+ */
+export function createRefusalTextMask(request: { headers: Record<string, string> }): (text: string) => string {
+  let headers: Record<string, string> | undefined;
+  let tools: ReturnType<typeof createRedactionTools> | undefined;
+  return (text) => {
+    if (!tools || headers !== request.headers) {
+      headers = request.headers;
+      tools = createRedactionTools(headers, createOutboundCredentialMask(headers));
+    }
+    return (tools.redactDiagnostic({ refusal: text }) as { refusal: string }).refusal;
+  };
+}
+
 const EARLY_REFUSAL_EVENTS = new Set([
   "response.refusal.delta", "response.refusal.done", "response.content_part.added",
   "response.content_part.done", "response.output_item.added", "response.output_item.done",

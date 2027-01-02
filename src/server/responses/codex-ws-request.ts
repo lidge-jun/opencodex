@@ -11,10 +11,12 @@ export const CODEX_WS_FRAME_HEADERS = ["x-codex-turn-state", "x-codex-turn-metad
 export const CODEX_RESPONSES_HTTP_URL = "https://chatgpt.com/backend-api/codex/responses";
 export const CODEX_RESPONSES_WS_URL = "wss://chatgpt.com/backend-api/codex/responses";
 export const WS_BETA = "responses_websockets=2026-02-06";
+export const PRE_PARSED_CODEX_WS_BODY = Symbol("opencodex.pre-parsed-codex-ws-body");
 
 export interface PreparedCodexWsRequest {
   /** Fully synthesized frame; the transport measures this exact text before dialing. */
   frameText: string;
+  parsedFrame?: Record<string, unknown>;
   /** Captured before encoding. Incremental upload changes input and continuation state only. */
   serviceTier?: unknown;
   headers: Record<string, string>;
@@ -67,8 +69,11 @@ export function prepareCodexHttpInit(url: string, init: RequestInit): RequestIni
 /** Null refuses only WS conversion; canonical HTTP normalization is independently reusable. */
 export function prepareCodexWsRequest(url: string, init: RequestInit): PreparedCodexWsRequest | null {
   if (typeof init.body !== "string") return null;
+  const initWithParsed = init as RequestInit & Record<symbol, unknown>;
+  const preParsed = initWithParsed[PRE_PARSED_CODEX_WS_BODY];
+  if (preParsed !== undefined) delete initWithParsed[PRE_PARSED_CODEX_WS_BODY];
   try {
-    const parsed: unknown = JSON.parse(init.body);
+    const parsed: unknown = isRecord(preParsed) ? preParsed : JSON.parse(init.body);
     if (!isRecord(parsed)) return null;
     const body = { ...parsed };
     const canonical = url === CODEX_RESPONSES_HTTP_URL;
@@ -80,7 +85,8 @@ export function prepareCodexWsRequest(url: string, init: RequestInit): PreparedC
     const httpInit = { ...init, headers: httpHeaders };
     // WS is implicitly streaming; retain every other caller field except type.
     delete body.stream;
-    const frameText = JSON.stringify({ ...body, type: "response.create" });
+    const parsedFrame = { ...body, type: "response.create" };
+    const frameText = JSON.stringify(parsedFrame);
     const headers: Record<string, string> = {};
     httpHeaders.forEach((value, key) => {
       if (key === "content-type" || key === "content-length" || key === "accept" || key === "accept-encoding") return;
@@ -95,7 +101,7 @@ export function prepareCodexWsRequest(url: string, init: RequestInit): PreparedC
     const replayableOverHttp = parsed.stream === true && parsed.background !== true
       && parsed.previous_response_id == null && parsed.conversation == null
       && !Object.hasOwn(parsed, "stream_id") && !Object.hasOwn(parsed, "generate");
-    return { frameText, headers, httpInit, canonical, replayableOverHttp, serviceTier: body.service_tier,
+    return { frameText, parsedFrame, headers, httpInit, canonical, replayableOverHttp, serviceTier: body.service_tier,
       ...(typeof body.model === "string" ? { model: body.model } : {}) };
   } catch {
     return null;

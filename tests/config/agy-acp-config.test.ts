@@ -609,14 +609,11 @@ describe("mistral-vibe-acp configuration (#9569)", () => {
   });
 });
 
-test("policy selectors use candidates instead of the default provider", () => {
+test("ACP policy selectors and local combo targets resolve provider aliases", () => {
   const routingProfiles = { route: { alias: "route-alias", candidates: [{ provider: "antigravity-acp" }] } };
   for (const selector of ["policy/route", "route-alias"]) {
     expect([...selectorCandidateProviders({ routingProfiles, defaultProvider: "google" }, selector)]).toEqual(["antigravity-acp"]);
   }
-});
-
-test("local ACP combo target restrictions resolve provider aliases", () => {
   const config = {
     providers: { agy: { adapter: "agy-acp", alias: "ACP" } },
     routingProfiles: { routed: { alias: "route-alias", candidates: [{ provider: "ACP" }] } },

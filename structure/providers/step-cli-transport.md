@@ -17,20 +17,12 @@ rejected before the peer has had a chance to offer a range.
 
 `query.input` reduces every message to text and images, so an assistant turn, a declared tool call
 and its result cannot be replayed through the wire: StepCode's conversation context lives only inside
-its own process. `conversation.ts` namespaces thread/affinity handles by the server's admitted
-`_reasoningReplayScope.clientPrincipalId` and physical provider identity. Headers and `providerState`
-cannot supply that authority. Requests without an admitted principal receive a private process that
-closes when the request ends; they cannot continue a held call across requests. A process that dies
-is reported rather than restarted — a restart
-would lose tool results the client already delivered, which this route cannot replay from a
-transcript.
+its own process. `conversation.ts` namespaces thread, session-affinity (`x-session-id`, `session_id`, `session-id`, `x-session-affinity`), `_acpResumeOwner`, and headerless prefix handles by the server's admitted `_admissionPrincipalId` / `_reasoningReplayScope.clientPrincipalId` (or verified HTTP `keylessLoopback` scope) and physical provider identity. Untrusted headers and `providerState` cannot supply principal authority. Requests without an admitted principal, verified loopback scope, or active `_acpResumeOwner` receive a private process that closes when the request ends; they cannot continue a held call across requests. A process that dies mid-turn fails fast through `session.onExit()` rather than waiting out the turn deadline or restarting — a restart would lose tool results the client already delivered, which this route cannot replay from a transcript. Periodic heartbeats keep the stream alive while waiting.
 
 Events name the active turn's exact `queryId`. SDK reverse callbacks name the owning `sessionId`
 and carry a request ID allocated after the active query ID by the host's shared counter. If a
 callback also carries a query ID, it must match. Permissions require an owning turn and a tool in
-that query's declared catalog. Other permissions are denied. A
-`sdk_tool.invoke` is answered on the client's **next** request, with the original query and catalog.
-Changing the catalog while returning a held result closes the session. Abandoning a held call
+that query's declared catalog. Other permissions are denied. A `sdk_tool.invoke` batch (single or parallel) is held unanswered on the session and answered by matching `toolCallId` on the client's **next** request, with the original query and catalog (a partial batch returns 400 while preserving the remaining holds for aggregate resubmission, and inline data-URL images in `toolResult` content project into SDK image blocks while `hasImageInput()` continues to refuse non-toolResult user images). Changing the catalog while returning a held result closes the session. When `requireToolCall` is set and the model finishes with text only, the turn fails with `required_tool_contract_unsatisfied`. Abandoning a held call
 detaches its owner, interrupts it and confirms its input end before registering a replacement turn.
 An empty user follow-up returns `step_cli_no_user_text` and preserves the hold for a matching result.
 Restored Responses history supplies neither replacement text nor an answer to a held call.

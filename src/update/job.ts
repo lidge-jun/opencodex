@@ -45,7 +45,7 @@ import type { PnpmGlobalOwner } from "./pnpm-global-install.mjs";
 import { isNewer } from "./notify";
 import { isRealBunBinary } from "../lib/bun-binary-validator.mjs";
 import { planWindowsTrayUpdate } from "./tray-update-plan.mjs";
-import { DASHBOARD_STOP_ARG, dashboardStopFailureMessage, GUI_UPDATE_FAILURE_NEXT_STEP, readDashboardProxyDown, readDashboardProxyRestored, readDashboardStopReason } from "./update-failure-guidance.mjs";
+import type { DashboardFailure } from "./update-failure-guidance.mjs";
 import type { StopServiceReason } from "../cli/stop-report";
 import {
   npmCachePreflightFailureMessage,
@@ -65,7 +65,7 @@ import type { WorkerLaunchContext } from "./worker-launch";
 import { debPackageOwning, debUpdateHint } from "./deb-ownership";
 
 import { RELEASE_NOTES_URL, sanitizePersistedUpdateJob, withheldSummary } from "./job-text";
-import { summarizeCommandOutput } from "./job-command-summary";
+import { prepareDashboardMutationCommand, readDashboardMutationOutcome, resolveDashboardCommandFailureMessage, summarizeCommandOutput } from "./job-command-summary";
 
 const UPDATE_JOB_FILENAME = "update-job.json";
 export const UPDATE_TIMEOUT_MS = 480_000; // in launcher order: 75 s stop, 180 s install, 10 s tree join, one 150 s repair, 60 s status read (#9273)
@@ -593,20 +593,17 @@ async function runLoggedMutationCommand(
   authorizeMutation: UpdateMutationAuthorizer,
   kind: "package" | "service",
   io?: Pick<GuiUpdateWorkerIo, "platform" | "spawnMutationFn" | "mutationTimerFn" | "mutationClearTimerFn">,
-): Promise<{ status: number | null; signal: NodeJS.Signals | null; stopReason?: StopServiceReason | null; proxyDown?: "service" | "direct" | null; proxyRestored?: "service" | null }> {
+): Promise<{ status: number | null; signal: NodeJS.Signals | null; stopReason?: StopServiceReason | null; proxyDown?: "service" | "direct" | null; proxyRestored?: "service" | null; failure?: DashboardFailure | null }> {
   job = updateJob(job, {}, `$ ${formatCommand(bin, args)}`);
   if (!authorizeMutation(kind)) return { status: 1, signal: null };
-  const captureStop = kind === "package" && (io?.platform ?? process.platform) === "win32"
-    && usesNodeLauncher(job.installer) && args.at(-1) === "--update-worker-result" && !args.includes("--update-package-only");
-  const token = captureStop ? crypto.randomUUID().replaceAll("-", "") : null;
-  const spawnArgs = token ? [...args, DASHBOARD_STOP_ARG + token] : args;
+  const { spawnArgs, stopToken, failureToken } = prepareDashboardMutationCommand(kind, io?.platform ?? process.platform, usesNodeLauncher(job.installer), args);
   const result = await runMutationChild(authorizeMutation, kind, bin, spawnArgs, { timeoutMs: timeout, ...(env ? { env } : {}) }, {
     spawnFn: io?.spawnMutationFn, setTimer: io?.mutationTimerFn, clearTimer: io?.mutationClearTimerFn,
     onOverrun: () => { job = updateJob(job, {}, `${kind === "service" ? "Service repair" : "Update step"} is taking longer than expected and is still running. It must not be interrupted or started a second time.`); },
   });
-  const summary = summarizeCommandOutput(result.stdout.trim(), result.stderr.trim(), result.status, result.signal);
+  const { summary, stopReason, proxyDown, proxyRestored, failure } = readDashboardMutationOutcome(stopToken, failureToken, result);
   if (summary) updateJob(job, {}, summary);
-  return { status: result.status, signal: result.signal, stopReason: readDashboardStopReason(token, result), proxyDown: readDashboardProxyDown(token, result), proxyRestored: readDashboardProxyRestored(token, result) };
+  return { status: result.status, signal: result.signal, stopReason, proxyDown, proxyRestored, failure };
 }
 
 /** Clear wrappers, stale state and verified ocx listeners before a pinned spawn. */
@@ -1560,7 +1557,7 @@ export interface GuiUpdateWorkerIo {
     args: string[],
     timeout: number,
     env?: NodeJS.ProcessEnv,
-  ) => { status: number | null; signal: NodeJS.Signals | null; stopReason?: StopServiceReason | null; proxyDown?: "service" | "direct" | null; proxyRestored?: "service" | null };
+  ) => { status: number | null; signal: NodeJS.Signals | null; stopReason?: StopServiceReason | null; proxyDown?: "service" | "direct" | null; proxyRestored?: "service" | null; failure?: DashboardFailure | null };
 }
 export async function runGuiUpdateWorker(
   jobId: string,
@@ -1717,8 +1714,7 @@ export async function runGuiUpdateWorker(
         status: "failed",
         exitCode: result.status,
         signal: result.signal,
-        error: dashboardStopFailureMessage(result.stopReason, result.proxyDown, result.proxyRestored)
-          || `update command failed (${result.status ?? "?"}). ${GUI_UPDATE_FAILURE_NEXT_STEP}`,
+        error: resolveDashboardCommandFailureMessage(result),
       });
       return;
     }

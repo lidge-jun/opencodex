@@ -24,6 +24,7 @@ import {
 } from "../lib/errors";
 
 const PINNED_VERDICT_CODES = new Set([CYBER_POLICY_ERROR_CODE, "client_closed_request"]);
+const PREVIOUS_RESPONSE_NOT_FOUND_CODE = "previous_response_not_found";
 
 // A serialized classifier verdict is not an upstream code. Keep the original code out of
 // the wire body so a combo cannot mistake prose-derived insufficient_quota for evidence.
@@ -42,6 +43,45 @@ export function carryFormattedQuotaSource(source: Response, target: Response): R
   return target;
 }
 
+function classifyErrorWithContinuation(
+  status: number,
+  type: string,
+  message: string,
+  options?: { code?: string | null },
+): OcxErrorPayload {
+  const error = classifyError(status, type, message);
+  const messageVerdict = error.code !== classifyError(status, "upstream_error", "").code;
+  // A continuation miss keeps its wire code: Codex recognizes `previous_response_not_found` on a
+  // WebSocket error and resends the full conversation, while a generic invalid_request_error ends
+  // the turn. Checked before structured quota overrides so those and message/pinned verdicts win.
+  if (status === 400 && options?.code === PREVIOUS_RESPONSE_NOT_FOUND_CODE
+    && !messageVerdict && !PINNED_VERDICT_CODES.has(error.code ?? "")) {
+    error.type = "invalid_request_error";
+    error.code = PREVIOUS_RESPONSE_NOT_FOUND_CODE;
+  }
+  return error;
+}
+
+export function preserveProxyContinuationMissMessage(args: {
+  rawUpstream: boolean;
+  proxyAuthored: boolean;
+  status: number;
+  cyberFailure: boolean;
+  replayRefusal: boolean;
+  code: string | undefined;
+  upstreamType: string | undefined;
+  upstreamMessage: string | undefined;
+  fallbackMessage: string;
+}): string {
+  return !args.rawUpstream && args.proxyAuthored && args.status === 400
+    && !args.cyberFailure && !args.replayRefusal
+    && args.code === PREVIOUS_RESPONSE_NOT_FOUND_CODE
+    && args.upstreamType === "invalid_request_error"
+    && args.upstreamMessage !== undefined
+    ? args.upstreamMessage
+    : args.fallbackMessage;
+}
+
 export function formatErrorResponse(
   status: number,
   type: string,
@@ -49,7 +89,7 @@ export function formatErrorResponse(
   options?: { code?: string | null; retryAfter?: string | null; classified?: boolean; upstreamCode?: string | null; fixedMessage?: boolean; explicitVeto?: boolean },
 ): Response {
   const validationStatus = status === 400 || status === 422;
-  const error = classifyError(status, type, message);
+  const error = classifyErrorWithContinuation(status, type, message, options);
   // A combo child holding an adapterFailureFromEvent verdict has already classified this
   // failure. Re-deriving it from the status folded insufficient_quota into rate_limit_exceeded
   // and a 400 modality refusal into invalid_request_error, so the combo loop cooled and hopped

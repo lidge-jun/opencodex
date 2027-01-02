@@ -221,12 +221,11 @@ export function AddComboModal({
           </div>
           {draft.strategy === "jev" && (
             <ComboJevDecisionSection
-              accountNamespaces={accountNamespaces}
+              {...{ accountNamespaces, providers }}
               idPrefix="cwi-new"
               apiBase={apiBase}
               combo={draft}
               combos={combos}
-              providers={providers}
               models={models}
               decisionProvider={draft.decisionProvider ?? null}
               decisionModel={draft.decisionModel ?? null}

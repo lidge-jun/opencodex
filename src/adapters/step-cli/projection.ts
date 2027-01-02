@@ -2,14 +2,13 @@ import type { OcxParsedRequest, OcxUsage } from "../../types";
 import type { IncomingMeta } from "../base";
 import { buildSystemPrompt } from "../coding-agent/protocol";
 import { isReplayedSearchResult } from "../../web-search/synthetic-tool";
-import { CODING_AGENT_TOOL_LIMITS } from "../coding-agent/tool-catalog";
 import { STEP_CLI_CONTINUATION_KEY, STEP_CLI_TOOL_SERVER } from "./constants";
 import type { StepConversationRef } from "./session-pool";
 
 /** Everything between "what the client sent" and "what the CLI is told". */
 
 /** `providerState` slot carrying the conversation handle between requests. */
-export type StepProviderState = { [STEP_CLI_CONTINUATION_KEY]: { handle: string; sessionId: string } };
+type StepProviderState = { [STEP_CLI_CONTINUATION_KEY]: { handle: string; sessionId: string } };
 
 /** How long a conversation's process survives without traffic. */
 
@@ -63,11 +62,11 @@ export function projectToolResultContent(
 }
 
 export function latestToolResult(
-  parsed: OcxParsedRequest,
+  parsed: OcxParsedRequest, callId?: string,
 ): { content: readonly unknown[]; isError?: boolean; toolCallId: string } | undefined {
   // The newest CURRENT result, not only the newest message: Codex records text the user steers with
   // during a tool call after the call's output, so a turn can end [toolResult, user].
-  const message = latestCurrentMessage(parsed, candidate => candidate.role === "toolResult");
+  const message = latestCurrentMessage(parsed, candidate => candidate.role === "toolResult" && (!callId || candidate.toolCallId === callId));
   if (message?.role !== "toolResult") return undefined;
   return {
     content: projectToolResultContent(message.content),
@@ -167,7 +166,7 @@ export function pendingUserText(parsed: OcxParsedRequest): string | undefined {
 /** Refuse image input the way the Qoder and Claude Code rows do. */
 export function hasImageInput(parsed: OcxParsedRequest): boolean {
   return parsed.context.messages.some(message =>
-    Array.isArray(message.content) && message.content.some(part => part.type === "image"),
+    message.role !== "toolResult" && Array.isArray(message.content) && message.content.some(part => part.type === "image"),
   );
 }
 

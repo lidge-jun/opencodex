@@ -57,7 +57,7 @@ export function adapterBuildRefusal(error: unknown, context: CodexAuthContext | 
  * loop before it reads the hop code.
  */
 function unsupportedInputModalityResponse(message: string): Response {
-  return new Response(JSON.stringify({ error: {
+  return markProxyError(new Response(JSON.stringify({ error: {
     type: "invalid_request_error", code: "unsupported_input_modality", param: null, message,
-  } }), { status: 400, headers: { "Content-Type": "application/json" } });
+  } }), { status: 400, headers: { "Content-Type": "application/json" } }), undefined, "unsupported_input_modality");
 }

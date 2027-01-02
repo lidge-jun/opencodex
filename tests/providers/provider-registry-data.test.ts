@@ -13,9 +13,9 @@ const digest = (value: unknown) => Bun.SHA256.hash(JSON.stringify(value, (_, v) 
   v === isCanonicalOpenRouterTarget ? "openrouter-canonical" : v), "hex");
 
 test("registry, dashboard and config seeds retain every ordered field and canonical guard", () => {
-  expect(digest(registry.PROVIDER_REGISTRY)).toBe("49cc3019f87268e6b53766dac5c717e8bcb8c87e58fe8a07954d1b0bf4e0f207");
+  expect(digest(registry.PROVIDER_REGISTRY)).toBe("51daf9a30654f3e1eac2b113fa5c89e4e078d6c1f4759f1a975117358536c15f");
   expect(digest(deriveProviderPresets())).toBe("85aafac11581a8ad03183576960bb4506f709aa312cee66ec47afdb97041b6ac");
-  expect(digest(registry.PROVIDER_REGISTRY.map(providerConfigSeed))).toBe("7a70e28c661f9ae9242dcffc7ea2b625d13cbe835ad8301df0445510173305e2");
+  expect(digest(registry.PROVIDER_REGISTRY.map(providerConfigSeed))).toBe("a46276f312ddb252ecbbade3d8829ff553c438eed24ed93e96d542b0443c5689");
   expect(registry.getProviderRegistryEntry("openrouter")?.modelServiceTierCapabilityBaseUrlGuard).toBe(isCanonicalOpenRouterTarget);
   expect(deriveProviderPresets().filter(p => p.sponsor).map(p => p.id)).toEqual(["cometapi"]);
 });

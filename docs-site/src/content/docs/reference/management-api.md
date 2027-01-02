@@ -640,6 +640,9 @@ or out-of-range values, reversed bounds, and a single bound are rejected. Custom
 `range`; the response keeps the preset `range` field for compatibility and adds `customWindow: true`,
 the exact `since`, and `until`. `generatedAt` remains the time the report was produced.
 
+With `range=all` the daily chart runs from the local day of the oldest included request through today,
+up to 366 days. Without any rows it shows only today.
+
 Custom windows filter individual ledger entries before daily aggregation, including partial first
 and last days. They preserve `surface`, `provider`, `model`, and `apiKeyId` filtering and never reuse
 or overwrite unfiltered preset summaries. The daily chart remains capped at 366 local calendar days;

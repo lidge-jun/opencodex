@@ -133,6 +133,10 @@ prepends the installation directory to the user `Path`, preserving its other ent
 A command in the Windows system `Path` can still take precedence; Desktop reports that
 conflict as partial configuration and does not change the system `Path`.
 
+If the page reports `private-acl-unsafe` on Windows, the permissions or the owner of
+`~/.opencodex-desktop` or a file in it are not safe. When the message names an account and
+an `icacls` command, run that command, then choose **Repair**.
+
 After enabling or repairing, open a new terminal. Check `type -a ocx` on macOS/Linux,
 or `Get-Command ocx -All` and `where.exe ocx` on Windows. Existing shells, aliases,
 absolute commands and later PATH changes can still select another executable.

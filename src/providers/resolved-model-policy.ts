@@ -30,6 +30,7 @@ import {
   stableUnion,
   staticHeaders,
   wireDefault,
+  withoutBlindModelImageInput,
   type StaticPolicySource,
 } from "./resolved-model-policy-merge";
 export type { StaticPolicySource } from "./resolved-model-policy-merge";
@@ -37,7 +38,7 @@ export type StaticProviderPolicyField =
   | "adapter" | "baseUrl" | "apiKeyTransport" | "headers" | "authMode" | "codexAccountMode"
   | "responsesPath" | "chatCompletionsPath" | "keyOptional" | "freeTier" | "modelSuffixBracketStrip"
   | "defaultModel" | "models" | "liveModels" | "contextWindow" | "modelContextWindows"
-  | "modelDisplayNames" | "modelInputModalities" | "modelMaxInputTokens" | "defaultMaxOutputTokens"
+  | "modelDisplayNames" | "inputModalities" | "modelInputModalities" | "modelMaxInputTokens" | "defaultMaxOutputTokens"
   | "modelMaxOutputTokens" | "reasoningEfforts" | "modelReasoningEfforts" | "modelReasoningEffortsAuthoritative"
   | "modelDefaultReasoningEfforts" | "reasoningEffortMap" | "modelReasoningEffortMap"
   | "reasoningWireFormat" | "noVisionModels" | "noReasoningModels" | "noTemperatureModels"
@@ -199,7 +200,7 @@ function prepareProviderPolicy(shared: ProviderPolicyInput): (modelInput: PerMod
     : undefined;
   for (const key of [
     "responsesPath", "chatCompletionsPath", "keyOptional", "freeTier", "modelSuffixBracketStrip",
-    "defaultModel", "models", "liveModels", "contextWindow", "defaultMaxOutputTokens",
+    "defaultModel", "models", "liveModels", "contextWindow", "inputModalities", "defaultMaxOutputTokens",
     "reasoningWireFormat", "parallelToolCalls", "promptCacheKey",
     "openaiChatEofTolerance", "foldDeveloperRoleToSystem", "singleLeadingSystemMessage", "statelessResponses",
     "requiresAdjacentResponsesToolResults", "requiresPairedResponsesToolResults",
@@ -354,6 +355,8 @@ function prepareProviderPolicy(shared: ProviderPolicyInput): (modelInput: PerMod
     const capabilityModalities = Array.isArray(declaredModalities) && declaredModalities.length > 0
       ? [...declaredModalities]
       : undefined;
+    const modelInputModalities = capabilityModalities ?? modelValue(providerPolicy.modelInputModalities)
+      ?? withoutBlindModelImageInput(providerPolicy.inputModalities, providerPolicy.noVisionModels, input.modelId);
     const exactContextWindow = modelValue(providerPolicy.modelContextWindows);
     const familyContextWindow = providerPolicy.adapter === "anthropic"
       ? anthropicFamilyContextWindow(providerPolicy.modelContextWindows, input.modelId)
@@ -393,9 +396,7 @@ function prepareProviderPolicy(shared: ProviderPolicyInput): (modelInput: PerMod
       adapter,
       ...reasoningCapabilities,
       ...(modelContextWindow !== undefined ? { contextWindow: modelContextWindow } : {}),
-      ...(capabilityModalities ?? modelValue(providerPolicy.modelInputModalities) !== undefined
-        ? { inputModalities: capabilityModalities ?? modelValue(providerPolicy.modelInputModalities) }
-        : {}),
+      ...(modelInputModalities !== undefined ? { inputModalities: modelInputModalities } : {}),
       ...(modelMaxInputTokens !== undefined ? { maxInputTokens: modelMaxInputTokens } : {}),
       ...(modelMaxOutputTokens !== undefined ? { maxOutputTokens: modelMaxOutputTokens } : {}),
       ...(modelReasoningEfforts !== undefined ? { reasoningEfforts: modelReasoningEfforts } : {}),
@@ -435,7 +436,7 @@ function prepareProviderPolicy(shared: ProviderPolicyInput): (modelInput: PerMod
     }
     modelProvenance.inputModalities = capabilityModalities
       ? "operator-capability"
-      : modelSource(provider.modelInputModalities, entry?.modelInputModalities);
+      : modelOrProviderSource(provider.modelInputModalities, entry?.modelInputModalities, provider.inputModalities, providerPolicy.inputModalities);
     modelProvenance.maxInputTokens = modelSource(provider.modelMaxInputTokens, entry?.modelMaxInputTokens);
     modelProvenance.maxOutputTokens = modelOrProviderSource(
       provider.modelMaxOutputTokens,

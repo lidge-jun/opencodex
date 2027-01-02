@@ -15,6 +15,14 @@ export type CachedCombosPage = {
   routingRevision?: string;
 };
 
+export function workspaceRoutingOptions(data?: CachedCombosPage | null) {
+  return { routingRevision: data?.routingRevision, accountNamespaces: data?.accountNamespaces };
+}
+
+export function accountNamespacesOf(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((name): name is string => typeof name === "string") : [];
+}
+
 interface ComboLoadOrder {
   started: number;
   authoritative: number;

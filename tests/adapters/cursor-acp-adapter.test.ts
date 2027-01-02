@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { isProxyError } from "../../src/lib/client-error-body";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -51,6 +52,7 @@ interface FakeCursorOptions {
   supportsResume?: boolean;
   loadSession?: boolean;
   currentMode?: string;
+  image?: boolean; audio?: boolean;
 }
 
 function createFakeCursorHarness(opts: FakeCursorOptions = {}) {
@@ -168,7 +170,7 @@ function createFakeCursorHarness(opts: FakeCursorOptions = {}) {
               },
               agentCapabilities: {
                 loadSession: opts.loadSession ?? true,
-                promptCapabilities: { image: true },
+                promptCapabilities: { image: opts.image ?? true, audio: opts.audio ?? true },
                 sessionCapabilities: {
                   systemPrompt: {},
                   ...(opts.supportsResume !== false ? { resume: {} } : {}),
@@ -236,35 +238,21 @@ function createFakeCursorHarness(opts: FakeCursorOptions = {}) {
           if (pendingPromptId !== undefined) {
             const replyId = pendingPromptId;
             pendingPromptId = undefined;
+            sendFrame({ jsonrpc: "2.0", id: replyId, result: {
+              stopReason: "cancelled", usage: { inputTokens: 80, outputTokens: 20, cachedRead: 200 },
+            } });
             if (opts.scenario === "mcp-tool-failed-sibling") {
-              sendFrame({
-                jsonrpc: "2.0",
-                method: "session/update",
-                params: {
-                  sessionId: `cur-sess-${spawnIndex}`,
-                  update: {
-                    sessionUpdate: "tool_call",
-                    toolCallId: "cursor-mcp-failed-sib",
-                    kind: "other",
-                    title: "opencodex: read_file",
-                    status: "failed",
-                    rawInput: {
-                      providerIdentifier: "opencodex",
-                      toolName: "read_file",
-                      args: { path: "should-not-emit.ts" },
-                    },
-                  },
-                },
-              });
+              for (const status of ["failed", "cancelled"]) {
+                sendFrame({
+                  jsonrpc: "2.0", method: "session/update",
+                  params: { sessionId: `cur-sess-${spawnIndex}`, update: {
+                    sessionUpdate: "tool_call", toolCallId: `cursor-mcp-${status}-sib`, status,
+                    kind: "other", title: "opencodex: read_file",
+                    rawInput: { providerIdentifier: "opencodex", toolName: "read_file", args: { path: status + ".ts" } },
+                  } },
+                });
+              }
             }
-            sendFrame({
-              jsonrpc: "2.0",
-              id: replyId,
-              result: {
-                stopReason: "cancelled",
-                usage: { inputTokens: 80, outputTokens: 20, cachedRead: 200 },
-              },
-            });
           }
           continue;
         }
@@ -275,21 +263,15 @@ function createFakeCursorHarness(opts: FakeCursorOptions = {}) {
           if (opts.scenario === "extensions") {
             pendingPromptId = id;
             sendFrame({
-              jsonrpc: "2.0",
-              id: 901,
-              method: "cursor/update_todos",
+              jsonrpc: "2.0", id: 901, method: "cursor/update_todos",
               params: { toolCallId: "todo-1", merge: false, todos: [{ id: "1", content: "Inspect", status: "in_progress" }] },
             });
             sendFrame({
-              jsonrpc: "2.0",
-              id: 902,
-              method: "cursor/ask_question",
+              jsonrpc: "2.0", id: 902, method: "cursor/ask_question",
               params: { sessionId, questions: [{ id: "q1", question: "Proceed?", options: [{ id: "y", label: "Yes" }] }] },
             });
             sendFrame({
-              jsonrpc: "2.0",
-              id: 903,
-              method: "cursor/create_plan",
+              jsonrpc: "2.0", id: 903, method: "cursor/create_plan",
               params: { sessionId, plan: "# Plan\n1. Ship" },
             });
             continue;
@@ -479,12 +461,16 @@ describe("cursor-acp adapter end-to-end", () => {
     try {
       const adapter = createCursorAcpAdapter(PROVIDER, h.deps);
       const events: AdapterEvent[] = [];
-      await adapter.runTurn!(makeParsed(), {}, e => events.push(e));
-
+      const request = makeParsed();
+      request.context.messages = [{ role: "user", timestamp: 0, content: [
+        { type: "audio", format: "wav", data: "AQID", text: "sound" }, { type: "text", text: "a".repeat(190_000) },
+      ] }];
+      await adapter.runTurn!(request, {}, e => events.push(e));
+      const prompt = JSON.stringify(h.record.framesBySpawn[1]!.find(f => f.method === "session/prompt")?.params);
+      expect(prompt.includes('"type":"audio"')).toBe(true);
+      expect(prompt.length).toBeGreaterThan(190_000);
       expect(h.record.spawnArgs[1]).toEqual([...CURSOR_ACP_DEFAULT_ARGS]);
-      const init = h.record.framesBySpawn[1]!.find(f => f.method === "initialize") as {
-        params: { clientCapabilities: unknown };
-      };
+      const init = h.record.framesBySpawn[1]!.find(f => f.method === "initialize") as { params: { clientCapabilities: unknown } };
       expect(init.params.clientCapabilities).toEqual({ _meta: { parameterizedModelPicker: true, subagents: {} } });
       expect(h.record.framesBySpawn[1]!.some(f => f.method === "session/set_mode")).toBe(true);
 
@@ -656,6 +642,7 @@ describe("cursor-acp adapter end-to-end", () => {
         {},
         e => events.push(e),
       );
+      expect(h.record.framesBySpawn[1]!.some(frame => frame.method === "session/cancel")).toBe(true);
       const start = events.find(e => e.type === "tool_call_start");
       const delta = events.find(e => e.type === "tool_call_delta");
       expect(start).toMatchObject({ type: "tool_call_start", name: "read_file" });
@@ -788,6 +775,8 @@ describe("cursor-acp adapter end-to-end", () => {
       const discovered = await discoverCursorAcpModels(PROVIDER, okHarness.deps);
       expect(discovered.ok).toBe(true);
       if (discovered.ok) {
+        expect(discovered.models.map(m => m.inputModalities)).toEqual([["text", "image", "audio"], ["text", "image", "audio"]]);
+        expect(okHarness.record.framesBySpawn.at(-1)!.map(frame => frame.method)).toEqual(["initialize"]);
         expect(discovered.version).toBe("2026.12.01");
         expect(discovered.models.map(m => m.id)).toEqual(["claude-4.5-sonnet", "gpt-5"]);
         expect(discovered.auth).toEqual({ status: "authenticated", email: "dev@cursor.test" });
@@ -818,8 +807,10 @@ describe("cursor-acp adapter end-to-end", () => {
     }
 
     clearCursorVersionCacheForTests();
-    const wsFailHarness = createFakeCursorHarness({ scenario: "normal" });
+    const wsFailHarness = createFakeCursorHarness({ scenario: "normal", image: false, audio: false });
     try {
+      const textOnly = await discoverCursorAcpModels(PROVIDER, wsFailHarness.deps);
+      expect(textOnly.ok && textOnly.models[0]!.inputModalities).toEqual(["text"]);
       const wsFail = await discoverCursorAcpModels(PROVIDER, {
         ...wsFailHarness.deps,
         createWorkspace: async () => { throw new Error("ENOENT tmpdir"); },
@@ -1038,6 +1029,11 @@ describe("cursor-acp adapter end-to-end", () => {
       const sessionNew = hNone.record.framesBySpawn[1]!.find(f => f.method === "session/new") as { params: { mcpServers: unknown[] } };
       expect(sessionNew.params.mcpServers).toEqual([]);
       expect(events.some(e => e.type === "tool_call_start")).toBe(false);
+      const forced = makeParsed({ options: { toolChoice: "required" } });
+      forced.context.tools = [{ name: "read_file", description: "Read", parameters: { type: "object" } }];
+      await adapter.runTurn!(forced, {}, e => events.push(e));
+      expect(events.at(-1)).toMatchObject({ type: "error", code: "required_tool_contract_unsatisfied" });
+      expect(isProxyError(events.at(-1)!)).toBe(true);
     } finally {
       hNone.cleanup();
     }
@@ -1060,7 +1056,9 @@ describe("cursor-acp adapter end-to-end", () => {
         e => events.push(e),
       );
       const starts = events.filter(e => e.type === "tool_call_start");
-      expect(starts).toHaveLength(1);
+      expect(starts).toHaveLength(2);
+      expect(events.filter(e => e.type === "tool_call_delta").map(e => JSON.parse(e.arguments).path))
+        .toEqual(["src/index.ts", "cancelled.ts"]);
     } finally {
       hSib.cleanup();
     }

@@ -371,7 +371,7 @@ describe("Chat refusal collection and native serialization", () => {
     const translatorBudget = createTestTranslatorBudget();
     const collectorBudget = createTestTranslatorBudget({ maxTurnBytes: 100 });
     let cancelled = 0;
-    const stream = translated([refusalDelta("fixture"), event("response.heartbeat")], translatorBudget,
+    const stream = translated([refusalDelta("fixture"), event("response.created")], translatorBudget,
       () => { cancelled++; }, false);
     await expect(collectChatCompletion(stream, model, collectorBudget))
       .rejects.toMatchObject({ code: "translation_buffer_limit" });

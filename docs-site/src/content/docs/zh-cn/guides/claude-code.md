@@ -542,7 +542,7 @@ role；`tool_result` 缺少 `tool_use_id`；`tool_use` 缺少 id/name；指定�
 | 终止事件 | `message_delta` → `message_stop` |
 | 在终止事件前 EOF | 502 风格的 `api_error` |
 
-**停止原因映射：**`completed` → `tool_use`（如果有工具调用）或 `end_turn`；
+**停止原因映射：**`completed` → `tool_use`（如果有客户端 `tool_use` 块）、`refusal`（如果上游返回了拒绝文本，[详情](/reference/proxy-formats/#post-v1messages-and-count_tokens)）或 `end_turn`；
 `incomplete/max_output_tokens` → `max_tokens`；`incomplete/content_filter` → `refusal`。
 
 **错误分类：**400 `invalid_request_error`、401 `authentication_error`、

@@ -8,7 +8,11 @@ import { SendBudgetExhaustedError } from "../../lib/upstream-retry";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig, OcxUsage } from "../../types";
 import type { AttemptRecoveryKind } from "../../usage/telemetry-contract";
 import type { IncomingMeta } from "../base";
+import type { AcpAccountSwitchGuard } from "../acp-core/account-switch";
+import { acpAgentSupportsHttpMcp, openAcpToolBridge, type AcpToolBridge } from "../acp-core/parked-mcp";
+import { agyToolPermission, parkAgyTools } from "./parked-tools";
 import type { AcpToolBatcher } from "../acp-core/capture-turn";
+import { resolveAcpPromptBudgetBytes } from "../acp-core/budget";
 import { formatJsonRpcErrorCodeSuffix, parseAcpAgentCapabilities } from "../acp-core/framing";
 import { writeJsonRpcFrame, type RawLinePump } from "../acp-core/turn-io";
 import {
@@ -37,10 +41,10 @@ import {
 import type { stageClientTools } from "./client-tools";
 import type { linuxDescendantObserver } from "./descendants";
 import type { AcpInvalidArgumentGate } from "./error-envelope";
-import { AGY_ACP_IDENTITY_URL, agyChangedLogin, agyFailure, agyInvalidRequest, agyQuotaExhausted } from "./errors";
+import { AGY_ACP_IDENTITY_URL, agyChangedLogin, agyFailure, agyInvalidRequest, agyStartupDrop, agyQuotaExhausted } from "./errors";
 import { retryablePromptError } from "./failover";
 import { AGY_IDLE_RESUME_CLARIFICATION, idleReclaimedAgySessions, isFalseServerRestartNotice } from "./idle-resume";
-import type { AcpImageWorkBudget, fitAcpImages } from "./images";
+import type { AcpImageWorkBudget, fitAcpImages } from "../acp-core/images";
 import {
   currentSelection,
   findSelector,
@@ -64,6 +68,7 @@ type AgyStagedTools = Awaited<ReturnType<typeof stageClientTools>>;
 export type AgyCapturedTool = NonNullable<ReturnType<AgyStagedTools["capture"]>>;
 
 export interface AgyTurnParams extends AccountAttempt {
+  guard: AcpAccountSwitchGuard;
   provider: OcxProviderConfig;
   profilesDir?: string;
   clientVersion: string;
@@ -93,12 +98,14 @@ export interface AgyTurnParams extends AccountAttempt {
 
 export interface AgyTurnCtx {
   turn: AgyTurnParams; owner: OcxParsedRequest["_acpResumeOwner"]; profileKey: string; systemKey: string;
+  bridge?: AcpToolBridge; deliveredTools?: boolean;
   child: AgyAcpChild; live?: LiveAgy; resumeFrom?: ResumeFrom; supportsResume: boolean;
   promptIdSent?: JsonRpcId; promptReplied: boolean; startNewSession: () => void;
   outstanding: Map<JsonRpcId, AgyPendingKind>; nextId: number;
   detachTurn: () => void; cancelWaitCleanup: () => void; stopCancelSettlement: () => void;
   settled: boolean; replayAbort: AbortController; replayPreparing: boolean; spawnFailed: boolean;
   stderrState: StderrState; sessionId?: string; systemOnSession: boolean; allowsImage: boolean;
+  allowsAudio: boolean; allowsEmbeddedContext: boolean;
   lastConfigOptions: unknown; configState: AcpConfigOption[]; target?: AcpSelectValue;
   modelSetterPending: boolean; fixedThinking: boolean; prompting: boolean;
   provisionalUsage?: OcxUsage; promptReplyUsage?: OcxUsage;
@@ -190,22 +197,32 @@ function afterModelSelected(ctx: AgyTurnCtx): void {
   sendAgyPrompt(ctx);
 }
 
+export function listenForAgyTools(ctx: AgyTurnCtx): void {
+  ctx.bridge?.setBatchHandler(calls => {
+    if (ctx.settled || !ctx.prompting || ctx.turn.incoming.abortSignal?.aborted) return;
+    if (checkSelectedModel(ctx) && checkSelectedThinking(ctx)) parkAgyTools(ctx, calls);
+  });
+}
+
 function sendAgyPrompt(ctx: AgyTurnCtx): void {
   if (ctx.settled || !checkSelectedModel(ctx) || !checkSelectedThinking(ctx)) return;
   const { turn } = ctx;
   const refuse = (error: unknown): void => ctx.finish(undefined, false, { error });
   try {
     const mode = ctx.resumeFrom ? "resume-delta" : "full-replay";
+    const resumeMode = ctx.resumeFrom ? (ctx.live ? "live-resume" : "cold-resume") : "full-replay";
+    debugProviderDiagnostic("agy-acp", "session", { resumeMode, ...(!ctx.owner ? { missReason: "no_owner" } : {}) });
     const logBudget = (stats: AcpPromptStats) => debugProviderDiagnostic("agy-acp", "prompt-budget", { ...stats });
     const logDelivery = (stats: AcpPromptStats) => debugProviderDiagnostic("agy-acp", "prompt-delivery", { mode, ...stats });
     const resumePrefix = ctx.resumeFrom ? ctx.idleResumeClarification : undefined;
     ctx.idleResumeClarification = undefined;
+    const options = {
+      budgetBytes: resolveAcpPromptBudgetBytes(turn.provider, turn.parsed.modelId),
+      allowImages: ctx.allowsImage, allowAudio: ctx.allowsAudio, allowEmbeddedContext: ctx.allowsEmbeddedContext,
+    };
     const prompt = ctx.resumeFrom
-      ? acpPromptBlocks(ctx.resumeFrom.delta, false, resumePrefix, logBudget, logDelivery)
-      : acpPromptBlocks(turn.prompt!, !ctx.systemOnSession, ctx.systemOnSession ? undefined : turn.tools.instruction, logBudget, logDelivery);
-    if (!ctx.allowsImage && prompt.some(block => block.type === "image")) {
-      return ctx.finish(agyInvalidRequest("unsupported_input_modality", "This ACP session did not advertise image input."));
-    }
+      ? acpPromptBlocks(ctx.resumeFrom.delta, false, resumePrefix, logBudget, logDelivery, options)
+      : acpPromptBlocks(turn.prompt!, !ctx.systemOnSession, ctx.systemOnSession ? undefined : turn.tools.instruction, logBudget, logDelivery, options);
     const promptId = ctx.nextId++;
     ctx.promptIdSent = promptId;
     const promptLine = `${JSON.stringify(sessionPromptFrame(promptId, ctx.sessionId!, prompt))}\n`;
@@ -231,6 +248,8 @@ function sendAgyPrompt(ctx: AgyTurnCtx): void {
         const ordinal = ++turn.sent.count;
         turn.incoming.onPhysicalSend?.(ordinal > 1 && turn.recovery ? { ordinal, recovery: turn.recovery } : { ordinal });
         ctx.outstanding.set(promptId, "prompt");
+        ctx.bridge?.failPending("The previous prompt has finished.");
+        listenForAgyTools(ctx);
         stdin.write(promptLine);
       } catch (error) {
         refuse(error);
@@ -292,15 +311,22 @@ function onAgyInitializeReply(ctx: AgyTurnCtx, r: Record<string, unknown>): void
   if (r.protocolVersion !== 1) return failAgyTurn(ctx, "agy_acp_protocol", "initialize: unsupported protocol version");
   const caps = parseAcpAgentCapabilities(r.agentCapabilities);
   ctx.allowsImage = caps.allowsImage === true;
+  ctx.allowsAudio = caps.allowsAudio === true;
+  ctx.allowsEmbeddedContext = caps.allowsEmbeddedContext === true;
   ctx.supportsResume = caps.supportsResume;
+  if (ctx.owner && !ctx.owner.signal.aborted && ctx.turn.tools.http.tools.length && acpAgentSupportsHttpMcp(r.agentCapabilities)) {
+    try { ctx.bridge = openAcpToolBridge(ctx.turn.tools.http); }
+    catch { debugProviderDiagnostic("agy-acp", "tool-bridge", { mode: "stdio" }); }
+  }
+  const servers = ctx.bridge ? [ctx.bridge.mcpServer] : ctx.turn.tools.servers;
   const systemMode = detectAcpSystemPromptMode(r.agentCapabilities);
   const system = [acpSystemText(ctx.turn.parsed), ctx.turn.tools.instruction].filter(Boolean).join("\n\n");
   ctx.systemOnSession = Boolean(system) && systemMode !== undefined;
   ctx.startNewSession = () => sendAgyRequest(ctx, "session/new", id =>
-    sessionNewFrame(id, ctx.turn.workspace.dir, ctx.systemOnSession ? system : undefined, ctx.turn.tools.servers, systemMode, ctx.turn.version, RESTRICT_LOCAL_BUILTINS),
+    sessionNewFrame(id, ctx.turn.workspace.dir, ctx.systemOnSession ? system : undefined, servers, systemMode, ctx.turn.version, RESTRICT_LOCAL_BUILTINS),
   );
   if (ctx.resumeFrom && ctx.supportsResume) {
-    sendAgyRequest(ctx, "session/resume", id => sessionResumeFrame(id, ctx.resumeFrom!.sessionId, ctx.turn.workspace.dir, ctx.turn.tools.servers, ctx.turn.version, RESTRICT_LOCAL_BUILTINS));
+    sendAgyRequest(ctx, "session/resume", id => sessionResumeFrame(id, ctx.resumeFrom!.sessionId, ctx.turn.workspace.dir, servers, ctx.turn.version, RESTRICT_LOCAL_BUILTINS));
   } else if (ctx.resumeFrom) startFullAgyReplay(ctx);
   else ctx.startNewSession();
 }
@@ -382,9 +408,12 @@ function onAgyErrorReply(
     return ctx.finish({ ...agyFailure("agy_acp_protocol", "corrupted thinking signature; session retired"), retryable: true });
   }
   if (recovery?.kind === "quota_exhausted") return ctx.finish(agyQuotaExhausted(recovery.resetAt));
-  if (recovery && (recovery.kind === "transient_transport_drop" || recovery.kind === "overloaded")) {
+  const invalidRpc = error.code === -32600 || error.code === -32601 || error.code === -32602 || error.code === -32700;
+  if (!invalidRpc && recovery && (recovery.kind === "transient_transport_drop" || recovery.kind === "overloaded")) {
+    if ((kind === "initialize" || kind === "session/new") && !ctx.turn.sent.count) return ctx.finish(agyStartupDrop());
     const overloaded = recovery.kind === "overloaded";
     const ev = { ...agyFailure("agy_acp_protocol", overloaded ? "upstream overloaded" : "transient transport drop"), retryable: true };
+    if (ctx.deliveredTools) return ctx.finish({ ...ev, retryable: false });
     return ctx.finish(kind === "prompt" ? retryablePromptError(ev, overloaded ? "transient-5xx" : "connection-reset") : ev);
   }
   failAgyTurn(ctx, "agy_acp_protocol", `${kind} failed${formatJsonRpcErrorCodeSuffix(error.code)}`);
@@ -412,17 +441,26 @@ export function onAgyReply(
   onAgyPromptReply(ctx, r);
 }
 
+function answerAgyRequest(ctx: AgyTurnCtx, frame: Extract<ReturnType<typeof classifyFrame>, { kind: "request" }>): void {
+  const params = frame.params as { sessionId?: unknown; toolCall?: unknown } | undefined;
+  if (ctx.bridge && frame.method === "session/request_permission") {
+    const active = ctx.prompting && ctx.owner && !ctx.owner.signal.aborted && ctx.turn.sameLogin();
+    const reply = agyToolPermission(frame.id, params, active ? ctx.sessionId : undefined, ctx.bridge, ctx.turn.tools);
+    if (ctx.prompting && params?.sessionId === ctx.sessionId && (reply.result as { outcome: { outcome: string } }).outcome.outcome === "cancelled") {
+      ctx.refusedBuiltinPermission = true;
+    }
+    return sendAgyFrame(ctx, reply);
+  }
+  sendAgyFrame(ctx, frame.method === "session/request_permission" ? permissionCancelledFrame(frame.id) : methodNotFoundFrame(frame.id));
+  if (frame.method === "session/request_permission" && ctx.sessionId && params?.sessionId === ctx.sessionId) {
+    if (!ctx.batcher.captureCall(params.toolCall, true) && ctx.prompting) ctx.refusedBuiltinPermission = true;
+  }
+}
+
 export function handleAgyFrame(ctx: AgyTurnCtx, raw: unknown): void {
   const frame = classifyFrame(raw);
   if (frame.kind === "invalid") return failAgyTurn(ctx, "agy_acp_protocol", "malformed frame");
-  if (frame.kind === "request") {
-    const params = frame.params as { sessionId?: unknown; toolCall?: unknown } | undefined;
-    sendAgyFrame(ctx, frame.method === "session/request_permission" ? permissionCancelledFrame(frame.id) : methodNotFoundFrame(frame.id));
-    if (frame.method === "session/request_permission" && ctx.sessionId && params?.sessionId === ctx.sessionId) {
-      if (!ctx.batcher.captureCall(params.toolCall, true) && ctx.prompting) ctx.refusedBuiltinPermission = true;
-    }
-    return;
-  }
+  if (frame.kind === "request") return answerAgyRequest(ctx, frame);
   if (frame.kind === "response") {
     const kind = ctx.outstanding.get(frame.id);
     if (!kind) return failAgyTurn(ctx, "agy_acp_protocol", "unexpected reply");
@@ -450,7 +488,7 @@ export function handleAgyFrame(ctx: AgyTurnCtx, raw: unknown): void {
   if (ctx.suppressFalseRestartNotice && isFalseServerRestartNotice(update)) return;
   if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
     ctx.invalidEnvelope.flush();
-    if (ctx.batcher.captureCall(update)) return;
+    if (!ctx.bridge && ctx.batcher.captureCall(update)) return;
   }
   for (const event of acpUpdateToEvents(update)) {
     if (event.type !== "text_delta" && event.type !== "thinking_delta") { ctx.turn.emit(event); continue; }

@@ -69,6 +69,7 @@ function noProxyList(...values: Array<string | string[] | undefined>): string | 
 interface VibeAcpEnvOptions {
   /** Private isolated profile directory for named multi-account profiles (`VIBE_HOME` + file/non-keyring store + XDG). */
   profileDir?: string;
+  clientTools?: boolean;
 }
 
 export function vibeAcpEnv(
@@ -95,7 +96,7 @@ export function vibeAcpEnv(
     if (bypass) { env.NO_PROXY = bypass; env.no_proxy = bypass; }
   } else if (route.kind === "inherit") {
     for (const key of PROXY_KEYS) inherit(key);
-    const bypass = noProxyList(hostEnv.NO_PROXY, hostEnv.no_proxy, providerNoProxy);
+    const bypass = noProxyList(hostEnv.NO_PROXY, hostEnv.no_proxy, providerNoProxy, options.clientTools ? [...LOOPBACK_NO_PROXY] : undefined);
     if (bypass) for (const key of NO_PROXY_KEYS) env[key] = bypass;
   }
   env.TMPDIR = workspace.tmp;

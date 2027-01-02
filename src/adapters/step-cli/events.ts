@@ -1,8 +1,11 @@
+import { REQUIRED_TOOL_CONTRACT_CODE } from "../../lib/errors";
+import { refusal } from "./errors";
 import type { AdapterEvent } from "../../types";
 import type { StepSessionEvent } from "./session";
 import type { StepConversationSession } from "./session-pool";
 import { asRecord, continuationFor, toUsage } from "./projection";
 import {
+  activeQueryContext,
   assistantUsage,
   currentQuery,
   currentTurn,
@@ -13,7 +16,38 @@ import {
 import { resolveStepToolName } from "./tool-bridge";
 import type { StepFrame } from "./stdio-frames";
 
+function ownsCallback(session: StepConversationSession, frame: StepFrame, queryId: string | undefined): boolean {
+  const payload = asRecord(frame.payload);
+  // The SDK host sends a sessionId and allocates req_<n> and q_<n> from the same counter.
+  // A callback from before this query cannot acquire it, even though SDK callbacks omit queryId.
+  const requestSerial = /^req_(\d+)$/.exec(frame.id)?.[1];
+  const querySerial = queryId && /^q_(\d+)$/.exec(queryId)?.[1];
+  return queryId !== undefined && currentQuery(session) === queryId
+    && session.sessionId !== undefined && frame.sessionId === session.sessionId
+    && (payload.queryId === undefined || payload.queryId === queryId)
+    && requestSerial !== undefined && querySerial !== undefined
+    && Number.isSafeInteger(Number(requestSerial)) && Number.isSafeInteger(Number(querySerial))
+    && Number(requestSerial) > Number(querySerial);
+}
+
 /** What the CLI says, and what this peer owes it in return. */
+
+function tryHoldLateToolInvoke(session: StepConversationSession, frame: StepFrame): boolean {
+  const active = activeQueryContext(session);
+  if (!active || !ownsCallback(session, frame, active.queryId)) return false;
+  const invoke = (frame.payload ?? {}) as { input?: unknown; toolUseId?: string; serverName?: string; toolName?: string };
+  const serverName = typeof invoke.serverName === "string" ? invoke.serverName : "";
+  const bareName = typeof invoke.toolName === "string" ? invoke.toolName : "";
+  const wireName = serverName && bareName ? `${serverName}__${bareName}` : bareName;
+  const resolved = resolveStepToolName(wireName, active.emittedNames);
+  if (!resolved) return false;
+  const callId = typeof invoke.toolUseId === "string" && invoke.toolUseId.length > 0 ? invoke.toolUseId : `call_${frame.id}`;
+  if (active.seenCallIds.has(callId) || active.lateCalls.some(call => call.callId === callId)) return false;
+  active.seenCallIds.add(callId);
+  active.pool.rememberHeldTool(active.ref, { frameId: frame.id, callId, queryId: active.queryId, catalogKey: active.catalogKey });
+  active.lateCalls.push({ callId, name: resolved, input: asRecord(invoke.input) });
+  return true;
+}
 
 /** A reverse request the CLI is waiting on this peer to answer. */
 /**
@@ -25,16 +59,7 @@ export function handleReverseRequest(session: StepConversationSession, frame: St
   const expired = payload.__expired === true;
   const turn = currentTurn(session);
   const queryId = turn?.queryId;
-  // The SDK host sends a sessionId and allocates req_<n> and q_<n> from the same counter.
-  // A callback from before this query cannot acquire it, even though SDK callbacks omit queryId.
-  const requestSerial = /^req_(\d+)$/.exec(frame.id)?.[1];
-  const querySerial = queryId && /^q_(\d+)$/.exec(queryId)?.[1];
-  const ownsQuery = queryId !== undefined && currentQuery(session) === queryId
-    && session.sessionId !== undefined && frame.sessionId === session.sessionId
-    && (payload.queryId === undefined || payload.queryId === queryId)
-    && requestSerial !== undefined && querySerial !== undefined
-    && Number.isSafeInteger(Number(requestSerial)) && Number.isSafeInteger(Number(querySerial))
-    && Number(requestSerial) > Number(querySerial);
+  const ownsQuery = ownsCallback(session, frame, queryId);
 
   if (expired) {
     // The hold elapsed, so the client can never answer this call. Refuse it so StepCode stops waiting
@@ -54,6 +79,15 @@ export function handleReverseRequest(session: StepConversationSession, frame: St
     const toolName = typeof payload.toolName === "string" ? payload.toolName : "";
     if (ownsQuery && turn && resolveStepToolName(toolName, turn.emittedNames)) session.allowPermission(frame);
     else session.denyPermission(frame, "No active query owns this declared tool permission.");
+    return;
+  }
+
+  if (frame.method === "sdk_tool.invoke" && !turn) {
+    if (tryHoldLateToolInvoke(session, frame)) return;
+    session.refuseToolCall(
+      frame,
+      "OpenCodex is not expecting a tool call for this conversation right now, so it was not executed.",
+    );
     return;
   }
 
@@ -95,17 +129,25 @@ export function handleReverseRequest(session: StepConversationSession, frame: St
       typeof payload.toolUseId === "string" && payload.toolUseId.length > 0
         ? payload.toolUseId
         : `call_${frame.id}`;
+    const active = activeQueryContext(session);
+    if (turn.batch?.ids.has(callId) || active?.seenCallIds.has(callId)) {
+      session.refuseToolCall(frame, "Duplicate StepCode tool call ID.");
+      return;
+    }
+    active?.seenCallIds.add(callId);
     turn.pool.rememberHeldTool(turn.ref, { frameId: frame.id, callId, queryId: queryId!, catalogKey: turn.catalogKey });
     turn.emit({ type: "tool_call_start", id: callId, name: resolved });
     turn.emit({ type: "tool_call_delta", arguments: JSON.stringify(asRecord(payload.input)) });
     turn.emit({ type: "tool_call_end" });
-    turn.emit({
-      type: "done",
-      stopReason: "tool_use",
-      providerState: continuationFor(turn.ref, session.sessionId),
-    });
-    endTurn(session);
-    turn.settle();
+    const ids = turn.batch?.ids ?? new Set<string>();
+    ids.add(callId);
+    clearTimeout(turn.batch?.timer);
+    turn.batch = { ids, timer: setTimeout(() => {
+      if (currentTurn(session) !== turn) return;
+      endTurn(session);
+      turn.emit({ type: "done", stopReason: "tool_use", providerState: continuationFor(turn.ref, session.sessionId) });
+      turn.settle();
+    }, 15) };
     return;
   }
 
@@ -153,8 +195,16 @@ export function handleRuntimeEvent(session: StepConversationSession, frame: Step
   }
 
   if (type === "status" && (message.status === "turn_complete" || message.status === "done")) {
+    if (turn.batch) {
+      endTurn(session);
+      turn.emit({ type: "done", stopReason: "tool_use", providerState: continuationFor(turn.ref, session.sessionId) });
+      turn.settle();
+      return;
+    }
     const usage = assistantUsage(session);
-    turn.emit({
+    if (turn.requireToolCall) {
+      turn.emit(refusal("StepCode did not return the required tool call.", 400, REQUIRED_TOOL_CONTRACT_CODE, "upstream_error"));
+    } else turn.emit({
       type: "done",
       ...(usage ? { usage } : {}),
       stopReason: "stop",

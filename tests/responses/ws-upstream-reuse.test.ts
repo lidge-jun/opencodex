@@ -1,8 +1,11 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { codexWsUpstreamFetch } from "../../src/server/responses/ws-upstream";
 import { runOptionalShutdownHooks } from "../../src/lib/optional-shutdown-hooks";
 import { CodexWsPool, codexWsPool } from "../../src/server/responses/codex-ws-pool";
 import { prepareCodexWsRequest } from "../../src/server/responses/codex-ws-request";
+import { setCodexWsIncrementalUpload } from "../../src/server/responses/codex-ws-incremental";
+import { setCodexWsReuseAcrossTurns } from "../../src/config/codex-ws-reuse-setting";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
 import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
 import { withTestTranslatorBudget } from "../helpers/translator-budget";
 
@@ -338,4 +341,145 @@ test("a changed Lite identity retires the legacy socket and reuses the new one",
     (frame.client_metadata as Record<string, string>)[liteKey]))).toEqual([["true"], ["false", "false"]]);
   expect(Socket.all.flatMap(socket => socket.frames).every(frame => frame.model === rawBody.model)).toBe(true);
   expect(JSON.stringify(rawBody)).toBe(before);
+});
+
+test("WS upstream avoids redundant JSON.parse calls across providerFetch, pool identity and incremental planning", async () => {
+  setCodexWsIncrementalUpload(true);
+  setCodexWsReuseAcrossTurns(true);
+  try {
+    const provider = { adapter: "openai-responses", baseUrl: URL } as const;
+    const fetcher = providerFetch(provider, "1.4.4", { providerName: "openai", codexWsCaller: "principal:parse-check" });
+    const reqInit: RequestInit = {
+      method: "POST",
+      headers: {
+        authorization: "Bearer fixture-token", "chatgpt-account-id": "fixture-account",
+        "thread-id": "thread-parse", "x-client-request-id": "req-1",
+      },
+      body: JSON.stringify({
+        model: "fixture-model", stream: true,
+        input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "X".repeat(64 * 1024) }] }],
+        client_metadata: { thread_id: "thread-parse", turn_id: "turn-1" },
+      }),
+    };
+    const originalParse = JSON.parse;
+    const parseSpy = spyOn(JSON, "parse");
+    let largeParses = 0;
+    parseSpy.mockImplementation(((text: string, reviver?: unknown) => {
+      if (typeof text === "string" && text.length > 32 * 1024) largeParses += 1;
+      return originalParse(text, reviver as never);
+    }) as typeof JSON.parse);
+    try {
+      // Prevent mock Socket.send from calling JSON.parse on the outbound frame.
+      const prevSend = Socket.prototype.send;
+      Socket.prototype.send = function () { this.complete(); };
+      try {
+        expect(await (await fetcher(URL, reqInit)).text()).toContain("response.completed");
+      } finally { Socket.prototype.send = prevSend; }
+      expect(largeParses).toBe(1);
+    } finally { parseSpy.mockRestore(); }
+  } finally {
+    setCodexWsIncrementalUpload(false);
+    setCodexWsReuseAcrossTurns(false);
+  }
+});
+
+test("WS upstream releases large non-delta and post-recovery frames while stream stays open", async () => {
+  setCodexWsIncrementalUpload(true);
+  setCodexWsReuseAcrossTurns(true);
+  class LeanSocket extends EventTarget {
+    static all: LeanSocket[] = [];
+    static onSend: (socket: LeanSocket, bytes: number) => void = () => {};
+    readyState = 0;
+    sentBytes: number[] = [];
+    constructor() {
+      super();
+      LeanSocket.all.push(this);
+      queueMicrotask(() => {
+        if (this.readyState === 0) {
+          this.dispatchEvent(new MessageEvent("handshake", { data: { statusCode: 101,
+            rawHeaders: ["x-codex-websocket-max-message-bytes", String(64 * 1024 * 1024)] } }));
+          this.readyState = 1;
+          this.dispatchEvent(new Event("open"));
+        }
+      });
+    }
+    send(text: string) {
+      const bytes = Buffer.byteLength(text, "utf8");
+      this.sentBytes.push(bytes);
+      LeanSocket.onSend(this, bytes);
+    }
+    emit(payload: Record<string, unknown>) {
+      this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(payload) }));
+    }
+    close() { if (this.readyState === 3) return; this.readyState = 3; this.dispatchEvent(new Event("close")); }
+    ref() {}
+    unref() {}
+  }
+  globalThis.WebSocket = LeanSocket as unknown as typeof WebSocket;
+  const PAYLOAD_BYTES = 24 * 1024 * 1024;
+  const buildLargeInit = (tag: string, extra?: Record<string, unknown>): RequestInit => {
+    const img = { type: "input_image", image_url: "data:image/png;base64," + tag.repeat(PAYLOAD_BYTES) };
+    const input: unknown[] = [{ type: "message", role: "user", content: [img] }];
+    if (extra) input.push({ type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] }, extra);
+    return {
+      method: "POST",
+      headers: { authorization: "Bearer fixture-token", "chatgpt-account-id": "fixture-account", "thread-id": "thread-gc" },
+      body: JSON.stringify({ model: "fixture-model", stream: true, input, client_metadata: { thread_id: "thread-gc", turn_id: "turn-gc" } }),
+    };
+  };
+  const gcHeap = () => { Bun.gc(true); Bun.gc(true); return process.memoryUsage().heapUsed; };
+  try {
+    // 1. Non-delta cold create held open after response.created: frame must be reclaimable before completion.
+    const baseline = gcHeap();
+    let heldResponse: Response | undefined;
+    LeanSocket.onSend = socket => queueMicrotask(() => {
+      socket.emit({ type: "response.created", response: { id: "resp-cold-1" } });
+    });
+    {
+      let reqInit: RequestInit | undefined = buildLargeInit("A");
+      heldResponse = await codexWsUpstreamFetch(URL, reqInit, fallback, "1.4.4",
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "principal:gc");
+      reqInit = undefined;
+    }
+    await Promise.resolve();
+    const heapWhileColdOpen = gcHeap();
+    expect(heapWhileColdOpen - baseline).toBeLessThan(12 * 1024 * 1024);
+    LeanSocket.all[0]!.emit({
+      type: "response.completed",
+      response: { id: "resp-cold-1", status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] }] },
+    });
+    await heldResponse!.text();
+    heldResponse = undefined;
+
+    // 2. Delta create that hits previous_response_not_found and resends the full 24 MiB frame:
+    // once recovery commits, the resent full frame must also be reclaimable while stream stays open.
+    const beforeRecovery = gcHeap();
+    let recoveryStep = 0;
+    LeanSocket.onSend = socket => queueMicrotask(() => {
+      recoveryStep += 1;
+      if (recoveryStep === 1) {
+        socket.emit({ type: "error", status: 400, error: { type: "invalid_request_error", code: "previous_response_not_found", message: "missing" } });
+      } else {
+        socket.emit({ type: "response.created", response: { id: "resp-rec-2" } });
+      }
+    });
+    {
+      let reqInit: RequestInit | undefined = buildLargeInit("A", { type: "message", role: "user", content: [{ type: "input_text", text: "next" }] });
+      heldResponse = await codexWsUpstreamFetch(URL, reqInit, fallback, "1.4.4",
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "principal:gc");
+      reqInit = undefined;
+    }
+    await Promise.resolve();
+    expect(LeanSocket.all[0]!.sentBytes).toHaveLength(3);
+    expect(LeanSocket.all[0]!.sentBytes[1]).toBeLessThan(4096);
+    expect(LeanSocket.all[0]!.sentBytes[2]).toBeGreaterThan(PAYLOAD_BYTES);
+    const heapWhileRecoveryOpen = gcHeap();
+    expect(heapWhileRecoveryOpen - beforeRecovery).toBeLessThan(12 * 1024 * 1024);
+    LeanSocket.all[0]!.emit({ type: "response.completed", response: { id: "resp-rec-2", status: "completed", output: [] } });
+    await heldResponse!.text();
+  } finally {
+    codexWsPool.dispose();
+    setCodexWsIncrementalUpload(false);
+    setCodexWsReuseAcrossTurns(false);
+  }
 });

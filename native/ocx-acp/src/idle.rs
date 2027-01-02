@@ -177,10 +177,10 @@ impl IdleStdoutMonitor {
         if let Some(tx) = self.stop_tx.take() {
             let _ = tx.send(());
         }
-        let Some(mut handle) = self.handle.take() else {
+        let Some(handle) = self.handle.as_mut() else {
             return poisoned_claim();
         };
-        match tokio::time::timeout(IDLE_CLAIM_TIMEOUT, &mut handle).await {
+        match tokio::time::timeout(IDLE_CLAIM_TIMEOUT, &mut *handle).await {
             Ok(joined) => joined.unwrap_or_else(|_| poisoned_claim()),
             Err(_) => {
                 handle.abort();

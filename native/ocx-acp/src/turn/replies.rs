@@ -39,6 +39,7 @@ impl TurnState<'_> {
             ));
         }
         let caps = res_obj.and_then(|o| o.get("agentCapabilities"));
+        self.input.prompt_capabilities = crate::parse_prompt_capabilities(caps);
         let resume_cap = caps
             .and_then(Value::as_object)
             .and_then(|c| c.get("sessionCapabilities"))
@@ -160,8 +161,7 @@ impl TurnState<'_> {
             .clone()
             .ok_or_else(|| AcpError::failure(AcpFailureCode::Protocol, None))?;
         let is_resumed = self.delta_messages.is_some();
-        let prompt_text = self.build_prompt_text(is_resumed);
-        self.send_prompt(writer, &sid, &prompt_text).await
+        self.send_prompt(writer, &sid, is_resumed).await
     }
 
     pub(super) fn on_prompt_reply(
@@ -173,6 +173,15 @@ impl TurnState<'_> {
         let stop = res_obj
             .and_then(|o| o.get("stopReason"))
             .and_then(Value::as_str);
+        if let Some(deadline) = self.capture_deadline
+            && matches!(stop, Some("cancelled" | "end_turn"))
+        {
+            self.provisional_usage = reply_usage;
+            self.capture_deadline = Some(
+                deadline.min(tokio::time::Instant::now() + std::time::Duration::from_millis(25)),
+            );
+            return Ok(());
+        }
         match acp_terminal(stop, false) {
             AcpTerminal::Done { max_tokens } => {
                 self.stop_outcome = Some((
@@ -192,7 +201,10 @@ impl TurnState<'_> {
             AcpTerminal::Aborted => Err(AcpError::Cancelled {
                 child_pid: Some(self.input.child_pid),
             }),
-            AcpTerminal::Error(code) => Err(AcpError::failure(code, None)),
+            AcpTerminal::Error(code) => {
+                self.provisional_usage = reply_usage;
+                Err(AcpError::failure(code, None))
+            }
         }
     }
 
@@ -207,7 +219,12 @@ impl TurnState<'_> {
             None
         };
         let cwd = self.input.workspace_dir.to_string_lossy();
-        let frame = session_new_frame(&id, &cwd, sys, self.system_mode, RESTRICT_LOCAL_BUILTINS);
+        let mut frame =
+            session_new_frame(&id, &cwd, sys, self.system_mode, RESTRICT_LOCAL_BUILTINS);
+        if let Some(capture) = &self.input.capture {
+            let server = capture.stage(self.input.workspace_dir, self.input.capture_binary)?;
+            frame["params"]["mcpServers"] = Value::Array(vec![server]);
+        }
         writer.write_frame(&frame).await?;
         self.pending = Some((id, PendingKind::SessionNew));
         Ok(())

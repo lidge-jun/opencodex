@@ -9,6 +9,7 @@ import type { IncomingMeta } from "../base";
 import type { AcpToolBatcher } from "../acp-core/capture-turn";
 import { patchAcpConfigOptionValue, patchRawAcpConfigOptionValue } from "../acp-core/config-options";
 import { formatJsonRpcErrorCodeSuffix, parseAcpAgentCapabilities } from "../acp-core/framing";
+import { fitAcpImages } from "../acp-core/images";
 import { writeJsonRpcFrame, type RawLinePump } from "../acp-core/turn-io";
 import {
   CURSOR_ACP_IDENTITY_URL,
@@ -65,6 +66,7 @@ export interface CursorTurnParams {
   incoming: IncomingMeta;
   emit: (event: AdapterEvent) => void;
   requested: string;
+  budgetBytes: number;
   systemKey: string;
   toolsKey: string;
   profileKey: string;
@@ -88,6 +90,8 @@ export interface CursorTurnCtx {
   supportsResume: boolean;
   supportsLoad: boolean;
   allowsImage: boolean;
+  allowsAudio: boolean;
+  allowsEmbeddedContext: boolean;
   systemOnSession: boolean;
   sessionId?: string;
   lastConfigOptions: unknown;
@@ -170,16 +174,23 @@ function checkModelBeforePrompt(ctx: CursorTurnCtx): boolean {
 }
 
 function sendCursorPrompt(ctx: CursorTurnCtx): void {
+  void prepareCursorPrompt(ctx);
+}
+
+async function prepareCursorPrompt(ctx: CursorTurnCtx): Promise<void> {
   if (ctx.settled || !checkModelBeforePrompt(ctx)) return;
   const { turn } = ctx;
   const refuse = (error: unknown): void => ctx.finish(undefined, false, { error });
   try {
-    const promptBlocks = ctx.resumeFrom
-      ? buildCursorAcpPromptBlocks(ctx.resumeFrom.delta, false)
-      : buildCursorAcpPromptBlocks(turn.parsed, !ctx.systemOnSession, ctx.systemOnSession ? undefined : turn.tools.instruction);
-    if (!ctx.allowsImage && promptBlocks.some(block => block.type === "image")) {
-      return ctx.finish(cursorInvalidRequest("unsupported_input_modality", "This Cursor ACP session did not advertise image input."));
-    }
+    const source = ctx.resumeFrom?.delta ?? turn.parsed;
+    const fitted = ctx.allowsImage ? await fitAcpImages(source, turn.incoming.abortSignal) : source;
+    if (ctx.settled) return;
+    if (turn.incoming.abortSignal?.aborted) return ctx.onAbort();
+    const includeSystem = !ctx.resumeFrom && !ctx.systemOnSession;
+    const promptBlocks = buildCursorAcpPromptBlocks(
+      fitted, includeSystem, includeSystem ? turn.tools.instruction : undefined, turn.budgetBytes,
+      { allowImages: ctx.allowsImage, allowAudio: ctx.allowsAudio, allowEmbeddedContext: ctx.allowsEmbeddedContext },
+    );
     const promptId = ctx.nextId++;
     ctx.promptIdSent = promptId;
     const promptLine = `${JSON.stringify(sessionPromptFrame(promptId, ctx.sessionId!, promptBlocks))}\n`;
@@ -244,6 +255,8 @@ function onInitializeReply(ctx: CursorTurnCtx, r: Record<string, unknown>): void
   if (grokRefusal) return failCursorTurn(ctx, "cursor_acp_grok_binary", grokRefusal);
   const caps = parseAcpAgentCapabilities(r.agentCapabilities);
   ctx.allowsImage = caps.allowsImage === true;
+  ctx.allowsAudio = caps.allowsAudio === true;
+  ctx.allowsEmbeddedContext = caps.allowsEmbeddedContext === true;
   ctx.supportsResume = caps.supportsResume;
   ctx.supportsLoad = caps.supportsLoad;
   const system = [acpSystemText(ctx.turn.parsed), ctx.turn.tools.instruction].filter(Boolean).join("\n\n");
@@ -321,7 +334,7 @@ function onPromptReply(ctx: CursorTurnCtx, r: Record<string, unknown>): void {
     ctx.batcher.setDeferredOutcome({ kind: "done", stopReason: terminal.stopReason, usage: ctx.promptReplyUsage });
     return;
   }
-  if (ctx.turn.tools.required) return failCursorTurn(ctx, "cursor_acp_protocol", "required client tool was not called");
+  if (ctx.turn.tools.required) return failCursorTurn(ctx, "required_tool_contract_unsatisfied");
   ctx.finish({ type: "done", ...(finalUsage ? { usage: finalUsage } : {}), ...(terminal.stopReason ? { stopReason: terminal.stopReason } : {}) });
 }
 
@@ -429,38 +442,40 @@ export function handleCursorFrame(ctx: CursorTurnCtx, raw: unknown): void {
   handleSessionUpdate(ctx, frame.params as { sessionId?: unknown; update?: Record<string, unknown> } | undefined);
 }
 
-/** Handle frames arriving during post-cancel settlement; Cursor rejects failed or cancelled siblings. */
 export function handlePostCancelFrame(ctx: CursorTurnCtx, frame: Record<string, unknown>): void {
   const params = frame.params as { sessionId?: unknown; toolCall?: Record<string, unknown>; update?: Record<string, unknown> } | undefined;
-  if (frame.method === "session/request_permission" && frame.id !== undefined) {
-    sendCursorFrame(ctx, permissionCancelledFrame(frame.id as JsonRpcId));
-    const permCall = params?.toolCall;
-    const permId = typeof permCall?.toolCallId === "string" ? permCall.toolCallId : undefined;
-    if (permId && !ctx.batcher.rejectedToolCalls.has(permId) && permId !== ctx.batcher.getPending()?.id) {
-      ctx.batcher.permissionCancelledCalls.add(permId);
-      if (!ctx.batcher.batchIds.has(permId)) {
-        const sib = ctx.turn.tools.capture(permCall, true);
-        if (sib) { ctx.batcher.batchIds.add(permId); ctx.batcher.batchTools.push(sib); }
-      }
+  const permission = frame.method === "session/request_permission" && frame.id !== undefined;
+  if (permission) sendCursorFrame(ctx, permissionCancelledFrame(frame.id as JsonRpcId));
+  if (params?.sessionId !== ctx.sessionId && !(permission && params?.sessionId === undefined)) return;
+  if (!permission && frame.method !== "session/update") return;
+  const update = permission ? params?.toolCall : params?.update;
+  if (!update) return;
+  if (!permission && update.sessionUpdate === "config_option_update") {
+    if (parseConfigOptions(update.configOptions)) ctx.lastConfigOptions = update.configOptions;
+    return;
+  }
+  if (!permission && update.sessionUpdate === "usage_update") {
+    ctx.provisionalUsage = mapCursorAcpUsageUpdate(update, ctx.provisionalUsage) ?? ctx.provisionalUsage;
+    ctx.contextCheckpoint = ctx.provisionalUsage?.contextTotalTokens ?? ctx.contextCheckpoint;
+    return;
+  }
+  if (!permission && update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return;
+  const id = update.toolCallId;
+  const { batcher } = ctx;
+  if (typeof id !== "string" || !id || id === batcher.getPending()?.id || batcher.rejectedToolCalls.has(id)) return;
+  if (update.status === "failed") {
+    batcher.rejectedToolCalls.add(id);
+    batcher.permissionCancelledCalls.delete(id);
+    if (batcher.batchIds.delete(id)) {
+      const idx = batcher.batchTools.findIndex(item => item.id === id);
+      if (idx >= 0) batcher.batchTools.splice(idx, 1);
     }
     return;
   }
-  const u = params?.sessionId === ctx.sessionId ? params?.update : undefined;
-  if (u?.sessionUpdate === "config_option_update" && parseConfigOptions(u.configOptions)) {
-    ctx.lastConfigOptions = u.configOptions;
-  }
-  if (!u || (u.sessionUpdate !== "tool_call" && u.sessionUpdate !== "tool_call_update")) return;
-  if (typeof u.toolCallId !== "string" || u.toolCallId === ctx.batcher.getPending()?.id) return;
-  const callId = u.toolCallId;
-  if (u.status === "failed" || (u.status === "cancelled" && !ctx.batcher.permissionCancelledCalls.has(callId))) {
-    ctx.batcher.rejectedToolCalls.add(callId);
-    ctx.batcher.permissionCancelledCalls.delete(callId);
-    if (ctx.batcher.batchIds.delete(callId)) {
-      const idx = ctx.batcher.batchTools.findIndex(item => item.id === callId);
-      if (idx >= 0) ctx.batcher.batchTools.splice(idx, 1);
-    }
-  } else if (!ctx.batcher.batchIds.has(callId) && !ctx.batcher.rejectedToolCalls.has(callId)) {
-    const sib = ctx.turn.tools.capture(u, true);
-    if (sib) { ctx.batcher.batchIds.add(callId); ctx.batcher.batchTools.push(sib); }
+  if (batcher.batchIds.has(id)) return;
+  const sibling = ctx.turn.tools.capture(update, true);
+  if (sibling) {
+    batcher.batchIds.add(id);
+    batcher.batchTools.push(sibling);
   }
 }

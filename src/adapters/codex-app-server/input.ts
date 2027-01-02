@@ -1,5 +1,6 @@
 /** Native `turn/start` input for `codex app-server`. */
-import type { OcxContentPart, OcxMessage, OcxParsedRequest } from "../../types";
+import { resolveAcpPromptBudgetBytes } from "../acp-core/budget";
+import type { OcxContentPart, OcxMessage, OcxParsedRequest, OcxProviderConfig } from "../../types";
 import {
   MAX_APP_SERVER_FRAME_BYTES,
   turnStartRequest,
@@ -11,17 +12,13 @@ import { CODEX_INPUT_REFUSALS, codexTurnRawMediaRefusal } from "./raw-media";
 import { parkedTurns } from "./parked-turn";
 import { dynamicToolsFor, isCodexCallId, MIXED_INPUT_REFUSAL, type DynamicTools } from "./dynamic-tools";
 import {
-  CodexAppServerInputError, modelModalityRefusal, nativeImage, nativeAudio, refuseInput,
-  MAX_CODEX_IMAGES, MAX_CODEX_TOTAL_MEDIA_BYTES, type NativeMedia,
+  CodexAppServerInputError, modelModalityRefusal, CodexMediaBudget, decodedLength, MAX_CODEX_IMAGES, MAX_CODEX_TOTAL_MEDIA_BYTES, refuseInput,
 } from "./media";
 export {
   CodexAppServerInputError, MAX_CODEX_AUDIO_BYTES, MAX_CODEX_IMAGE_BYTES,
 } from "./media";
 
-type Segment = string | NativeMedia;
-
-/** UTF-8 text budget of one turn. History beyond it is dropped oldest first. */
-const MAX_CODEX_PROMPT_BYTES = 180_000;
+type Segment = string | ((media: CodexMediaBudget) => CodexUserInput);
 
 /**
  * The thread id is assigned after the child starts, so the pre-spawn check measures the frame with
@@ -49,26 +46,26 @@ function contentSegments(content: string | readonly OcxContentPart[], user: bool
   if (!Array.isArray(content)) return [];
   return (content as readonly OcxContentPart[]).map((part): Segment => {
     if (part.type === "text") return part.text;
-    if (part.type === "image") return allowImage ? nativeImage(part.imageUrl, part.detail) : refuseInput(CODEX_INPUT_REFUSALS.imageRole);
-    if (part.type === "audio") return user ? nativeAudio(part.data, part.format) : refuseInput(CODEX_INPUT_REFUSALS.audioRole);
-    return refuseInput(CODEX_INPUT_REFUSALS.otherPart);
+    if (part.type === "image") return media => allowImage ? media.image(part.imageUrl, part.detail).input : refuseInput(CODEX_INPUT_REFUSALS.imageRole);
+    if (part.type === "audio") return media => user ? media.audio(part.data, part.format).input : refuseInput(CODEX_INPUT_REFUSALS.audioRole);
+    return () => refuseInput(CODEX_INPUT_REFUSALS.otherPart);
   });
 }
 
-function messageSegments(message: OcxMessage): Segment[] {
+function messageSegments(message: OcxMessage, paired: boolean): Segment[] {
   if (message.role === "assistant") {
     const lines: string[] = [];
     for (const part of message.content) {
       if (part.type === "text") lines.push(part.text);
       else if (part.type === "toolCall") lines.push(`[tool call ${part.name} ${JSON.stringify(part.arguments)}]`);
-      else if (part.type !== "thinking") refuseInput(CODEX_INPUT_REFUSALS.otherPart);
+      else if (part.type !== "thinking") return [() => refuseInput(CODEX_INPUT_REFUSALS.otherPart)];
     }
     return [lines.filter(Boolean).join("\n")];
   }
   if (message.role === "toolResult") {
     return [
       `[tool result ${message.toolName}${message.isError ? " (error)" : ""}]\n`,
-      ...contentSegments(message.content, false, isCodexCallId(message.toolCallId)),
+      ...contentSegments(message.content, false, paired || isCodexCallId(message.toolCallId)),
     ];
   }
   return contentSegments(message.content, message.role === "user");
@@ -108,46 +105,110 @@ function truncateSegments(segments: readonly Segment[], maxBytes: number): Segme
   });
 }
 
-/** Pick the messages that fit the text budget. */
-function retainMessages(rendered: readonly Segment[][], roles: readonly OcxMessage["role"][], maxTextBytes: number): Segment[][] {
-  const newest = rendered.length - 1;
-  const lastUser = roles.lastIndexOf("user");
+interface InputGroup {
+  role: OcxMessage["role"];
+  segments: Segment[];
+  atomic: boolean;
+  images: number;
+  audioBytes: number;
+  members: OcxMessage[];
+}
+
+function groupMessages(messages: readonly OcxMessage[]): InputGroup[] {
+  const groups: InputGroup[] = [];
+  let batch: { group: InputGroup; ids: Set<string> } | undefined;
+  for (const message of messages) {
+    const paired = message.role === "toolResult" && !!batch?.ids.delete(message.toolCallId);
+    const segments = messageSegments(message, paired);
+    if (messages.length > 1 || message.role !== "user") segments.unshift(`${ROLE_LABEL[message.role]}:\n`);
+    const ids = message.role === "assistant" ? message.content.flatMap(part => part.type === "toolCall" ? [part.id] : []) : [];
+    const images = message.role !== "assistant" && typeof message.content !== "string"
+      ? message.content.filter(part => part.type === "image").length : 0;
+    if (batch && (paired || batch.ids.size && (message.role === "developer" || message.role === "assistant"))) {
+      for (const id of ids) batch.ids.add(id);
+      batch.group.images += images;
+      batch.group.members.push(message);
+      for (const segment of [MESSAGE_SEPARATOR, ...segments]) batch.group.segments.push(segment);
+      continue;
+    }
+    const audioBytes = message.role === "user" && Array.isArray(message.content)
+      ? message.content.reduce((sum, part) => part.type === "audio" && typeof part.data === "string"
+        ? sum + decodedLength(part.data.replace(/\s+/g, "")) : sum, 0) : 0;
+    const group = { role: message.role, segments, images, audioBytes, atomic: ids.length > 0, members: [message] };
+    groups.push(group);
+    batch = ids.length ? { group, ids: new Set(ids) } : undefined;
+  }
+  return groups;
+}
+
+function retainMessages(groups: InputGroup[], maxTextBytes: number, selected?: Set<OcxMessage>): Segment[][] {
+  const newest = groups.length - 1;
+  const lastUser = groups.findLastIndex(group => group.role === "user");
   const anchor = lastUser < 0 ? newest : lastUser;
   const kept = new Map<number, Segment[]>();
   let remaining = maxTextBytes;
+  let imageSlots = MAX_CODEX_IMAGES;
+  let audioRoom = MAX_CODEX_TOTAL_MEDIA_BYTES;
   const keep = (index: number, truncate: boolean): boolean => {
-    const segments = rendered[index]!;
+    const { segments, atomic, images, audioBytes } = groups[index]!;
+    if (!truncate && audioBytes > audioRoom) return false;
+    if (images > imageSlots) {
+      if (truncate) refuseInput(CODEX_INPUT_REFUSALS.imageCount);
+      return false;
+    }
     const separator = kept.size > 0 ? MESSAGE_SEPARATOR.length : 0;
     const cost = textBytes(segments) + separator;
     if (cost <= remaining) {
       kept.set(index, segments);
+      imageSlots -= images;
+      audioRoom -= audioBytes;
       remaining -= cost;
       return true;
     }
-    if (truncate && remaining > separator) {
-      kept.set(index, truncateSegments(segments, remaining - separator));
-      remaining = 0;
+    if (truncate && atomic) {
+      throw new CodexAppServerInputError("unsupported_capability", "The current tool batch exceeds the Codex (App Server) prompt budget.");
     }
+    if (truncate && remaining > separator) kept.set(index, truncateSegments(segments, remaining - separator));
     return false;
   };
+  const latestBatch = groups.findLastIndex(group => group.atomic);
+  if (newest > anchor && groups[newest]!.role === "developer") {
+    if (!keep(newest, false)) {
+      throw new CodexAppServerInputError("unsupported_capability", "The developer task exceeds the Codex (App Server) prompt budget.");
+    }
+  }
+  if (latestBatch > anchor) keep(latestBatch, true);
+  if (kept.size > 0) {
+    const minimum = Math.min(textBytes(groups[anchor]!.segments), 1024);
+    if (remaining < MESSAGE_SEPARATOR.length + minimum) {
+      throw new CodexAppServerInputError("unsupported_capability", "The current context leaves no room for the user request.");
+    }
+  }
   let complete = keep(anchor, true);
-  for (let index = newest; complete && index > anchor; index--) complete = keep(index, index === newest);
-  for (let index = anchor - 1; complete && index >= 0; index--) complete = keep(index, false);
+  if (complete && !kept.has(newest)) complete = keep(newest, true);
+  if (complete) {
+    if (latestBatch >= 0 && !kept.has(latestBatch)) keep(latestBatch, false);
+    for (const [index, group] of groups.entries()) {
+      if (kept.has(index)) continue;
+      if (group.segments.some(part => typeof part === "string" && /\b(?:skill\.md|playbooks?|instructions\.md|agents\.md)\b/i.test(part))) {
+        keep(index, false);
+      }
+    }
+    for (let index = newest; index >= 0; index--) {
+      if (!kept.has(index)) keep(index, false);
+    }
+  }
+  if (selected) for (const index of kept.keys()) for (const member of groups[index]!.members) selected.add(member);
   return [...kept.entries()].sort(([a], [b]) => a - b).map(([, segments]) => segments);
 }
 
-/** Chronological native input. Adjacent text is joined, so a text-only turn stays one text item. */
-export function buildCodexUserInput(messages: readonly OcxMessage[], maxTextBytes = MAX_CODEX_PROMPT_BYTES): CodexUserInput[] {
-  // Every message is validated, including history the text budget then leaves out.
-  const rendered = messages.map(messageSegments);
-  const single = messages.length === 1 && messages[0]!.role === "user";
-  const labelled = single ? rendered : rendered.map((segments, index) => [`${ROLE_LABEL[messages[index]!.role]}:\n`, ...segments]);
-  const retained = messages.length === 0 ? [] : retainMessages(labelled, messages.map(message => message.role), maxTextBytes);
-
+export function buildCodexUserInput(
+  messages: readonly OcxMessage[], maxTextBytes = resolveAcpPromptBudgetBytes({}, ""), budget?: CodexMediaBudget, selected?: Set<OcxMessage>,
+): CodexUserInput[] {
+  const retained = messages.length === 0 ? [] : retainMessages(groupMessages(messages), maxTextBytes, selected);
+  const media = budget ?? new CodexMediaBudget();
   const input: CodexUserInput[] = [];
   let text = "";
-  let images = 0;
-  let mediaBytes = 0;
   const flush = (): void => {
     if (text) input.push({ type: "text", text, text_elements: [] });
     text = "";
@@ -159,14 +220,12 @@ export function buildCodexUserInput(messages: readonly OcxMessage[], maxTextByte
         text += segment;
         continue;
       }
-      if (segment.input.type === "image" && ++images > MAX_CODEX_IMAGES) refuseInput(CODEX_INPUT_REFUSALS.imageCount);
-      mediaBytes += segment.bytes;
-      if (mediaBytes > MAX_CODEX_TOTAL_MEDIA_BYTES) refuseInput(CODEX_INPUT_REFUSALS.totalSize);
       flush();
-      input.push(segment.input);
+      input.push(segment(media));
     }
   });
   flush();
+  if (!budget) media.enforce();
   return input.length > 0 ? input : [{ type: "text", text: "", text_elements: [] }];
 }
 
@@ -206,26 +265,27 @@ export function codexTurnFrameBytes(params: CodexTurnStartParams, id: number): n
 /** Largest single-digit request id. A turn sends at most nine requests, so the real id is never longer. */
 const PRE_SPAWN_REQUEST_ID = 9;
 
-/** Build and check the whole turn. Throws `CodexAppServerInputError` before anything is spawned. */
-export function buildCodexTurnPlan(parsed: OcxParsedRequest): CodexTurnPlan {
-  const tools = dynamicToolsFor(parsed);
+export function prepareCodexTurn(parsed: OcxParsedRequest, provider: OcxProviderConfig | undefined) {
+  const media = new CodexMediaBudget();
+  const tools = dynamicToolsFor(parsed, media);
   // Check custody before raw media validation, so a pending result with an image also
   // gets the mixed-input refusal on both HTTP preflight and direct adapter dispatch.
   const resultIds = new Set<string>();
   for (const message of parsed.context.messages) {
-    if (message.role !== "toolResult" || !isCodexCallId(message.toolCallId)) continue;
+    if (message.role !== "toolResult" || !message.toolCallId) continue;
     if (!tools?.results.has(message.toolCallId) && parkedTurns.hasOutstanding(message.toolCallId)) {
       throw new CodexAppServerInputError("unsupported_capability", MIXED_INPUT_REFUSAL);
     }
     resultIds.add(message.toolCallId);
   }
-  // Both current and historical function outputs can contain inline images. Only current
-  // results are written to RPCs. Fresh turns validate and budget history as native input.
-  const raw = codexTurnRawMediaRefusal(parsed._rawBody, resultIds);
-  if (raw) refuseInput(raw);
-
   // Results return over the open RPCs. They must never become a new prompt.
-  const input = tools?.results.size ? [] : buildCodexUserInput(parsed.context.messages);
+  const limit = resolveAcpPromptBudgetBytes(provider ?? {}, parsed.modelId);
+  const selected = new Set<OcxMessage>();
+  const input = tools?.results.size ? [] : buildCodexUserInput(parsed.context.messages, limit, media, selected);
+  const raw = codexTurnRawMediaRefusal(parsed._rawBody, resultIds, {
+    messages: parsed.context.messages, selected, active: tools?.results, currentNotes: tools?.results.size ? tools.currentNotes : undefined,
+  });
+  if (raw) refuseInput(raw);
   const options = turnOptions(parsed.options);
   const params: CodexTurnPlan["params"] = {
     input,
@@ -233,15 +293,25 @@ export function buildCodexTurnPlan(parsed: OcxParsedRequest): CodexTurnPlan {
     ...(parsed.options.reasoning ? { effort: parsed.options.reasoning } : {}),
     ...options,
   };
-  const threadId = "0".repeat(CODEX_THREAD_ID_PLACEHOLDER_BYTES);
-  if (codexTurnFrameBytes({ threadId, ...params }, PRE_SPAWN_REQUEST_ID) > MAX_CODEX_PRE_SPAWN_FRAME_BYTES) {
-    refuseInput(CODEX_FRAME_REFUSAL);
-  }
   const mediaKinds = new Set(input.flatMap(item => item.type === "text" ? [] : [item.type]));
-  return {
+  const plan: CodexTurnPlan = {
     params, tools,
     carriesMedia: mediaKinds.size > 0,
     mediaKinds,
     carriesOptions: params.effort !== undefined || Object.keys(options).length > 0,
   };
+  return { media, plan };
+}
+
+export function checkCodexFrame(plan: CodexTurnPlan): void {
+  const threadId = "0".repeat(CODEX_THREAD_ID_PLACEHOLDER_BYTES);
+  if (codexTurnFrameBytes({ threadId, ...plan.params }, PRE_SPAWN_REQUEST_ID) > MAX_CODEX_PRE_SPAWN_FRAME_BYTES) {
+    refuseInput(CODEX_FRAME_REFUSAL);
+  }
+}
+
+export function buildCodexTurnPlan(parsed: OcxParsedRequest, provider?: OcxProviderConfig): CodexTurnPlan {
+  const { media, plan } = prepareCodexTurn(parsed, provider);
+  if (!media.needsFit) checkCodexFrame(plan);
+  return plan;
 }

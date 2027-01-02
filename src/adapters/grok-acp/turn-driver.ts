@@ -14,6 +14,7 @@ import {
   type AcpConfigOption,
   type ClassifiedAcpFrame,
 } from "../acp-core/framing";
+import { createAcpToolBatcher } from "../acp-core/capture-turn";
 import { parkLiveAcpChild } from "../acp-core/live-child";
 import { AcpCleanupError, acpSpawnCreatedNoProcess } from "../acp-core/process";
 import type { AcpLiveChildHandle } from "../acp-core/session";
@@ -31,7 +32,7 @@ import {
 const CANCEL_SETTLE_MS = 3_000;
 const MAX_PARKED_TAIL_BYTES = 1 * 1024 * 1024;
 
-function tryParkGrokLiveChild(ctx: GrokTurnCtx): void {
+function tryParkGrokLiveChild(ctx: GrokTurnCtx, lastToolCallIds: string[]): void {
   const { params } = ctx;
   const owner = params.parsed._acpResumeOwner;
   if (!owner || owner.signal.aborted || !ctx.sessionId || params.child.exitCode !== null || params.child.signalCode !== null) {
@@ -66,13 +67,14 @@ function tryParkGrokLiveChild(ctx: GrokTurnCtx): void {
     get configOptions() { return liveConfigOptions; },
     set configOptions(value: AcpConfigOption[] | undefined) { liveConfigOptions = value; },
     modes: undefined,
-    allowsImage: ctx.allowsImage,
+    allowsEmbeddedContext: ctx.allowsEmbeddedContext,
+    allowsImage: ctx.allowsImage, allowsAudio: ctx.allowsAudio,
     supportsResume: ctx.supportsResume,
     supportsLoad: ctx.supportsLoad,
     toolsKey: params.toolsKey,
     executableIdentity: params.executableIdentity,
     profileKey: params.sessionProfileKey,
-    seenToolCalls: ctx.seenToolCalls,
+    seenToolCalls: ctx.batcher.allSeenIds(),
     utf8Decoder: sharedUtf8,
     onUnexpectedExit: cb => {
       unexpectedExitCb = cb;
@@ -90,29 +92,43 @@ function tryParkGrokLiveChild(ctx: GrokTurnCtx): void {
     owner, sessionId: ctx.sessionId, workspace: params.workspace, model: params.requestedModel,
     systemKey: params.systemKey, toolsKey: params.toolsKey, profileKey: params.sessionProfileKey,
     executableIdentity: params.executableIdentity, prefixMessages: nextPrefix,
-    lastToolCallIds: ctx.emittedToolCallIds, supportsResume: ctx.supportsResume, supportsLoad: ctx.supportsLoad,
+    lastToolCallIds, supportsResume: ctx.supportsResume, supportsLoad: ctx.supportsLoad,
     live: liveHandle, liveTtlMs: params.liveTtlMs, resumeTtlMs: params.resumeTtlMs,
   });
   if (ctx.parked) ctx.parkedLiveHandle = liveHandle;
   else parkedControl.detach();
 }
 
-function finishGrokDone(ctx: GrokTurnCtx, stopReason?: "max_tokens" | "tool_use"): void {
+function finishGrokDone(ctx: GrokTurnCtx, stopReason?: "max_tokens" | "tool_use", canPark = true): void {
   if (ctx.settled) return;
+  const tools = ctx.batcher.allCapturedTools();
+  if (!tools.length && ctx.params.tools.required) return failGrok(ctx, "required_tool_contract_unsatisfied");
+  if (!tools.length && stopReason === "tool_use") return failGrok(ctx, "grok_acp_cancelled");
   ctx.settled = true;
   if (ctx.textBuffer.length > 0) {
     ctx.assistantParts.push({ type: "text", text: ctx.textBuffer });
     ctx.textBuffer = "";
   }
   ctx.detachListeners();
-  tryParkGrokLiveChild(ctx);
-  const effectiveStopReason = stopReason ?? (ctx.emittedToolCallIds.length > 0 ? "tool_use" : undefined);
+  for (const tool of tools) {
+    ctx.assistantParts.push({ type: "toolCall", id: tool.callId, name: tool.wireName, arguments: tool.args });
+  }
+  if (canPark) tryParkGrokLiveChild(ctx, tools.map(tool => tool.callId));
+  for (const tool of tools) for (const event of tool.events) ctx.params.emit(event);
   ctx.params.emit({
     type: "done",
     ...(ctx.latestUsage ? { usage: ctx.latestUsage } : {}),
-    ...(effectiveStopReason ? { stopReason: effectiveStopReason } : {}),
+    ...(stopReason ? { stopReason } : {}),
+    ...(stopReason === "tool_use" ? { endTurn: false } : {}),
   });
   ctx.resolveTurn();
+}
+
+function cancelCapturedPrompt(ctx: GrokTurnCtx): void {
+  if (ctx.settled || ctx.cancelled || ctx.aborted || !ctx.sessionId) return;
+  ctx.cancelled = true;
+  ctx.cancelTimer = setTimeout(() => finishGrokDone(ctx, "tool_use", false), CANCEL_SETTLE_MS);
+  if (!writeJsonRpcFrame(ctx.params.child, buildSessionCancelFrame(ctx.sessionId))) finishGrokDone(ctx, "tool_use", false);
 }
 
 function applyTrailingParkedConfigUpdates(ctx: GrokTurnCtx, frames: readonly ClassifiedAcpFrame[], startIndex: number): void {
@@ -157,6 +173,8 @@ function attachGrokTurnListeners(ctx: GrokTurnCtx): void {
       for (const frame of flushed.frames) { handleGrokFrame(ctx, frame); if (ctx.settled) return; }
     }
     if (ctx.aborted) { ctx.settled = true; ctx.detachListeners(); ctx.resolveTurn(); return; }
+    if (flushed.overflow || flushed.invalidLines) return failGrok(ctx, "grok_acp_protocol", "Grok Build (ACP) emitted an invalid final frame.");
+    if (ctx.batcher.getPending()) return finishGrokDone(ctx, "tool_use", false);
     failFromClassifiedError(ctx, { stderr: ctx.stderrTail });
   };
   const onChildExit = (): void => {
@@ -167,17 +185,22 @@ function attachGrokTurnListeners(ctx: GrokTurnCtx): void {
     if (ctx.settled) return;
     if (ctx.promptSent && ctx.sessionId && !ctx.cancelled) {
       ctx.cancelled = true;
-      writeJsonRpcFrame(child, buildSessionCancelFrame(ctx.sessionId));
       ctx.cancelTimer = setTimeout(() => {
         if (!ctx.settled) { ctx.settled = true; ctx.detachListeners(); ctx.resolveTurn(); }
       }, CANCEL_SETTLE_MS);
+      writeJsonRpcFrame(child, buildSessionCancelFrame(ctx.sessionId));
       return;
     }
     ctx.settled = true;
     ctx.detachListeners();
     ctx.resolveTurn();
   };
+  const heartbeat = setInterval(() => {
+    if (!ctx.settled && !ctx.aborted) ctx.params.emit({ type: "heartbeat" });
+  }, 15_000);
+  heartbeat.unref?.();
   ctx.detachListeners = (): void => {
+    clearInterval(heartbeat);
     clearTimeout(ctx.turnTimer);
     clearTimeout(ctx.cancelTimer);
     clearTimeout(ctx.exitTimer);
@@ -208,10 +231,20 @@ export async function runGrokAcpTurn(params: GrokTurnParams): Promise<void> {
 
   const ctx: GrokTurnCtx = {
     params, activeResumed: resumed, nextId: live?.nextId ?? 1, sessionId: resumed?.sessionId,
-    allowsImage: live?.allowsImage ?? true, supportsResume: live?.supportsResume ?? false,
+    allowsEmbeddedContext: live?.allowsEmbeddedContext ?? false,
+    allowsImage: live?.allowsImage ?? false, allowsAudio: live?.allowsAudio ?? false, supportsResume: live?.supportsResume ?? false,
     supportsLoad: live?.supportsLoad ?? false, supportsSystemPrompt: false,
-    configOptions: live?.configOptions, seenToolCalls: live?.seenToolCalls ?? new Set<string>(),
-    emittedToolCallIds: [], assistantParts: [], textBuffer: "", stderrTail: "",
+    configOptions: live?.configOptions,
+    batcher: createAcpToolBatcher({
+      initialRejectedIds: live?.seenToolCalls,
+      capture: params.parsed.options.toolChoice || params.parsed.context.tools?.length
+        ? params.tools.capture : params.captureHooks?.captureToolCall ?? params.tools.capture,
+      canCapture: () => ctx.promptSent && !ctx.aborted && !ctx.settled,
+      hasPromptReplied: () => ctx.settled,
+      onSettleToolUse: () => cancelCapturedPrompt(ctx),
+      onSettleDeferred: outcome => outcome.kind === "done" ? ctx.finishDone(outcome.stopReason) : failGrok(ctx, "grok_acp_cancelled"),
+    }),
+    assistantParts: [], textBuffer: "", stderrTail: "",
     spawnFailed: false, parked: false, promptSent: false, cancelled: false,
     aborted: Boolean(incoming.abortSignal?.aborted), settled: false, stage: { name: "done" },
     decoder: new NdjsonLineDecoder({

@@ -1,4 +1,6 @@
 import { test } from "bun:test";
+import { assertInvalidTaskInput } from "../helpers/task-combo-request-validation";
+import { assertNamespaceOptions, assertJevEnvironment, assertNamespaceTargets, assertExactProviderPatch, assertScopedQuota } from "../helpers/task-combo-review-regressions";
 import { assertJevWorkspaceSelectors } from "../helpers/jev-workspace-selectors";
 import { assertJevDecisionModels } from "../helpers/jev-decision-models";
 import { assertTaskComboAdmission } from "../helpers/task-combo-admission";
@@ -16,10 +18,15 @@ import { assertPosixCodexProcess } from "../helpers/posix-codex-process";
 test("JEV selector validation agrees across management and the GUI", async () => {
   await assertJevWorkspaceSelectors();
   await assertJevDecisionModels();
+  assertNamespaceOptions();
+  assertJevEnvironment();
+  assertExactProviderPatch();
 }, 15_000);
 
 test("task delegation enforces admission and safe fallback across targets", async () => {
   await assertTaskComboAdmission();
+  assertNamespaceTargets();
+  await assertInvalidTaskInput();
   await assertTaskComboLifecycle();
   await assertTaskComboFallback();
   await assertTaskComboSelectors();
@@ -29,6 +36,7 @@ test("task delegation enforces admission and safe fallback across targets", asyn
 test("GPT routing uses eligible accounts and current quota evidence", async () => {
   await assertGptAccountRouting();
   await assertGptQuotaSources();
+  await assertScopedQuota();
 }, 15_000);
 
 test("Codex execution holds the workspace through terminal process evidence", async () => {

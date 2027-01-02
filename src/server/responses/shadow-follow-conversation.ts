@@ -27,18 +27,31 @@ interface ProviderRecord {
 const providerByConversation = new Map<string, ProviderRecord>();
 const sessionByThread = new Map<string, string>();
 
+export function hasApiKeyHeader(headers: Headers): boolean {
+  return headers.has("x-opencodex-api-key") || headers.has("x-api-key");
+}
+
+export function isUnrecognizedLoopbackApiKey(unidentifiedLoopback: boolean, headers: Headers): boolean {
+  return unidentifiedLoopback && hasApiKeyHeader(headers);
+}
+
 /** Called only for an admitted, unidentified loopback origin, before any header filtering. */
 export function localShadowFollowScope(headers: Headers): string | undefined {
-  if (!currentRequestIsLocal() || headers.has("x-opencodex-api-key") || headers.has("x-api-key")) return undefined;
+  if (!currentRequestIsLocal() || hasApiKeyHeader(headers)) return undefined;
   return codexLineageScopeKey(headers);
 }
 
 /** A translated request can have a different bearer. Capture both decisions on its original ingress. */
 export function bridgedConversationScope(req: Request, config: OcxConfig, admission?: DataPlaneAdmission) {
   const clientPrincipalId = resolveContextPrincipal(req, config, admission);
+  const unrecognizedApiKeyHeader = !clientPrincipalId && hasApiKeyHeader(req.headers);
   const localScope = !clientPrincipalId && admission?.kind === "loopback" && config.shadowCallIntercept?.followConversation
     ? localShadowFollowScope(req.headers) : undefined;
-  return { replayPrincipal: { clientPrincipalId }, ...(localScope ? { shadowFollowLocalScope: localScope } : {}) };
+  return {
+    replayPrincipal: { clientPrincipalId },
+    ...(localScope ? { shadowFollowLocalScope: localScope } : {}),
+    ...(unrecognizedApiKeyHeader ? { unrecognizedApiKeyHeader: true } : {}),
+  };
 }
 
 export function resolveConversationRoutingContext(req: Request, config: OcxConfig, options: HandleResponsesOptions) {

@@ -52,7 +52,7 @@ function parseIdleJsonLine(line: string): Record<string, unknown> | undefined {
   }
 }
 
-function releaseParkedStreams(
+export function releaseParkedStreams(
   child: AcpChildProcess,
   reap: () => Promise<void>,
   closeStreams: boolean,

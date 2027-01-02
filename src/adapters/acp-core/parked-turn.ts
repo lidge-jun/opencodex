@@ -84,6 +84,7 @@ export interface AcpParkTurnOptions {
   /** Time the agent gets to confirm a cancellation, once before and once after its calls are released. */
   settleGraceMs?: number;
   /** Answer an agent request during the wait. The default cancels permissions and refuses the rest. */
+  onConfigUpdate?: (options: AcpLiveChildHandle["configOptions"]) => void;
   answerAgentRequest?: (request: Extract<ClassifiedAcpFrame, { kind: "request" }>) => JsonRpcFrame | undefined;
   now?: () => number;
 }
@@ -216,7 +217,9 @@ export function parkAcpTurn(options: AcpParkTurnOptions): AcpParkedTurn {
     if (frame.kind === "notification" && frame.method === "session/update") {
       const params = frame.params as { sessionId?: unknown; update?: { sessionUpdate?: unknown; configOptions?: unknown } } | null | undefined;
       if (params?.sessionId === sessionId && params.update?.sessionUpdate === "config_option_update") {
-        live.configOptions = parseAcpConfigOptions(params.update.configOptions) ?? live.configOptions;
+        const next = parseAcpConfigOptions(params.update.configOptions);
+        options.onConfigUpdate?.(next);
+        if (next) live.configOptions = next;
       }
     }
     if (state === "parked") frames.push(frame);

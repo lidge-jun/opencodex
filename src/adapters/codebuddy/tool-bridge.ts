@@ -506,7 +506,7 @@ function prepareTool(tool: OcxTool, index: number, seenWireNames: Set<string>): 
   return { source: tool, wireName, description, inputSchema };
 }
 
-function buildToolBridge(parsed: OcxParsedRequest): CodeBuddyToolBridge {
+export function buildCodeBuddyToolBridge(parsed: OcxParsedRequest): CodeBuddyToolBridge {
   const allTools = parsed.context.tools ?? [];
   if (!Array.isArray(allTools)) throw new Error("CodeBuddy tool catalog must be an array.");
 
@@ -564,8 +564,4 @@ function buildToolBridge(parsed: OcxParsedRequest): CodeBuddyToolBridge {
   });
 
   return { tools, emittedNameMap, requireToolCall };
-}
-
-export function buildCodeBuddyToolBridge(parsed: OcxParsedRequest): CodeBuddyToolBridge {
-  return buildToolBridge(parsed);
 }

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { assertTrustedCompactionGuidance, assertNativeCompactionGuidance, assertChatCompactionGuidance } from "../helpers/native-compaction-error";
 import { baseConfig, autoHeaders } from "../helpers/compaction-fixture";
 import { validateConfigCandidate } from "../../src/config/diagnostics";
 import { gptCompactionRoutingConfigError } from "../../src/config/schema/gpt-compaction-config";
@@ -22,32 +23,32 @@ import { assertCompactionSelectors } from "../helpers/compaction-selectors";
 import { assertLunaAdmission } from "../helpers/luna-admission";
 import { assertCompactionFailures } from "../helpers/compaction-failures";
 
-test("invalid provider alias is rejected without throwing during compaction validation", () => {
+function assertInvalidProviderAlias() {
   const config = baseConfig({ compactionRouting: { model: "compact", triggers: ["manual"] },
     combos: { compact: { targets: [{ provider: "openai", model: "gpt-4.1" }] } },
     providers: { openai: { ...baseConfig().providers.openai!, alias: 42 as never, aliasTemplate: "sum-{modelBasename}", models: ["gpt-4.1"] } } });
   expect(validateConfigCandidate(config).ok).toBe(false);
-});
+}
 
-test("compaction combo validates encoded native IDs and preserves exact native precedence", () => {
+function assertEncodedModel() {
   const config = baseConfig({ compactionRouting: { model: "compact", triggers: ["manual"] },
     combos: { compact: { targets: [{ provider: "openai", model: "openai-gpt-4.1" }] } },
     providers: { openai: { ...baseConfig().providers.openai!, models: ["openai/gpt-4.1"] } } });
   expect(gptCompactionRoutingConfigError(config)).toBeNull();
   config.providers.openai!.models!.push("openai-gpt-4.1");
   expect(gptCompactionRoutingConfigError(config)).toContain("only GPT-family");
-});
+}
 
-test("policy alias takes precedence over bare compaction combo ID", () => {
+function assertPolicyAlias() {
   const config = baseConfig({ routingProfiles: { primary: { alias: "work", candidates: [{ provider: "antigravity-acp", model: "gemini-4-neon" }] } },
     combos: { work: { targets: [{ provider: "openai", model: "gpt-6-luna" }] } } });
   expect(routeCompactionModel(config, "work").providerName).toBe("antigravity-acp");
   expect(resolveCompactionComboId(config, "work")).toBeNull();
   expect(resolveCompactionComboId(config, "combo/work")).toBe("work");
   expect(selectorTargetsAgy(config, "work")).toBe(true);
-});
+}
 
-test("native compaction model route precedes custom catalog entries", () => {
+function assertNativeModel() {
   const config = baseConfig({ compactionRouting: { model: "gpt-6-luna", triggers: ["manual"] },
     providers: { ...baseConfig().providers, gw: { adapter: "openai-responses", baseUrl: "https://example.invalid" } },
     customModels: [{ id: "gw-luna", provider: "gw", modelId: "gpt-6-luna" }] });
@@ -55,15 +56,15 @@ test("native compaction model route precedes custom catalog entries", () => {
   const body = { model: "openai/gpt-6.1-sol", input: [{ type: "compaction_trigger" }] };
   applyCompactionRoutingOverride(body, autoHeaders("manual"), config, { endpoint: "responses" });
   expect(routeCompactionModel(config, body.model).providerName).toBe("openai");
-});
+}
 
-test("a denied custom AGY model still triggers dedicated automatic compaction", () => {
+function assertDeniedCustom() {
   const config = baseConfig({ customModels: [{ id: "agy-neon", provider: "antigravity-acp", modelId: "gemini-4-neon" }],
     deniedModels: ["antigravity-acp/gemini-4-neon"] });
   const body = { model: "gemini-4-neon", input: [{ type: "compaction_trigger" }] };
   expect(applyCompactionRoutingOverride(body, autoHeaders(), config, { endpoint: "responses" })?.autoGptFallback).toBe(true);
   expect(body.model).toBe("openai/gpt-6-luna");
-});
+}
 
 test("ACP handoff preserves completed work, tools and response streams", async () => {
   await assertAgyHandoffEnvelope();
@@ -92,6 +93,14 @@ test.extend({})("direct ACP rejects a workspace symlink escaping the allowed roo
 
 test("automatic compaction resolves public aliases and restricts AGY fallback to Luna", async () => {
   await assertCompactionFamilies();
+  assertInvalidProviderAlias();
+  assertEncodedModel();
+  assertPolicyAlias();
+  assertNativeModel();
+  assertDeniedCustom();
+  await assertTrustedCompactionGuidance();
+  await assertNativeCompactionGuidance();
+  await assertChatCompactionGuidance();
   await assertCompactionSelectors();
   await assertLunaAdmission();
   await assertCompactionFailures();

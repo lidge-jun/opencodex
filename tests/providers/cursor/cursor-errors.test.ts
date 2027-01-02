@@ -13,7 +13,9 @@ import {
   resetObservedCursorContextWindowsForTests,
 } from "../../../src/adapters/cursor/discovery";
 import { createCursorProtobufEventState, finalizeTurnEvents } from "../../../src/adapters/cursor/protobuf-events";
+import { emitCursorTurnError } from "../../../src/adapters/cursor/turn-recovery";
 import { inferHttpStatusFromAdapterMessage } from "../../../src/lib/errors";
+import type { AdapterEvent } from "../../../src/types";
 
 describe("classifyCursorError", () => {
   test("rate limit and resource exhaustion stay distinct", () => {
@@ -252,5 +254,82 @@ describe("isCursorIncompleteToolCallMessage", () => {
     )).toBe(true);
     expect(isCursorIncompleteToolCallMessage("Cursor rate limit exceeded")).toBe(false);
     expect(isCursorIncompleteToolCallMessage(new Error("Cursor stream ended with incomplete tool call(s): x"))).toBe(true);
+  });
+});
+
+describe("emitCursorTurnError structured fields", () => {
+  const emitOne = (err: unknown, sizeContext?: { estimatedInputTokens?: number; contextWindow?: number }) => {
+    const events: AdapterEvent[] = [];
+    emitCursorTurnError(event => { events.push(event); }, err, sizeContext);
+    expect(events).toHaveLength(1);
+    return events[0]!;
+  };
+
+  test("emits structured status, errorType, code, and retryable for classified Cursor errors", () => {
+    expect(emitOne(new Error("Cursor Connect error resource_exhausted: Error"))).toMatchObject({
+      type: "error",
+      status: 400,
+      errorType: "invalid_request_error",
+      code: "context_length_exceeded",
+      retryable: false,
+    });
+    expect(emitOne(new Error("resource_exhausted: tool catalog too large"))).toMatchObject({
+      type: "error",
+      status: 400,
+      errorType: "invalid_request_error",
+      code: "tool_catalog_too_large",
+      retryable: false,
+    });
+    expect(emitOne(new Error("resource_exhausted: too many requests"))).toMatchObject({
+      type: "error",
+      status: 429,
+      errorType: "rate_limit_error",
+      code: "rate_limit_exceeded",
+      retryable: true,
+    });
+    expect(emitOne(new Error("unauthenticated: invalid token"))).toMatchObject({
+      type: "error",
+      status: 401,
+      errorType: "authentication_error",
+      code: "invalid_api_key",
+      retryable: false,
+    });
+    expect(emitOne(new Error("permission_denied: account suspended"))).toMatchObject({
+      type: "error",
+      status: 403,
+      errorType: "permission_error",
+      code: "permission_denied",
+      retryable: false,
+    });
+    expect(emitOne(new Error("Cursor gRPC error unavailable"))).toMatchObject({
+      type: "error",
+      status: 503,
+      errorType: "server_error",
+      code: "server_is_overloaded",
+      retryable: true,
+    });
+    expect(emitOne(new Error("Cursor transport timed out"))).toMatchObject({
+      type: "error",
+      status: 504,
+      errorType: "server_error",
+      retryable: true,
+    });
+    expect(emitOne(new Error("read ECONNRESET"))).toMatchObject({
+      type: "error",
+      status: 502,
+      errorType: "server_error",
+      retryable: true,
+    });
+    expect(emitOne(new Error("Cursor Connect error failed_precondition: Error"))).toMatchObject({
+      type: "error",
+      status: 400,
+      errorType: "invalid_request_error",
+      retryable: false,
+    });
+    expect(emitOne(Object.assign(new Error("boom"), { code: "payload_too_large", status: 413 }))).toMatchObject({
+      type: "error",
+      status: 413,
+      code: "payload_too_large",
+    });
   });
 });

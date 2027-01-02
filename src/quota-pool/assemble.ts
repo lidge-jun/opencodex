@@ -273,6 +273,8 @@ function oauthAccounts(identity: QuotaPoolIdentity, provider: string, now: numbe
     };
     const failure = entry?.quotaFailure && entry.quotaFailureIsCurrent?.() === true ? parseQuotaFailureCode(entry.quotaFailure) : undefined;
     if (failure) account.failure = failure;
+    const plan = typeof quota?.planLabel === "string" ? quota.planLabel.trim() : "";
+    if (plan) account.plan = plan;
     return { account, pool: { eligible: row.paused !== true && row.needsReauth !== true, weight: 1, windows } };
   });
 }

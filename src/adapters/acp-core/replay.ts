@@ -1,29 +1,14 @@
-/**
- * Priority-weighted, tool-call-pair-atomic prompt budgeting for Antigravity CLI (`agy acp`).
- * Reuses UTF-8 slicing, role fencing, inline image parsing, and marker expansion from `acp-core/prompt.ts`.
- */
 import type { OcxParsedRequest, OcxToolCall, OcxToolResultMessage } from "../../types";
 import {
   MAX_ACP_PROMPT_BYTES,
   UnsupportedAcpMediaError,
   acpSystemPromptText,
   clipBodyPreservingMarkers,
-  createAcpImageCollector,
-  expandImageMarkerBlocks,
+  ACP_TRUNCATION_NOTICE,
+  isCodexMetadataUserText,
   fenceBody,
   fenceSection,
-  parseAcpInlineImage,
-  type AcpPromptBlock,
-} from "../acp-core/prompt";
-
-export {
-  UnsupportedAcpMediaError as UnsupportedAcpMedia,
-  parseAcpInlineImage,
-};
-
-/** Opens a replay that had to drop or shorten older history, so the model can tell a budget cut from a lost message. */
-export const ACP_TRUNCATION_NOTICE =
-  "[truncated] Earlier conversation history was omitted or shortened to fit the replay budget. Continue from the latest turn below.\n";
+} from "./prompt";
 
 const MIN_CLIPPED_BLOCK_BYTES = 256;
 
@@ -51,15 +36,6 @@ interface CollectedBlocks {
   resultBlocksByCallBlock: Map<number, number[]>;
 }
 
-const CODEX_METADATA_TAGS = [
-  "environment_context", "collaboration_mode", "skills_instructions", "plugins_instructions",
-  "apps_instructions", "app-context", "model_switch", "multi_agent_mode", "permissions instructions",
-  "memory_instructions", "codex_internal_context", "recommended_plugins", "system-reminder",
-  "turn_aborted", "user_instructions", "INSTRUCTIONS",
-] as const;
-
-const AGENTS_MD_HEADER = "# AGENTS.md instructions";
-
 function toolResultText(content: OcxToolResultMessage["content"] | undefined): string {
   if (content === undefined) return "";
   if (typeof content === "string") return content;
@@ -76,41 +52,22 @@ function clipAssistantCallBlock(
   limitBytes: number,
   imagePattern?: RegExp,
 ): string | undefined {
-  const prefixBytes = Buffer.byteLength("[Assistant]\n", "utf8");
-  const callCount = parts.calls.length;
-  const headerBytes = parts.calls.reduce((sum, call) => sum + Buffer.byteLength(call.header, "utf8") + 1, 0);
-  const minArgsBytes = parts.calls.reduce((sum, call) => sum + Math.min(Buffer.byteLength(call.args, "utf8"), 5), 0);
-  const minCallsBytes = prefixBytes + 2 * Math.max(0, callCount - 1) + headerBytes + minArgsBytes;
-  if (minCallsBytes > limitBytes) return undefined;
-
-  const includeProse = parts.prose.length > 0 && limitBytes >= minCallsBytes + 2 + 25;
-  const sectionCount = (includeProse ? 1 : 0) + callCount;
-  const fixedBytes = prefixBytes + 2 * Math.max(0, sectionCount - 1) + headerBytes;
-  const entries: { key: number; text: string; bytes: number; fallback: string }[] = [];
-  if (includeProse) {
-    entries.push({ key: -1, text: parts.prose, bytes: Buffer.byteLength(parts.prose, "utf8"), fallback: "[...]" });
-  }
-  for (const [idx, call] of parts.calls.entries()) {
-    entries.push({ key: idx, text: call.args, bytes: Buffer.byteLength(call.args, "utf8"), fallback: "{...}" });
-  }
-  entries.sort((a, b) => a.bytes - b.bytes);
-
-  let bodyRemaining = limitBytes - fixedBytes;
-  let pending = entries.length;
-  const chosen = new Map<number, string>();
-  for (const entry of entries) {
-    const share = Math.floor(bodyRemaining / pending);
-    const value = entry.bytes <= share
-      ? entry.text
-      : share >= 21 ? clipBodyPreservingMarkers(entry.text, share, imagePattern) : entry.fallback;
-    chosen.set(entry.key, value);
-    bodyRemaining -= Buffer.byteLength(value, "utf8");
-    pending--;
-  }
-
-  const sections: string[] = [];
-  if (includeProse) sections.push(chosen.get(-1)!);
-  for (let idx = 0; idx < callCount; idx++) sections.push(`${parts.calls[idx]!.header}\n${chosen.get(idx)!}`);
+  const headers = parts.calls.map(call => call.header + "\n");
+  const minimum = headers.reduce((bytes, header) => bytes + Buffer.byteLength(header) + 2, Buffer.byteLength("[Assistant]\n") - 2);
+  const omitted = "[arguments omitted]";
+  const omittedBytes = Buffer.byteLength(omitted);
+  const costs = parts.calls.map(call => Buffer.byteLength(call.args));
+  const reserved = costs.reduce((sum, cost) => sum + Math.min(cost, omittedBytes), 0);
+  let spare = limitBytes - minimum - reserved;
+  if (spare < 0) return undefined;
+  const args = parts.calls.map((call, index) => {
+    const extra = Math.max(0, costs[index]! - omittedBytes);
+    if (extra > spare) return omitted;
+    spare -= extra;
+    return call.args;
+  });
+  const sections = headers.map((header, index) => header + args[index]);
+  if (parts.prose && spare >= 27) sections.unshift(clipBodyPreservingMarkers(parts.prose, spare - 2, imagePattern));
   return "[Assistant]\n" + sections.join("\n\n");
 }
 
@@ -131,68 +88,13 @@ function tryClipBoundaryBlock(
   }
 }
 
-function skipWhitespace(text: string, pos: number): number {
-  while (pos < text.length && /\s/.test(text[pos]!)) pos++;
-  return pos;
-}
-
-function consumeTagBlock(text: string, pos: number, tag: string): number {
-  const afterTagIdx = pos + 1 + tag.length;
-  const afterTag = text[afterTagIdx];
-  if (afterTag !== ">" && afterTag !== "/" && (afterTag === undefined || !/\s/.test(afterTag))) return -1;
-  const gt = text.indexOf(">", afterTagIdx);
-  if (gt < 0) return -1;
-  const nestedLt = text.indexOf("<", pos + 1);
-  if (nestedLt >= 0 && nestedLt < gt) return -1;
-  if (text[gt - 1] === "/") return afterTag === "/" && afterTagIdx !== gt - 1 ? -1 : gt + 1;
-  if (afterTag === "/") return -1;
-  const closeTag = `</${tag}>`;
-  const closeIdx = text.indexOf(closeTag, gt + 1);
-  return closeIdx >= 0 ? closeIdx + closeTag.length : -1;
-}
-
-function consumeCodexMetadataBlock(text: string, pos: number): number {
-  if (text.startsWith(AGENTS_MD_HEADER, pos)) {
-    const nl = text.indexOf("\n", pos);
-    if (nl < 0) return -1;
-    const suffix = text.slice(pos + AGENTS_MD_HEADER.length, nl).replace(/\r$/, "");
-    if (suffix.trim().length > 0 && !suffix.startsWith(" for ")) return -1;
-    const bodyPos = skipWhitespace(text, nl + 1);
-    if (text[bodyPos] === "<" && text.startsWith("INSTRUCTIONS", bodyPos + 1)) {
-      return consumeTagBlock(text, bodyPos, "INSTRUCTIONS");
-    }
-    return -1;
-  }
-  if (text[pos] === "<") {
-    for (const tag of CODEX_METADATA_TAGS) {
-      if (text.startsWith(tag, pos + 1)) return consumeTagBlock(text, pos, tag);
-    }
-  }
-  return -1;
-}
-
-/** Return true only when a user message consists solely of Codex metadata envelopes. */
-export function isCodexMetadataUserText(text: string): boolean {
-  let pos = skipWhitespace(text, 0);
-  if (pos >= text.length) return false;
-  let consumed = 0;
-  while (pos < text.length) {
-    const next = consumeCodexMetadataBlock(text, pos);
-    if (next <= pos) return false;
-    consumed++;
-    pos = skipWhitespace(text, next);
-  }
-  return consumed > 0;
-}
-
 function extractUserText(message: OcxParsedRequest["context"]["messages"][number]): string {
   if (message.role !== "user") return "";
   if (typeof message.content === "string") return message.content;
   return message.content.map(part => (part.type === "text" ? part.text : "")).filter(Boolean).join("\n");
 }
 
-function collectPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean): CollectedBlocks {
-  const messages = parsed.context.messages;
+function userAnchors(messages: OcxParsedRequest["context"]["messages"]) {
   const hasUserText = (m: OcxParsedRequest["context"]["messages"][number]) => m.role === "user" && extractUserText(m).trim().length > 0;
   const isSubstantiveUser = (m: OcxParsedRequest["context"]["messages"][number]) => {
     if (m.role !== "user") return false;
@@ -203,11 +105,18 @@ function collectPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean): 
   const latestUser = latestSubstantiveUser >= 0 ? latestSubstantiveUser : messages.findLastIndex(hasUserText);
   const trailingUser = (index: number) => index > latestSubstantiveUser && hasUserText(messages[index]!);
 
+  return { latestUser, trailingUser, isSubstantiveUser };
+}
+
+function collectPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean, mediaPattern?: RegExp): CollectedBlocks {
+  const messages = parsed.context.messages;
+  const { latestUser, trailingUser, isSubstantiveUser } = userAnchors(messages);
   const blocks: PromptBlock[] = [];
   const latestCallBlock = new Map<string, number>();
   const pairedCallOfResult = new Map<number, number>();
   const resultBlocksByCallBlock = new Map<number, number[]>();
   const add = (text: string, priority = false, meta: { callIds?: readonly string[]; assistantCalls?: AssistantCallParts; toolCallId?: string } = {}) => {
+    if (mediaPattern && text.search(mediaPattern) >= 0) priority = true;
     const index = blocks.push({ text, bytes: Buffer.byteLength(text, "utf8"), priority, ...meta }) - 1;
     if (meta.callIds?.length) {
       resultBlocksByCallBlock.set(index, []);
@@ -228,15 +137,12 @@ function collectPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean): 
   const before = messages.slice(0, Math.max(latestUser, 0));
   const priorUser = before.findLastIndex(isSubstantiveUser);
   const priorReply = before.findLastIndex(m => m.role === "assistant" && m.content.some(p => p.type === "text"));
-  const final = messages.at(-1);
-  const pairedCall = final?.role === "toolResult"
-    ? messages.findLastIndex(m => m.role === "assistant" && m.content.some(p => p.type === "toolCall" && p.id === final.toolCallId))
-    : -1;
+  const anchors = new Set([latestUser, priorUser, priorReply, messages.length - 1, messages.findLastIndex(message => message.role !== "developer")]);
   let latestUserBlock = -1;
 
+  let referenceReads = 0;
   for (const [index, message] of messages.entries()) {
-    const priority = index === latestUser || trailingUser(index) || index === priorUser || index === priorReply
-      || index === pairedCall || index === messages.length - 1;
+    let priority = anchors.has(index) || trailingUser(index);
     if (message.role === "toolResult") {
       const status = message.isError ? " error" : "";
       add(fenceSection("Tool", `[result${status} id=${message.toolCallId}]\n${toolResultText(message.content)}`), priority, { toolCallId: message.toolCallId });
@@ -256,7 +162,13 @@ function collectPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean): 
           calls: toolCalls.map(c => ({ header: `[call ${c.name} id=${c.id}]`, args: fenceBody(JSON.stringify(c.arguments ?? {})) })),
         };
       }
-      text = [text, ...toolCalls.map(c => `[call ${c.name} id=${c.id}]\n${JSON.stringify(c.arguments ?? {})}`)].filter(Boolean).join("\n\n");
+      if (assistantCalls) {
+        if (referenceReads < 3 && assistantCalls.calls.some(call => /(?:skill\.md|playbook|instructions\.md|agents\.md)/i.test(call.args))) {
+          priority = true;
+          referenceReads++;
+        }
+        text = [text, ...assistantCalls.calls.map(call => call.header + "\n" + call.args)].filter(Boolean).join("\n\n");
+      }
     }
     if (!text.trim()) continue;
     const label = message.role === "assistant" ? "Assistant" : message.role === "developer" ? "System" : "User";
@@ -264,6 +176,9 @@ function collectPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean): 
     add(fenceSection(label, text), priority, callIds ? { callIds, assistantCalls } : {});
   }
 
+  for (const [result, call] of pairedCallOfResult) {
+    if (blocks[result]!.priority) blocks[call]!.priority = true;
+  }
   for (const [i, block] of blocks.entries()) {
     if (!block.priority || !block.callIds?.length) continue;
     for (const resultIndex of resultBlocksByCallBlock.get(i) ?? []) blocks[resultIndex]!.priority = true;
@@ -402,7 +317,6 @@ function makePromptStats(
   };
 }
 
-/** Flatten the conversation into the single bounded text block one `agy acp` prompt carries. */
 export function buildAcpPrompt(
   parsed: OcxParsedRequest,
   includeSystem: boolean,
@@ -411,7 +325,7 @@ export function buildAcpPrompt(
   onClipped?: (stats: AcpPromptStats) => void,
   onStats?: (stats: AcpPromptStats) => void,
 ): string {
-  const collected = collectPromptBlocks(parsed, includeSystem);
+  const collected = collectPromptBlocks(parsed, includeSystem, imagePattern);
   const { blocks, latestUserBlock } = collected;
   if (!blocks.length) {
     const empty = "(empty)";
@@ -424,10 +338,24 @@ export function buildAcpPrompt(
     onStats?.(makePromptStats(totalBytes, totalBytes, budgetBytes, blocks.length, blocks.length, 0, latestUserBlock >= 0, false, body, imagePattern));
     return body;
   }
+  const omittedIndexBudget = budgetBytes >= 4096 ? 192 : 0;
   const header = ACP_TRUNCATION_NOTICE;
-  const { kept, remaining } = allocatePriorityBlocks(collected, budgetBytes - Buffer.byteLength(header, "utf8"), imagePattern);
+  const { kept, remaining } = allocatePriorityBlocks(collected, budgetBytes - Buffer.byteLength(header, "utf8") - omittedIndexBudget, imagePattern);
   fillRemainingBlocksBackwards(collected, kept, remaining, imagePattern);
-  const result = header + blocks.flatMap((_, i) => (kept.has(i) ? [kept.get(i)!] : [])).join("\n\n");
+  const omitted = new Set<string>();
+  if (omittedIndexBudget) {
+    for (const [i, block] of blocks.entries()) {
+      if (!block.assistantCalls || kept.has(i)) continue;
+      for (const call of block.assistantCalls.calls) {
+        const name = /^\[call ([a-z0-9_.-]{1,32}) id=/i.exec(call.header)?.[1];
+        omitted.add(name ?? "tool");
+        if (omitted.size === 4) break;
+      }
+      if (omitted.size === 4) break;
+    }
+  }
+  const index = omitted.size ? "[Omitted tool history: " + [...omitted].join(", ") + ". Re-read if needed.]\n" : "";
+  const result = header + index + blocks.flatMap((_, i) => (kept.has(i) ? [kept.get(i)!] : [])).join("\n\n");
   if (onClipped || onStats) {
     const clipped = [...kept].filter(([i, text]) => text !== blocks[i]!.text).length;
     const latestKept = latestUserBlock >= 0 && kept.has(latestUserBlock);
@@ -439,49 +367,4 @@ export function buildAcpPrompt(
     onStats?.(stats);
   }
   return result;
-}
-
-/** Preserve the transcript positions of images, including MCP tool results. */
-export function acpPromptBlocks(
-  parsed: OcxParsedRequest,
-  includeSystem: boolean,
-  prefix?: string,
-  onClipped?: (stats: AcpPromptStats) => void,
-  onStats?: (stats: AcpPromptStats) => void,
-): AcpPromptBlock[] {
-  const marker = crypto.randomUUID();
-  const collector = createAcpImageCollector(marker, true);
-  const messages = parsed.context.messages.map(message => {
-    if (message.role === "assistant" || typeof message.content === "string") return message;
-    const content = message.content.map(part => {
-      if (part.type === "document") return { type: "text" as const, text: part.text };
-      if (part.type !== "image") return part;
-      if (message.role === "developer") {
-        throw new UnsupportedAcpMediaError("Gemini ACP requires inline image attachments in user messages or tool results.");
-      }
-      return { type: "text" as const, text: collector.push(part.imageUrl) };
-    });
-    return { ...message, content };
-  });
-  const pattern = new RegExp(marker + "(\\d+)" + marker, "g");
-  const prefixText = prefix ? prefix + "\n\n" : "";
-  const prefixBytes = Buffer.byteLength(prefixText, "utf8");
-  const bodyBudget = MAX_ACP_PROMPT_BYTES - prefixBytes;
-  if (bodyBudget < 1) throw new UnsupportedAcpMediaError("The ACP prompt exceeds the replay budget.");
-
-  const adjustStats = (stats: AcpPromptStats): AcpPromptStats => ({
-    ...stats,
-    ingressBytes: stats.ingressBytes + prefixBytes,
-    promptBytes: stats.promptBytes + prefixBytes,
-    budgetBytes: MAX_ACP_PROMPT_BYTES,
-  });
-  const text = buildAcpPrompt(
-    { ...parsed, context: { ...parsed.context, messages } },
-    includeSystem,
-    collector.images.length ? pattern : undefined,
-    bodyBudget,
-    onClipped ? stats => onClipped(adjustStats(stats)) : undefined,
-    onStats ? stats => onStats(adjustStats(stats)) : undefined,
-  );
-  return expandImageMarkerBlocks(text, collector.images, pattern, prefixText);
 }

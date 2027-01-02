@@ -3,7 +3,7 @@ import { decodeReasoningEnvelope, encodeReasoningEnvelope, isFutureReasoningEnve
 import { createEmptyReasoningGuard } from "./empty-reasoning-guard";
 import {
   anthropicUsage, boundedReasoningIdentity, isClaudeWebSearchToolName, isRec, messageSnapshot,
-  nativeEncryptedReasoning, parseToolArguments, sanitizeWebSearchInput, uuid, webSearchPairFromItem, type Rec,
+  nativeEncryptedReasoning, parseToolArguments, sanitizeWebSearchInput, uuid, webSearchPairFromItem, type Rec, type RefusalMask,
 } from "./outbound-wire";
 import { appendBufferedText } from "./responses-frame-decoder";
 
@@ -32,6 +32,7 @@ export interface MessageBlockOptions {
   /** Prompt measurement for message_start when the upstream supplied no confirmed usage. */
   inputTokenFloor?: number;
   nativeReasoningTagFor?: (blob: string) => string | undefined;
+  refusalMask?: RefusalMask;
   /** Called once per visible text delta enqueued for the client, without the text. */
   onTextDelta?: () => void;
 }
@@ -46,6 +47,7 @@ export class ResponsesMessageBlocks {
   started = false;
   sawToolUse = false;
   webSearchRequests = 0;
+  private readonly refusal = { text: "", bytes: 0 };
 
   constructor(
     private readonly model: string,
@@ -144,6 +146,35 @@ export class ResponsesMessageBlocks {
     this.guard.text(value);
     this.delta(this.open.index, { type: "text_delta", text: value });
     this.opts.onTextDelta?.();
+  }
+
+  /** Refusal text waits for the terminal response, which may extend it, and so never closes an open tool call. */
+  bufferRefusal(value: unknown) {
+    if (typeof value !== "string" || !value) return;
+    appendBufferedText(this.refusal, value, this.budget, { kind: "retained_collectors" });
+  }
+
+  releaseRefusal() {
+    this.budget.releaseRetained(this.refusal.bytes, { kind: "retained_collectors" });
+    this.refusal.text = "";
+    this.refusal.bytes = 0;
+  }
+
+  /** Emits the terminal refusal text, or the streamed text when the terminal has none or only its beginning. */
+  emitRefusal(response: Rec): boolean {
+    let text = "";
+    for (const item of Array.isArray(response.output) ? response.output : []) {
+      if (!isRec(item) || item.type !== "message" || !Array.isArray(item.content)) continue;
+      for (const part of item.content) {
+        if (isRec(part) && part.type === "refusal" && typeof part.refusal === "string") text += part.refusal;
+      }
+    }
+    const mask = (value: string) => value && (this.opts.refusalMask?.apply?.(value) ?? value);
+    const held = this.refusal.text;
+    if (held.startsWith(text) || mask(held).startsWith(mask(text))) text = held;
+    this.releaseRefusal();
+    this.text(mask(text));
+    return text.length > 0;
   }
 
   private ensureThinking(): ThinkingBlock {

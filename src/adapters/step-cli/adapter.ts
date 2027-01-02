@@ -3,22 +3,32 @@ import { isNewReasoningLevel } from "../../reasoning-effort";
 import type { AdapterRequest, IncomingMeta, ProviderAdapter } from "../base";
 import { getConfigDir } from "../../config/paths";
 import { CODING_AGENT_TOOL_LIMITS } from "../coding-agent/tool-catalog";
-import { ConversationQueueFullError, ownedConversationHandle, withConversationLock } from "./conversation";
+import {
+  ConversationQueueFullError,
+  forgetHeaderlessStepHandle,
+  lookupHeaderlessStepHandle,
+  ownedConversationHandle,
+  ownedConversationNamespace,
+  rememberHeaderlessStepReply,
+  rememberHeaderlessStepTool,
+  withConversationLock,
+} from "./conversation";
 import { STEP_CLI_HOST, STEP_CLI_TOOL_SERVER } from "./constants";
 import { sessionHandlers } from "./events";
 import { mapSessionFailure, refusal } from "./errors";
 import {
   abortSignal,
   composePrompt,
+  continuationFor,
   hasImageInput,
   latestToolResult,
   pendingUserText,
   stepModelId,
   stepThinkingTokens,
-  type StepProviderState,
 } from "./projection";
 import { resolveStepCliProfile, type StepCliProfile } from "./profiles";
 import {
+  activeQueryContext,
   beginTurn,
   clearStepCliSessions,
   currentQuery,
@@ -29,7 +39,7 @@ import {
   rememberQuery,
 } from "./registry";
 import { StepSessionError, type StepSessionDeps } from "./session";
-import type { StepConversationHost, StepConversationRef, StepConversationSession } from "./session-pool";
+import type { StepConversationHost, StepConversationRef, StepConversationSession, StepHeldTool } from "./session-pool";
 import { buildStepSdkTools, StepToolCatalogError } from "./tool-bridge";
 import type { StepFrame } from "./stdio-frames";
 
@@ -43,9 +53,8 @@ interface StepCliAdapterDeps extends StepSessionDeps {
 
 /** Hard ceiling on waiting for a terminal event from the CLI. */
 const STEP_CLI_TERMINAL_DEADLINE_MS = 10 * 60_000;
-
-/** Backoff for re-opening a query the runtime still considers busy. */
 const STEP_CLI_QUERY_RETRY_DELAYS_MS = [200, 600, 1500] as const;
+const boundHeaderlessCleanup = new WeakSet<StepConversationSession>();
 
 /** Run Codex turns against a StepCode subscription. */
 export function createStepCliAdapter(
@@ -116,63 +125,115 @@ export function createStepCliAdapter(
       let sessions: StepConversationHost;
       try { sessions = deps.openSession ?? poolFor(getConfigDir(), deps, sessionHandlers); }
       catch (error) { emit(mapSessionFailure(error)); return; }
-      // Admission owns the namespace; thread headers only select a conversation within it.
-      // Requests without caller ownership receive a private process.
+      const namespace = ownedConversationNamespace(parsed, incoming, provider);
       const identified = ownedConversationHandle(parsed, incoming, provider);
-      const ref: StepConversationRef = identified
+      const headerlessEligible = !identified && namespace !== undefined
+        && !incoming.headers.has("x-client-principal-id") && !incoming.headers.has("x-codex-parent-thread-id");
+      const resumedHeaderless = headerlessEligible ? lookupHeaderlessStepHandle(namespace, parsed) : undefined;
+      const retainSession = identified !== undefined || headerlessEligible;
+      let ref: StepConversationRef = identified
         ? { handle: identified, sessionId: "" }
-        : sessions.nextRef();
+        : resumedHeaderless
+          ? { handle: resumedHeaderless, sessionId: "" }
+          : sessions.nextRef();
 
       const userText = pendingUserText(parsed);
-      let session!: StepConversationSession;
+      let session: StepConversationSession | undefined;
+      const openBoundSession = async (target: StepConversationRef, existingOnly: boolean): Promise<StepConversationSession | undefined> => {
+        const acquired = await sessions.open(target, { existingOnly, principalId: parsed._admissionPrincipalId });
+        if (!acquired) return undefined;
+        try {
+          await acquired.handshake();
+        } catch (error) {
+          await acquired.close();
+          throw error;
+        }
+        if (headerlessEligible && !boundHeaderlessCleanup.has(acquired)) {
+          boundHeaderlessCleanup.add(acquired);
+          acquired.onExit?.(() => forgetHeaderlessStepHandle(target.handle), "cleanup");
+        }
+        return acquired;
+      };
       try {
-        const acquired = await sessions.open(ref, {
-          existingOnly: userText === undefined,
-          principalId: parsed._admissionPrincipalId,
-        });
+        const acquired = await openBoundSession(ref, userText === undefined);
         if (!acquired) {
           emit(noUserText());
           return;
         }
         session = acquired;
-        await session.handshake();
       } catch (error) {
-        await session?.close();
         emit(mapSessionFailure(error));
         return;
       }
 
-      // From here on this turn owns the conversation's process and its turn state, so anything else
-      // arriving for the same conversation waits rather than corrupting it.
-      try {
-        await withConversationLock(ref.handle, () =>
-          driveTurn(parsed, incoming, emit, {
+      const makeTurnEmit = (activeRef: StepConversationRef) => {
+        if (!headerlessEligible || !namespace) return emit;
+        let emittedText = "";
+        const emittedToolIds: string[] = [];
+        return (event: AdapterEvent) => {
+          if (event.type === "text_delta") emittedText += event.text;
+          else if (event.type === "tool_call_start") emittedToolIds.push(event.id);
+          else if (event.type === "done") {
+            forgetHeaderlessStepHandle(activeRef.handle);
+            if (emittedToolIds.length > 0) {
+              for (const callId of emittedToolIds) rememberHeaderlessStepTool(namespace, callId, activeRef.handle);
+            } else if (event.stopReason === "stop") {
+              rememberHeaderlessStepReply(namespace, parsed, emittedText, activeRef.handle);
+            }
+          }
+          emit(event);
+        };
+      };
+
+      const runLocked = async (activeRef: StepConversationRef, activeSession: StepConversationSession, verifyResumed: boolean): Promise<"ok" | "stale"> => {
+        let outcome: "ok" | "stale" = "ok";
+        await withConversationLock(activeRef.handle, async () => {
+          if (verifyResumed && namespace && lookupHeaderlessStepHandle(namespace, parsed) !== activeRef.handle) {
+            outcome = "stale";
+            return;
+          }
+          await driveTurn(parsed, incoming, makeTurnEmit(activeRef), {
             sessions,
-            session,
-            ref,
+            session: activeSession,
+            ref: activeRef,
             tools,
             userText,
+            headerlessHandle: headerlessEligible ? activeRef.handle : undefined,
             setTimer: deps.setTimeout ?? setTimeout,
             clearTimer: deps.clearTimeout ?? clearTimeout,
-          }),
-        );
+          });
+        });
+        return outcome;
+      };
+
+      try {
+        const status = await runLocked(ref, session, resumedHeaderless !== undefined);
+        if (status === "stale") {
+          session = undefined;
+          if (userText === undefined) { emit(noUserText()); return; }
+          ref = sessions.nextRef();
+          const fresh = await openBoundSession(ref, false);
+          if (!fresh) { emit(noUserText()); return; }
+          session = fresh;
+          await runLocked(ref, session, false);
+        }
       } catch (error) {
         if (error instanceof ConversationQueueFullError) {
-          // The queue cap is a refusal, not a crash, and this caller never owned the conversation: the
-          // session it was handed is the one serving the accepted turn and its queue. Closing it here
-          // would disconnect every one of them to turn away a single extra request.
           emit(
             refusal(error.message, 409, "step_cli_conversation_busy", "rate_limit_error", true),
           );
           return;
         }
-        // Anything else was raised by this turn after it owned the conversation, so the session state
-        // is no longer trustworthy and is closed.
         emit(mapSessionFailure(error));
-        await session.close();
+        if (session) {
+          forgetHeaderlessStepHandle(ref.handle);
+          await session.close();
+        }
       } finally {
-        // Keyless callers have no cross-request ownership proof. Their process is request-local.
-        if (!identified) await session.close();
+        if (!retainSession && session) {
+          forgetHeaderlessStepHandle(ref.handle);
+          await session.close();
+        }
       }
     },
   };
@@ -214,6 +275,38 @@ function emitPreDispatchAbort(emit: (event: AdapterEvent) => void): void {
   emit({ type: "error", message: "StepCode turn was aborted before start.", retryable: false });
 }
 
+async function flushLateStepToolCalls(
+  session: StepConversationSession,
+  sessions: StepConversationHost,
+  ref: StepConversationRef,
+  emittedBatch: readonly StepHeldTool[],
+  lateBatch: readonly StepHeldTool[],
+  results: readonly (ReturnType<typeof latestToolResult>)[],
+  emit: (event: AdapterEvent) => void,
+): Promise<boolean> {
+  const activeCtx = activeQueryContext(session);
+  if (!activeCtx || lateBatch.length === 0) return false;
+  for (const [index, call] of emittedBatch.entries()) {
+    const delivered = session.resolveHeldToolResult(
+      { id: call.frameId, method: "sdk_tool.invoke" } as StepFrame,
+      results[index]!,
+    );
+    if (!delivered) {
+      emit(refusal("The held StepCode tool call expired before the tool result arrived; StepCode only waits two minutes for one.", 504, "step_cli_tool_result_too_late", "upstream_error"));
+      await session.close();
+      return true;
+    }
+  }
+  for (const call of lateBatch) sessions.rememberHeldTool(ref, call);
+  for (const call of activeCtx.lateCalls.splice(0)) {
+    emit({ type: "tool_call_start", id: call.callId, name: call.name });
+    emit({ type: "tool_call_delta", arguments: JSON.stringify(call.input) });
+    emit({ type: "tool_call_end" });
+  }
+  emit({ type: "done", stopReason: "tool_use", providerState: continuationFor(ref, session.sessionId) });
+  return true;
+}
+
 async function driveTurn(
   parsed: OcxParsedRequest,
   incoming: IncomingMeta,
@@ -224,157 +317,176 @@ async function driveTurn(
     ref: StepConversationRef;
     tools: ReturnType<typeof buildStepSdkTools>;
     userText: string | undefined;
+    headerlessHandle?: string;
     setTimer: typeof setTimeout;
     clearTimer: typeof clearTimeout;
   },
 ): Promise<void> {
   if (incoming.abortSignal?.aborted) return emitPreDispatchAbort(emit);
-  const { sessions, session, ref, tools, setTimer, clearTimer } = context;
-      // A matching held result resumes its original query. An abandoned call must finish
-      // unwinding without a turn before the replacement is registered.
-      const held = sessions.takeHeldTool(ref);
-      const heldResult = held ? latestToolResult(parsed) : undefined;
-      // Matched by CALL ID, never by position: a client may follow a tool call with a new user message
-      // instead of a result, in which case the newest result in the transcript belongs to an earlier call
-      // and delivering it would answer the wrong question.
-      const heldMatches = held !== undefined && heldResult !== undefined && heldResult.toolCallId === held.callId;
-      // This turn IS the answer to a captured call: the model already has the instruction and is
-      // mid-query, so nothing is prompted again.
-      const continuedQuery = Boolean(held) && heldMatches;
-      // The client sent something other than the held call's result — typically a new user message.
-      // The query that owned the call is unwinding; leaving it running would make this request's own
-      // text unstartable, and swallowing that text would lose the user's turn entirely.
-      const abandonedQueryId = Boolean(held) && !heldMatches;
+  const { sessions, session, ref, tools, headerlessHandle, setTimer, clearTimer } = context;
+  const closeOwnedSession = async (): Promise<void> => {
+    if (headerlessHandle) forgetHeaderlessStepHandle(headerlessHandle);
+    await session.close();
+  };
+  const batch: StepHeldTool[] = [];
+  for (let call = sessions.takeHeldTool(ref); call; call = sessions.takeHeldTool(ref)) batch.push(call);
+  const held = batch[0];
+  const catalogKey = JSON.stringify(tools.sdkTools);
+  if (batch.some(call => call.queryId !== currentQuery(session) || call.catalogKey !== catalogKey)) {
+    emit(refusal("The held StepCode call belongs to a different query or tool catalog.", 409, "step_cli_tool_owner_mismatch"));
+    await closeOwnedSession();
+    return;
+  }
+  const activeCtx = activeQueryContext(session);
+  const lateIds = new Set(activeCtx?.lateCalls.map(call => call.callId) ?? []);
+  const emittedBatch = batch.filter(call => !lateIds.has(call.callId));
+  const lateBatch = batch.filter(call => lateIds.has(call.callId));
+  const results = emittedBatch.map(call => latestToolResult(parsed, call.callId));
+  const continuedQuery = emittedBatch.length > 0 && results.every(Boolean);
+  const userText = continuedQuery ? undefined : context.userText;
+  if (!continuedQuery && (!userText || results.some(Boolean))) {
+    for (const call of batch) sessions.rememberHeldTool(ref, call);
+    emit(results.some(Boolean)
+      ? refusal("Return all pending StepCode tool results together.", 400, "step_cli_incomplete_tool_results")
+      : noUserText());
+    return;
+  }
+  if (headerlessHandle) forgetHeaderlessStepHandle(headerlessHandle);
+  if (continuedQuery && await flushLateStepToolCalls(session, sessions, ref, emittedBatch, lateBatch, results, emit)) {
+    return;
+  }
+  if (held && !continuedQuery) {
+    endTurn(session);
+    forgetQuery(session);
+    for (const call of batch) {
+      session.resolveHeldToolResult(
+        { id: call.frameId, method: "sdk_tool.invoke" } as StepFrame,
+        { content: [{ type: "text", text: "" }], isError: true },
+      );
+    }
+    await session.interrupt(held.queryId);
+    await session.endInput(held.queryId);
+  }
 
-      const catalogKey = JSON.stringify(tools.sdkTools);
-      if (held && (held.queryId !== currentQuery(session) || held.catalogKey !== catalogKey)) {
-        emit(refusal("The held StepCode call belongs to a different query or tool catalog.", 409, "step_cli_tool_owner_mismatch"));
-        await session.close();
-        return;
-      }
+  let settle!: () => void;
+  const done = new Promise<void>(resolve => {
+    settle = resolve;
+  });
+  beginTurn(session, {
+    ref,
+    pool: sessions,
+    emit,
+    settle,
+    emittedNames: tools.emittedNameMap,
+    catalogKey,
+    requireToolCall: tools.requireToolCall,
+    ...(continuedQuery && held ? { queryId: held.queryId } : {}),
+  });
 
-      // Text is suppressed ONLY when this turn really is the answer to the held call; a turn that
-      // abandoned the call still carries the user's message and must keep it.
-      const userText = continuedQuery ? undefined : context.userText;
-      if (!continuedQuery && !userText) {
-        // An empty replacement leaves the original call available for its result.
-        if (held) sessions.rememberHeldTool(ref, held);
-        emit(noUserText());
-        return;
-      }
+  for (const [index, call] of emittedBatch.entries()) {
+    if (!continuedQuery) break;
+    const delivered = session.resolveHeldToolResult(
+      { id: call.frameId, method: "sdk_tool.invoke" } as StepFrame,
+      results[index]!,
+    );
+    if (!delivered) {
+      endTurn(session);
+      emit(
+        refusal(
+          "The held StepCode tool call expired before the tool result arrived; StepCode only waits two minutes for one.",
+          504,
+          "step_cli_tool_result_too_late",
+          "upstream_error",
+        ),
+      );
+      await session.close();
+      return;
+    }
+  }
 
-      if (abandonedQueryId && held) {
-        // Detach the old owner before releasing its hold: completion can arrive synchronously.
-        endTurn(session);
-        forgetQuery(session);
-        session.resolveHeldToolResult(
-          { id: held.frameId, method: "sdk_tool.invoke" } as StepFrame,
-          { content: [{ type: "text", text: "" }], isError: true },
-        );
-        await session.interrupt(held.queryId);
-        await session.endInput(held.queryId);
-      }
-
-      let settle!: () => void;
-      const done = new Promise<void>(resolve => {
-        settle = resolve;
-      });
-      beginTurn(session, {
-        ref,
-        pool: sessions,
-        emit,
-        settle,
-        emittedNames: tools.emittedNameMap,
-        catalogKey,
-        ...(continuedQuery && held ? { queryId: held.queryId } : {}),
-      });
-
-      // Registered FIRST, delivered second. See the comment above: the CLI can answer the moment it
-      // receives the result.
-      if (held && continuedQuery) {
-        const delivered = session.resolveHeldToolResult(
-          { id: held.frameId, method: "sdk_tool.invoke" } as StepFrame,
-          heldResult!,
-        );
-        if (!delivered) {
-          endTurn(session);
-          emit(
-            refusal(
-              "The held StepCode tool call expired before the tool result arrived; StepCode only waits two minutes for one.",
-              504,
-              "step_cli_tool_result_too_late",
-              "upstream_error",
-            ),
-          );
-          await session.close();
-          return;
-        }
-      }
-
-      let queryId: string | undefined;
-      let deadlineTimer: unknown;
-      try {
-        if (!continuedQuery) {
-          const maxThinkingTokens = stepThinkingTokens(parsed);
-          const started = await startQueryWithBusyRetry(session, {
-            model: stepModelId(parsed.modelId),
-            maxThinkingTokens,
-            sdkTools: tools.sdkTools,
-            streamingInput: true,
-          }, incoming.abortSignal, isNewReasoningLevel(parsed.options.reasoning)
-            ? () => incoming.onReasoningLog?.(typeof maxThinkingTokens === "number"
-              ? { effectiveEffort: "high", wireField: "thinking_budget", wireValue: maxThinkingTokens }
-              : { effectiveEffort: "default" })
-            : undefined);
-          if (!started) {
-            endTurn(session);
-            settle();
-            return emitPreDispatchAbort(emit);
-          }
-          queryId = started.queryId;
-          rememberQuery(session, queryId);
-          if (!incoming.abortSignal?.aborted) {
-            await session.sendInput(queryId, composePrompt(parsed, userText ?? ""));
-          }
-        }
-      } catch (error) {
+  let queryId: string | undefined;
+  let deadlineTimer: unknown;
+  try {
+    if (!continuedQuery) {
+      const maxThinkingTokens = stepThinkingTokens(parsed);
+      const started = await startQueryWithBusyRetry(session, {
+        model: stepModelId(parsed.modelId),
+        maxThinkingTokens,
+        sdkTools: tools.sdkTools,
+        streamingInput: true,
+      }, incoming.abortSignal, isNewReasoningLevel(parsed.options.reasoning)
+        ? () => incoming.onReasoningLog?.(typeof maxThinkingTokens === "number"
+          ? { effectiveEffort: "high", wireField: "thinking_budget", wireValue: maxThinkingTokens }
+          : { effectiveEffort: "default" })
+        : undefined);
+      if (!started) {
         endTurn(session);
         settle();
-        emit(mapSessionFailure(error));
-        await session.close();
-        return;
+        return emitPreDispatchAbort(emit);
       }
-
-      // The turn owns the response until it settles: text, a captured tool call, a completion, the
-      // client's abort, or the hard deadline. Returning before that leaves the stream without a
-      // terminal event; never returning would hold the conversation lock forever.
-      await Promise.race([
-        done,
-        abortSignal(incoming),
-        new Promise<void>(resolve => {
-          deadlineTimer = setTimer(resolve, STEP_CLI_TERMINAL_DEADLINE_MS);
-        }),
-      ]);
-      clearTimer(deadlineTimer as never);
-      if (currentTurn(session) === undefined) return;
-
-      // The turn is still registered, so nothing terminated it: either the client aborted, or the CLI
-      // went quiet.
-      endTurn(session);
-      emit({
-        type: "error",
-        message: "The StepCode turn ended without a terminal event.",
-        status: 502,
-        errorType: "upstream_error",
-        code: "step_cli_turn_abandoned",
-        retryable: true,
-      });
-      settle();
-      if (queryId) {
-        await session.interrupt(queryId);
-        if (session.closed) return;
+      queryId = started.queryId;
+      rememberQuery(session, queryId);
+      if (!incoming.abortSignal?.aborted) {
+        await session.sendInput(queryId, composePrompt(parsed, userText ?? ""));
       }
-      await session.close();
+    }
+  } catch (error) {
+    endTurn(session);
+    settle();
+    emit(mapSessionFailure(error));
+    await session.close();
+    return;
+  }
+
+  // The turn owns the response until it settles: text, a captured tool call, a completion, the
+  // client's abort, or the hard deadline. Returning before that leaves the stream without a
+  // terminal event; never returning would hold the conversation lock forever.
+  const exited = Promise.withResolvers<void>();
+  let childExited = false;
+  const detach = session.onExit?.(() => { childExited = true; exited.resolve(); }, "child");
+  const heartbeat = setInterval(() => {
+    if (currentTurn(session)) emit({ type: "heartbeat" });
+  }, 5000);
+  try {
+    await Promise.race([
+      done,
+      exited.promise,
+      abortSignal(incoming),
+      new Promise<void>(resolve => {
+        deadlineTimer = setTimer(resolve, STEP_CLI_TERMINAL_DEADLINE_MS);
+      }),
+    ]);
+  } finally {
+    clearInterval(heartbeat);
+    detach?.();
+    clearTimer(deadlineTimer as never);
+  }
+  if (currentTurn(session) && childExited) {
+    endTurn(session);
+    forgetQuery(session);
+    emit(mapSessionFailure(new StepSessionError("StepCode exited before the turn settled.")));
+    void closeOwnedSession().catch(() => {});
+    return;
+  }
+  if (currentTurn(session) === undefined) return;
+
+  // The turn is still registered, so nothing terminated it: either the client aborted, or the CLI
+  // went quiet.
+  endTurn(session);
+  emit({
+    type: "error",
+    message: "The StepCode turn ended without a terminal event.",
+    status: 502,
+    errorType: "upstream_error",
+    code: "step_cli_turn_abandoned",
+    retryable: true,
+  });
+  settle();
+  if (queryId) {
+    await session.interrupt(queryId);
+    if (session.closed) return;
+  }
+  await session.close();
 }
 
 export { clearStepCliSessions };

@@ -178,11 +178,14 @@ test("restarting after same-slot OAuth replacement withholds hydrated quota unti
   const resetsAt = now + 86_400_000;
   const account = await login("cursor", "replacement@example.test");
   const localFetch = globalThis.fetch;
-  const probe = spyOn(globalThis, "fetch").mockResolvedValueOnce(
-    Response.json({ planUsage: { totalPercentUsed: 63 }, billingCycleEnd: resetsAt }),
-  ).mockResolvedValueOnce(
-    Response.json({ planUsage: { totalPercentUsed: 27 }, billingCycleEnd: resetsAt }),
-  );
+  const periodResponses = [
+    { planUsage: { totalPercentUsed: 63 }, billingCycleEnd: resetsAt },
+    { planUsage: { totalPercentUsed: 27 }, billingCycleEnd: resetsAt },
+  ];
+  const probe = spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
+    if (!String(input).endsWith("GetCurrentPeriodUsage")) return new Response("not found", { status: 404 });
+    return Response.json(periodResponses.shift() ?? {});
+  }) as typeof fetch);
   const headers = { "x-opencodex-api-key": SCOPED_KEY };
   try {
     server = startServer(0);

@@ -628,22 +628,13 @@ export const VERIFIED_PRICE_OVERRIDES: readonly ExpectedPriceOverlay[] = [
     source: provider === "openai" ? `API-reference comparison estimate: ${OPENAI_GPT56_PRICING}` : OPENAI_GPT56_PRICING,
     verifiedAt: "2026-09-05", status: provider === "openai" ? "verified-derived" : "verified",
   })),
-  {
-    provider: "xai",
-    modelId: "grok-4.6",
-    cost4: { input: 2, output: 6, cacheRead: 0.5, cacheWrite: 0 },
-    source: "https://docs.x.ai/developers/pricing",
-    verifiedAt: "2026-08-18",
-    status: "verified",
-  },
-  {
-    provider: "xai",
-    modelId: "grok-4.7",
-    cost4: { input: 2, output: 6, cacheRead: 0.5, cacheWrite: 0 },
-    source: "https://docs.x.ai/developers/models/grok-4.7",
-    verifiedAt: "2026-09-23",
-    status: "verified",
-  },
+  ...([
+    ["grok-4.6", { input: 2, output: 6, cacheRead: 0.5, cacheWrite: 0 }, "https://docs.x.ai/developers/pricing", "2026-08-18"],
+    ["grok-4.7", { input: 2, output: 6, cacheRead: 0.5, cacheWrite: 0 }, "https://docs.x.ai/developers/models/grok-4.7", "2026-09-23"],
+    ["grok-5-beta", { input: 1, output: 3, cacheRead: 0.1, cacheWrite: 0 }, "https://docs.x.ai/developers/models/grok-5-beta", "2027-01-02"],
+  ] as const).map(([modelId, cost4, source, verifiedAt]): ExpectedPriceOverlay => ({
+    provider: "xai", modelId, cost4, source, verifiedAt, status: "verified",
+  })),
 ];
 
 export function findVerifiedPriceOverride(
@@ -915,40 +906,18 @@ export const CONTEXT_TIERS: readonly ContextTier[] = [
     source: OPENAI_PRICING_DOC,
     verifiedAt: "2026-09-05",
   },
-  {
-    provider: "xai",
-    modelId: "grok-4.5",
-    thresholdInputTokens: 200_000,
-    inclusive: true,
-    multiplier: UNIFORM_DOUBLE,
-    confirmedPriorityRelation: "lower-bound",
-    source: "https://docs.x.ai/developers/pricing",
-    verifiedAt: "2026-08-03",
-  },
-  {
-    // xAI publishes the whole-request >=200k band for grok-4.6. Its combination with
-    // Priority Processing is not published, so confirmed priority uses this row as a lower bound.
-    provider: "xai",
-    modelId: "grok-4.6",
-    thresholdInputTokens: 200_000,
-    inclusive: true,
-    multiplier: UNIFORM_DOUBLE,
-    confirmedPriorityRelation: "lower-bound",
-    source: "https://docs.x.ai/developers/pricing",
-    verifiedAt: "2026-08-18",
-  },
-  {
-    // xAI documents the same whole-request >=200k band for grok-4.7; priority stacking remains a lower
-    // bound. Seemd.
-    provider: "xai",
-    modelId: "grok-4.7",
-    thresholdInputTokens: 200_000,
-    inclusive: true,
-    multiplier: UNIFORM_DOUBLE,
-    confirmedPriorityRelation: "lower-bound",
-    source: "https://docs.x.ai/developers/models/grok-4.7",
-    verifiedAt: "2026-09-23",
-  },
+  ...([
+    ["grok-4.5", "https://docs.x.ai/developers/pricing", "2026-08-03"],
+    ["grok-4.6", "https://docs.x.ai/developers/pricing", "2026-08-18"],
+    ["grok-4.7", "https://docs.x.ai/developers/models/grok-4.7", "2026-09-23"],
+  ] as const).map(([modelId, source, verifiedAt]): ContextTier => ({
+    provider: "xai", modelId, thresholdInputTokens: 200_000, inclusive: true,
+    multiplier: UNIFORM_DOUBLE, confirmedPriorityRelation: "lower-bound", source, verifiedAt,
+  })),
+  ...["xai", "grok-legacy-oauth", "grok-acp", "cursor"].map((provider): ContextTier => ({
+    provider, modelId: "grok-5-beta", thresholdInputTokens: 256_000, inclusive: true,
+    multiplier: UNIFORM_DOUBLE, source: "https://docs.x.ai/developers/models/grok-5-beta", verifiedAt: "2027-01-02",
+  })),
   ...["minimax", "minimax-cn"].map((provider): ContextTier => ({
     provider,
     modelId: "MiniMax-M3",

@@ -86,7 +86,11 @@ test("generated bodies are charged by the documented formula and never more than
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return Math.floor((seed / 2 ** 32) * below);
   };
-  const words = ["", "a", "plain text", "quote \" and \\ slash", "line\nbreak\u0001", "é", "漢字", "😀", "\ud800", "x".repeat(300)];
+
+  const words = [
+    "", "a", "plain text", "quote \" and \\ slash", "line\nbreak\u0001", "é", "漢字", "😀", "\ud800", "x".repeat(300),
+    ...['"', "\\", "\n", "\u0001", "é", "漢字", "😀", "\ud800"].map(suffix => "a".repeat(300) + suffix),
+  ];
   const generate = (depth: number): Json => {
     const kind = random(depth > 4 ? 5 : 8);
     if (kind === 0) return null;

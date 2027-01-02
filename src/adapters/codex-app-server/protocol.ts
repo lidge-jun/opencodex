@@ -122,6 +122,7 @@ export function extractModelInputModalities(modelListResult: unknown, modelId: s
 export const CODEX_APP_SERVER_LOCKDOWN_CONFIG: Readonly<Record<string, unknown>> = {
   web_search: "disabled",
   "features.shell_tool": false,
+  "features.apply_patch_freeform": false,
   "features.unified_exec": false,
   "features.view_image": false,
   "features.multi_agent": false,
@@ -197,12 +198,12 @@ export function threadStartRequest(
       sandbox: "read-only",
       ephemeral: true,
       config,
+      baseInstructions: "",
       // Isolation requires both instruction fields and an explicit opt-out of default environments.
       ...(params.dynamicTools ? {
         isolatedDynamicTools: true,
         dynamicTools: params.dynamicTools,
         environments: [],
-        baseInstructions: "",
         developerInstructions: params.developerInstructions ?? "",
       } : params.developerInstructions ? { developerInstructions: params.developerInstructions } : {}),
     },
@@ -288,7 +289,7 @@ export function parseTokenUsageNotification(params: unknown, threadId: string, t
   if (!isRecord(params) || params.threadId !== threadId) return undefined;
   if (turnId && params.turnId !== turnId) return undefined;
   const tokenUsage = isRecord(params.tokenUsage) ? params.tokenUsage : undefined;
-  const bucket = isRecord(tokenUsage?.last) ? tokenUsage.last : isRecord(tokenUsage?.total) ? tokenUsage.total : undefined;
+  const bucket = isRecord(tokenUsage?.total) ? tokenUsage.total : isRecord(tokenUsage?.last) ? tokenUsage.last : undefined;
   if (!bucket) return undefined;
   const inputTokens = finiteNonNeg(bucket.inputTokens);
   const outputTokens = finiteNonNeg(bucket.outputTokens);

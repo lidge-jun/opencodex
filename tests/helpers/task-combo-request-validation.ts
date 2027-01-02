@@ -1,9 +1,9 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { resolve } from "node:path";
 import { runTaskDelegationCombo } from "../../src/task-delegation-combo/runner";
-import { makeConfig } from "../helpers/task-combo-fixture";
+import { makeConfig } from "./task-combo-fixture";
 
-test("rejects invalid task input before quota lookup or GPT execution", async () => {
+export async function assertInvalidTaskInput() {
   let quotaCalls = 0;
   let gptCalls = 0;
   const workspace = resolve(import.meta.dir, "../..");
@@ -20,4 +20,4 @@ test("rejects invalid task input before quota lookup or GPT execution", async ()
   }
   expect(quotaCalls).toBe(0);
   expect(gptCalls).toBe(0);
-});
+}

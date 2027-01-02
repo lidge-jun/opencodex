@@ -2,16 +2,21 @@
 // error classification).
 import { getConfigDir } from "../../config/paths";
 import type { OcxProviderConfig } from "../../types";
-import { AcpCleanupError, runBoundedCliCommand } from "../acp-core/process";
+import { NdjsonLineDecoder, parseAcpAgentCapabilities } from "../acp-core/framing";
+import { writeJsonRpcFrame } from "../acp-core/turn-io";
+import { AcpCleanupError, acpSpawnCreatedNoProcess, runBoundedCliCommand } from "../acp-core/process";
 import {
+  CURSOR_ACP_DEFAULT_ARGS,
   CURSOR_ACP_INSTALL_HINT,
+  cursorInitializeRefusal,
   probeCursorVersion,
   readCursorExecutable,
   resolveCursorBinary,
   sharesGrokBuildBinary,
   type CursorVersionProbe,
 } from "./binary";
-import { cursorAcpNetworkEnv, cursorAcpProbeEnv, prepareCursorConfigDir } from "./env";
+import { initializeFrame } from "./acp";
+import { CURSOR_SIGN_IN_HINT, cursorAcpNetworkEnv, cursorAcpProbeEnv, prepareCursorConfigDir } from "./env";
 import {
   CursorAcpTreeCleanupError,
   createCursorTurnWorkspace,
@@ -23,8 +28,7 @@ import {
 } from "./process";
 import { trackCursorChild } from "./shutdown";
 
-export const CURSOR_SIGN_IN_HINT =
-  "Sign in with Cursor (`cursor-agent login`) or add CURSOR_API_KEY in provider settings.";
+export { CURSOR_SIGN_IN_HINT };
 
 const MAX_PROBE_STDOUT_BYTES = 1024 * 1024;
 const VERSION_TIMEOUT_MS = 15_000;
@@ -168,8 +172,10 @@ export async function runCursorCliCommand(
   }
 }
 
+type CursorModalities = Array<"text" | "image" | "audio">;
+
 type CursorDiscoveryResult =
-  | { ok: true; version: string; models: CursorCliModel[]; auth: CursorStatusResult }
+  | { ok: true; version: string; models: Array<CursorCliModel & { inputModalities: CursorModalities }>; auth: CursorStatusResult }
   | { ok: false; reason: "provider" | "network" | "invalid_response"; error: string };
 
 interface CursorDiscoveryDeps {
@@ -180,6 +186,63 @@ interface CursorDiscoveryDeps {
   reap?: (child: CursorAcpChild) => Promise<void>;
   hostEnv?: NodeJS.ProcessEnv;
   profileHome?: string;
+}
+
+async function probeCursorCapabilities(
+  binary: string,
+  cwd: string,
+  env: Record<string, string>,
+  deps: CursorDiscoveryDeps,
+): Promise<CursorModalities> {
+  const child = (deps.spawn ?? defaultCursorAcpSpawn)(binary, [...CURSOR_ACP_DEFAULT_ARGS], { cwd, env });
+  const release = !deps.spawn && child.pid !== undefined ? trackCursorChild(child) : undefined;
+  let spawnFailed = false;
+  try {
+    const result = await new Promise<Record<string, unknown> | undefined>(resolve => {
+      const decoder = new NdjsonLineDecoder({ allowLeadingBanners: true, maxTotalBytes: MAX_PROBE_STDOUT_BYTES });
+      const timer = setTimeout(() => finish(), VERSION_TIMEOUT_MS);
+      const finish = (reply?: Record<string, unknown>) => {
+        clearTimeout(timer);
+        child.stdout?.off("data", onData);
+        resolve(reply);
+      };
+      const onData = (chunk: Buffer | string) => {
+        const batch = decoder.push(chunk);
+        if (batch.overflow || batch.invalidLines) return finish();
+        for (const frame of batch.frames) {
+          if (frame.kind !== "response" || frame.id !== 1) continue;
+          const r = frame.result;
+          return finish(r && typeof r === "object" && !Array.isArray(r) ? r as Record<string, unknown> : undefined);
+        }
+      };
+      child.once("error", error => { spawnFailed = acpSpawnCreatedNoProcess(child, error); finish(); });
+      child.once("close", () => finish());
+      child.stdin?.on("error", () => finish());
+      child.stderr?.resume();
+      child.stdout?.on("data", onData);
+      const init = initializeFrame(1, "1");
+      if (!child.stdout || !writeJsonRpcFrame(child, init)) finish();
+    });
+    if (!result || result.protocolVersion !== 1) throw new Error("Cursor CLI did not confirm ACP capabilities.");
+    const refusal = cursorInitializeRefusal(result);
+    if (refusal) throw new Error(refusal);
+    const caps = parseAcpAgentCapabilities(result.agentCapabilities);
+    const modalities: CursorModalities = ["text"];
+    if (caps.allowsImage) modalities.push("image");
+    if (caps.allowsAudio) modalities.push("audio");
+    return modalities;
+  } finally {
+    try {
+      if (!spawnFailed) {
+        if (deps.reap) await deps.reap(child);
+        else await reapCursorProcessTree(child, { graceMs: 500, reapTimeoutMs: REAP_TIMEOUT_MS });
+      }
+      release?.();
+    } finally {
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    }
+  }
 }
 
 /** Discover Cursor CLI installation, version (with Grok Build refusal), auth status, and live models. */
@@ -226,7 +289,8 @@ export async function discoverCursorAcpModels(
     if (models.length === 0) {
       return { ok: false, reason: "invalid_response", error: "Cursor CLI model discovery returned no models." };
     }
-    return { ok: true, version: version.version, models, auth };
+    const inputModalities = await probeCursorCapabilities(executable.path, workspace.dir, networkEnv, deps);
+    return { ok: true, version: version.version, models: models.map(model => ({ ...model, inputModalities })), auth };
   } catch (error) {
     return { ok: false, reason: "provider", error: error instanceof Error ? error.message : "Cursor CLI probe failed." };
   } finally {

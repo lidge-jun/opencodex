@@ -7,7 +7,7 @@ import type { AdapterEvent } from "../../src/types";
 
 const ciphertext = "fixture-中文-ciphertext";
 const sentinelBytes = 137;
-test("portable compaction rejects a stream without a completion terminal", async () => {
+async function assertMissingTerminalIsIncomplete() {
   const budget = createTranslatorBudget({ maxTurnBytes: 4096 });
   const adapter = createResponsesPassthroughAdapter({ adapter: "openai-responses", baseUrl: "https://fixture.invalid/v1" });
   const events = [];
@@ -15,7 +15,7 @@ test("portable compaction rejects a stream without a completion terminal", async
   expect(events.some(event => event.type === "done" || event.type === "text_delta")).toBe(false);
   expect(events.at(-1)).toMatchObject({ type: "incomplete" });
   budget.dispose();
-});
+}
 function budgetWithSentinel() {
   const budget = createTranslatorBudget({ maxTurnBytes: 4096 });
   budget.chargeRetained(sentinelBytes, { kind: "retained_collectors" });
@@ -142,6 +142,7 @@ describe("Responses bridge transferred event ownership", () => {
   });
 
   test("successful replacement releases raw ciphertext before terminal-frame admission", async () => {
+    await assertMissingTerminalIsIncomplete();
     const budget = createTranslatorBudget({ maxTurnBytes: 9400 });
     const encrypted = "x".repeat(3000);
     const adapter = createResponsesPassthroughAdapter({ adapter: "openai-responses", baseUrl: "https://fixture.invalid/v1" });

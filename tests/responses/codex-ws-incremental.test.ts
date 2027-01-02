@@ -1,4 +1,8 @@
 import { test, expect, beforeEach, afterAll } from 'bun:test';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { prepareIncrementalFrame, completeIncrementalFrame as complete,
   setCodexWsIncrementalUpload as enable, forgetIncrementalSession as forget,
   codexWsIncrementalStats as stats, codexWsCallerKey } from '../../src/server/responses/codex-ws-incremental';
@@ -11,6 +15,18 @@ import { codexWsPool } from '../../src/server/responses/codex-ws-pool';
 import { providerFetch, codexWsAdmittedCaller } from '../../src/server/responses/provider-fetch';
 import { resolveContextPrincipal } from '../../src/server/auth-cors';
 import { bindUpstreamHistorySlimConfig } from '../../src/server/responses/history-slim';
+import { handleResponses } from '../../src/server/responses';
+import { classifyRequestPeer, runWithRequestPeer } from '../../src/lib/request-peer-scope';
+import { mintConnectionReplayScope, releaseConnectionReplayScope } from '../../src/responses/state/connection-scope';
+import { fakeChatGptJwt } from '../helpers/fake-chatgpt-jwt';
+import { acquireOwnedSpendHome } from '../helpers/owned-spend-home';
+import { removeTreeWithRetry } from '../helpers/remove-tree';
+import { setAccountQuotaFromParsed, clearAccountQuota } from '../../src/codex/quota';
+import { clearPoolRotationState } from '../../src/oauth/pool-kernel';
+import { clearCodexUpstreamHealth, clearThreadAccountMap } from '../../src/codex/routing';
+import { forgetRuntimeActiveCodexAccount } from '../../src/codex/routing/active-account';
+import { clearAccountNeedsReauth } from '../../src/codex/auth-api';
+import type { OcxConfig } from '../../src/types';
 beforeEach(() => { enable(false); enable(true); setCodexWsReuseAcrossTurns(true); });
 afterAll(() => { enable(false); setCodexWsReuseAcrossTurns(false); });
 const message = (role: string, text: string) => ({ type: 'message', role,
@@ -598,4 +614,185 @@ test('history slimming applies to the init a WS dispatch override supplies', asy
       expect(sent).toContain('image omitted');
     });
   } finally { bindUpstreamHistorySlimConfig(null); }
+});
+
+function loopbackCodexConfig(codexAccountMode: 'direct' | 'pool', accounts?: string[]): OcxConfig {
+  return {
+    port: 0, defaultProvider: 'openai',
+    providers: { openai: { adapter: 'openai-responses', baseUrl: 'https://chatgpt.com/backend-api/codex', authMode: 'forward', codexAccountMode } },
+    ...(accounts ? { codexAccounts: accounts.map(id => ({ id, label: id })) } : {}),
+  } as OcxConfig;
+}
+
+function loopbackJwtRequest(input: unknown[], jwt: string, accountId: string, extraHeaders: Record<string, string> = {}): Request {
+  return new Request('http://127.0.0.1:10100/v1/responses', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${jwt}`, 'chatgpt-account-id': accountId, 'thread-id': 'thread-loop', ...extraHeaders },
+    body: JSON.stringify({ model: 'gpt-5.4', store: false, stream: true, input, client_metadata: { thread_id: 'thread-loop', turn_id: 'turn-1' } }),
+  });
+}
+
+async function sendLoopbackTurn(config: OcxConfig, req: Request, opts: Parameters<typeof handleResponses>[3] = {}, peer = classifyRequestPeer('public', '127.0.0.1', undefined, req.headers)) {
+  const res = await runWithRequestPeer(peer, () => handleResponses(req, config, { model: '', provider: 'openai' } as never, {
+    codexWsRuntimeIdentity: '1.4.4', admission: { kind: 'loopback', source: 'loopback' }, ...opts,
+  }));
+  return res.text();
+}
+
+function withTempPoolHome(accounts: string[], run: () => Promise<void>): Promise<void> {
+  const keys = ['OPENCODEX_HOME', 'CODEX_HOME', 'HOME', 'USERPROFILE'] as const;
+  const saved = keys.map(k => process.env[k]);
+  const home = mkdtempSync(join(tmpdir(), 'ocx-ws-inc-pool-'));
+  for (const k of keys) process.env[k] = home;
+  const releaseSpend = acquireOwnedSpendHome();
+  const clear = () => { clearPoolRotationState(); clearAccountQuota(); clearCodexUpstreamHealth(); clearThreadAccountMap(); forgetRuntimeActiveCodexAccount(); clearAccountNeedsReauth(); };
+  clear();
+  for (const id of accounts) setAccountQuotaFromParsed(id, { weeklyPercent: 10 });
+  writeFileSync(join(home, 'codex-accounts.json'), JSON.stringify(Object.fromEntries(accounts.map(id => [id, {
+    credential: { accessToken: `${id}-token`, refreshToken: `${id}-refresh`, expiresAt: Date.now() + 3_600_000, chatgptAccountId: `acct-${id}` },
+    generation: 1, refreshGrantFingerprint: createHash('sha256').update(`codex-refresh-grant:${id}-refresh`).digest('hex'),
+  }]))));
+  return run().finally(() => {
+    releaseSpend(); clear();
+    for (const [i, k] of keys.entries()) { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; }
+    removeTreeWithRetry(home);
+  });
+}
+
+test('loopback ChatGPT OAuth JWT enables socket reuse and incremental deltas in direct and pool modes, isolated per bearer', async () => {
+  await withRecordingSockets(async () => {
+    await withTempPoolHome(['acct-p1'], async () => {
+      const jwtA = fakeChatGptJwt({ chatgpt_account_id: 'acct-shared', sub: 'user-a', jti: 'tok-a' });
+      const jwtB = fakeChatGptJwt({ chatgpt_account_id: 'acct-shared', sub: 'user-b', jti: 'tok-b' });
+      const jwtRotated = fakeChatGptJwt({ chatgpt_account_id: 'acct-shared', sub: 'user-a', jti: 'tok-a2' });
+      const first = [message('user', 'direct turn 1')];
+      const follow = [...first, answer, message('user', 'direct turn 2')];
+      const directCfg = loopbackCodexConfig('direct');
+      const before = stats();
+      expect(await sendLoopbackTurn(directCfg, loopbackJwtRequest(first, jwtA, 'acct-shared'))).toContain('response.completed');
+      expect(await sendLoopbackTurn(directCfg, loopbackJwtRequest(follow, jwtA, 'acct-shared'))).toContain('response.completed');
+      expect(stats().deltaCreates).toBe(before.deltaCreates + 1);
+      expect(stats().savedFrameBytes).toBeGreaterThan(before.savedFrameBytes);
+      expect(stats().unidentifiedCaller).toBe(before.unidentifiedCaller);
+      expect(RecordingSocket.all).toHaveLength(1);
+      expect(RecordingSocket.all[0]!.frames[1].previous_response_id).toBe('response-1');
+      // Distinct JWT with identical chatgpt_account_id claim stays strictly isolated.
+      expect(await sendLoopbackTurn(directCfg, loopbackJwtRequest(follow, jwtB, 'acct-shared'))).toContain('response.completed');
+      expect(RecordingSocket.all).toHaveLength(2);
+      expect(RecordingSocket.all[1]!.frames[0].previous_response_id).toBeUndefined();
+      // Token rotation opens a fresh socket with a cold full create.
+      expect(await sendLoopbackTurn(directCfg, loopbackJwtRequest(follow, jwtRotated, 'acct-shared'))).toContain('response.completed');
+      expect(RecordingSocket.all).toHaveLength(3);
+      expect(RecordingSocket.all[2]!.frames[0].previous_response_id).toBeUndefined();
+      // Pool mode with same loopback JWT also reuses and sends deltas.
+      codexWsPool.dispose();
+      RecordingSocket.all = [];
+      const poolCfg = loopbackCodexConfig('pool', ['acct-p1']);
+      const poolBefore = stats();
+      expect(await sendLoopbackTurn(poolCfg, loopbackJwtRequest(first, jwtA, 'acct-shared'))).toContain('response.completed');
+      expect(await sendLoopbackTurn(poolCfg, loopbackJwtRequest(follow, jwtA, 'acct-shared'))).toContain('response.completed');
+      expect(stats().deltaCreates).toBe(poolBefore.deltaCreates + 1);
+      expect(stats().unidentifiedCaller).toBe(poolBefore.unidentifiedCaller);
+      expect(RecordingSocket.all).toHaveLength(1);
+      expect(RecordingSocket.all[0]!.frames[1].previous_response_id).toBe('response-1');
+      // Distinct JWT with identical chatgpt_account_id on same pool account stays isolated.
+      expect(await sendLoopbackTurn(poolCfg, loopbackJwtRequest(follow, jwtB, 'acct-shared'))).toContain('response.completed');
+      expect(RecordingSocket.all).toHaveLength(2);
+      expect(RecordingSocket.all[1]!.frames[0].previous_response_id).toBeUndefined();
+    });
+  });
+});
+
+test('non-loopback, forwarded, unrecognized API key, revoked WS principal, and unauthenticated HTTP fail closed', async () => {
+  await withRecordingSockets(async () => {
+    await withTempPoolHome([], async () => {
+      const jwt = fakeChatGptJwt({ chatgpt_account_id: 'acct-fail-closed', jti: 'tok-fc' });
+      const first = [message('user', 'seed')];
+      const follow = [...first, answer, message('user', 'next')];
+      const cfg = loopbackCodexConfig('direct');
+      const before = stats().unidentifiedCaller;
+      const reqForwarded = loopbackJwtRequest(first, jwt, 'acct-fail-closed', { 'x-forwarded-for': '203.0.113.9' });
+      await sendLoopbackTurn(cfg, reqForwarded);
+      await sendLoopbackTurn(cfg, loopbackJwtRequest(first, jwt, 'acct-fail-closed'), {}, classifyRequestPeer('public', '192.0.2.5'));
+      await sendLoopbackTurn(cfg, loopbackJwtRequest(first, jwt, 'acct-fail-closed', { 'x-opencodex-api-key': 'not-a-key' }));
+      await sendLoopbackTurn(cfg, loopbackJwtRequest(first, jwt, 'acct-fail-closed'), { replayPrincipal: { clientPrincipalId: undefined }, replayPrincipalRevoked: true, inboundTransport: 'websocket' });
+      const { bridgedConversationScope, isUnrecognizedLoopbackApiKey } = await import('../../src/server/responses/shadow-follow-conversation');
+      const wsBadKey = isUnrecognizedLoopbackApiKey(true, new Headers({ 'x-opencodex-api-key': 'not-a-key' }));
+      expect(wsBadKey).toBe(true);
+      await sendLoopbackTurn(cfg, loopbackJwtRequest(first, jwt, 'acct-fail-closed'), { unrecognizedApiKeyHeader: wsBadKey, inboundTransport: 'websocket' });
+      const chatScope = bridgedConversationScope(loopbackJwtRequest(first, jwt, 'acct-fail-closed', { 'x-api-key': 'not-a-key' }), cfg, { kind: 'loopback', source: 'loopback' });
+      expect(chatScope.unrecognizedApiKeyHeader).toBe(true);
+      await sendLoopbackTurn(cfg, loopbackJwtRequest(first, jwt, 'acct-fail-closed'), chatScope);
+      const unauthReq = new Request('http://127.0.0.1:10100/v1/responses', {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer fixture', 'chatgpt-account-id': 'acct-fail-closed', 'thread-id': 'thread-loop' },
+        body: JSON.stringify({ model: 'gpt-5.4', store: false, stream: true, input: follow, client_metadata: { thread_id: 'thread-loop', turn_id: 'turn-1' } }),
+      });
+      await sendLoopbackTurn(cfg, unauthReq);
+      expect(stats().unidentifiedCaller).toBe(before + 7);
+      expect(RecordingSocket.all).toHaveLength(7);
+      expect(RecordingSocket.all.every(s => s.frames.length === 1 && s.frames[0].previous_response_id === undefined)).toBe(true);
+    });
+  });
+});
+
+test('loopback WS with live ConnectionReplayScope reuses within socket and isolates across sockets', async () => {
+  await withRecordingSockets(async () => {
+    await withTempPoolHome(['acct-ws'], async () => {
+      const cfg = loopbackCodexConfig('pool', ['acct-ws']);
+      const scopeA = mintConnectionReplayScope('thread-ws')!;
+      const scopeB = mintConnectionReplayScope('thread-ws')!;
+      const wsReq = (input: unknown[]) => new Request('http://127.0.0.1:10100/v1/responses', {
+        method: 'POST', headers: { 'content-type': 'application/json', 'thread-id': 'thread-ws' },
+        body: JSON.stringify({ model: 'gpt-5.4', store: false, stream: true, input, client_metadata: { thread_id: 'thread-ws', turn_id: 'turn-1' } }),
+      });
+      const first = [message('user', 'ws turn 1')];
+      const follow = [...first, answer, message('user', 'ws turn 2')];
+      try {
+        const before = stats();
+        await sendLoopbackTurn(cfg, wsReq(first), { inboundTransport: 'websocket', replayScope: scopeA, callerDirectAuth: null });
+        await sendLoopbackTurn(cfg, wsReq(follow), { inboundTransport: 'websocket', replayScope: scopeA, callerDirectAuth: null });
+        expect(stats().deltaCreates).toBe(before.deltaCreates + 1);
+        expect(RecordingSocket.all).toHaveLength(1);
+        expect(RecordingSocket.all[0]!.frames[1].previous_response_id).toBe('response-1');
+        // Second WS socket with its own scope stays isolated.
+        await sendLoopbackTurn(cfg, wsReq(follow), { inboundTransport: 'websocket', replayScope: scopeB, callerDirectAuth: null });
+        expect(RecordingSocket.all).toHaveLength(2);
+        expect(RecordingSocket.all[1]!.frames[0].previous_response_id).toBeUndefined();
+      } finally { releaseConnectionReplayScope(scopeA); releaseConnectionReplayScope(scopeB); }
+    });
+  });
+});
+
+test('alternate-account pool retry preserves codexWsCaller and seeds incremental reuse on the new account', async () => {
+  await withRecordingSockets(async () => {
+    await withTempPoolHome(['acct-a', 'acct-b'], async () => {
+      const originalSend = RecordingSocket.prototype.send;
+      let firstAttempt = true;
+      RecordingSocket.prototype.send = function (text: string) {
+        if (firstAttempt) {
+          firstAttempt = false;
+          this.frames.push(JSON.parse(text));
+          queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', {
+            data: JSON.stringify({ type: 'error', status: 429, error: { type: 'rate_limit_error', code: 'rate_limit_exceeded', message: 'quota' } }),
+          })));
+          return;
+        }
+        originalSend.call(this, text);
+      };
+      try {
+        const jwt = fakeChatGptJwt({ chatgpt_account_id: 'acct-retry', jti: 'tok-retry' });
+        const cfg = loopbackCodexConfig('pool', ['acct-a', 'acct-b']);
+        const first = [message('user', 'retry turn 1')];
+        const follow = [...first, answer, message('user', 'retry turn 2')];
+        const before = stats();
+        expect(await sendLoopbackTurn(cfg, loopbackJwtRequest(first, jwt, 'acct-retry'))).toContain('response.completed');
+        expect(await sendLoopbackTurn(cfg, loopbackJwtRequest(follow, jwt, 'acct-retry'))).toContain('response.completed');
+        expect(stats().unidentifiedCaller).toBe(before.unidentifiedCaller);
+        expect(stats().deltaCreates).toBe(before.deltaCreates + 1);
+        const reused = RecordingSocket.all.find(s => s.frames.length === 2);
+        expect(reused).toBeDefined();
+        expect(reused!.frames[1].previous_response_id).toBe('response-1');
+      } finally { RecordingSocket.prototype.send = originalSend; }
+    });
+  });
 });

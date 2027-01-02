@@ -69,7 +69,7 @@ export async function uploadM365Images(urls: string[], token: string, model: str
             "X-Variants": "feature.EnableImageSupportInUploadFile", Origin: "https://m365.cloud.microsoft" },
           body: form.toString(), signal: uploadSignal,
         }, { beforeSend: () => { beforeUpload?.(); return true; } });
-        if (!response.ok) { await response.body?.cancel(); throw new M365CopilotTurnError("Microsoft 365 Copilot image upload failed", response.status === 429 ? 429 : 502); }
+        if (!response.ok) { await response.body?.cancel(); throw new M365CopilotTurnError("Microsoft 365 Copilot image upload failed", response.status >= 400 && response.status <= 599 ? response.status : 502); }
         const read = await readBoundedResponseBytes(response, { maxBytes: 64 * 1024, signal: uploadSignal });
         if (read.oversized) throw new M365CopilotTurnError("Microsoft 365 Copilot image upload response exceeds its limit", 502);
         const result = JSON.parse(new TextDecoder().decode(read.bytes));

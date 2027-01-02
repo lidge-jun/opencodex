@@ -8,11 +8,11 @@ import { enterImageDecode } from "../anthropic-image-normalize";
 import type { OcxContentPart, OcxParsedRequest } from "../../types";
 import {
   MAX_ACP_IMAGE_ENCODED_BYTES, MAX_ACP_IMAGES, MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES,
-  parseAcpInlineImage, UnsupportedAcpMedia,
-} from "./acp";
+  parseAcpInlineImage, UnsupportedAcpMediaError as UnsupportedAcpMedia,
+} from "./prompt";
 
-export const ACP_IMAGE_TOO_LARGE_NOTE = "[image omitted: exceeds the ACP per-image encoded byte limit]";
-export const ACP_IMAGE_BUDGET_NOTE = "[image omitted: inline images exceeded the ACP total image budget; older images were dropped]";
+const ACP_IMAGE_TOO_LARGE_NOTE = "[image omitted: exceeds the ACP per-image encoded byte limit]";
+const ACP_IMAGE_BUDGET_NOTE = "[image omitted: inline images exceeded the ACP total image budget; older images were dropped]";
 /** One delta plus one full-replay fallback, with at most one call per image and ladder position. */
 const MAX_ACP_IMAGE_PROCESS_CALLS_PER_REQUEST = MAX_ACP_IMAGES * TIER_SPECS.length * 2;
 
@@ -25,6 +25,8 @@ export function createAcpImageWorkBudget(): AcpImageWorkBudget {
 }
 
 interface FitAcpImagesOptions {
+  maxImageBytes?: number;
+  maxTotalBytes?: number;
   /** Test seam for the encode step. */
   encode?: EncodeFn;
   /** Test seam for pass-through decode validation. */
@@ -80,7 +82,7 @@ export async function fitAcpImages(
     slots.push({ message, part, source: image.base64, mediaType: image.mediaType.toLowerCase(), pos: -1, size: image.base64.length });
     totalSize += image.base64.length;
   }
-  if (slots.every(slot => slot.size <= MAX_ACP_IMAGE_ENCODED_BYTES) && totalSize <= MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES) return parsed;
+  if (slots.every(slot => slot.size <= (options.maxImageBytes ?? MAX_ACP_IMAGE_ENCODED_BYTES)) && totalSize <= (options.maxTotalBytes ?? MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES)) return parsed;
 
   try {
     await fit(slots, totalSize, signal, options, options.workBudget ?? createAcpImageWorkBudget());
@@ -112,6 +114,8 @@ async function fit(
   workBudget: AcpImageWorkBudget,
 ): Promise<void> {
   let totalSize = initialTotal;
+  const perImage = options.maxImageBytes ?? MAX_ACP_IMAGE_ENCODED_BYTES;
+  const aggregate = options.maxTotalBytes ?? MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES;
   const encode = options.encode ?? bunImageEncode;
   const validate = options.validate ?? bunImageValidate;
   const reencode = async (slot: Slot, pos: number): Promise<void> => {
@@ -155,11 +159,11 @@ async function fit(
 
   // 1. Re-encode every image over the per-image cap, starting at the highest-fidelity position.
   for (const slot of slots) {
-    if (slot.size > MAX_ACP_IMAGE_ENCODED_BYTES) await reencode(slot, 0);
+    while (slot.size > perImage && slot.pos < TERMINAL_POS) await reencode(slot, slot.pos + 1);
   }
   // 2. Demote the oldest still-shrinkable image one position at a time until the total fits.
   let shrinkIndex = 0;
-  while (totalSize > MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES) {
+  while (totalSize > aggregate) {
     while (shrinkIndex < slots.length && slots[shrinkIndex]!.pos >= TERMINAL_POS) shrinkIndex++;
     const slot = slots[shrinkIndex];
     if (!slot) break;
@@ -167,14 +171,14 @@ async function fit(
   }
   // 3. The terminal position accepts its measured size, so enforce the per-image cap explicitly.
   for (const slot of slots) {
-    if (slot.note === undefined && slot.size > MAX_ACP_IMAGE_ENCODED_BYTES) {
+    if (slot.note === undefined && slot.size > perImage) {
       slot.note = ACP_IMAGE_TOO_LARGE_NOTE;
       totalSize -= slot.size;
     }
   }
   // 4. Still over the total: omit the oldest images.
   for (const slot of slots) {
-    if (totalSize <= MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES) break;
+    if (totalSize <= aggregate) break;
     if (slot.note !== undefined) continue;
     slot.note = ACP_IMAGE_BUDGET_NOTE;
     totalSize -= slot.size;

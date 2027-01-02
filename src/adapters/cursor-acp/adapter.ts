@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { getConfigDir } from "../../config/paths";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../types";
 import type { IncomingMeta, ProviderAdapter } from "../base";
+import { resolveAcpPromptBudgetBytes } from "../acp-core/budget";
 import { wireModelId } from "../acp-core/framing";
 import { CURSOR_ACP_IDENTITY_URL, cursorFailure, cursorInvalidRequest, type CursorSessionMode } from "./acp";
 import {
@@ -251,7 +252,7 @@ async function runCursorTurn(
   try {
     await driveCursorTurn({
       binary: preflight.executable.path, executableIdentity: preflight.executable.identity,
-      networkEnv, workspace, tools, parsed, incoming, emit, requested,
+      networkEnv, workspace, tools, parsed, incoming, emit, requested, budgetBytes: resolveAcpPromptBudgetBytes(rt.provider, requested),
       systemKey: preflight.systemKey, toolsKey: preflight.toolsKey, profileKey: preflight.profileKey,
       desiredMode: rt.desiredMode,
       clientVersion: rt.deps.clientVersion ?? process.env.OPENCODEX_VERSION ?? "0.0.0",
@@ -260,7 +261,7 @@ async function runCursorTurn(
     });
   } catch (error) {
     if (!(error instanceof CursorAcpCleanupError)) throw error;
-    emit({ type: "error", status: 502, errorType: "upstream_error", code: "cursor_acp_protocol", message: error.message });
+    emit(cursorFailure("cursor_acp_protocol", error.message));
   }
 }
 

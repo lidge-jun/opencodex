@@ -73,6 +73,7 @@ struct GroupState {
 
 /// ACP child owning a Unix process group or Windows job and a bounded 32 KiB stderr drain.
 pub struct ManagedChild {
+    pub(crate) prompt_capabilities: crate::PromptCapabilities,
     pid: u32,
     child: Child,
     stdin: Option<ChildStdin>,
@@ -176,6 +177,7 @@ impl ManagedChild {
         });
 
         Ok(Self {
+            prompt_capabilities: Default::default(),
             pid,
             child,
             stdin,

@@ -12,7 +12,7 @@ import { assertAcpResumeAdmission } from "../helpers/acp-resume-admission";
 import { assertAgyManagedServer } from "../helpers/agy-managed-server";
 import { assertAcpManagedSettings } from "../helpers/acp-managed-settings";
 
-test("failed ACP turns preserve buffered progress while suppressing error envelopes", async () => {
+async function assertFailedTurnOutput() {
   for (const [text, expected, malformed] of [["⚠ Finished task A; task B pending", "⚠ Finished task A; task B pending", false], ["⚠ Finished task A; task B pending", "⚠ Finished task A; task B pending", true], ["⚠ quota exhausted", "", false], ["INVALID_ARGUMENT (code 400):\n* invalid", "", false]] as const) {
     const child = new FakeAgyChild();
     child.stdin.on("data", chunk => {
@@ -27,9 +27,9 @@ test("failed ACP turns preserve buffered progress while suppressing error envelo
     expect(result.code).toBe("agy_acp_protocol");
     expect(result.outputText).toBe(expected);
   }
-});
+}
 
-test("completion omits a session lost during post-turn git capture", async () => {
+async function assertLostSession() {
   for (const fail of [false, true]) {
     const child = new FakeAgyChild();
     const sessions = new Map();
@@ -44,10 +44,12 @@ test("completion omits a session lost during post-turn git capture", async () =>
     live.child.removeAllListeners();
     live.child.stdin.removeAllListeners();
   }
-});
+}
 
 test("ACP cancellation and shutdown flush updates and protect retained bindings", async () => {
   await assertAcpStreamCancellation();
+  await assertFailedTurnOutput();
+  await assertLostSession();
   await assertAcpShutdown();
   await assertAcpResumeAdmission();
 }, 15_000);

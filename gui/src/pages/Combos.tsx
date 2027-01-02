@@ -20,7 +20,7 @@ import {
 import { hostDocumentHidden, onHostVisibilityChange } from "../host-visibility";
 import { hideRedundantChatGptForwardProviders } from "../provider-workspace/catalog";
 import { withFetchDeadline } from "../bounded-fetch";
-import { comboLoadOrder, type CachedCombosPage } from "../combo-load-order";
+import { accountNamespacesOf, comboLoadOrder, workspaceRoutingOptions, type CachedCombosPage } from "../combo-load-order";
 import { clearSessionListCache, readSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";
 import { RetryNotice } from "../components/shared/FeedbackBanner";
 import { Notice, type NoticeTone } from "../ui";
@@ -424,8 +424,7 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
 
     // /api/config omits redirects, so each successful poll invalidates the route snapshot.
     const writeFence = typeof combosRecord?.writeFence === "string" ? combosRecord.writeFence : undefined;
-    const accountNamespaces = Array.isArray(configJson.codexAccountNamespaceNames) ? configJson.codexAccountNamespaceNames.filter((value): value is string => typeof value === "string") : [];
-    const next = { combos, combosPayloadValid, writeFence, providers, accountNamespaces, models, capabilityModels, hiddenModels, cataloguedComboIds: [...catalogued], routingRevision: String(++routingGeneration.current) } satisfies CachedCombosPage;
+    const next = { combos, combosPayloadValid, writeFence, providers, accountNamespaces: accountNamespacesOf(configJson.codexAccountNamespaceNames), models, capabilityModels, hiddenModels, cataloguedComboIds: [...catalogued], routingRevision: String(++routingGeneration.current) } satisfies CachedCombosPage;
     const notAdopted = Array.isArray(combosRecord?.notAdopted)
       ? combosRecord.notAdopted.filter((id): id is string => typeof id === "string") : [];
     if (signal?.aborted || superseded()) return { workspace: next, published: false, notAdopted };
@@ -872,11 +871,8 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
         </span>
         <ComboWorkspace
           apiBase={apiBase}
-          routingRevision={data?.routingRevision}
-          combos={combos}
+          {...{ combos, providers, ...workspaceRoutingOptions(data) }}
           providerQuotaStates={providerQuotaStates}
-          providers={providers}
-          accountNamespaces={data?.accountNamespaces}
           models={models}
           capabilityModels={capabilityModels}
           cataloguedComboIds={cataloguedComboIds}

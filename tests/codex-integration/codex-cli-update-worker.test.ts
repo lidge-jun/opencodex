@@ -445,7 +445,7 @@ describe("reply correlation, loss and run-once ownership", () => {
     await until(() => owner.closed, "production worker close");
     const replies = owner.messages.filter(m => ["done", "error"].includes((m as { type: string }).type));
     expect(replies).toHaveLength(1);
-    expect(replies[0]).toMatchObject({ requestId: run.requestId, jobId: run.jobId });
+    expect(replies[0]).toMatchObject({ requestId: run.requestId, jobId: run.jobId, plan: { terminalApply: false } });
     expect(owner.terminateCalls).toBe(0);
   });
 });

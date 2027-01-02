@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { didRunOptionalShutdownHooks, registerAsyncOptionalShutdownHook } from "../../lib/optional-shutdown-hooks";
 import type { OcxParsedRequest } from "../../types";
 import { canonicalSystemPromptHash } from "../acp-core/session-keys";
+import type { AcpToolBridge } from "../acp-core/parked-mcp";
 import type { descendantReaper } from "./descendants";
 import { clearIdleReclaimedSessionsForTests, idleReclaimedAgySessions } from "./idle-resume";
 import { agyPoolAuthority, type AgyPoolContext } from "./pool";
@@ -34,10 +35,14 @@ export interface AccountAttempt {
 export type StderrState = { onFailure: (action: AgyStderrFailureAction) => void; failed: boolean };
 
 export type LiveAgy = {
+  toolBridge?: AcpToolBridge;
+  supportsResume?: boolean;
   child: AgyAcpChild;
   nextId: number;
   configOptions: unknown;
   allowsImage: boolean;
+  allowsAudio?: boolean;
+  allowsEmbeddedContext?: boolean;
   toolsKey: string;
   executableIdentity: string;
   profileKey: string;
@@ -267,7 +272,7 @@ export function waitingForTools(parsed: OcxParsedRequest, model: string): KeptSe
     const entry = keptSessions.get(JSON.stringify([owner.key, part.id])) ?? [...keptSessions.values()].find(
       kept => kept.toolWait?.ids.includes(part.id) && keptSessions.get(JSON.stringify([owner.key, kept.toolWait.ids[0]])) === kept,
     );
-    if (entry?.toolWait && entry.model === model && entry.systemKey === systemKeyOf(parsed)
+    if (entry?.toolWait && entry.lifetime === owner.signal && entry.model === model && entry.systemKey === systemKeyOf(parsed)
       && !isAgySessionRetired(entry.sessionId) && entry.prefixHash === prefixHashOf(messages.slice(0, at))) return entry;
   }
   return undefined;
@@ -309,7 +314,7 @@ export function conversationAccount(parsed: OcxParsedRequest, model: string, poo
   const keys = calls.length ? calls : [endTurnSessionKey(model, canonicalMessages(messages.slice(0, at + 1)))];
   for (const key of keys) {
     const kept = key === undefined ? undefined : keptSessions.get(JSON.stringify([owner.key, key]));
-    if (kept?.model === model) return kept.account;
+    if (kept?.lifetime === owner.signal && kept.model === model) return kept.account;
   }
   const routes = defaultRoutes.get(owner.signal);
   if (!routes) return undefined;
@@ -344,7 +349,7 @@ export function takeKeptSession(
       hasToolCall = true;
       const key = JSON.stringify([owner.key, part.id]);
       const kept = keptSessions.get(key);
-      if (!kept || kept.model !== model || kept.systemKey !== systemKey) continue;
+      if (!kept || kept.lifetime !== owner.signal || kept.model !== model || kept.systemKey !== systemKey) continue;
       keptSessions.delete(key);
       if (isAgySessionRetired(kept.sessionId) || kept.prefixHash !== prefixHashOf(messages.slice(0, at))) {
         retireKept(kept);
@@ -360,7 +365,7 @@ export function takeKeptSession(
     if (!endKey) return undefined;
     const key = JSON.stringify([owner.key, endKey]);
     const kept = keptSessions.get(key);
-    if (kept && kept.model === model && kept.systemKey === systemKey) {
+    if (kept && kept.lifetime === owner.signal && kept.model === model && kept.systemKey === systemKey) {
       keptSessions.delete(key);
       if (isAgySessionRetired(kept.sessionId)) { retireKept(kept); return undefined; }
       const delta = { ...parsed, context: { ...parsed.context, messages: messages.slice(at + 1) } };

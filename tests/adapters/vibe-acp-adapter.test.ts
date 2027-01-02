@@ -2,13 +2,15 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildVibePrompt, classifyVibeError, MAX_ACP_PROMPT_BYTES } from "../../src/adapters/vibe-acp/acp";
+import { classifyVibeError } from "../../src/adapters/vibe-acp/acp";
+import { vibePromptLine } from "../../src/adapters/vibe-acp/prompt";
 import { createVibeAcpAdapter, type VibeAcpDeps } from "../../src/adapters/vibe-acp/adapter";
 import { resolveVibeAcpBinary, vibeAcpInstallCandidates } from "../../src/adapters/vibe-acp/binary";
 import { InvalidProviderEgressError, isDeniedVibeEnvKey, vibeAcpEnv } from "../../src/adapters/vibe-acp/env";
 import { vibeAcpPolicyRefusal } from "../../src/adapters/vibe-acp/policy";
 import { createVibeTurnWorkspace } from "../../src/adapters/vibe-acp/process";
 import type { IncomingMeta } from "../../src/adapters/base";
+import { isProxyError, proxyErrorCode } from "../../src/lib/client-error-body";
 import { fetchProviderModels } from "../../src/codex/catalog/provider-models";
 import { enrichProviderFromRegistry } from "../../src/providers/derive";
 import type { AdapterEvent, OcxParsedRequest } from "../../src/types";
@@ -90,6 +92,8 @@ describe("Mistral Vibe ACP turn", () => {
     expect(events).toHaveLength(1);
     expect(errorOf(events)).toMatchObject({ status: 401, errorType: "authentication_error", code: "vibe_acp_auth_required", retryable: false });
     expect(errorOf(events)!.message).not.toContain("sk-nevershow");
+    expect(isProxyError(errorOf(events)!)).toBe(true);
+    expect(proxyErrorCode(errorOf(events)!)).toBe("vibe_acp_auth_required");
     expect(meta.sends).toEqual([]);
   });
 
@@ -116,7 +120,48 @@ describe("Mistral Vibe ACP turn", () => {
     const { events } = await runTurn(fake);
     expect(events.find(event => event.type === "text_delta")).toMatchObject({ text: "permission outcome cancelled" });
     expect(events.at(-1)).toEqual({ type: "done" });
-  });
+
+    const request = parsedRequest();
+    request.context.tools = ["read", "write", "bash", "mcp__other__run"].map(name => ({ name, description: name, parameters: { type: "object" } }));
+    const forcedChoices: OcxParsedRequest["options"]["toolChoice"][] = [
+      "required", { name: "read" }, { allowedTools: ["read"], mode: "required" },
+    ];
+    for (const toolChoice of forcedChoices) {
+      const forced = await runTurn(fake, {}, incoming(), { ...request, options: { toolChoice } });
+      expect(errorOf(forced.events)).toMatchObject({ status: 400, code: "vibe_acp_tool_catalog" });
+      expect(forced.meta.sends).toEqual([]);
+    }
+    expect(fake.workspaces).toHaveLength(1);
+    const unsupported = await runTurn(fake, {}, incoming(), request);
+    expect(fake.records().at(-1)?.env).toMatchObject({
+      VIBE_DISABLED_TOOLS: '["*"]', VIBE_ENABLE_MCP: "false", VIBE_MCP_SERVERS: "[]", VIBE_ENABLE_CONNECTORS: "false",
+    });
+    expect(errorOf(unsupported.events)).toMatchObject({ status: 400, code: "vibe_acp_tool_catalog" });
+    expect(unsupported.meta.sends).toEqual([]);
+    request.options.toolChoice = "none";
+    expect((await runTurn(fake, {}, incoming(), request)).events.at(-1)).toEqual({ type: "done" });
+
+    const log = join(fake.root, "agent.jsonl");
+    const launcher = writeLauncher(join(fake.root, "bridge"), fixturePath("acp-parked-mcp/agent.ts"), {
+      ACP_AGENT_LOG: log, ACP_AGENT_SCRIPT: JSON.stringify({ prompts: [[
+        { request: "session/request_permission" },
+        { calls: [{ tool: "read", args: { path: "a" } }, { tool: "read", args: { path: "b" } }] },
+      ]] }),
+    });
+    request.options.toolChoice = { allowedTools: ["read"], mode: "auto" };
+    const captured = await runTurn(fake, { resolveBinary: () => launcher, hostEnv: { PATH: HOST_ENV.PATH }, turnTimeoutMs: 8000 }, incoming(), request);
+    const starts = captured.events.filter(event => event.type === "tool_call_start");
+    expect(starts.map(event => event.name)).toEqual(["read", "read"]);
+    expect(new Set(starts.map(event => event.id)).size).toBe(2);
+    expect(captured.events.filter(event => event.type === "tool_call_delta").map(event => JSON.parse(event.arguments).path).sort()).toEqual(["a", "b"]);
+    expect(captured.events.filter(event => event.type === "tool_call_end")).toHaveLength(2);
+    expect(captured.events.at(-1)).toEqual({ type: "done", stopReason: "tool_use" });
+    expect(captured.meta.sends).toEqual([1]);
+    const records = readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    expect(records.find(entry => entry.tools)?.tools).toEqual(["read"]);
+    expect(records.find(entry => entry.reply)?.reply).toEqual({ outcome: { outcome: "cancelled" } });
+    expect(existsSync(fake.workspaces.at(-1)!)).toBe(false);
+  }, 15000);
 
   test("Stop sends session/cancel, emits no error, and reaps the agent and its workspace", async () => {
     const fake = fakeVibe("slow");
@@ -261,6 +306,16 @@ describe("Mistral Vibe ACP pure parts", () => {
     const direct = vibeAcpEnv({ tmp: "/t" }, { proxy: null }, host);
     expect(direct.HTTPS_PROXY).toBeUndefined();
     expect(direct.NO_PROXY).toBeUndefined();
+    const tools = vibeAcpEnv({ tmp: "/t" }, {}, {
+      ...host, VIBE_ENABLED_TOOLS: '["bash"]', VIBE_DISABLED_TOOLS: "[]", VIBE_ENABLE_MCP: "true",
+    }, { clientTools: true });
+    expect(tools).toMatchObject({
+      VIBE_ENABLE_MCP: "false", VIBE_MCP_SERVERS: "[]", VIBE_DISABLED_TOOLS: '["*"]', VIBE_ENABLE_CONNECTORS: "false",
+      VIBE_ENABLE_AUTO_APPROVE: "false",
+    });
+    expect(tools.VIBE_ENABLED_TOOLS).toBeUndefined();
+    expect(tools.no_proxy).toBe("corp.example,127.0.0.1,localhost,::1");
+    expect(tools.NO_PROXY).toBe(tools.no_proxy);
     const inherited = vibeAcpEnv({ tmp: "/t" }, { noProxy: ["internal.example"] }, host);
     expect(inherited.HTTPS_PROXY).toBe("http://proxy.local:3128");
     expect(inherited.NO_PROXY).toBe("corp.example,internal.example");
@@ -309,19 +364,33 @@ describe("Mistral Vibe ACP pure parts", () => {
     expect(classifyVibeError({ code: -32603, message: "internal error" })).toBe("protocol");
   });
 
-  test("the prompt keeps the latest user turn when history overflows the budget", () => {
+  test("the prompt keeps the latest user turn when history overflows the budget", async () => {
     const request = parsedRequest("LATEST QUESTION");
     request.context.messages.unshift(
       { role: "user", content: "old ".repeat(30_000), timestamp: 0 },
+      { role: "user", content: "PRIOR QUESTION " + "z".repeat(5000), timestamp: 0 },
       { role: "assistant", content: [{ type: "text", text: "old answer" }, { type: "toolCall", id: "c1", name: "shell", arguments: { cmd: "ls" } }], timestamp: 0 },
       { role: "toolResult", toolCallId: "c1", toolName: "shell", content: "README.md", isError: false, timestamp: 0 },
     );
-    const prompt = buildVibePrompt(request, 2_000);
+    const render = async (req: OcxParsedRequest, budgetBytes: number) => {
+      const line = await vibePromptLine(req, 3, "s", { budgetBytes, tools: false });
+      return JSON.parse(line).params.prompt.map((block: { text: string }) => block.text).join("") as string;
+    };
+    const long = parsedRequest("LAST USER");
+    long.context.systemPrompt = ["FIRST RULE " + "한".repeat(4000)];
+    const clipped = await render(long, 2_000);
+    expect(clipped).toContain("FIRST RULE");
+    expect(clipped).toContain("LAST USER");
+    expect(clipped).not.toContain("�");
+    expect(Buffer.byteLength(clipped)).toBeLessThanOrEqual(2_000);
+    const prompt = await render(request, 2_000);
     expect(Buffer.byteLength(prompt, "utf8")).toBeLessThanOrEqual(2_000);
-    expect(prompt).toContain("System instructions:\nAnswer briefly.");
-    expect(prompt.endsWith("User:\nLATEST QUESTION")).toBe(true);
-    expect(prompt).toContain("[tool result shell]\nREADME.md");
+    expect(prompt).toContain("[System]\nAnswer briefly.");
+    expect(prompt.endsWith("[User]\nLATEST QUESTION")).toBe(true);
+    expect(prompt).toContain('[Assistant]\nold answer\n\n[call shell id=c1]\n{"cmd":"ls"}');
+    expect(prompt).toContain("[Tool]\n[result id=c1]\nREADME.md");
+    expect(prompt).toContain("PRIOR QUESTION");
     expect(prompt).not.toContain("old old old old");
-    expect(Buffer.byteLength(buildVibePrompt(parsedRequest("x".repeat(400_000))), "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
+    expect(Buffer.byteLength(await render(parsedRequest("x".repeat(400_000)), 180_000), "utf8")).toBeLessThanOrEqual(180_000);
   });
 });

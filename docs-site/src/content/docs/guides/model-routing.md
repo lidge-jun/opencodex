@@ -54,7 +54,9 @@ policy selector fails instead of falling through to provider or default routing.
    in to, that list also has to come from the active account. GitHub Copilot lists are not kept
    across restarts.
 
-   A name that fits two known models is refused. If the two models are known only from the list
+   A name that fits two known models is refused, unless it contains a slash and is the exact id of one
+   of them. If provider `p` has both `org/model` and `org-model`, `p/org/model` selects the first and
+   `p/org-model` is refused. If the two models are known only from the list
    before the restart, the name is sent to the provider unchanged until the list has been fetched.
 
 4. **Bare native OpenAI-family id** — an id such as `gpt-*`, `o1-*`, `o3-*`, or `o4-*` uses the

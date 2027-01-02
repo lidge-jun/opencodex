@@ -1,6 +1,7 @@
 import type { RequestTaskRecovery } from "./agent-task-recovery";
 import type { ClientFacingModelLabel } from "../../lib/error-destination";
 import type { HostedAdvisorSelection } from "../../claude/inbound-content-options";
+import type { RefusalMask } from "../../claude/outbound-wire";
 import type { CodexAccountModelRefusal } from "../../combos/failover";
 import type { NativeResponseControl } from "./native-response-control";
 import type { AdapterEvent, OcxUsage, OcxProviderContinuationState, OcxComboSpeedTier, OcxConfig, OcxProviderConfig, OcxVisionSidecarConfig } from "../../types";
@@ -168,6 +169,9 @@ export interface HandleResponsesOptions {
    * holder with no principal preserves keyless replay; never populate it from client data.
    */
   replayPrincipal?: Readonly<{ clientPrincipalId: string | undefined }>;
+  replayPrincipalRevoked?: boolean;
+  unrecognizedApiKeyHeader?: boolean;
+  codexWsCaller?: string;
   /** Internal namespace minted once for a local Responses socket with an explicit handshake thread. */
   acpResumeConnection?: Readonly<{
     id: string; thread: string; lifetime: AbortController;
@@ -237,6 +241,7 @@ export interface HandleResponsesOptions {
   clientDeclaredEmptyToolCatalog?: boolean;
   nativeReasoningReplay?: ReadonlyMap<string, string>;
   nativeReasoningMint?: { owner?: NativeReasoningOwner };
+  refusalMask?: RefusalMask;
   /** The Claude client's typed `web_search_*` / `web_fetch_*` declarations; kept only for `inboundWire: "anthropic"`. */
   anthropicServerTools?: readonly Record<string, unknown>[];
   /** The original Messages choice names a typed hosted Advisor, possibly with a duplicate name. */

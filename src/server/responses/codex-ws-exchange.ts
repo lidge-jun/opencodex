@@ -4,7 +4,7 @@ import {
 } from "../../lib/upstream-retry";
 import { sealTurnReplay } from "../../lib/turn-replay-gate";
 import { recordUpstreamReplayVerdict } from "../../lib/turn-replay-receipt";
-import { completeIncrementalFrame, recordIncrementalDispatch, type IncrementalPlan } from "./codex-ws-incremental";
+import { clearIncrementalPlanFrames, completeIncrementalFrame, recordIncrementalDispatch, type IncrementalPlan } from "./codex-ws-incremental";
 import { NativeSteeringError } from "./native-steering";
 import { NativeContinuationRefusalError } from "./native-continuation-refusal";
 import { mergeSteeringContinuation } from "./native-steering-settings";
@@ -149,8 +149,7 @@ function refusalErrorBody(source: unknown): Record<string, string> {
 
 /** The sole SSE exchange state machine for both one-shot and retained sockets. */
 export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
-  const { session, url, init, prepared, onQuota, beforeDispatch, bunVersion, nativeControl, beforeContinuation,
-    preOutputRefusalHold } = options;
+  const { session, url, init, prepared, onQuota, beforeDispatch, bunVersion, nativeControl, beforeContinuation, preOutputRefusalHold } = options;
   const metadataContext = options.metadataContext ?? {};
   const { headers } = prepared;
   let frameText = prepared.frameText;
@@ -184,6 +183,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
   let sentFrame: { kind: AttemptWsFrame; bytes: number } | undefined;
   const noteFrameSent = (plan: typeof options.incrementalPlan, text: string): void => {
     sentFrame = { kind: plan?.delta ? "incremental" : "create", bytes: plan?.sentBytes ?? Buffer.byteLength(text, "utf8") };
+    if (!nativeControl) { frameText = ""; prepared.frameText = ""; if (!plan?.delta) clearIncrementalPlanFrames(plan); }
   };
   return new Promise<Response>((resolve, reject) => {
     const ws = session.socket;
@@ -275,7 +275,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       ws.removeEventListener("message", onMessage);
       ws.removeEventListener("close", onClose);
       ws.removeEventListener("error", onError);
-      ws.removeEventListener("pong", onPong);
+      ws.removeEventListener("pong", onPong); if (!nativeControl) { frameText = ""; prepared.frameText = ""; clearIncrementalPlanFrames(incrementalPlan); }
     };
 
     /**
@@ -284,7 +284,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
      * runs to megabytes, and this is the only place its size is worth knowing.
      */
     const failureStage = (): CodexWsFailureStage => ({
-      requestBytes: Buffer.byteLength(frameText, "utf8"),
+      requestBytes: sentFrame?.bytes ?? Buffer.byteLength(frameText, "utf8"),
       sent,
       upstreamFrames,
       controlFrames,
@@ -347,7 +347,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
 
     const commitResponse = () => {
       if (responseCommitted) return;
-      responseCommitted = true;
+      responseCommitted = true; if (!nativeControl) { frameText = ""; clearIncrementalPlanFrames(incrementalPlan); }
       deferredCommit = false;
       clearTimeout(holdTimer);
       clearTimeout(silenceTimer);
@@ -417,7 +417,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
      */
     const resolveRefusal = (status: number, payload: Record<string, unknown>, headers: Headers, prelude: Headers) => {
       settle({ kind: "neutral", closeCode: numericCloseCode(), stage: "pre-output-refusal" });
-      responseCommitted = true;
+      responseCommitted = true; if (!nativeControl) { frameText = ""; clearIncrementalPlanFrames(incrementalPlan); }
       deferredCommit = false;
       clearTimeout(holdTimer);
       const stage = stageRecord(null);
@@ -472,7 +472,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         // path. Same settle order as a refused create: snapshot, detach, close, dispose.
         const prelude = metadata.snapshot();
         // Claim the commit slot so no later path can resolve a second, 200 Response.
-        responseCommitted = true;
+        responseCommitted = true; if (!nativeControl) { frameText = ""; clearIncrementalPlanFrames(incrementalPlan); }
         cleanup();
         try { controller?.close(); } catch { /* unused stream already closed */ }
         session.dispose();
@@ -496,7 +496,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       // A body failure replaces the success-shaped record commitResponse wrote:
       // this settle is a failure, and the frame size is evidence again.
       if (committedResponse) {
-        markCodexWsStage(committedResponse, stageRecord(Buffer.byteLength(frameText, "utf8")));
+        markCodexWsStage(committedResponse, stageRecord(settlementStage.requestBytes));
       }
     };
 
@@ -617,7 +617,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         ws.removeEventListener("message", onMessage);
         ws.removeEventListener("close", onClose);
         ws.removeEventListener("error", onError);
-        ws.removeEventListener("pong", onPong);
+        ws.removeEventListener("pong", onPong); if (!nativeControl) { frameText = ""; prepared.frameText = ""; clearIncrementalPlanFrames(incrementalPlan); }
         session.dispose();
         reject(error);
         return;
@@ -717,8 +717,8 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         return;
       }
       try {
-        ws.send(frameText);
-        noteFrameSent(incrementalPlan, frameText);
+        const sending = frameText; ws.send(sending);
+        noteFrameSent(incrementalPlan, sending);
       } catch {
         if (received || responseCommitted) {
           options.onFrameSent?.(prepared.serviceTier, prepared.model);
@@ -872,8 +872,8 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
           }
         }
         if (continuationRefused && incrementalPlan && normalized.payload.response === undefined) {
-          frameText = incrementalPlan.fullFrameText;
-          incrementalPlan = { ...incrementalPlan, frameText, delta: false, sentBytes: incrementalPlan.fullBytes };
+          frameText = incrementalPlan.fullFrameText; clearIncrementalPlanFrames(incrementalPlan);
+          incrementalPlan = { ...incrementalPlan, frameText: "", fullFrameText: "", delta: false, sentBytes: incrementalPlan.fullBytes };
           if (signal?.aborted) { onAbort(); return; }
           recoveryAdmissionPending = true;
           void (async () => {
@@ -899,8 +899,8 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
               recoveryAdmissionPending = false;
               firstFrameAt = null;
               firstResponseAt = null;
-              ws.send(frameText);
-              noteFrameSent(incrementalPlan, frameText);
+              const sending = frameText; ws.send(sending);
+              noteFrameSent(incrementalPlan, sending);
               options.onFrameSent?.(prepared.serviceTier, prepared.model);
               recordIncrementalDispatch(incrementalPlan!);
               sentAt = Date.now();
