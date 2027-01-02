@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import {
@@ -19,6 +19,13 @@ const REPO_ROOT = resolve(dirname(import.meta.path), "..", "..", "..", "..");
 const TS_CLI_ENTRY = join(REPO_ROOT, "src", "cli", "index.ts");
 const DRILL_SPEC_PATH = join(REPO_ROOT, "native/ocx-e2e/cases/switch/switch.ts_rust_ts_handoff/drill.json");
 
+export const SYNTHETIC_INPUT_TOKENS = 12;
+export const SYNTHETIC_OUTPUT_TOKENS = 4;
+export const SYNTHETIC_TOTAL_TOKENS = 16;
+
+export const KNOWN_CROSS_ENGINE_LEASE_GAP =
+  "Cross-engine different-port home exclusion requires ocx-host to implement home-lease.sqlite (structure/home-lease.md); currently ocx-host locks ocx-host.lock while TS locks home-lease.sqlite.";
+
 const drillSpecSchema = z.strictObject({
   schemaVersion: z.literal(1),
   caseId: z.string().min(1),
@@ -30,6 +37,8 @@ const drillSpecSchema = z.strictObject({
     method: z.enum(["GET", "POST", "PUT", "DELETE"]),
     path: z.string().startsWith("/api/"),
     phase: z.string().min(1),
+    auth: z.enum(["admin", "none"]),
+    body: z.record(z.string(), z.unknown()).optional(),
   })).min(1),
   unknownRouteProbe: z.strictObject({
     method: z.enum(["GET", "POST", "PUT", "DELETE"]),
@@ -40,7 +49,35 @@ const drillSpecSchema = z.strictObject({
   tsTransientLockFiles: z.array(z.string().min(1)).min(1),
 });
 
+const usageRowSchema = z.object({
+  requestId: z.string().min(1),
+  timestamp: z.number().finite().positive(),
+  provider: z.literal("p1"),
+  model: z.literal("m1"),
+  status: z.literal(200),
+  usageStatus: z.literal("reported"),
+  usage: z.object({
+    inputTokens: z.literal(SYNTHETIC_INPUT_TOKENS),
+    outputTokens: z.literal(SYNTHETIC_OUTPUT_TOKENS),
+    totalTokens: z.literal(SYNTHETIC_TOTAL_TOKENS),
+  }),
+  totalTokens: z.literal(SYNTHETIC_TOTAL_TOKENS),
+  spend: z.object({
+    sends: z.literal(1),
+    settled: z.literal(1),
+    unresolved: z.literal(0),
+  }),
+});
+
 export type DrillSpec = z.infer<typeof drillSpecSchema>;
+export type ValidatedUsageRow = z.infer<typeof usageRowSchema>;
+
+export interface UsageSummarySnapshot {
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+}
 
 export interface UnportedProbeResult {
   method: string;
@@ -48,13 +85,23 @@ export interface UnportedProbeResult {
   status: number;
   code: string | null;
   type: string | null;
+  message: string | null;
+  contentType: string | null;
   retryAfter: string | null;
 }
 
+export interface HomeTreeDiff {
+  added: string[];
+  modified: string[];
+  removed: string[];
+}
+
 export interface DualEngineRefusalResult {
-  direction: "rust-while-ts-active" | "ts-while-rust-active" | "rust-while-rust-active-diff-port";
+  direction: "rust-while-ts-same-port" | "ts-while-rust-same-port" | "rust-while-rust-same-home-diff-port";
   exitCode: number | null;
   signal: string | null;
+  homeDiff: HomeTreeDiff;
+  unexpectedHomeDiff: HomeTreeDiff;
   homeMutated: boolean;
   survivorCount: number;
   incumbentHealthy: boolean;
@@ -67,17 +114,20 @@ export interface SwitchDrillResult {
   usageLinesAfterTsInitial: number;
   usageLinesAfterRust: number;
   usageLinesAfterTsReturn: number;
-  rustObservedUsageRequests: number;
-  tsReturnObservedUsageRequests: number;
+  rustObservedUsage: UsageSummarySnapshot;
+  tsReturnObservedUsage: UsageSummarySnapshot;
   unportedProbes: UnportedProbeResult[];
   unknownProbeStatus: number;
   unknownProbeCode: string | null;
   refusals: DualEngineRefusalResult[];
+  knownCrossEngineLeaseGap: string;
   staleLockFilesAfterStops: string[];
   configPreserved: boolean;
   adminTokenPreserved: boolean;
   rollbackElapsedMs: number;
+  rollbackRustKillSignal: string | null;
   rollbackUsageLines: number;
+  rollbackObservedUsage: UsageSummarySnapshot;
 }
 
 export interface SwitchDrillOptions {
@@ -95,9 +145,8 @@ interface RunningEngine {
 }
 
 interface FileDigest {
-  exists: boolean;
   bytes: number;
-  sha256: string | null;
+  sha256: string;
 }
 
 export function loadDrillSpec(path = DRILL_SPEC_PATH): DrillSpec {
@@ -120,14 +169,64 @@ export function resolveOcxHostBinary(explicit?: string): string | null {
   return null;
 }
 
-function digestFile(path: string): FileDigest {
-  if (!existsSync(path)) return { exists: false, bytes: 0, sha256: null };
-  const buf = readFileSync(path);
-  return { exists: true, bytes: buf.byteLength, sha256: createHash("sha256").update(buf).digest("hex") };
+function snapshotHomeTree(root: string): Map<string, FileDigest> {
+  const out = new Map<string, FileDigest>();
+  if (!existsSync(root)) return out;
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile()) {
+        const rel = relative(root, full).replaceAll("\\", "/");
+        const buf = readFileSync(full);
+        out.set(rel, {
+          bytes: buf.byteLength,
+          sha256: createHash("sha256").update(buf).digest("hex"),
+        });
+      }
+    }
+  };
+  walk(root);
+  return out;
 }
 
-function snapshotHomeFiles(ocxHome: string, files: readonly string[]): Record<string, FileDigest> {
-  return Object.fromEntries(files.map((name) => [name, digestFile(join(ocxHome, name))]));
+function diffHomeTrees(
+  before: ReadonlyMap<string, FileDigest>,
+  after: ReadonlyMap<string, FileDigest>,
+): HomeTreeDiff {
+  const added: string[] = [];
+  const modified: string[] = [];
+  const removed: string[] = [];
+  const allKeys = [...new Set([...before.keys(), ...after.keys()])].sort();
+  for (const key of allKeys) {
+    const prev = before.get(key);
+    const next = after.get(key);
+    if (!prev && next) added.push(key);
+    else if (prev && !next) removed.push(key);
+    else if (prev && next && (prev.bytes !== next.bytes || prev.sha256 !== next.sha256)) modified.push(key);
+  }
+  return { added, modified, removed };
+}
+
+function filterAllowedDiff(diff: HomeTreeDiff, allowedAdded: ReadonlySet<string>): HomeTreeDiff {
+  return {
+    added: diff.added.filter((p) => !allowedAdded.has(p)),
+    modified: [...diff.modified],
+    removed: [...diff.removed],
+  };
+}
+
+function hasAnyDiff(diff: HomeTreeDiff): boolean {
+  return diff.added.length > 0 || diff.modified.length > 0 || diff.removed.length > 0;
+}
+
+async function allocateDistinctPort(avoid: number): Promise<number> {
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    const candidate = await allocateLoopbackPort();
+    if (candidate !== avoid) return candidate;
+  }
+  throw new Error(`unable to allocate a loopback port distinct from ${avoid}`);
 }
 
 function startSyntheticUpstream(): { baseUrl: string; stop: () => void } {
@@ -149,7 +248,7 @@ function startSyntheticUpstream(): { baseUrl: string; stop: () => void } {
           `event: response.content_part.added\ndata: ${JSON.stringify({ type: "response.content_part.added", item_id: `msg_${turns}`, output_index: 0, content_index: 0, part: { type: "output_text", text: "", annotations: [] } })}\n\n`,
           `event: response.output_text.delta\ndata: ${JSON.stringify({ type: "response.output_text.delta", item_id: `msg_${turns}`, output_index: 0, content_index: 0, delta: `switch-turn-${turns}` })}\n\n`,
           `event: response.output_item.done\ndata: ${JSON.stringify({ type: "response.output_item.done", output_index: 0, item: { id: `msg_${turns}`, type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", text: `switch-turn-${turns}`, annotations: [] }] } })}\n\n`,
-          `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: { id, object: "response", status: "completed", model: "m1", output: [{ id: `msg_${turns}`, type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", text: `switch-turn-${turns}`, annotations: [] }] }], usage: { input_tokens: 12, output_tokens: 4, total_tokens: 16 } } })}\n\n`,
+          `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: { id, object: "response", status: "completed", model: "m1", output: [{ id: `msg_${turns}`, type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", text: `switch-turn-${turns}`, annotations: [] }] }], usage: { input_tokens: SYNTHETIC_INPUT_TOKENS, output_tokens: SYNTHETIC_OUTPUT_TOKENS, total_tokens: SYNTHETIC_TOTAL_TOKENS } } })}\n\n`,
         ].join("");
         return new Response(sse, {
           status: 200,
@@ -272,7 +371,7 @@ async function stopEngineCleanly(running: RunningEngine): Promise<void> {
   assertCleanTeardown(`${running.kind} engine`, report, false);
 }
 
-function readUsageJsonl(ocxHome: string): Record<string, unknown>[] {
+function readUsageJsonl(ocxHome: string): ValidatedUsageRow[] {
   const path = join(ocxHome, "usage.jsonl");
   if (!existsSync(path)) return [];
   const raw = readFileSync(path, "utf8");
@@ -284,10 +383,12 @@ function readUsageJsonl(ocxHome: string): Record<string, unknown>[] {
     } catch (error) {
       throw new Error(`corrupted usage.jsonl line ${index + 1}: ${String(error)}`);
     }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new Error(`usage.jsonl line ${index + 1} is not a JSON object`);
+    const checked = usageRowSchema.safeParse(parsed);
+    if (!checked.success) {
+      const detail = checked.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+      throw new Error(`usage.jsonl line ${index + 1} schema mismatch: ${detail}`);
     }
-    return parsed as Record<string, unknown>;
+    return checked.data;
   });
 }
 
@@ -311,6 +412,7 @@ async function sendLiveTurn(port: number, prompt: string): Promise<string> {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ model: "p1/m1", stream: true, input: prompt }),
+    signal: AbortSignal.timeout(15_000),
   });
   const text = await res.text();
   if (res.status !== 200) throw new Error(`POST /v1/responses failed: HTTP ${res.status} ${text.slice(0, 300)}`);
@@ -318,24 +420,49 @@ async function sendLiveTurn(port: number, prompt: string): Promise<string> {
   return text;
 }
 
-async function waitForUsageRequests(port: number, adminToken: string, minRequests: number, timeoutMs = 4_000): Promise<number> {
+async function waitForUsageSummary(
+  port: number,
+  adminToken: string,
+  expectedRequests: number,
+  timeoutMs = 4_000,
+): Promise<UsageSummarySnapshot> {
   const deadline = Date.now() + timeoutMs;
-  let lastCount = -1;
+  let lastSummary: UsageSummarySnapshot | null = null;
   while (Date.now() < deadline) {
     const res = await httpRequestJson(`http://127.0.0.1:${port}/api/usage?range=all&surface=all`, {
       headers: { authorization: `Bearer ${adminToken}` },
       timeoutMs: 1_500,
     });
     if (res.status === 200 && res.json && typeof res.json === "object") {
-      const summary = (res.json as Record<string, unknown>).summary as Record<string, unknown> | undefined;
-      if (summary && typeof summary.requests === "number") {
-        lastCount = summary.requests;
-        if (lastCount >= minRequests) return lastCount;
+      const s = (res.json as Record<string, unknown>).summary as Record<string, unknown> | undefined;
+      if (
+        s
+        && typeof s.requests === "number"
+        && typeof s.inputTokens === "number"
+        && typeof s.outputTokens === "number"
+        && typeof s.totalTokens === "number"
+      ) {
+        lastSummary = {
+          requests: s.requests,
+          inputTokens: s.inputTokens,
+          outputTokens: s.outputTokens,
+          totalTokens: s.totalTokens,
+        };
+        if (
+          lastSummary.requests >= expectedRequests
+          && lastSummary.inputTokens === lastSummary.requests * SYNTHETIC_INPUT_TOKENS
+          && lastSummary.outputTokens === lastSummary.requests * SYNTHETIC_OUTPUT_TOKENS
+          && lastSummary.totalTokens === lastSummary.requests * SYNTHETIC_TOTAL_TOKENS
+        ) {
+          return lastSummary;
+        }
       }
     }
     await Bun.sleep(80);
   }
-  throw new Error(`expected /api/usage summary.requests >= ${minRequests}, got ${lastCount}`);
+  throw new Error(
+    `expected /api/usage summary requests>=${expectedRequests} with ${SYNTHETIC_INPUT_TOKENS}/${SYNTHETIC_OUTPUT_TOKENS}/${SYNTHETIC_TOTAL_TOKENS} tokens/turn, got ${JSON.stringify(lastSummary)}`,
+  );
 }
 
 async function probeUnportedRoutes(port: number, adminToken: string, spec: DrillSpec): Promise<{
@@ -343,12 +470,14 @@ async function probeUnportedRoutes(port: number, adminToken: string, spec: Drill
   unknownStatus: number;
   unknownCode: string | null;
 }> {
-  const headers = { authorization: `Bearer ${adminToken}` };
   const unported: UnportedProbeResult[] = [];
   for (const probe of spec.unportedRouteProbes) {
+    const headers: Record<string, string> = {};
+    if (probe.auth === "admin") headers.authorization = `Bearer ${adminToken}`;
     const res = await httpRequestJson(`http://127.0.0.1:${port}${probe.path}`, {
       method: probe.method,
       headers,
+      ...(probe.body !== undefined ? { body: probe.body } : {}),
       timeoutMs: 3_000,
     });
     const err = res.json && typeof res.json === "object" ? (res.json as Record<string, unknown>).error : null;
@@ -359,12 +488,14 @@ async function probeUnportedRoutes(port: number, adminToken: string, spec: Drill
       status: res.status,
       code: typeof errObj?.code === "string" ? errObj.code : null,
       type: typeof errObj?.type === "string" ? errObj.type : null,
+      message: typeof errObj?.message === "string" ? errObj.message : null,
+      contentType: res.headers["content-type"] ?? null,
       retryAfter: res.headers["retry-after"] ?? null,
     });
   }
   const unknown = await httpRequestJson(`http://127.0.0.1:${port}${spec.unknownRouteProbe.path}`, {
     method: spec.unknownRouteProbe.method,
-    headers,
+    headers: { authorization: `Bearer ${adminToken}` },
     timeoutMs: 3_000,
   });
   const unkErr = unknown.json && typeof unknown.json === "object" ? (unknown.json as Record<string, unknown>).error : null;
@@ -386,8 +517,7 @@ async function runDualEngineRefusal(
   allowOpenEgress: boolean,
   adminToken: string,
 ): Promise<DualEngineRefusalResult> {
-  const watched = ["config.json", "admin-api-token", "usage.jsonl", "home-lease.json"];
-  const before = snapshotHomeFiles(homes.ocxHome, watched);
+  const before = snapshotHomeTree(homes.ocxHome);
   const intruder = await launchIsolated({
     argv: engineArgv(intruderKind, intruderPort, rustBin),
     homes,
@@ -397,12 +527,22 @@ async function runDualEngineRefusal(
   });
   attachLogDrains(intruder);
 
-  const exit = await Promise.race([
-    intruder.exited,
-    Bun.sleep(10_000).then(() => null),
-  ]);
-  const report = await intruder.stop();
-  const after = snapshotHomeFiles(homes.ocxHome, watched);
+  let exit: { code: number | null; signal: string | null } | null = null;
+  let report: Awaited<ReturnType<IsolatedProcess["stop"]>> | null = null;
+  try {
+    exit = await Promise.race([
+      intruder.exited,
+      Bun.sleep(10_000).then(() => null),
+    ]);
+  } finally {
+    report = await intruder.stop();
+  }
+
+  const after = snapshotHomeTree(homes.ocxHome);
+  const homeDiff = diffHomeTrees(before, after);
+  // Rust acquires ocx-host.lock before TcpListener::bind fails with EADDRINUSE, then unlocks it on drop.
+  const allowedAdded = direction === "rust-while-ts-same-port" ? new Set(["ocx-host.lock"]) : new Set<string>();
+  const unexpectedHomeDiff = filterAllowedDiff(homeDiff, allowedAdded);
   const health = await httpRequestJson(`http://127.0.0.1:${incumbentPort}/api/config`, {
     headers: { authorization: `Bearer ${adminToken}` },
     timeoutMs: 2_000,
@@ -411,8 +551,10 @@ async function runDualEngineRefusal(
     direction,
     exitCode: exit?.code ?? null,
     signal: exit?.signal ?? null,
-    homeMutated: !isDeepStrictEqual(before, after),
-    survivorCount: report.survivors.length,
+    homeDiff,
+    unexpectedHomeDiff,
+    homeMutated: hasAnyDiff(unexpectedHomeDiff),
+    survivorCount: report?.survivors.length ?? 1,
     incumbentHealthy: health.status === 200,
   };
 }
@@ -424,7 +566,12 @@ async function runEmergencyRollbackDrill(
   allowOpenEgress: boolean,
   startupTimeoutMs: number,
   spec: DrillSpec,
-): Promise<{ rollbackElapsedMs: number; rollbackUsageLines: number }> {
+): Promise<{
+  rollbackElapsedMs: number;
+  rollbackRustKillSignal: string | null;
+  rollbackUsageLines: number;
+  rollbackObservedUsage: UsageSummarySnapshot;
+}> {
   const homes = createIsolatedHomes("ocx-switch-rollback", homesParent);
   let rustProc: RunningEngine | null = null;
   let tsProc: RunningEngine | null = null;
@@ -435,16 +582,15 @@ async function runEmergencyRollbackDrill(
     const adminToken = seeded.adminToken!;
     rustProc = await startEngineOnHome("rust", homes, port, rustBin, allowOpenEgress, startupTimeoutMs);
     await sendLiveTurn(port, "rust turn before emergency rollback");
-    await waitForUsageRequests(port, adminToken, 1);
+    await waitForUsageSummary(port, adminToken, 1);
 
     const rollbackStart = performance.now();
-    try {
-      process.kill(rustProc.proc.pid, "SIGKILL");
-    } catch {
-      // Process may have exited right before SIGKILL.
-    }
+    process.kill(rustProc.proc.pid, "SIGKILL");
     const rustReport = await rustProc.proc.stop();
     rustProc = null;
+    if (rustReport.exit.signal !== "SIGKILL") {
+      throw new Error(`expected forced Rust rollback exit signal SIGKILL, got ${JSON.stringify(rustReport.exit)}`);
+    }
     if (rustReport.survivors.length > 0 || !rustReport.treeGone) {
       throw new Error(`emergency rollback left Rust survivors: ${JSON.stringify(rustReport.survivors)}`);
     }
@@ -456,7 +602,7 @@ async function runEmergencyRollbackDrill(
     });
     if (cfgRes.status !== 200) throw new Error(`TS rollback /api/config returned ${cfgRes.status}`);
     await sendLiveTurn(port, "ts turn after emergency rollback");
-    await waitForUsageRequests(port, adminToken, 2);
+    const rollbackObservedUsage = await waitForUsageSummary(port, adminToken, 2);
     const rollbackElapsedMs = Math.round(performance.now() - rollbackStart);
     if (rollbackElapsedMs > spec.rollbackBudgetMs) {
       throw new Error(`emergency rollback took ${rollbackElapsedMs}ms > budget ${spec.rollbackBudgetMs}ms`);
@@ -474,7 +620,12 @@ async function runEmergencyRollbackDrill(
     if (finalToken !== adminToken) throw new Error("emergency rollback mutated admin-api-token");
     const usageRows = readUsageJsonl(homes.ocxHome);
     if (usageRows.length < 2) throw new Error(`expected >= 2 usage.jsonl rows after rollback, got ${usageRows.length}`);
-    return { rollbackElapsedMs, rollbackUsageLines: usageRows.length };
+    return {
+      rollbackElapsedMs,
+      rollbackRustKillSignal: rustReport.exit.signal,
+      rollbackUsageLines: usageRows.length,
+      rollbackObservedUsage,
+    };
   } finally {
     if (rustProc) await rustProc.proc.stop().catch(() => undefined);
     if (tsProc) await tsProc.proc.stop().catch(() => undefined);
@@ -490,15 +641,16 @@ export async function runEngineSwitchDrill(options: SwitchDrillOptions = {}): Pr
   const startupTimeoutMs = options.startupTimeoutMs ?? 30_000;
   const spec = loadDrillSpec();
   const port = options.port !== undefined ? assertSafePort(options.port) : await allocateLoopbackPort();
-  const altPort = await allocateLoopbackPort();
-  const upstream = startSyntheticUpstream();
   const homes = createIsolatedHomes("ocx-switch-drill", options.homesParent);
 
+  let upstream: { baseUrl: string; stop: () => void } | null = null;
   let active: RunningEngine | null = null;
   const staleLockFilesAfterStops: string[] = [];
   const refusals: DualEngineRefusalResult[] = [];
 
   try {
+    const altPort = await allocateDistinctPort(port);
+    upstream = startSyntheticUpstream();
     const { config: initialConfig } = seedIsolatedHome(homes, port, upstream.baseUrl, false);
 
     active = await startEngineOnHome("ts", homes, port, rustBin, allowOpenEgress, startupTimeoutMs);
@@ -522,9 +674,9 @@ export async function runEngineSwitchDrill(options: SwitchDrillOptions = {}): Pr
     }
 
     await sendLiveTurn(port, "ts initial turn");
-    await waitForUsageRequests(port, adminToken, 1);
+    await waitForUsageSummary(port, adminToken, 1);
 
-    refusals.push(await runDualEngineRefusal("rust-while-ts-active", "rust", homes, port, port, rustBin, allowOpenEgress, adminToken));
+    refusals.push(await runDualEngineRefusal("rust-while-ts-same-port", "rust", homes, port, port, rustBin, allowOpenEgress, adminToken));
 
     await stopEngineCleanly(active);
     active = null;
@@ -544,16 +696,16 @@ export async function runEngineSwitchDrill(options: SwitchDrillOptions = {}): Pr
     }
     const rustCfg = await httpRequestJson(`http://127.0.0.1:${port}/api/config`, { headers: authHeaders, timeoutMs: 2_000 });
     if (rustCfg.status !== 200) throw new Error(`Rust /api/config rejected persisted admin-api-token: ${rustCfg.status}`);
-    const rustObservedUsageRequests = await waitForUsageRequests(port, adminToken, usageAfterTsInitial.length);
+    const rustObservedUsage = await waitForUsageSummary(port, adminToken, usageAfterTsInitial.length);
 
     const { unported: unportedProbes, unknownStatus: unknownProbeStatus, unknownCode: unknownProbeCode } =
       await probeUnportedRoutes(port, adminToken, spec);
 
     await sendLiveTurn(port, "rust active turn");
-    await waitForUsageRequests(port, adminToken, usageAfterTsInitial.length + 1);
+    await waitForUsageSummary(port, adminToken, usageAfterTsInitial.length + 1);
 
-    refusals.push(await runDualEngineRefusal("ts-while-rust-active", "ts", homes, port, port, rustBin, allowOpenEgress, adminToken));
-    refusals.push(await runDualEngineRefusal("rust-while-rust-active-diff-port", "rust", homes, port, altPort, rustBin, allowOpenEgress, adminToken));
+    refusals.push(await runDualEngineRefusal("ts-while-rust-same-port", "ts", homes, port, port, rustBin, allowOpenEgress, adminToken));
+    refusals.push(await runDualEngineRefusal("rust-while-rust-same-home-diff-port", "rust", homes, port, altPort, rustBin, allowOpenEgress, adminToken));
 
     await stopEngineCleanly(active);
     active = null;
@@ -567,10 +719,10 @@ export async function runEngineSwitchDrill(options: SwitchDrillOptions = {}): Pr
     if (tsReturnHealth.status !== 200) throw new Error(`return TS /healthz failed: ${tsReturnHealth.status}`);
     const tsReturnCfg = await httpRequestJson(`http://127.0.0.1:${port}/api/config`, { headers: authHeaders, timeoutMs: 2_000 });
     if (tsReturnCfg.status !== 200) throw new Error(`return TS /api/config failed: ${tsReturnCfg.status}`);
-    const tsReturnObservedUsageRequests = await waitForUsageRequests(port, adminToken, usageAfterRust.length);
+    const tsReturnObservedUsage = await waitForUsageSummary(port, adminToken, usageAfterRust.length);
 
     await sendLiveTurn(port, "ts return turn");
-    await waitForUsageRequests(port, adminToken, usageAfterRust.length + 1);
+    await waitForUsageSummary(port, adminToken, usageAfterRust.length + 1);
 
     await stopEngineCleanly(active);
     active = null;
@@ -580,6 +732,9 @@ export async function runEngineSwitchDrill(options: SwitchDrillOptions = {}): Pr
     const leaseAfterTsReturn = readTsLeaseState(homes.ocxHome);
     if (leaseAfterTsReturn.holder !== null) throw new Error("return TS did not clear home_lease holder on clean stop");
     const usageAfterTsReturn = readUsageJsonl(homes.ocxHome);
+    if (usageAfterTsReturn.length <= usageAfterRust.length) {
+      throw new Error(`return TS did not flush usage.jsonl row (${usageAfterTsReturn.length} vs ${usageAfterRust.length})`);
+    }
 
     const finalConfig = JSON.parse(readFileSync(join(homes.ocxHome, "config.json"), "utf8")) as Record<string, unknown>;
     const finalToken = readFileSync(join(homes.ocxHome, "admin-api-token"), "utf8").trim();
@@ -602,21 +757,24 @@ export async function runEngineSwitchDrill(options: SwitchDrillOptions = {}): Pr
       usageLinesAfterTsInitial: usageAfterTsInitial.length,
       usageLinesAfterRust: usageAfterRust.length,
       usageLinesAfterTsReturn: usageAfterTsReturn.length,
-      rustObservedUsageRequests,
-      tsReturnObservedUsageRequests,
+      rustObservedUsage,
+      tsReturnObservedUsage,
       unportedProbes,
       unknownProbeStatus,
       unknownProbeCode,
       refusals,
+      knownCrossEngineLeaseGap: KNOWN_CROSS_ENGINE_LEASE_GAP,
       staleLockFilesAfterStops,
       configPreserved,
       adminTokenPreserved: finalToken === adminToken,
       rollbackElapsedMs: rollback.rollbackElapsedMs,
+      rollbackRustKillSignal: rollback.rollbackRustKillSignal,
       rollbackUsageLines: rollback.rollbackUsageLines,
+      rollbackObservedUsage: rollback.rollbackObservedUsage,
     };
   } finally {
     if (active) await active.proc.stop().catch(() => undefined);
-    upstream.stop();
+    upstream?.stop();
     removeTemporaryFolder(homes.root);
   }
 }

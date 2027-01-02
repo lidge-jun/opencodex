@@ -6,12 +6,14 @@
   "expectedUnportedCode": "engine_route_unported",
   "expectedUnportedType": "not_implemented",
   "unportedRouteProbes": [
-    { "method": "GET", "path": "/api/stop", "phase": "13" },
-    { "method": "GET", "path": "/api/connections", "phase": "13" },
-    { "method": "GET", "path": "/api/codex-auth/active", "phase": "13" },
-    { "method": "GET", "path": "/api/claude-code", "phase": "13" },
-    { "method": "GET", "path": "/api/metrics", "phase": "14" },
-    { "method": "GET", "path": "/api/debug/usage-logs", "phase": "14" }
+    { "method": "GET", "path": "/api/stop", "phase": "13", "auth": "admin" },
+    { "method": "PUT", "path": "/api/config", "phase": "13", "auth": "admin", "body": {} },
+    { "method": "GET", "path": "/api/connections", "phase": "13", "auth": "admin" },
+    { "method": "GET", "path": "/api/codex-auth/active", "phase": "13", "auth": "admin" },
+    { "method": "GET", "path": "/api/claude-code", "phase": "13", "auth": "admin" },
+    { "method": "GET", "path": "/api/metrics", "phase": "14", "auth": "admin" },
+    { "method": "GET", "path": "/api/debug/usage-logs", "phase": "14", "auth": "admin" },
+    { "method": "GET", "path": "/api/tags", "phase": "14", "auth": "none" }
   ],
   "unknownRouteProbe": {
     "method": "GET",

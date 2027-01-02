@@ -4,6 +4,8 @@ export const KNOWN_CONTRACT_PHASES = ["13", "14", "15", "16", "blocked"] as cons
 export type ContractPhase = (typeof KNOWN_CONTRACT_PHASES)[number];
 
 const KNOWN_PHASE_SET: ReadonlySet<string> = new Set(KNOWN_CONTRACT_PHASES);
+const ALLOWED_METHODS: ReadonlySet<string> = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]);
+const NON_BLOCKED_ENGINES: ReadonlySet<string> = new Set(["ts", "rust"]);
 
 export const RUST_ROUTE_STATUSES = [
   "ported",
@@ -89,28 +91,27 @@ export interface ManagementRoutesContractDoc {
   nonRegistryPaths: readonly ManagementContractEntry[];
 }
 
-function routeKey(entry: Pick<ManagementContractEntry, "method" | "path">): string {
-  return `${entry.method.toUpperCase()} ${entry.path}`;
+function exactRouteKey(entry: Pick<ManagementContractEntry, "method" | "path">): string {
+  return `${entry.method} ${entry.path}`;
 }
 
 function validateBucket(
   label: string,
   manifestEntries: readonly RequiredRouteEntry[],
   contractEntries: readonly ManagementContractEntry[],
-  targetPhase: string,
+  targetPhase: "13" | "14",
   errors: string[],
 ): void {
   const expected = new Map<string, ManagementContractEntry>();
   for (const entry of contractEntries) {
     if (entry.phase !== targetPhase) continue;
-    const key = routeKey(entry);
-    if (expected.has(key)) errors.push(`duplicate contract ${label} entry: ${key}`);
-    expected.set(key, entry);
+    const key = exactRouteKey(entry);
+    if (!expected.has(key)) expected.set(key, entry);
   }
 
   const seen = new Set<string>();
   for (const entry of manifestEntries) {
-    const key = routeKey(entry);
+    const key = exactRouteKey(entry);
     if (seen.has(key)) errors.push(`duplicate manifest ${label} entry: ${key}`);
     seen.add(key);
 
@@ -134,11 +135,18 @@ function validateBucket(
     if (entry.contractEngine !== contract.engine) {
       errors.push(`${label} ${key}: contractEngine mismatch (${entry.contractEngine} vs ${String(contract.engine)})`);
     }
+    if (entry.rustStatus === "blocked") {
+      errors.push(`${label} ${key}: target ${targetPhase} entry cannot have rustStatus "blocked"`);
+    }
     if (entry.rustStatus === "ported" && entry.blocker !== undefined) {
       errors.push(`${label} ${key}: ported route must not declare a blocker`);
     }
-    if (entry.rustStatus !== "ported" && entry.blocker === undefined) {
-      errors.push(`${label} ${key}: non-ported route (${entry.rustStatus}) requires explicit blocker attribution`);
+    if (entry.rustStatus !== "ported") {
+      if (entry.blocker === undefined) {
+        errors.push(`${label} ${key}: non-ported route (${entry.rustStatus}) requires explicit blocker attribution`);
+      } else if (entry.blocker.ownerPhase !== targetPhase) {
+        errors.push(`${label} ${key}: blocker.ownerPhase (${entry.blocker.ownerPhase}) must match targetPhase ${targetPhase}`);
+      }
     }
   }
 
@@ -158,10 +166,23 @@ function countContractPhases(
   const byPhase: Record<ContractPhase, number> = { "13": 0, "14": 0, "15": 0, "16": 0, blocked: 0 };
   const blockedRegistry = new Map<string, number>();
   const blockedNonRegistry = new Map<string, number>();
+  const seenGlobal = new Map<string, "routes" | "nonRegistryPaths">();
 
   const visit = (bucket: "routes" | "nonRegistryPaths", entries: readonly ManagementContractEntry[]) => {
     for (const entry of entries) {
-      const key = routeKey(entry);
+      if (!ALLOWED_METHODS.has(entry.method)) {
+        errors.push(`invalid or non-uppercase method ${JSON.stringify(entry.method)} on contract ${bucket} entry: ${entry.path}`);
+      }
+      const key = exactRouteKey(entry);
+      const priorBucket = seenGlobal.get(key);
+      if (priorBucket === bucket) {
+        errors.push(`duplicate contract ${bucket} entry: ${key}`);
+      } else if (priorBucket !== undefined) {
+        errors.push(`overlapping contract entry across routes and nonRegistryPaths: ${key}`);
+      } else {
+        seenGlobal.set(key, bucket);
+      }
+
       if (typeof entry.phase !== "string" || entry.phase.trim().length === 0) {
         errors.push(`unowned contract ${bucket} entry (missing phase): ${key}`);
         continue;
@@ -172,13 +193,24 @@ function countContractPhases(
       }
       const phase = entry.phase as ContractPhase;
       byPhase[phase] += 1;
+
       if (phase === "blocked") {
+        if (entry.engine !== "blocked") {
+          errors.push(`blocked contract ${bucket} entry must have engine "blocked": ${key}`);
+        }
         if (typeof entry.blockerId !== "string" || entry.blockerId.trim().length === 0) {
           errors.push(`blocked contract ${bucket} entry missing blockerId: ${key}`);
           continue;
         }
         const map = bucket === "routes" ? blockedRegistry : blockedNonRegistry;
         map.set(entry.blockerId, (map.get(entry.blockerId) ?? 0) + 1);
+      } else {
+        if (typeof entry.engine !== "string" || !NON_BLOCKED_ENGINES.has(entry.engine)) {
+          errors.push(`contract ${bucket} entry ${key} (phase ${phase}) has invalid engine ${JSON.stringify(entry.engine)}`);
+        }
+        if (entry.blockerId !== undefined) {
+          errors.push(`non-blocked contract ${bucket} entry ${key} must not declare blockerId`);
+        }
       }
     }
   };

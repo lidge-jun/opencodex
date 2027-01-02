@@ -9,6 +9,12 @@ import {
   type RequiredCoverageManifest,
 } from "../../native/ocx-e2e/cases/switch/coverage-gate";
 import {
+  SYNTHETIC_INPUT_TOKENS,
+  SYNTHETIC_OUTPUT_TOKENS,
+  SYNTHETIC_TOTAL_TOKENS,
+} from "../../native/ocx-e2e/cases/switch/runner";
+import {
+  evaluateSwitchDrillFailures,
   loadDrillSpec,
   resolveOcxHostBinary,
   runEngineSwitchDrill,
@@ -53,74 +59,101 @@ describe("engine switch drill coverage gate", () => {
     expect(p14.phaseSummary.tsOnlyWithBlocker).toBeGreaterThan(0);
   });
 
-  test("coverage manifest validator rejects unknown phases, unowned routes, missing blockers, and drift", () => {
+  test("coverage manifest validator rejects unknown phases, unowned routes, missing blockers, duplicates, and engine/method drift", () => {
     const contract = loadContract();
     const p13 = loadManifest("native/ocx-e2e/coverage/required/phase-13.json");
 
-    const unknownPhaseContract: ManagementRoutesContractDoc = {
+    const unknownPhaseErrors = validateRequiredCoverageManifest(p13, {
       ...contract,
       routes: [
         ...contract.routes,
-        {
-          method: "GET",
-          path: "/api/synthetic/unknown-phase",
-          module: "server/management/system-routes",
-          mutates: false,
-          auth: "management",
-          phase: "99",
-          engine: "ts",
-        },
+        { method: "GET", path: "/api/synthetic/unknown-phase", module: "m", mutates: false, auth: "management", phase: "99", engine: "ts" },
       ],
-    };
-    const unknownPhaseErrors = validateRequiredCoverageManifest(p13, unknownPhaseContract);
+    });
     expect(unknownPhaseErrors.some((e) => e.includes("unknown phase"))).toBe(true);
 
-    const unownedContract: ManagementRoutesContractDoc = {
+    const unownedErrors = validateRequiredCoverageManifest(p13, {
       ...contract,
       routes: [
         ...contract.routes,
-        {
-          method: "GET",
-          path: "/api/synthetic/unowned",
-          module: "server/management/system-routes",
-          mutates: false,
-          auth: "management",
-          engine: "ts",
-        },
+        { method: "GET", path: "/api/synthetic/unowned", module: "m", mutates: false, auth: "management", engine: "ts" },
       ],
-    };
-    const unownedErrors = validateRequiredCoverageManifest(p13, unownedContract);
+    });
     expect(unownedErrors.some((e) => e.includes("unowned contract routes entry"))).toBe(true);
 
-    const missingBlockerIdContract: ManagementRoutesContractDoc = {
+    const blockedNoIdErrors = validateRequiredCoverageManifest(p13, {
       ...contract,
       routes: [
         ...contract.routes,
-        {
-          method: "GET",
-          path: "/api/synthetic/blocked-no-id",
-          module: "server/management/system-routes",
-          mutates: false,
-          auth: "management",
-          phase: "blocked",
-          engine: "blocked",
-        },
+        { method: "GET", path: "/api/synthetic/blocked-no-id", module: "m", mutates: false, auth: "management", phase: "blocked", engine: "blocked" },
       ],
-    };
-    const blockedNoIdErrors = validateRequiredCoverageManifest(p13, missingBlockerIdContract);
+    });
     expect(blockedNoIdErrors.some((e) => e.includes("missing blockerId"))).toBe(true);
 
+    const blockedWrongEngineErrors = validateRequiredCoverageManifest(p13, {
+      ...contract,
+      routes: [
+        ...contract.routes,
+        { method: "GET", path: "/api/synthetic/blocked-ts", module: "m", mutates: false, auth: "management", phase: "blocked", engine: "ts", blockerId: "lab-automation" },
+      ],
+    });
+    expect(blockedWrongEngineErrors.some((e) => e.includes('must have engine "blocked"'))).toBe(true);
+
+    const nonTargetMissingEngineErrors = validateRequiredCoverageManifest(p13, {
+      ...contract,
+      routes: [
+        ...contract.routes,
+        { method: "GET", path: "/api/synthetic/p15-no-engine", module: "m", mutates: false, auth: "management", phase: "15" },
+      ],
+    });
+    expect(nonTargetMissingEngineErrors.some((e) => e.includes("has invalid engine"))).toBe(true);
+
+    const strayBlockerErrors = validateRequiredCoverageManifest(p13, {
+      ...contract,
+      routes: [
+        ...contract.routes,
+        { method: "GET", path: "/api/synthetic/p15-stray-blocker", module: "m", mutates: false, auth: "management", phase: "15", engine: "ts", blockerId: "lab-automation" },
+      ],
+    });
+    expect(strayBlockerErrors.some((e) => e.includes("must not declare blockerId"))).toBe(true);
+
+    const lowercaseMethodErrors = validateRequiredCoverageManifest(p13, {
+      ...contract,
+      routes: [
+        ...contract.routes,
+        { method: "get", path: "/api/synthetic/lower", module: "m", mutates: false, auth: "management", phase: "15", engine: "ts" },
+      ],
+    });
+    expect(lowercaseMethodErrors.some((e) => e.includes("invalid or non-uppercase method"))).toBe(true);
+
+    const dupNonTarget = contract.routes.find((r) => r.phase === "15")!;
+    const dupErrors = validateRequiredCoverageManifest(p13, {
+      ...contract,
+      routes: [...contract.routes, dupNonTarget],
+    });
+    expect(dupErrors.some((e) => e.includes("duplicate contract routes entry"))).toBe(true);
+
+    const overlapErrors = validateRequiredCoverageManifest(p13, {
+      ...contract,
+      nonRegistryPaths: [...contract.nonRegistryPaths, dupNonTarget],
+    });
+    expect(overlapErrors.some((e) => e.includes("overlapping contract entry"))).toBe(true);
+
     const missingRouteBlocker = structuredClone(p13);
-    const unportedEntry = missingRouteBlocker.requiredRoutes.find((r) => r.rustStatus !== "ported")!;
-    delete unportedEntry.blocker;
-    const missingBlockerErrors = validateRequiredCoverageManifest(missingRouteBlocker, contract);
-    expect(missingBlockerErrors.some((e) => e.includes("requires explicit blocker attribution"))).toBe(true);
+    delete missingRouteBlocker.requiredRoutes.find((r) => r.rustStatus !== "ported")!.blocker;
+    expect(validateRequiredCoverageManifest(missingRouteBlocker, contract).some((e) => e.includes("requires explicit blocker attribution"))).toBe(true);
+
+    const wrongOwnerPhase = structuredClone(p13);
+    wrongOwnerPhase.requiredRoutes.find((r) => r.rustStatus !== "ported")!.blocker!.ownerPhase = "14";
+    expect(validateRequiredCoverageManifest(wrongOwnerPhase, contract).some((e) => e.includes("must match targetPhase"))).toBe(true);
+
+    const blockedInTarget = structuredClone(p13);
+    blockedInTarget.requiredRoutes.find((r) => r.rustStatus !== "ported")!.rustStatus = "blocked";
+    expect(validateRequiredCoverageManifest(blockedInTarget, contract).some((e) => e.includes('cannot have rustStatus "blocked"'))).toBe(true);
 
     const portedWithBlocker = structuredClone(p13);
-    const portedEntry = portedWithBlocker.requiredRoutes.find((r) => r.rustStatus === "ported")!;
-    portedEntry.blocker = { id: "spurious", ownerPhase: "13", reason: "should fail" };
-    const spuriousBlockerErrors = validateRequiredCoverageManifest(portedWithBlocker, contract);
-    expect(spuriousBlockerErrors.some((e) => e.includes("ported route must not declare a blocker"))).toBe(true);
+    portedWithBlocker.requiredRoutes.find((r) => r.rustStatus === "ported")!.blocker = { id: "spurious", ownerPhase: "13", reason: "should fail" };
+    expect(validateRequiredCoverageManifest(portedWithBlocker, contract).some((e) => e.includes("ported route must not declare a blocker"))).toBe(true);
   });
 
   test("switch drill declarative case conforms to parity caseSchema and drill spec schema", () => {
@@ -136,7 +169,8 @@ describe("engine switch drill coverage gate", () => {
     expect(spec.caseId).toBe("switch.ts_rust_ts_handoff");
     expect(spec.expectedUnportedStatus).toBe(501);
     expect(spec.expectedUnportedCode).toBe("engine_route_unported");
-    expect(spec.unportedRouteProbes.length).toBeGreaterThanOrEqual(4);
+    expect(spec.unportedRouteProbes.some((p) => p.method === "PUT")).toBe(true);
+    expect(spec.unportedRouteProbes.some((p) => p.path === "/api/tags")).toBe(true);
   });
 
   test("switch drill refuses real user home and port 10100 before launching any engine", async () => {
@@ -146,6 +180,9 @@ describe("engine switch drill coverage gate", () => {
       await expect(
         runEngineSwitchDrill({ rustBin: RUST_BIN, port: 10_100, allowOpenEgress: true }),
       ).rejects.toThrow("Refusing port 10100");
+      await expect(
+        runEngineSwitchDrill({ rustBin: RUST_BIN, homesParent: userInfo().homedir, allowOpenEgress: true }),
+      ).rejects.toThrow("Refusing");
     }
   });
 });
@@ -158,6 +195,7 @@ describe.skipIf(!RUST_BIN || process.platform === "win32")("live TS <-> Rust eng
       allowOpenEgress: true,
     });
 
+    expect(evaluateSwitchDrillFailures(result, spec)).toEqual([]);
     expect(result.staleLockFilesAfterStops).toEqual([]);
     expect(result.tsEpochInitial).toBeGreaterThanOrEqual(1);
     expect(result.tsEpochReturn).toBeGreaterThan(result.tsEpochInitial);
@@ -166,33 +204,53 @@ describe.skipIf(!RUST_BIN || process.platform === "win32")("live TS <-> Rust eng
     expect(result.usageLinesAfterTsInitial).toBeGreaterThanOrEqual(1);
     expect(result.usageLinesAfterRust).toBeGreaterThan(result.usageLinesAfterTsInitial);
     expect(result.usageLinesAfterTsReturn).toBeGreaterThan(result.usageLinesAfterRust);
-    expect(result.rustObservedUsageRequests).toBeGreaterThanOrEqual(result.usageLinesAfterTsInitial);
-    expect(result.tsReturnObservedUsageRequests).toBeGreaterThanOrEqual(result.usageLinesAfterRust);
+
+    expect(result.rustObservedUsage).toEqual({
+      requests: result.usageLinesAfterTsInitial,
+      inputTokens: result.usageLinesAfterTsInitial * SYNTHETIC_INPUT_TOKENS,
+      outputTokens: result.usageLinesAfterTsInitial * SYNTHETIC_OUTPUT_TOKENS,
+      totalTokens: result.usageLinesAfterTsInitial * SYNTHETIC_TOTAL_TOKENS,
+    });
+    expect(result.tsReturnObservedUsage).toEqual({
+      requests: result.usageLinesAfterRust,
+      inputTokens: result.usageLinesAfterRust * SYNTHETIC_INPUT_TOKENS,
+      outputTokens: result.usageLinesAfterRust * SYNTHETIC_OUTPUT_TOKENS,
+      totalTokens: result.usageLinesAfterRust * SYNTHETIC_TOTAL_TOKENS,
+    });
 
     expect(result.unportedProbes).toHaveLength(spec.unportedRouteProbes.length);
     for (const probe of result.unportedProbes) {
       expect(probe.status, `${probe.method} ${probe.path}`).toBe(501);
       expect(probe.code, `${probe.method} ${probe.path}`).toBe("engine_route_unported");
       expect(probe.type, `${probe.method} ${probe.path}`).toBe("not_implemented");
+      expect(probe.contentType?.toLowerCase(), `${probe.method} ${probe.path}`).toContain("application/json");
+      expect(probe.message?.trim().length ?? 0, `${probe.method} ${probe.path}`).toBeGreaterThan(0);
       expect(probe.retryAfter, `${probe.method} ${probe.path}`).toBeNull();
     }
     expect(result.unknownProbeStatus).toBe(404);
     expect(result.unknownProbeCode).toBe("not_found");
 
     expect(result.refusals.map((r) => r.direction)).toEqual([
-      "rust-while-ts-active",
-      "ts-while-rust-active",
-      "rust-while-rust-active-diff-port",
+      "rust-while-ts-same-port",
+      "ts-while-rust-same-port",
+      "rust-while-rust-same-home-diff-port",
     ]);
     for (const refusal of result.refusals) {
       expect(refusal.exitCode, refusal.direction).not.toBe(0);
       expect(refusal.exitCode, refusal.direction).not.toBeNull();
       expect(refusal.homeMutated, refusal.direction).toBe(false);
+      expect(refusal.unexpectedHomeDiff, refusal.direction).toEqual({ added: [], modified: [], removed: [] });
       expect(refusal.survivorCount, refusal.direction).toBe(0);
       expect(refusal.incumbentHealthy, refusal.direction).toBe(true);
     }
+    expect(result.refusals[1]!.homeDiff).toEqual({ added: [], modified: [], removed: [] });
+    expect(result.refusals[2]!.homeDiff).toEqual({ added: [], modified: [], removed: [] });
 
+    expect(result.rollbackRustKillSignal).toBe("SIGKILL");
     expect(result.rollbackElapsedMs).toBeLessThanOrEqual(spec.rollbackBudgetMs);
     expect(result.rollbackUsageLines).toBeGreaterThanOrEqual(2);
+    expect(result.rollbackObservedUsage.totalTokens).toBe(
+      result.rollbackObservedUsage.requests * SYNTHETIC_TOTAL_TOKENS,
+    );
   }, /* Spawns sequential live TS and Rust engine processes for full switch and rollback drills. */ 90_000);
 });

@@ -9,7 +9,12 @@ import {
   loadDrillSpec,
   resolveOcxHostBinary,
   runEngineSwitchDrill,
+  SYNTHETIC_INPUT_TOKENS,
+  SYNTHETIC_OUTPUT_TOKENS,
+  SYNTHETIC_TOTAL_TOKENS,
+  type DrillSpec,
   type SwitchDrillResult,
+  type UsageSummarySnapshot,
 } from "../../native/ocx-e2e/cases/switch/runner";
 
 const REPO_ROOT = resolve(dirname(import.meta.path), "..", "..");
@@ -34,28 +39,68 @@ export function verifyRequiredCoverageManifests(): { checked: string[]; errors: 
   return { checked: manifestRelPaths, errors };
 }
 
-export function evaluateSwitchDrillFailures(drill: SwitchDrillResult): string[] {
+function checkUsageTotals(label: string, summary: UsageSummarySnapshot, minRequests: number, failures: string[]): void {
+  if (summary.requests < minRequests) {
+    failures.push(`${label}: expected requests >= ${minRequests}, got ${summary.requests}`);
+  }
+  if (summary.inputTokens !== summary.requests * SYNTHETIC_INPUT_TOKENS) {
+    failures.push(`${label}: inputTokens mismatch (${summary.inputTokens})`);
+  }
+  if (summary.outputTokens !== summary.requests * SYNTHETIC_OUTPUT_TOKENS) {
+    failures.push(`${label}: outputTokens mismatch (${summary.outputTokens})`);
+  }
+  if (summary.totalTokens !== summary.requests * SYNTHETIC_TOTAL_TOKENS) {
+    failures.push(`${label}: totalTokens mismatch (${summary.totalTokens})`);
+  }
+}
+
+export function evaluateSwitchDrillFailures(drill: SwitchDrillResult, spec: DrillSpec = loadDrillSpec()): string[] {
   const failures: string[] = [];
   if (!drill.configPreserved) failures.push("config.json was not preserved across engine transitions");
   if (!drill.adminTokenPreserved) failures.push("admin-api-token was not preserved across engine transitions");
   if (drill.staleLockFilesAfterStops.length > 0) {
     failures.push(`stale lock files: ${drill.staleLockFilesAfterStops.join(", ")}`);
   }
+  if (drill.tsEpochInitial < 1) failures.push(`tsEpochInitial must be >= 1, got ${drill.tsEpochInitial}`);
   if (drill.tsEpochReturn <= drill.tsEpochInitial) {
     failures.push("TS writerEpoch did not monotonically increase");
   }
+  if (drill.usageLinesAfterTsInitial < 1) failures.push("TS initial run persisted 0 usage.jsonl rows");
+  if (drill.usageLinesAfterRust <= drill.usageLinesAfterTsInitial) {
+    failures.push("Rust run did not append a usage.jsonl row");
+  }
+  if (drill.usageLinesAfterTsReturn <= drill.usageLinesAfterRust) {
+    failures.push("TS return run did not flush a usage.jsonl row");
+  }
+  checkUsageTotals("rustObservedUsage", drill.rustObservedUsage, drill.usageLinesAfterTsInitial, failures);
+  checkUsageTotals("tsReturnObservedUsage", drill.tsReturnObservedUsage, drill.usageLinesAfterRust, failures);
+  checkUsageTotals("rollbackObservedUsage", drill.rollbackObservedUsage, 2, failures);
+
+  if (drill.unportedProbes.length !== spec.unportedRouteProbes.length) {
+    failures.push(`unportedProbes count mismatch (${drill.unportedProbes.length} vs ${spec.unportedRouteProbes.length})`);
+  }
   for (const probe of drill.unportedProbes) {
+    const isJson = probe.contentType?.toLowerCase().includes("application/json") === true;
+    const hasMessage = typeof probe.message === "string" && probe.message.trim().length > 0;
     if (
-      probe.status !== 501
-      || probe.code !== "engine_route_unported"
-      || probe.type !== "not_implemented"
+      probe.status !== spec.expectedUnportedStatus
+      || probe.code !== spec.expectedUnportedCode
+      || probe.type !== spec.expectedUnportedType
+      || !isJson
+      || !hasMessage
       || probe.retryAfter !== null
     ) {
       failures.push(`unported probe failed for ${probe.method} ${probe.path}: ${JSON.stringify(probe)}`);
     }
   }
-  if (drill.unknownProbeStatus !== 404 || drill.unknownProbeCode !== "not_found") {
+  if (
+    drill.unknownProbeStatus !== spec.unknownRouteProbe.expectedStatus
+    || drill.unknownProbeCode !== spec.unknownRouteProbe.expectedCode
+  ) {
     failures.push(`unknown route probe failed: status=${drill.unknownProbeStatus} code=${drill.unknownProbeCode}`);
+  }
+  if (drill.refusals.length !== 3) {
+    failures.push(`expected 3 dual-engine refusal probes, got ${drill.refusals.length}`);
   }
   for (const refusal of drill.refusals) {
     if (
@@ -67,6 +112,15 @@ export function evaluateSwitchDrillFailures(drill: SwitchDrillResult): string[] 
     ) {
       failures.push(`dual-engine refusal failed for ${refusal.direction}: ${JSON.stringify(refusal)}`);
     }
+  }
+  if (drill.rollbackElapsedMs > spec.rollbackBudgetMs) {
+    failures.push(`emergency rollback exceeded budget (${drill.rollbackElapsedMs}ms > ${spec.rollbackBudgetMs}ms)`);
+  }
+  if (drill.rollbackRustKillSignal !== "SIGKILL") {
+    failures.push(`emergency rollback did not verify SIGKILL termination (${String(drill.rollbackRustKillSignal)})`);
+  }
+  if (drill.rollbackUsageLines < 2) {
+    failures.push(`emergency rollback persisted fewer than 2 usage.jsonl rows (${drill.rollbackUsageLines})`);
   }
   return failures;
 }
