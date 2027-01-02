@@ -26699,6 +26699,7 @@
 1	formatSummary sanitizes adversarial path or newline tokens to single-line path-free output
 1	nesting plan inside apply emits one apply summary and records nested plan step
 1	plan, apply, prefix check, isolation removal, and observation integrate with timing scope
+1	stays silent on stderr by default on win32 and emits path-free timing only when opted in
 # Windows Installer execution
 1	a spawn failure is a failure, never an install
 1	an installer past its deadline is uncertain and is not killed
