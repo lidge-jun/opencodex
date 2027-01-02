@@ -1,0 +1,130 @@
+{
+  "$defs": {
+    "EngineBlocker": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/EngineBlockerKind"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "message"
+      ],
+      "type": "object"
+    },
+    "EngineBlockerKind": {
+      "enum": [
+        "version",
+        "home",
+        "provider"
+      ],
+      "type": "string"
+    },
+    "EngineIdentity": {
+      "additionalProperties": false,
+      "properties": {
+        "buildDirty": {
+          "type": "boolean"
+        },
+        "buildSha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "buildShaSource": {
+          "type": "string"
+        },
+        "engine": {
+          "type": "string"
+        },
+        "pid": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "engine",
+        "version",
+        "buildSha"
+      ],
+      "type": "object"
+    },
+    "EngineKind": {
+      "enum": [
+        "ts",
+        "rust",
+        "rust-m1"
+      ],
+      "type": "string"
+    },
+    "EngineSelection": {
+      "additionalProperties": false,
+      "properties": {
+        "blockers": {
+          "items": {
+            "$ref": "#/$defs/EngineBlocker"
+          },
+          "type": "array"
+        },
+        "engine": {
+          "type": "string"
+        },
+        "requested": {
+          "type": "string"
+        },
+        "requestedTruncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "requested",
+        "engine",
+        "blockers"
+      ],
+      "type": "object"
+    },
+    "EngineSelectionResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "engineSelection": {
+          "$ref": "#/$defs/EngineSelection"
+        },
+        "error": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok",
+        "engineSelection"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://opencodex.dev/schemas/engine.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpenCodex Engine Contracts"
+}

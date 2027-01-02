@@ -1,0 +1,237 @@
+{
+  "$defs": {
+    "EngineBlocker": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/EngineBlockerKind"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "message"
+      ],
+      "type": "object"
+    },
+    "EngineBlockerKind": {
+      "enum": [
+        "version",
+        "home",
+        "provider"
+      ],
+      "type": "string"
+    },
+    "EngineSelection": {
+      "additionalProperties": false,
+      "properties": {
+        "blockers": {
+          "items": {
+            "$ref": "#/$defs/EngineBlocker"
+          },
+          "type": "array"
+        },
+        "engine": {
+          "type": "string"
+        },
+        "requested": {
+          "type": "string"
+        },
+        "requestedTruncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "requested",
+        "engine",
+        "blockers"
+      ],
+      "type": "object"
+    },
+    "HealthStatus": {
+      "enum": [
+        "ok",
+        "restart_required"
+      ],
+      "type": "string"
+    },
+    "HealthzResponse": {
+      "additionalProperties": true,
+      "properties": {
+        "bootId": {
+          "type": "string"
+        },
+        "buildDirty": {
+          "type": "boolean"
+        },
+        "buildSha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "buildShaSource": {
+          "type": "string"
+        },
+        "engine": {
+          "type": "string"
+        },
+        "instanceId": {
+          "type": "string"
+        },
+        "pid": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "service": {
+          "type": "string"
+        },
+        "stateSchema": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/HealthStatus"
+        },
+        "uptime": {
+          "type": "number"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "service",
+        "version",
+        "uptime",
+        "pid",
+        "port",
+        "buildSha"
+      ],
+      "type": "object"
+    },
+    "ReadyzResponse": {
+      "additionalProperties": true,
+      "properties": {
+        "features": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "managementUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "minimumClientProtocol": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pid": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "protocol": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "service": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ReadyzStatus"
+        },
+        "uptime": {
+          "type": "number"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "service",
+        "version",
+        "uptime",
+        "pid",
+        "port",
+        "status",
+        "protocol",
+        "minimumClientProtocol",
+        "managementUrl",
+        "features"
+      ],
+      "type": "object"
+    },
+    "ReadyzStatus": {
+      "enum": [
+        "ready",
+        "pending",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "SystemHealthResponse": {
+      "additionalProperties": true,
+      "properties": {
+        "engineSelection": {
+          "$ref": "#/$defs/EngineSelection"
+        },
+        "engineSelectionUnavailable": {
+          "type": "boolean"
+        },
+        "pid": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "service": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/HealthStatus"
+        },
+        "uptime": {
+          "type": "number"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "service",
+        "version",
+        "uptime",
+        "pid"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://opencodex.dev/schemas/health.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpenCodex Health and Readiness Contracts"
+}

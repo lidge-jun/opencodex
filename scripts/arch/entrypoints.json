@@ -15,6 +15,7 @@
     { "path": "services/telemetry-collector/src/index.ts", "kind": "service", "declaredIn": "services/telemetry-collector/wrangler.toml", "reference": "main = \"src/index.ts\"" },
     { "path": "scripts/build-standalone.ts", "kind": "script", "declaredIn": "package.json" },
     { "path": "scripts/generate-client-support-matrix.ts", "kind": "script", "declaredIn": "package.json" },
+    { "path": "scripts/generate-contracts.ts", "kind": "script", "declaredIn": "package.json" },
     { "path": "scripts/generate-model-metadata.ts", "kind": "script", "declaredIn": "package.json" },
     { "path": "scripts/generate-ocx-skill-surface.ts", "kind": "script", "declaredIn": "package.json" },
     { "path": "scripts/ocx-child-manifest.ts", "kind": "script", "declaredIn": ".github/workflows/release-ocx-child.yml" },

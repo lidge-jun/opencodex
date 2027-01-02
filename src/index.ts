@@ -19,4 +19,27 @@ export type {
   OcxTool,
   AdapterEvent,
 } from "./types";
+export {
+  CONTRACT_SCHEMA_VERSION,
+  ENGINE_ROUTE_UNPORTED_CODE,
+  ENGINE_ROUTE_UNPORTED_STATUS,
+} from "./generated/contracts";
+export type {
+  ApiErrorDetail,
+  ApiErrorEnvelope,
+  EngineBlocker,
+  EngineBlockerKind,
+  EngineIdentity,
+  EngineKind,
+  EngineRouteUnportedDetail,
+  EngineRouteUnportedEnvelope,
+  EngineSelection,
+  EngineSelectionResponse,
+  HealthStatus,
+  HealthzResponse,
+  ManagementErrorEnvelope,
+  ReadyzResponse,
+  ReadyzStatus,
+  SystemHealthResponse,
+} from "./generated/contracts";
 // release-train: preview publish gate for v2.7.35-preview.20260723

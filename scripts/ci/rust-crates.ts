@@ -20,7 +20,7 @@ import { withoutGitRepositoryEnv } from "../git-repository-env";
 export const CHECKED_BY_CI_YML: readonly string[] = ["native/ocx-child", "native/remote-workspace-helper"];
 /** Discovery must find these. Moving one out of its place fails the job instead of dropping its check. */
 export const REQUIRED_CRATES: readonly string[] = [
-  "native/ocx-acp", "native/ocx-core-wasm", "native/ocx-host", "native/ocx-protocol", "native/ocx-wire",
+  "native/ocx-acp", "native/ocx-contracts", "native/ocx-core-wasm", "native/ocx-host", "native/ocx-protocol", "native/ocx-wire",
 ];
 export const FAMILY_ROOT = "native/goat2";
 /**
@@ -32,6 +32,8 @@ export const CHECKED_WITH_FAMILY: readonly string[] = ["native/ocx-child", "nati
 export const EXTRA_INPUTS: Readonly<Record<string, readonly string[]>> = {
   // native/ocx-acp/tests/common/mod.rs starts tests/fixtures/agy-acp/fake-agy.ts with Bun.
   "native/ocx-acp": ["tests/fixtures/agy-acp/", ".github/actions/setup-project-bun/"],
+  // native/ocx-contracts/tests/contract_roundtrip.rs verifies checked-in TS contracts and JSON Schemas.
+  "native/ocx-contracts": ["src/generated/contracts/", "schemas/"],
   // native/ocx-core-wasm/tests/shared_vectors.rs reads the answers it shares with the Bun suite.
   "native/ocx-core-wasm": ["native/ocx-e2e/vectors/"],
 };

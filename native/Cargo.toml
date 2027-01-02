@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+  "ocx-contracts",
   "ocx-protocol",
   "ocx-wire",
   "ocx-core-wasm",
