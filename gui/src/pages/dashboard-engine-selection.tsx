@@ -3,17 +3,17 @@ import { IconAlert } from "../icons";
 import { useT, type TFn } from "../i18n/translation-context";
 import type { HealthData } from "./dashboard-settings";
 
-const ENGINE_BLOCKER_KINDS: ReadonlySet<string> = new Set<EngineBlockerKind>(["version", "home", "provider"]);
+type WireEngineBlocker = Omit<EngineBlocker, "kind"> & { kind: EngineBlockerKind | (string & {}) };
+type WireEngineSelection = Omit<EngineSelection, "blockers"> & { blockers: WireEngineBlocker[] };
 
-function isSelection(value: unknown): value is EngineSelection {
+function isSelection(value: unknown): value is WireEngineSelection {
   if (!value || typeof value !== "object") return false;
-  const { requested, engine, blockers } = value as Partial<EngineSelection>;
+  const { requested, engine, blockers } = value as Partial<WireEngineSelection>;
   return typeof requested === "string" && typeof engine === "string" && Array.isArray(blockers)
-    && blockers.every(b => b && typeof b.kind === "string" && ENGINE_BLOCKER_KINDS.has(b.kind)
-      && typeof b.id === "string" && typeof b.message === "string");
+    && blockers.every(b => b && typeof b.kind === "string" && typeof b.id === "string" && typeof b.message === "string");
 }
 
-function reason(t: TFn, blocker: EngineBlocker) {
+function reason(t: TFn, blocker: WireEngineBlocker) {
   if (blocker.kind === "version" && blocker.id === "rust-engine") return t("dash.engine.rust");
   if (blocker.kind === "version" && blocker.id === "unknown-engine") return t("dash.engine.unknown");
   if (blocker.kind === "home" && blocker.id === "home-lock-unsupported") return t("dash.engine.lock");

@@ -156,6 +156,8 @@ describe("management route ledger contract", () => {
     const deprecatedCases: ReadonlyArray<readonly [string, string, string, number, unknown?]> = [
       ["PUT", "/api/config", "/api/providers", 405],
       ["PUT", "/api/disabled-models", "/api/model-visibility", 400, { models: "not-an-array" }],
+      ["GET", "/api/client-integrations/aside", "/api/client-integrations/aside/profiles", 200],
+      ["PUT", "/api/client-integrations/aside", "/api/client-integrations/aside/profiles", 400, {}],
       ["POST", "/api/codex-auth/reset-credits/consume", "/api/codex-auth/reset-credits/consume-confirmed", 403, {}],
       ["POST", "/api/codex-auth/reset-credits/consume-selected", "/api/codex-auth/reset-credits/consume-confirmed", 403, {}],
     ];
@@ -168,6 +170,8 @@ describe("management route ledger contract", () => {
 
     const activeCases: ReadonlyArray<readonly [string, string, unknown?]> = [
       ["GET", "/api/config"],
+      ["GET", "/api/client-integrations/aside/profiles"],
+      ["GET", "/api/client-integrations/aside/profiles/1"],
       ["PUT", "/api/model-visibility", {}],
       ["POST", "/api/codex-auth/reset-credits/consume-confirmed", {}],
     ];

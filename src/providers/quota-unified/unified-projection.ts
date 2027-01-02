@@ -13,7 +13,6 @@ import {
 } from "../../generated/contracts";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import type {
-  AccountQuotaMode,
   KiroCreditPools,
   ProviderQuota,
   ProviderQuotaCreditsUsd,
@@ -99,8 +98,7 @@ interface UnifiedProviderExtensions {
   };
 }
 
-export interface UnifiedAccountQuota extends Omit<UnifiedProjectionAccountQuota, "quotaMode" | "quotaFailure" | "quotaUnknownReason"> {
-  quotaMode: AccountQuotaMode;
+export interface UnifiedAccountQuota extends Omit<UnifiedProjectionAccountQuota, "quotaFailure" | "quotaUnknownReason"> {
   quotaFailure?: QuotaFailureCode;
   quotaUnknownReason?: QuotaUnknownReason;
   circuitState?: PoolCircuitState;
