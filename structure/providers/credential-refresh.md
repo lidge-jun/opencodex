@@ -250,10 +250,23 @@ be sent twice. An older process that imports an expired vendor CLI login itself 
 that login is not stopped either. It reads the file of the CLI and takes no lock, and this version does not change
 that file. The vendor CLI can do the same when it refreshes at that moment.
 
+## Native Layer-2 crate (`native/ocx-credentials`)
+
+`native/ocx-credentials` implements the crash-safe 9-step credential refresh typestate protocol in Rust
+(`#![forbid(unsafe_code)]`, Layer 2, zero HTTP/TLS/`ocx-store` dependencies) for future opt-in Rust engine
+work while Bun TypeScript remains the sole default shipping runtime. It checks shared ownership in
+`credential-engine.sqlite` (returning retryable 503 `ReadOnly` on engine or generation mismatch), acquires an
+OS-released bundle lock paired with `credential-lease/<grant>.sqlite`, persists TS-compatible `credential-wal/<grant>.json`
+records (`dispatched` before a linear single-use `SendOncePermit`, `rotated` before profile/plan/project lookups),
+applies generation-checked CAS atomic `0600` updates to `auth.json` and `codex-accounts.json` while preserving
+unknown JSON fields, and never resurrects logged-out or tombstoned accounts.
+
 ## Tests
 
 `tests/oauth/credential-protocol-kill.test.ts` kills real processes after each step against a token server that
 revokes a token used twice. The files `credential-protocol-kill-*.test.ts` beside it let 2.100.38 take over. Each runs
 alone in the full suite (`scripts/test.ts`), because that version waits up to 30 seconds for a lock. `tests/oauth/credential-protocol-families.test.ts` checks
 every provider family for the record before the request and for the new token on disk before any follow-up request.
+`tests/oauth/ocx-credentials-interop.test.ts` exercises cross-engine TS and Rust hash parity, lock contention, and
+crash recovery across `dispatched`, `rotated`, post-commit, and logout boundaries.
 `tests/update/credential-drain.test.ts` and `tests/update/update-plain-downgrade.test.ts` cover the way back.
