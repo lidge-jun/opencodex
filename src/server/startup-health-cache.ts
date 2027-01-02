@@ -188,6 +188,7 @@ export async function getCachedStartupHealth(
   // hard-capped by the platform deadline. Stale state is returned when it cannot settle,
   // and at once while the previous probe is remembered as unanswered.
   if (inflight && (unansweredAt === null || now() - unansweredAt >= UNANSWERED_MEMORY_MS)) {
+    const readingBefore = lastReading;
     const settled = await (deps.waitForProbe
       ? deps.waitForProbe(inflight, INITIAL_PROBE_WAIT_MS)
       : Promise.race([
@@ -195,7 +196,8 @@ export async function getCachedStartupHealth(
           new Promise<null>(resolve => setTimeout(() => resolve(null), INITIAL_PROBE_WAIT_MS)),
         ]));
     if (settled && !settled.diagnosticStale) return settled;
-    unansweredAt = now();
+    // A fresh reading that landed during the wait already cleared the memory. Keep it cleared.
+    if (lastReading === readingBefore) unansweredAt = now();
     if (settled) return settled;
   }
   return staleOrFallback(config);

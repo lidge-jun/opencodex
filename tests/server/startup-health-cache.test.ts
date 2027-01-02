@@ -100,3 +100,30 @@ test("a startup-health diagnostic overtaken by a settings save still stops the n
   expect((await getCachedStartupHealth(config, deps)).diagnosticStale).toBe(true);
   expect(waits).toBe(1);
 });
+
+test("a startup-health reader that ends unanswered keeps the wait a newer fresh diagnostic restored", async () => {
+  const config = { codexAutoStart: true };
+  let now = 0;
+  let waits = 0;
+  const finish: Array<(value: ReturnType<typeof startupHealthFixture>) => void> = [];
+  const deps = {
+    now: () => now,
+    probe: () => new Promise<ReturnType<typeof startupHealthFixture>>(resolve => { finish.push(resolve); }),
+    waitForProbe: <T>(probe: Promise<T>) => { waits += 1; return probe; },
+  };
+
+  const overtaken = getCachedStartupHealth(config, deps);
+  await new Promise(resolve => setImmediate(resolve));
+  invalidateStartupHealthCache();
+  const newer = getCachedStartupHealth(config, deps);
+  await new Promise(resolve => setImmediate(resolve));
+  finish[1]!(startupHealthFixture());
+  expect((await newer).diagnosticStale).toBe(false);
+  finish[0]!(startupHealthFixture({ diagnosticStale: true }));
+  await overtaken;
+
+  now += 31_000;
+  void getCachedStartupHealth(config, deps);
+  await new Promise(resolve => setImmediate(resolve));
+  expect(waits).toBe(3);
+});
