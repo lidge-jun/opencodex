@@ -17,7 +17,7 @@ import { createBoundedFetch, type BoundedFetch } from "../bounded-fetch";
 import { startVisibilityPoll } from "../visibility-poll";
 import { useDataSurface } from "../data-surface";
 import { DataSurfaceSkeleton } from "../components/data-surface";
-import Combos from "./Combos";
+import Combos from "./combos-tab";
 import RoutingProfiles from "./RoutingProfiles";
 import CompatibilityMatrix from "./CompatibilityMatrix";
 import { ModelsTabStrip } from "./models-tab-strip";
@@ -50,7 +50,7 @@ import { ModelsCatalogControls } from "../components/models-page/ModelsCatalogCo
 import { ModelsContextSettingsFields, ModelsContextSettingsModal } from "../components/models-page/ModelsContextSettingsModal";
 import { ModelsCatalogModals, ModelsCatalogPanelModals, ModelsTabBoundary } from "../components/models-page/ModelsCatalogModals";
 
-export default function Models({ apiBase, restartEpoch = 0, connected = false, catalogSyncedAt, reportRestart }: { apiBase: string; restartEpoch?: number; connected?: boolean; catalogSyncedAt?: string; reportRestart: (message: string, tone: NoticeTone) => void }) {
+export default function Models({ apiBase, targetKey, restartEpoch = 0, connected = false, catalogSyncedAt, reportRestart }: { apiBase: string; targetKey?: string; restartEpoch?: number; connected?: boolean; catalogSyncedAt?: string; reportRestart: (message: string, tone: NoticeTone) => void }) {
   const [appServerState, setAppServerState] = useState<AppServerStateOutcome["state"]>(null);
   const reloadHeadRef = useRef<HTMLButtonElement>(null), reloadBannerRef = useRef<HTMLButtonElement>(null);
   const appServerMounted = useRef(true);
@@ -464,7 +464,7 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
         )}
       </div>
       <div className="models-tab-panel models-tab-panel--fill" role="tabpanel" id={modelsPanelDomId("combos")} aria-labelledby={modelsTabDomId("combos")} hidden={tab !== "combos"}>
-        {mounted.has("combos") && <ModelsTabBoundary pageName={t("models.tab.combos")} t={t}><Combos apiBase={apiBase} active={tab === "combos"} onCountChange={catalogData.setComboCount} /></ModelsTabBoundary>}
+        {mounted.has("combos") && <ModelsTabBoundary pageName={t("models.tab.combos")} t={t}><Combos apiBase={apiBase} targetKey={targetKey} active={tab === "combos"} onCountChange={catalogData.setComboCount} /></ModelsTabBoundary>}
       </div>
       <div className="models-tab-panel" role="tabpanel" id={modelsPanelDomId("routing")} aria-labelledby={modelsTabDomId("routing")} hidden={tab !== "routing"}>
         {mounted.has("routing") && <ModelsTabBoundary pageName={t("models.tab.routing")} t={t}><RoutingProfiles apiBase={apiBase} active={tab === "routing"} onCountChange={catalogData.setRoutingCount} /></ModelsTabBoundary>}

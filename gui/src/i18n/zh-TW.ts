@@ -8,6 +8,7 @@ import { advancedHubCopy } from "./advanced-hub-copy";
 import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { codexCliUpdateRefusalsCopy } from "./codex-cli-update-refusals-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
+import { replyLabelCopy } from "./reply-label-copy";
 import { logsHistoryCopy } from "./logs-history-copy";
 import { remoteLinkParityCopy } from "./remote-link-parity-copy";
 import { remoteLinkRecoveryCopy } from "./remote-link-recovery-copy";
@@ -69,6 +70,7 @@ export const zhTW: Record<TKey, string> = {
   ...codexCliUpdateCopy("zh-TW"),
   ...codexCliUpdateRefusalsCopy("zh-TW"),
   ...remoteLinkDiagnosticsCopy("zh-TW"),
+  ...replyLabelCopy("zh-TW"),
   ...logsHistoryCopy("zh-TW"),
   ...remoteLinkParityCopy("zh-TW"),
   ...remoteLinkRecoveryCopy("zh-TW"),

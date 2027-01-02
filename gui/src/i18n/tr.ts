@@ -8,6 +8,7 @@ import { advancedHubCopy } from "./advanced-hub-copy";
 import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { codexCliUpdateRefusalsCopy } from "./codex-cli-update-refusals-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
+import { replyLabelCopy } from "./reply-label-copy";
 import { logsHistoryCopy } from "./logs-history-copy";
 import { remoteLinkParityCopy } from "./remote-link-parity-copy";
 import { remoteLinkRecoveryCopy } from "./remote-link-recovery-copy";
@@ -69,6 +70,7 @@ export const tr: Record<TKey, string> = {
   ...codexCliUpdateCopy("tr"),
   ...codexCliUpdateRefusalsCopy("tr"),
   ...remoteLinkDiagnosticsCopy("tr"),
+  ...replyLabelCopy("tr"),
   ...logsHistoryCopy("tr"),
   ...remoteLinkParityCopy("tr"),
   ...remoteLinkRecoveryCopy("tr"),

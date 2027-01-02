@@ -32,7 +32,7 @@ import { readIngressJsonBody } from "../internal-json-request";
 import { resolveInboundBodyLimitBytes } from "../request-decompress";
 import type { RequestLogContext } from "../request-log";
 import { reasoningReplayConversationIdFromResponsesRequest, sessionIdHeaderFromRequest, sessionLaneIdFromRequest } from "../request-log-conversation";
-import { redactHostedImageDisplayPaths } from "../responses-hosted-image-display";
+import { cleanClientHistory } from "./reply-label-history";
 import { accountChangeFileReferenceRefusal, applyAccountChangeConversationStateScrub, conversationStateBindingFromAuth } from "./account-change-state";
 import { prepareDaybreakSelection } from "./codex-daybreak-wire";
 import { warnEagerCodexToolCatalog } from "./codex-tool-catalog";
@@ -156,7 +156,7 @@ export async function parseAndRouteCompactRequest(
   const clientModelLabel = options.clientModelLabel ?? clientFacingModelLabel(options.compactionRoutingOverride?.sourceModel ?? (body as { model?: unknown }).model);
   options = { ...options, clientModelLabel };
   warnEagerCodexToolCatalog(body, req.headers, { surface: "compact", logicalRequest: logCtx });
-  redactHostedImageDisplayPaths(body);
+  cleanClientHistory(body, req.headers, config, admission);
   if (!options.compactionRoutingOverride) {
     options = { ...options, compactionRoutingOverride: applyCompactionRoutingOverride(body, req.headers, config, { endpoint: "compact" }) };
   }

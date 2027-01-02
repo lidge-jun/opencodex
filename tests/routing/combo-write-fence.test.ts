@@ -1,22 +1,21 @@
 /** A combo write that was sent before a verifying reload must not take effect after it. */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { armClaudeCodeBaseline, getConfigPath, loadConfig, saveConfig } from "../../src/config";
+import { saveConfigPreservingClaudeCode } from "../../src/config/live-reconcile";
 import { handleManagementAPI } from "../../src/server/management-api";
 import type { OcxConfig } from "../../src/types";
 import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
+import { ManagementRequest } from "../helpers/management-auth";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 let home = "";
 let previousHome: string | undefined;
 let config: OcxConfig;
 
-beforeEach(() => {
-  previousHome = process.env.OPENCODEX_HOME;
-  home = mkdtempSync(join(tmpdir(), "ocx-combo-write-fence-"));
-  process.env.OPENCODEX_HOME = home;
+function resetConfig() {
   config = {
     port: 10100,
     defaultProvider: "a",
@@ -28,6 +27,13 @@ beforeEach(() => {
   };
   saveConfig(config);
   armClaudeCodeBaseline(config);
+}
+
+beforeEach(() => {
+  previousHome = process.env.OPENCODEX_HOME;
+  home = mkdtempSync(join(tmpdir(), "ocx-combo-write-fence-"));
+  process.env.OPENCODEX_HOME = home;
+  resetConfig();
 });
 
 afterEach(() => {
@@ -110,5 +116,74 @@ describe("combo write fence", () => {
   test("a write without a fence is not checked", async () => {
     await verify();
     expect((await call("DELETE", "/api/combos?id=free")).status).toBe(200);
+  });
+});
+
+describe("reply label setting", () => {
+  const url = new URL("http://localhost:10100/api/combo-reply-labels");
+  const enable = { enabled: true, expectedEnabled: false, locale: "zh" };
+  async function labels(body?: unknown, principal: "gui-session" | "admin-token" = "gui-session", remembered = false) {
+    const req = new ManagementRequest(url, {
+      method: body === undefined ? "GET" : "PUT",
+      headers: { Origin: url.origin, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return (await handleManagementAPI(req, url, config, {}, principal, undefined, {
+      trustedLoopback: true, ...(remembered ? { guiSessionIssuance: "remembered-admin" } : {}),
+    }))!;
+  }
+
+  test("only a dashboard session can opt in, locale selections alone never enable labels", async () => {
+    const before = readFileSync(getConfigPath());
+    expect((await labels(enable, "admin-token")).status).toBe(403);
+    expect((await labels(enable, "gui-session", true)).status).toBe(403);
+    const initial = await labels();
+    expect(initial.headers.get("cache-control")).toBe("no-store");
+    expect(await initial.json()).toEqual({ enabled: false, locale: null });
+    expect(await (await labels({ locale: "en" })).json()).toEqual({ enabled: false, locale: null });
+    for (const bad of [null, {}, { locale: "toString" }, { locale: "zh-CN" }, { locale: "pt-BR" },
+      { enabled: true, locale: "en" }, { ...enable, expectedEnabled: true }, { ...enable, template: "free text" }]) {
+      expect((await labels(bad)).status).toBe(400);
+    }
+    expect(readFileSync(getConfigPath())).toEqual(before);
+    expect(config.routedReplyLabels).toBeUndefined();
+  });
+  test("a localized preference survives reload, bookkeeping failure and unrelated saves without replaying over a newer opt-out", async () => {
+    const before = loadConfig();
+    before.comboSuggestionExcludedProviders = ["other"];
+    saveConfig(before);
+    expect(await (await labels(enable)).json()).toEqual({ enabled: true, locale: "zh" });
+    expect((await labels(enable)).status).toBe(409);
+    for (const locale of ["zh-TW", "pt", "ja", "en"]) {
+      expect(await (await labels({ locale })).json()).toEqual({ enabled: true, locale });
+      expect(config.routedReplyLabels).toEqual({ enabled: true, locale });
+      expect(loadConfig().routedReplyLabels).toEqual(config.routedReplyLabels);
+    }
+    expect(loadConfig().comboSuggestionExcludedProviders).toEqual(["other"]);
+    expect((await labels({ ...enable, enabled: false, expectedEnabled: true })).status).toBe(200);
+    expect(await (await labels({ locale: "fr" })).json()).toEqual({ enabled: false, locale: "zh" });
+    expect(loadConfig().routedReplyLabels?.enabled).toBe(false);
+    writeFileSync(getConfigPath(), "{");
+    expect((await labels(enable)).status).toBe(409);
+    expect(readFileSync(getConfigPath(), "utf8")).toBe("{");
+    expect(config.routedReplyLabels?.enabled).toBe(false);
+    resetConfig();
+    const registries = await import("../../src/config/derived-registries");
+    const fail = spyOn(registries, "refreshConfigDerivedRegistries").mockImplementation(() => {
+      throw new Error("synthetic bookkeeping failure");
+    });
+    await labels(enable).catch(() => undefined).finally(() => fail.mockRestore());
+    expect(loadConfig().routedReplyLabels).toEqual({ enabled: true, locale: "zh" });
+    expect(await (await labels()).json()).toEqual({ enabled: true, locale: "zh" });
+    resetConfig();
+    expect((await labels(enable)).status).toBe(200);
+    const disk = JSON.parse(readFileSync(getConfigPath(), "utf8"));
+    disk.routedReplyLabels = { enabled: false, locale: "zh" };
+    writeFileSync(getConfigPath(), JSON.stringify(disk));
+    config.comboSuggestionExcludedProviders = ["other"];
+    saveConfigPreservingClaudeCode(config);
+    const saved = loadConfig();
+    expect(saved.comboSuggestionExcludedProviders).toEqual(["other"]);
+    expect(saved.routedReplyLabels).toEqual({ enabled: false, locale: "zh" });
   });
 });

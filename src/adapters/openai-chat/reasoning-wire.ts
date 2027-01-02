@@ -16,6 +16,24 @@ function isThinkingToggleType(value: string | undefined): value is "enabled" | "
   return value === "enabled" || value === "disabled" || value === "adaptive";
 }
 
+export function chatOmittedReasoningFields(requested: unknown, wireBody: unknown): Pick<AdapterRequest, "reasoningOmitted"> {
+  const body = (wireBody ?? {}) as Record<string, unknown>;
+  return requested !== undefined
+    && [body.reasoning_effort, body.reasoning, body.thinking, body.thinking_budget].every(v => v === undefined)
+    ? { reasoningOmitted: true } : {};
+}
+
+/** A destination policy can drop or rewrite the logged field after the log was built, so the serialized body decides. */
+export function chatReasoningReachedWire(
+  reasoningLog: AdapterRequest["reasoningLog"],
+  wireBody: unknown,
+): reasoningLog is NonNullable<AdapterRequest["reasoningLog"]> {
+  if (reasoningLog?.wireField === undefined) return reasoningLog !== undefined;
+  let value: unknown = wireBody;
+  for (const key of reasoningLog.wireField.split(".")) value = (value as Record<string, unknown> | undefined)?.[key];
+  return value === reasoningLog.wireValue;
+}
+
 /** A legacy ladder alone must not opt a translated toggle wire into a second control. */
 function declaresIndependentChatReasoningEffort(provider: OcxProviderConfig, modelId: string): boolean {
   const explicit = declaredModelCapabilities(provider.modelCapabilities, modelId)?.supportsReasoningEffort;

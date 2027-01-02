@@ -145,6 +145,7 @@ export interface AdapterRequest {
     releaseBodyObservation?: () => void;
     /** Exact reasoning parameter emitted by the adapter, for request-log diagnostics only. */
     reasoningLog?: AdapterReasoningLog;
+    reasoningOmitted?: true;
     /** Exact tier outcome seeded after this adapter serialized the outbound request. */
     tierLog?: AdapterTierMetadata;
     usageLog?: {

@@ -227,6 +227,7 @@ export function createMimoFreeAdapter(provider: OcxProviderConfig): ProviderAdap
         headers,
         body: JSON.stringify(markedBody),
         ...(baseReq.reasoningLog ? { reasoningLog: baseReq.reasoningLog } : {}),
+        ...(baseReq.reasoningOmitted ? { reasoningOmitted: true as const } : {}),
       };
     },
 

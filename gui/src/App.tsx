@@ -13,7 +13,8 @@ import { IconMenu, IconGlobe, IconPower, IconX, IconRefresh } from "./icons";
 import { groupForPage, visibleGroupPages } from "./nav-groups";
 import { SidebarNav } from "./components/sidebar-nav";
 import { SectionSwitcher } from "./components/SectionSwitcher";
-import { useI18n, useT, LOCALES, localeDisplayName, type Locale, type TKey } from "./i18n/translation-context";
+import { useT, LOCALES, localeDisplayName, type Locale, type TKey } from "./i18n/translation-context";
+import { useSidebarLanguage } from "./reply-label-settings";
 import { Notice, Select, ToastNotice, type NoticeTone } from "./ui";
 import { bootstrapApiSession, configureApiTargets, DEVICE_PROOF_CHANGED_EVENT, hasApiSession, hasRememberedDashboardDevice, installApiAuthFetch, logoutApiSession, SESSION_CHANGED_EVENT, SESSION_UNAVAILABLE_EVENT, TARGET_CHANGED_EVENT } from "./api";
 import { apiBaseForPlane, apiTargetIdentity, ClientStateChangedError, discoverApiTargets, isConnectedRuntime, runtimeRoleFromDocument, standaloneApiTargets, type ApiTargets } from "./api-targets";
@@ -33,7 +34,7 @@ import { zoomManagedOn } from "./lib/desktop-zoom";
 import { useSidebarCollapse } from "./use-sidebar-collapse";
 import { useDesktopZoom } from "./use-desktop-zoom";
 import { DesktopZoomControl } from "./components/desktop-zoom-control";
-import { ThemeSwitch, type ThemeMode } from "./components/theme-switch";
+import { ThemeSwitch, type ThemeMode as Theme } from "./components/theme-switch";
 import { ProxyControls } from "./components/ui-v2/proxy-controls";
 import { BrandMark } from "./components/ui-v2/brand-mark";
 import { MainTopStrip, SidebarTopStrip } from "./components/app-titlebar";
@@ -44,7 +45,6 @@ import { useRuntimeCompatibility } from "./use-runtime-compatibility";
 import { watchMacTitlebarMetrics, windowChromeHandlers } from "./lib/window-chrome";
 import { installHostVisibilityAttribute } from "./host-visibility";
 
-type Theme = ThemeMode;
 
 const PAGE_TKEY: Record<Page, TKey> = {
   home: "shellV2.navHome",
@@ -150,7 +150,6 @@ export default function App() {
     };
   }, []);
   const [theme, setTheme] = useState<Theme>(readStoredTheme);
-  const { locale, setLocale } = useI18n();
   const t = useT();
   const [targets, setTargets] = useState<ApiTargets>(INITIAL_TARGETS);
   // Standalone starts settled: there is nothing to discover, so nothing to wait for.
@@ -227,6 +226,7 @@ export default function App() {
   const machineBase = apiBaseForPlane("machine", targets);
   const sharedBase = apiBaseForPlane("shared", targets);
   const sharedTarget = apiTargetIdentity(targets);
+  const { locale, setLocale } = useSidebarLanguage(sharedBase, sharedTarget.key, { settled: targetsSettled, targetError, connected: targets.connected, sessionReady: sharedSessionReady });
 
   const remoteWorkspaceAvailable = useRemoteWorkspaceAvailability(sharedBase, sharedTarget.key, sharedSessionReady, page);
   // The sidebar row that owns this page, and the members its switcher may offer.
@@ -724,7 +724,7 @@ export default function App() {
                     authenticationPending={targets.connected && !sharedSessionReady} refreshEpoch={sharedSessionEpoch} />}
                   {page === "startup" && <Startup apiBase={sharedBase} machineApiBase={machineBase} connected={targets.connected} />}
                   {page === "providers" && <Providers apiBase={sharedBase} targetKey={sharedTarget.key} targetLabel={sharedTarget.label} />}
-                  {page === "models" && <Models key={sharedBase} apiBase={sharedBase} restartEpoch={codexRestartEpoch} connected={targets.connected} catalogSyncedAt={targets.catalogSyncedAt} reportRestart={report} />}
+                  {page === "models" && <Models key={sharedBase} apiBase={sharedBase} targetKey={sharedTarget.key} restartEpoch={codexRestartEpoch} connected={targets.connected} catalogSyncedAt={targets.catalogSyncedAt} reportRestart={report} />}
                   {page === "subagents" && <Subagents key={sharedBase} apiBase={sharedBase} />}
                   {page === "advisor" && <Advisor key={sharedBase} apiBase={sharedBase} />}
                   {page === "logs" && <Logs apiBase={sharedBase} />}

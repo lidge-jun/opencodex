@@ -4,7 +4,7 @@ import { clientDeliveryField, type ClientDeliveryFacts } from "./client-delivery
 import { inferenceProviderField, type InferenceProviderFields } from "./inference-provider";
 import { validProviderCost } from "./provider-cost";
 import { normalizePriceReferenceSnapshot, type PersistedPriceReferenceSnapshot } from "./price-reference-snapshot";
-import { attemptWireField, type AttemptWire } from "./attempt-wire";
+import { attemptSendFields, type AttemptSendFields } from "./attempt-wire";
 import type { FailureDetail } from "../lib/failure-detail";
 import {
   boundedModelIdentity,
@@ -195,7 +195,7 @@ export function usageAttemptCount(entry: Pick<PersistedUsageEntry, "attempts" | 
   return entry.attempts || dropped > 0 ? (entry.attempts?.length ?? 0) + dropped : undefined;
 }
 
-export interface PersistedUsageAttempt extends InferenceProviderFields {
+export interface PersistedUsageAttempt extends InferenceProviderFields, AttemptSendFields {
   /** Set when the ledger row had no room for every attempt. The usage then has no price of its own. */
   merged?: FoldedUsageAttempts;
   ordinal: number;
@@ -246,8 +246,6 @@ export interface PersistedUsageAttempt extends InferenceProviderFields {
    * size, counters, close code, versions).
    */
   codexWsStage?: CodexWsStageRecord;
-  /** #9434: transport, pacing wait, time to headers or first event, and bytes of the send that served it. */
-  wire?: AttemptWire;
   /** What this attempt delivered, as five bounded counts. */
   deliverySummary?: AttemptDeliverySummary;
   /** How far this attempt's exchange got and why it failed, in the shared vocabulary. */
@@ -827,7 +825,7 @@ function normalizeUsageAttempt(raw: unknown): PersistedUsageAttempt | null {
       : {}),
     ...(tierOutcome ? { tierOutcome } : {}),
     ...(codexWsStage ? { codexWsStage } : {}),
-    ...attemptWireField(attempt.wire),
+    ...attemptSendFields(attempt.wire, attempt.reasoningOmitted),
     ...inferenceProviderField(attempt),
     ...(deliverySummary ? { deliverySummary } : {}),
     ...normalizeRequestFailureAttribution(attempt),

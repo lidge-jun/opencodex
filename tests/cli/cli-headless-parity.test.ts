@@ -20,6 +20,17 @@ import { codexRestartLines, handleSystemCommand } from "../../src/cli/system-com
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
 
+type LogSpy = ReturnType<typeof spyOn<Console, "log">>;
+
+async function withLogSpy(run: (logSpy: LogSpy) => unknown): Promise<void> {
+  const logSpy = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await run(logSpy);
+  } finally {
+    logSpy.mockRestore();
+  }
+}
+
 type Recorded = { path: string; method: string; body: unknown };
 const servers: Array<ReturnType<typeof Bun.serve>> = [];
 
@@ -98,17 +109,14 @@ describe("ocx system codex-restart confirmation", () => {
 describe("ocx system settings desktop switches", () => {
   test("persists the explicit boolean through the shared settings endpoint", async () => {
     const { requests, deps } = fakeRuntime((_req, body) => ({ ok: true, ...body }));
-    const logSpy = spyOn(console, "log").mockImplementation(() => {});
-    try {
+    await withLogSpy(async () => {
       expect(await handleSystemCommand(["settings", "--client-compaction", "on"], deps)).toBe(0);
       expect(requests).toEqual([{
         path: "/api/settings",
         method: "PUT",
         body: { codexClientCompaction: true },
       }]);
-    } finally {
-      logSpy.mockRestore();
-    }
+    });
   });
 
   test("prints stored and effective state, a deferred apply, and the auth-source consequence", async () => {
@@ -134,8 +142,7 @@ describe("ocx system settings desktop switches", () => {
         },
       },
     }));
-    const logSpy = spyOn(console, "log").mockImplementation(() => {});
-    try {
+    await withLogSpy(async logSpy => {
       expect(await handleSystemCommand(["settings", "--desktop-authless", "on"], deps)).toBe(0);
       const output = logSpy.mock.calls.flat().join("\n");
       expect(output).toContain("Codex desktop authless: stored on.");
@@ -144,9 +151,7 @@ describe("ocx system settings desktop switches", () => {
       expect(output).toContain("Details: another Codex config writer owns the lock");
       expect(output).toContain("Run 'ocx sync' to apply the stored settings.");
       expect(output).toContain("Auth source: The Codex app will require its own account sign-in.");
-    } finally {
-      logSpy.mockRestore();
-    }
+    });
   });
 
   test("reports a saved client-compaction switch whose history preflight refused application", async () => {
@@ -186,17 +191,14 @@ describe("ocx system settings desktop switches", () => {
         },
       },
     }));
-    const logSpy = spyOn(console, "log").mockImplementation(() => {});
-    try {
+    await withLogSpy(async logSpy => {
       expect(await handleSystemCommand(["settings", "--desktop-authless", "on"], deps)).toBe(0);
       const output = logSpy.mock.calls.flat().join("\n");
       expect(output).toContain("Codex desktop authless: stored on.");
       expect(output).toContain("Codex desktop authless: effective on.");
       expect(output).toContain("Codex config: ~/.codex/config.toml was rewritten.");
       expect(output).toContain("Auth source: The Codex app will not require its own account sign-in.");
-    } finally {
-      logSpy.mockRestore();
-    }
+    });
   });
 
   test("reports externally owned switch and authentication state without claiming a rewrite", async () => {
@@ -212,8 +214,7 @@ describe("ocx system settings desktop switches", () => {
         },
       },
     }));
-    const logSpy = spyOn(console, "log").mockImplementation(() => {});
-    try {
+    await withLogSpy(async logSpy => {
       expect(await handleSystemCommand(["settings", "--desktop-authless", "on"], deps)).toBe(0);
       const output = logSpy.mock.calls.flat().join("\n");
       expect(output).toContain("effective state is controlled by the external model provider");
@@ -221,20 +222,15 @@ describe("ocx system settings desktop switches", () => {
       expect(output).toContain("Auth source: An external model provider owns Codex sign-in behavior");
       expect(output).not.toContain("was rewritten.");
       expect(output).not.toContain("ocx sync");
-    } finally {
-      logSpy.mockRestore();
-    }
+    });
   });
 
   test("keeps the legacy success line when an older server omits the switch report", async () => {
     const { deps } = fakeRuntime((_req, body) => ({ ok: true, ...body }));
-    const logSpy = spyOn(console, "log").mockImplementation(() => {});
-    try {
+    await withLogSpy(async logSpy => {
       expect(await handleSystemCommand(["settings", "--desktop-authless", "on"], deps)).toBe(0);
       expect(logSpy.mock.calls.flat().join("\n")).toBe("System settings updated.");
-    } finally {
-      logSpy.mockRestore();
-    }
+    });
   });
 
   test("reports undetermined ownership without claiming external control", async () => {
@@ -255,8 +251,7 @@ describe("ocx system settings desktop switches", () => {
         },
       },
     }));
-    const logSpy = spyOn(console, "log").mockImplementation(() => {});
-    try {
+    await withLogSpy(async logSpy => {
       expect(await handleSystemCommand(["settings", "--desktop-authless", "on"], deps)).toBe(0);
       const output = logSpy.mock.calls.flat().join("\n");
       expect(output).toContain("effective state could not be determined");
@@ -267,9 +262,7 @@ describe("ocx system settings desktop switches", () => {
       expect(output).not.toContain("ocx sync");
       expect(output).toContain("ocx system settings --json");
       expect(output).toContain("Resolve the reported config.toml read error");
-    } finally {
-      logSpy.mockRestore();
-    }
+    });
   });
 });
 
@@ -288,8 +281,7 @@ describe("ocx agent sidecar --list (#2188)", () => {
       }
       return undefined;
     });
-    const logSpy = spyOn(console, "log").mockImplementation(() => {});
-    try {
+    await withLogSpy(async logSpy => {
       const code = await handleAgentCommand(["sidecar", "web", "--list"], deps);
       expect(code).toBe(0);
       expect(requests).toHaveLength(1);
@@ -298,9 +290,7 @@ describe("ocx agent sidecar --list (#2188)", () => {
       const out = logSpy.mock.calls.map(call => String(call[0])).join("\n");
       expect(out).toContain("gpt-5.6-luna [openai] (auth slot)");
       expect(out).toContain("gpt-5.6-terra [openai]");
-    } finally {
-      logSpy.mockRestore();
-    }
+    });
   });
 
   test("--list combined with a write flag is a usage error, not a silent ignore", async () => {
@@ -332,8 +322,7 @@ describe("ocx agent sidecar --list (#2188)", () => {
       }
       return undefined;
     });
-    const logSpy = spyOn(console, "log").mockImplementation(() => {});
-    try {
+    await withLogSpy(async () => {
       expect(await handleAgentCommand(["sidecar", "web", "--model", "claude-haiku-4-5"], deps)).toBe(0);
       expect(requests).toEqual([
         { path: "/api/sidecar-settings", method: "GET", body: null },
@@ -343,9 +332,7 @@ describe("ocx agent sidecar --list (#2188)", () => {
           body: { webSearch: { model: "claude-haiku-4-5", backend: "anthropic" } },
         },
       ]);
-    } finally {
-      logSpy.mockRestore();
-    }
+    });
   });
 
   test("web --model preserves an explicit backend clear", async () => {
@@ -364,8 +351,7 @@ describe("ocx agent sidecar --list (#2188)", () => {
       }
       return undefined;
     });
-    const logSpy = spyOn(console, "log").mockImplementation(() => {});
-    try {
+    await withLogSpy(async () => {
       expect(await handleAgentCommand([
         "sidecar", "web", "--model", "gpt-5.6-luna", "--backend", "-",
       ], deps)).toBe(0);
@@ -377,9 +363,7 @@ describe("ocx agent sidecar --list (#2188)", () => {
           body: { webSearch: { model: "gpt-5.6-luna", backend: null } },
         },
       ]);
-    } finally {
-      logSpy.mockRestore();
-    }
+    });
   });
 
   test("web --model surfaces the server's backend/model pair rejection", async () => {
@@ -418,8 +402,7 @@ describe("ocx agent sidecar --list (#2188)", () => {
       }
       return undefined;
     });
-    const logSpy = spyOn(console, "log").mockImplementation(() => {});
-    try {
+    await withLogSpy(async logSpy => {
       expect(await handleAgentCommand(["sidecar", "vision", "--list"], deps)).toBe(0);
       const visionOut = logSpy.mock.calls.map(call => String(call[0])).join("\n");
       expect(visionOut).toContain("claude-haiku-4-5 [anthropic] (baseline)");
@@ -427,9 +410,7 @@ describe("ocx agent sidecar --list (#2188)", () => {
       expect(await handleAgentCommand(["sidecar", "web", "--list"], deps)).toBe(0);
       const webOut = logSpy.mock.calls.map(call => String(call[0])).join("\n");
       expect(webOut).toContain("no runnable web-search sidecar models");
-    } finally {
-      logSpy.mockRestore();
-    }
+    });
   });
 
   test("web --enabled off stores the switch and reports the Codex-side write in the Desktop switches' words", async () => {
@@ -451,8 +432,7 @@ describe("ocx agent sidecar --list (#2188)", () => {
       }
       return undefined;
     });
-    const logSpy = spyOn(console, "log").mockImplementation(() => {});
-    try {
+    await withLogSpy(async logSpy => {
       expect(await handleAgentCommand(["sidecar", "web", "--enabled", "off"], deps)).toBe(0);
       expect(requests).toEqual([
         { path: "/api/sidecar-settings", method: "PUT", body: { webSearch: { enabled: false } } },
@@ -464,9 +444,7 @@ describe("ocx agent sidecar --list (#2188)", () => {
       expect(out).toContain("Run 'ocx sync' to apply the stored settings.");
       // The internal reason code stays out of the human line.
       expect(out).not.toContain("write_lock_busy");
-    } finally {
-      logSpy.mockRestore();
-    }
+    });
   });
 
   test("a report the server did not treat as a switch move adds no Codex line", async () => {
@@ -477,14 +455,11 @@ describe("ocx agent sidecar --list (#2188)", () => {
       }
       return undefined;
     });
-    const logSpy = spyOn(console, "log").mockImplementation(() => {});
-    try {
+    await withLogSpy(async logSpy => {
       expect(await handleAgentCommand(["sidecar", "web", "--enabled", "off"], deps)).toBe(0);
       const out = logSpy.mock.calls.map(call => String(call[0])).join("\n");
       expect(out).toBe("web sidecar settings updated.");
-    } finally {
-      logSpy.mockRestore();
-    }
+    });
   });
 
   test("an externally owned Codex config gets no 'ocx sync' retry advice", async () => {
@@ -504,15 +479,12 @@ describe("ocx agent sidecar --list (#2188)", () => {
       }
       return undefined;
     });
-    const logSpy = spyOn(console, "log").mockImplementation(() => {});
-    try {
+    await withLogSpy(async logSpy => {
       expect(await handleAgentCommand(["sidecar", "web", "--enabled", "off"], deps)).toBe(0);
       const out = logSpy.mock.calls.map(call => String(call[0])).join("\n");
       expect(out).toContain("was not rewritten because an external model provider owns config.toml");
       expect(out).not.toContain("ocx sync");
-    } finally {
-      logSpy.mockRestore();
-    }
+    });
   });
 });
 
@@ -624,12 +596,12 @@ describe("headless GUI parity CLI", () => {
       ["/api/config", "ocx config"],
       ["/api/advisor", "ocx advisor"],
       ["/api/companion", "ocx companion"],
-      ["/api/machine", "ocx connect/disconnect/sync"],
       // The prompt composer is a GUI-first surface: it reads Codex's own layer
       // inventory and writes one config key. There is no headless equivalent
       // today, and claiming one would be worse than saying so here.
       ["/api/codex-prompt", "(none — GUI prompt-layer surface; keys live in config.toml)"],
       ["/api/combo-suggestions", "(none — Combos suggestions require a dashboard session)"],
+      ["/api/combo-reply-labels", "(none — Reply labels require an interactive dashboard session and its language picker)"],
       ["/api/session-inspector", "(none — Session Inspector captures are read in the dashboard)"],
       // Claude reset grants: reading is an owed CLI verb (deferred-verb in the route
       // registry) and spending is dashboard-session-only by design.
@@ -1136,13 +1108,10 @@ describe("headless GUI parity CLI", () => {
 
   test("agent roles reads and sets through the role-model routes, --json in any position", async () => {
     const runtime = fakeRuntime(req => req.method === "GET" ? { lazycodex: { detected: true }, omoJsonc: { state: "absent" }, roles: [] } : undefined);
-    const logSpy = spyOn(console, "log").mockImplementation(() => {});
-    try {
+    await withLogSpy(async () => {
       expect(await handleAgentCommand(["roles", "--json"], runtime.deps)).toBe(0);
       expect(await handleAgentCommand(["roles", "set", "ocx explorer", "xai/grok-4.5", "--json"], runtime.deps)).toBe(0);
-    } finally {
-      logSpy.mockRestore();
-    }
+    });
     expect(runtime.requests).toEqual([
       { path: "/api/codex-agent-roles", method: "GET", body: null },
       { path: "/api/codex-agent-roles/ocx%20explorer", method: "PUT", body: { model: "xai/grok-4.5" } },
@@ -1282,8 +1251,7 @@ describe("headless GUI parity CLI", () => {
       proposal: { model: "a/big", effort: "high", status: "proposed", tier: "fast", effortIntent: "glance", rationale: "Bounded\x1b]52;c;payload\x07 edits.", moveUpIf: "It crosses\rmodules.", moveDownIf: "Never\u009b31m.", proposedModel: "a/small", proposedEffort: "low", reason: null },
     };
     const runtime = fakeRuntime(req => req.method === "POST" ? suggestion : { ok: true });
-    const logSpy = spyOn(console, "log").mockImplementation(() => {});
-    try {
+    await withLogSpy(async logSpy => {
       expect(await handleAgentCommand(["injection", "suggest", "rename", "symbols", "--model", "a/sizer", "--json"], runtime.deps)).toBe(0);
       expect(JSON.parse(logSpy.mock.calls.flat().join("\n"))).toEqual(suggestion);
       logSpy.mockClear();
@@ -1294,9 +1262,7 @@ describe("headless GUI parity CLI", () => {
       expect(output).toContain("It crosses\\x0dmodules.");
       expect(output).toContain("Never\\u009b31m.");
       expect(await handleAgentCommand(["injection", "suggest"], runtime.deps)).not.toBe(0);
-    } finally {
-      logSpy.mockRestore();
-    }
+    });
     expect(runtime.requests).toEqual([
       { path: "/api/injection-model/suggest", method: "POST", body: { work: "rename symbols", model: "a/sizer" } },
       { path: "/api/injection-model/suggest", method: "POST", body: { work: "rename symbols" } },
@@ -1375,8 +1341,7 @@ describe("headless GUI parity CLI", () => {
           raycast: { plan, aiDirPresent },
         };
         const runtime = fakeRuntime(() => payload);
-        const logSpy = spyOn(console, "log").mockImplementation(() => {});
-        try {
+        await withLogSpy(async logSpy => {
           expect(await handleClientIntegrationCommand(["status", "--client", "raycast"], runtime.deps)).toBe(0);
           const out = logSpy.mock.calls.map(call => String(call[0])).join("\n");
           const lines = out.split("\n");
@@ -1398,9 +1363,7 @@ describe("headless GUI parity CLI", () => {
             { path: "/api/client-integrations/raycast", method: "GET", body: null },
             { path: "/api/client-integrations/raycast", method: "GET", body: null },
           ]);
-        } finally {
-          logSpy.mockRestore();
-        }
+        });
       });
     }
   }

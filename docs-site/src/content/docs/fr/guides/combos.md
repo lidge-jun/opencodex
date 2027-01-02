@@ -15,6 +15,18 @@ Ceci est utile lorsque vous souhaitez :
 Les combos interviennent en amont du routage normal des fournisseurs. Consultez d’abord [Routage des modèles](/fr/guides/model-routing/)
 si vous ne connaissez pas encore les sélecteurs `provider/model`.
 
+## Voir quel modèle a répondu
+
+Dans **Modèles → Combinaisons**, activez **Afficher le modèle qui a répondu** (désactivé par défaut).
+Pour les combinaisons et le routage dynamique, la mention indique le modèle de la dernière tentative réussie.
+L’effort de routage correspond à la demande. Une valeur envoyée reste non confirmée. Une valeur inconnue est signalée.
+
+L’activation et chaque changement explicite de langue du tableau de bord définissent la langue des prochaines
+mentions du hub. Les copies et l’historique les conservent. Lors du renvoi de l’historique pris en charge,
+une fin de réponse identique à la mention peut être supprimée. Seules les réponses Codex terminées via
+Responses HTTP local, avec ou sans flux, sont concernées. Aucune mention pour WebSocket, un modèle fixe,
+un outil, une sortie structurée, une annulation ou une attribution incertaine.
+
 ## Basculer quand le quota est épuisé
 
 Dans **Modèles → Combinaisons**, choisissez **OpenAI en premier** ou **Claude en premier** lorsque

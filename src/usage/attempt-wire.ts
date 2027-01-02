@@ -70,10 +70,18 @@ export function normalizeAttemptWire(value: unknown): AttemptWire | undefined {
   return Object.keys(wire).length > 0 ? wire : undefined;
 }
 
-/** The persisted attempt field, or nothing. */
-export function attemptWireField(value: unknown): { wire?: AttemptWire } {
+/** What one physical send contributes to its persisted attempt. */
+export interface AttemptSendFields {
+  /** Transport, pacing wait, time to headers or first event, and bytes of the send that served it. */
+  wire?: AttemptWire;
+  /** The send carried no reasoning control although an effort was requested. */
+  reasoningOmitted?: boolean;
+}
+
+/** The persisted per-send fields; a field that fails its check is absent. */
+export function attemptSendFields(value: unknown, reasoningOmitted: unknown): AttemptSendFields {
   const wire = normalizeAttemptWire(value);
-  return wire ? { wire } : {};
+  return { ...(wire ? { wire } : {}), ...(reasoningOmitted === true ? { reasoningOmitted: true as const } : {}) };
 }
 
 /** Whole milliseconds between two clock readings, clamped into the stored range. */

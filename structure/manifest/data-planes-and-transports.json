@@ -214,6 +214,18 @@
     ]
   },
   {
+    "path": "transports/reply-labels.md",
+    "tier": 3,
+    "title": "Routed Reply Labels",
+    "scope": "Opt-in Codex reply labels, final-attempt evidence, localized dashboard settings and history replay.",
+    "documents": [
+      "src/combos/",
+      "src/server/management/",
+      "src/server/responses/",
+      "gui/src/"
+    ]
+  },
+  {
     "path": "transports/policy-fallback.md",
     "tier": 3,
     "title": "Policy Candidate Fallback",

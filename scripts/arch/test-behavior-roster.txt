@@ -58360,6 +58360,29 @@
 1	postMessage throwing AFTER possible delivery must not falsely claim not started
 1	production entry ignores duplicate/late RunMsg and emits one correlated reply
 1	spawn failure before any run delivery is refused once
+# reply label attribution
+1	Codex HTTP ingress labels only the successful fallback, follows the hub language and cleans replay
+1	attribution needs a valid router trace, the same request and its final successful send
+1	combo, JEV and policy labels name the successful send and keep the original selector without leaking names
+1	history strips only the reserved terminal assistant suffix, never user, tool, or commentary
+1	model display rejects sensitive and untrusted identifiers, including attempted suffix injection
+1	only a selection whose routed model is already named skips decoration
+# reply label delivery
+1	JSON bodies other than one successful prose reply keep their bytes
+1	closing deadlines wait for the terminal, skip progress messages and release a stalled reply
+1	every part of a multipart reply must stream and close with the finished text at the finished position
+1	excluded delta sequence numbers stay excluded and model names that OCX wrote are not a conflict
+1	live deltas pass at once, aborts reach the source and source errors keep held bytes
+1	the terminal must confirm the reply with its own copy or an empty output backed by the stream
+# reply label effort
+1	effort text distinguishes sent, routed and missing effort, and an omission describes only the send that dropped it
+# reply label setting
+1	a localized preference survives reload, bookkeeping failure and unrelated saves without replaying over a newer opt-out
+1	only a dashboard session can opt in, locale selections alone never enable labels
+# reply label stream rewrite
+1	a decision against the reply keeps its bytes wherever it arrives, unreviewed notices only when they close it
+1	labels the final prose reply once in JSON and in every SSE copy, across chunks, CRLF and keepalives
+1	streams with a mismatched, failed, partial or unreviewed closing keep their bytes
 # reportedBunRuntimeSource (#848 launch-time provenance)
 1	does not fall back to the current environment when the marker is missing
 1	reads back each allowlisted marker

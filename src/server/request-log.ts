@@ -131,6 +131,7 @@ import { requestBodyField, requestBodyLogField, type RequestBodyEntryField, type
 import { clientDeliveryField } from "../usage/client-delivery";
 import type { ClientDeliveryEntryField, ClientDeliveryLogContext } from "./client-delivery";
 import { clearClientDeliveryLiveForTests, endClientDeliveryLive } from "./client-delivery-live";
+import { clearSentReasoning, setSentReasoning } from "./request-log-sent-reasoning";
 import type {
   CacheDiagnosticDraft,
   CacheDiagnosticFinalFacts,
@@ -219,6 +220,7 @@ export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorD
   effectiveEffort?: string;
   reasoningWireField?: string;
   reasoningWireValue?: string | number | boolean;
+  reasoningOmitted?: boolean;
   callerServiceTier?: string;
   requestedServiceTier?: string;
   requestedSpeedLabel?: string;
@@ -896,6 +898,7 @@ export function recordAttemptRequestedEffort(logCtx: RequestLogContext): void {
   const attempt = logCtx.activeAttempt;
   if (!attempt || sealedCredentialRefusals.has(attempt)) return;
   delete attempt.requestedEffort;
+  if (logCtx.reasoningOmitted && attempt.reasoningWireField === undefined) attempt.reasoningOmitted = true;
   try {
     if (typeof logCtx.requestedEffort === "string" && logCtx.requestedEffort) {
       attempt.requestedEffort = redactSecretString(logCtx.requestedEffort).slice(0, 64);
@@ -915,15 +918,9 @@ export function recordAdapterReasoning(
   request: AdapterRequest | Pick<AdapterRequest, "reasoningLog">,
 ): void {
   if (logCtx.activeAttempt && sealedCredentialRefusals.has(logCtx.activeAttempt)) return;
-  delete logCtx.effectiveEffort;
-  delete logCtx.reasoningWireField;
-  delete logCtx.reasoningWireValue;
+  clearSentReasoning(logCtx);
   const attempt = logCtx.activeAttempt;
-  if (attempt) {
-    delete attempt.effectiveEffort;
-    delete attempt.reasoningWireField;
-    delete attempt.reasoningWireValue;
-  }
+  if (attempt) clearSentReasoning(attempt, "reasoningOmitted" in request && request.reasoningOmitted === true);
   recordAttemptRequestedEffort(logCtx);
 
   // Diagnostics must never make an otherwise valid upstream request fail. Config files
@@ -943,13 +940,13 @@ export function recordAdapterReasoning(
     if (wireField === "thinking_budget" ? typeof wireValue !== "number"
       : wireField === "reasoning.enabled" ? typeof wireValue !== "boolean"
       : typeof wireValue !== "string" || !reasoningStringFields.has(wireField)) return;
-    const fields = {
+    const sent = {
       effectiveEffort: redactSecretString(effectiveEffort).slice(0, 64),
       reasoningWireField: wireField,
       reasoningWireValue: typeof wireValue === "string" ? redactSecretString(wireValue).slice(0, 64) : wireValue,
     };
-    Object.assign(logCtx, fields);
-    if (attempt) Object.assign(attempt, fields);
+    setSentReasoning(logCtx, sent, "request");
+    if (attempt) setSentReasoning(attempt, sent, "attempt");
   } catch {
     // Request logging is best-effort and must not affect request delivery.
   }
@@ -1643,7 +1640,7 @@ export function noteProviderAttemptSend(
       fresh.labRouteSubjectId = completed.labRouteSubjectId;
     }
     // Effort/tier metadata describes the request and is captured before the physical send.
-    for (const key of ["requestedEffort", "effectiveEffort", "reasoningWireField", "reasoningWireValue"] as const) {
+    for (const key of ["requestedEffort", "effectiveEffort", "reasoningWireField", "reasoningWireValue", "reasoningOmitted"] as const) {
       if (completed[key] !== undefined) Object.assign(fresh, { [key]: completed[key] });
     }
     if (attempt.tierOutcome) fresh.tierOutcome = attempt.tierOutcome;

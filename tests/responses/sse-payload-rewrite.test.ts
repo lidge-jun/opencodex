@@ -1,5 +1,7 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, jest, spyOn, test } from "bun:test";
 import { Buffer } from "node:buffer";
+import { readFileSync } from "node:fs";
+import { decorateReply } from "../../src/server/responses/reply-label-output";
 import { createImageGenCallRestoreRewrite } from "../../src/server/responses-image-gen-repair";
 import { createResponsesItemIdPayloadRewrite } from "../../src/server/responses-item-id-repair";
 import {
@@ -13,7 +15,8 @@ import {
   sseDataPayload,
 } from "../../src/server/sse-payload-rewrite";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";
-import { relaySseWithFailedTail } from "../../src/server/relay";
+import { fixturePath } from "../helpers/repo-root";
+import { relaySseWithFailedTail, responseWithDeferredRequestLog } from "../../src/server/relay";
 
 function streamFromText(text: string): ReadableStream<Uint8Array> {
   const chunk = new TextEncoder().encode(text);
@@ -618,4 +621,163 @@ describe("SSE payload rewrite composition", () => {
       }
     },
   );
+});
+
+describe("reply label stream rewrite", () => {
+  type Row = Record<string, any>;
+  const shapes = JSON.parse(readFileSync(fixturePath("reply-label-wire.json"), "utf8"));
+  const label = "\n\n---\n\n\x60JEV Auto · GPT-6.2 Sol · 路由档位 Low\x60";
+  const text = "isolated 🌒";
+  const part = { type: "output_text", text };
+  const reply = { type: "message", id: "m", role: "assistant", status: "completed", phase: "final_answer", content: [part] };
+  const at = { item_id: "m", output_index: 0, content_index: 0 };
+  const copy = { output: [reply], output_text: text };
+  const classified = shapes.neutralLate[0][0];
+  const replyStream = (lateEvents: Row[] = [], terminalPatch: Row = {}, finishedItem: Row = reply): Row[] => [
+    { type: "response.created", response: { id: "r", model: "target", status: "in_progress", output: [] } },
+    { type: "response.output_item.added", output_index: 0, item: { ...reply, status: "in_progress", content: [] } },
+    { type: "response.output_text.delta", ...at, delta: text },
+    { type: "response.output_text.done", ...at, text },
+    { type: "response.content_part.done", ...at, part },
+    { type: "response.output_item.done", output_index: 0, item: finishedItem },
+    ...lateEvents,
+    { type: "response.completed", response: { id: "r", model: "target", status: "completed", output: [], ...terminalPatch } },
+  ].map(e => structuredClone(e));
+  const numbered = (rows: Row[]) => rows.map((e, sequence_number) => (e.type === "keepalive" ? e : { ...e, sequence_number }));
+  const encode = (rows: Row[], nl = "\n") => rows.map(e => "event: " + e.type + nl + "data: " + JSON.stringify(e) + nl + nl).join("");
+  const wire = (late: Row[] = [], done: Row = {}, closed?: Row) => encode(numbered(replyStream(late, done, closed)));
+  const parse = (out: string) => out.split(/\r?\n\r?\n/).filter(f => f.includes("data: {")).map(f => JSON.parse(f.slice(f.indexOf("data: ") + 6)) as Row);
+  type Options = { type?: string; model?: string | null; excluded?: string; echoes?: string[]; find?: () => string };
+  let lookups = 0;
+  const decorate = (body: BodyInit, { type = "text/event-stream", model = "target", excluded, echoes, find = () => label }: Options = {}) => {
+    const headers = new Headers({ "content-type": type });
+    if (model) headers.set("openai-model", model);
+    return decorateReply(new Response(body, { headers }), () => (lookups++, find()), excluded ?? null, echoes).text();
+  };
+  async function labeled(raw: string, options: Options = {}, streamed = text + label) {
+    const events = parse(await decorate(raw, options));
+    expect(events.filter(e => e.type === "response.output_text.delta").map(e => e.delta).join("")).toBe(streamed);
+    expect(events.filter(e => e.delta === label)).toHaveLength(1);
+    return events;
+  }
+  async function original(raw: string, options: Options = {}) {
+    lookups = 0;
+    expect(await decorate(raw, options)).toBe(raw);
+    expect(lookups).toBe(0);
+  }
+
+  test("labels the final prose reply once in JSON and in every SSE copy, across chunks, CRLF and keepalives", async () => {
+    const body = { object: "response", id: "r", status: "completed", ...structuredClone(copy) };
+    const labeledBody = { ...body, output_text: text + label, output: [{ ...reply, content: [{ ...part, text: text + label }] }] };
+    expect(JSON.parse(await decorate(JSON.stringify(body), { type: "application/json" }))).toEqual(labeledBody);
+    for (const read of [false, true]) {
+      const logs: unknown[] = [];
+      let pulls = 0;
+      const source = new ReadableStream({ pull(c) { pulls++; c.enqueue(Buffer.from(JSON.stringify(body))); c.close(); } }, { highWaterMark: 0 });
+      const logged = responseWithDeferredRequestLog(new Response(source, { headers: { "content-type": "application/json" } }),
+        "r", 0, { model: "m", provider: "p" }, entry => logs.push([entry.status, entry.closeReason]));
+      const out = decorateReply(logged, () => label);
+      await Bun.sleep(0);
+      expect(pulls).toBe(0);
+      if (read) expect(JSON.parse(await out.text())).toEqual(labeledBody);
+      else await out.body!.cancel("client left");
+      expect(logs).toEqual([read ? [200, "non_stream"] : [499, "client_cancel"]]);
+    }
+    jest.useFakeTimers();
+    try {
+      const paused = decorateReply(new Response(wire(), { headers: { "content-type": "text/event-stream", "openai-model": "target" } }), () => label);
+      const reader = paused.body!.getReader();
+      const chunks = [(await reader.read()).value!];
+      await new Promise(resolve => setImmediate(resolve));
+      jest.advanceTimersByTime(1_000);
+      for (let step = await reader.read(); !step.done; step = await reader.read()) chunks.push(step.value);
+      expect(parse(Buffer.concat(chunks).toString()).filter(e => e.delta === label)).toHaveLength(1);
+    } finally {
+      jest.useRealTimers();
+    }
+    const raw = Buffer.from(encode(numbered(replyStream([], copy)), "\r\n") + "data: [DONE]\r\n\r\n");
+    for (const stride of [1, 2, 5, 29, 64, 8192]) {
+      const chunks = new ReadableStream({ start(c) { for (let i = 0; i < raw.length; i += stride) c.enqueue(raw.subarray(i, i + stride)); c.close(); } });
+      const out = await decorate(chunks);
+      const events = parse(out);
+      expect(events.map(e => e.sequence_number)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+      expect([events[3]!.delta, events[4]!.text, events[5]!.part.text, events[6]!.item.content[0].text])
+        .toEqual([label, text + label, text + label, text + label]);
+      expect(events[7]!.response).toMatchObject({ output_text: text + label, output: [{ content: [{ text: text + label }] }] });
+      expect(out.endsWith("data: [DONE]\r\n\r\n")).toBe(true);
+    }
+    const ping = ": opencodex keepalive\n\n";
+    const frames = numbered(replyStream([], copy)).map(e => encode([e]));
+    const pinged = ping + frames.join(ping) + "data: [DONE]\n\n";
+    const out = await decorate(pinged);
+    expect(out.split(ping)).toHaveLength(frames.length + 1);
+    expect(parse(out).filter(e => e.delta === label)).toHaveLength(1);
+    expect(out.endsWith("data: [DONE]\n\n")).toBe(true);
+    await original(pinged.slice(0, pinged.indexOf("event: response.completed")));
+    for (const model of [null, "target"]) {
+      const events = await labeled(wire(), { model });
+      expect(events.at(-1)!.response.output).toEqual([]);
+      expect(events.map(e => e.sequence_number)).toEqual(events.map((_, i) => i));
+    }
+    for (const late of shapes.neutralLate) {
+      const events = await labeled(wire(late));
+      expect(events.slice(-1 - late.length, -1)).toMatchObject(late);
+      await labeled(wire(late, copy));
+    }
+    for (const frame of shapes.commentFrames) await labeled(wire().replace("event: response.output_item.done", frame + "event: response.output_item.done"));
+  });
+
+  test("streams with a mismatched, failed, partial or unreviewed closing keep their bytes", async () => {
+    const reorder = (from: number) => (a: Row[]) => { a.splice(5, 0, ...a.splice(from, 1)); a.forEach((e, i) => (e.sequence_number = i)); };
+    for (const mutate of [
+      (a: Row[]) => a.pop(), a => (a[6].response.output_text = "conflicting text"), a => (a[6].response.id = "wrong"),
+      a => { a[0].stream_id = a[6].stream_id = "lane-a"; a[2].stream_id = "lane-b"; }, a => { a[0].response.model = "other"; },
+      a => (a[6].response.output[0].id = "mismatch"), a => (a[6].response.output[0].content[0].text = "mismatch"),
+      a => (a[5].item.phase = "commentary"), a => (a[2].item_id = "wrong"), a => (a[2].delta = "wrong"),
+      a => (a[4].content_index = 1), a => (a[4].part.text = "wrong"), a => a.push(a[6]),
+      a => a.unshift({ type: "response.output_item.added", item: { type: "function_call" } }),
+      a => a.unshift({ type: "response.output_item.added", item: { type: {} } }),
+      a => a.splice(2, 0, { type: "response.output_item.done", item: { ...reply, content: [{ ...part, text: "other" }] } }),
+      a => (a[6].response.status = "incomplete"), a => (a[6].type = "response.failed"),
+      a => (a[6].type = "response.cancelled"), a => (a[6].type = "error"),
+      a => (a[3].response_id = "other"), a => (a[5].response_id = "other"), a => (a[6].response_id = "other"),
+      a => (a[5].replayUnsafe = true), a => (a[5].requires_review = true), a => (a[4].part.flagged = true), reorder(3), reorder(4),
+    ] satisfies ((a: Row[]) => unknown)[]) {
+      const a = numbered(replyStream([], copy));
+      mutate(a);
+      await original(encode(a));
+    }
+    const rows = encode(numbered(replyStream([], copy)));
+    for (const raw of ["data: invalid\n\n" + rows, "data: {\n", wire([], copy, { ...reply, content: [{ ...part, text: '{"json":true}' }] }),
+      wire([], copy, { ...reply, content: [{ ...part, text: "  " }] }), rows + 'event: error\ndata: {"type":"error"}\n\n',
+      rows.replace("event: response.output_item.done", "event: error"), "data: " + "A".repeat(4 * 1024 * 1024 + 1) + "\n\n",
+      ...shapes.reviewedFrames.map((frame: string) => rows.replace("event: response.output_item.done", frame + "event: response.output_item.done"))])
+      await original(raw);
+    expect(await decorate(rows, { find: () => { throw Error("missing evidence"); } })).toBe(rows);
+    for (const init of [{ status: 502, headers: { "content-type": "text/event-stream" } },
+      { headers: { "content-type": "text/event-stream", "content-encoding": "gzip" } }, { headers: { "content-type": "text/plain" } }]) {
+      const untouched = new Response(rows, init);
+      expect(decorateReply(untouched, () => label) === untouched).toBe(true);
+    }
+    const extra = numbered(replyStream([], copy));
+    extra[3].logprobs = [];
+    extra[3].response_id = extra[5].response_id = "r";
+    extra[5].replayUnsafe = false;
+    extra[6].response.tools = Array.from({ length: 5000 }, (_, i) => ({ type: "function", name: "t" + i }));
+    await labeled(encode(extra));
+  });
+
+  test("a decision against the reply keeps its bytes wherever it arrives, unreviewed notices only when they close it", async () => {
+    const early = (n: Row, index = 3) => { const rows = replyStream(); rows.splice(index, 0, structuredClone(n)); return encode(numbered(rows)); };
+    for (const n of shapes.againstAnywhere) { await original(wire([n])); await original(early(n)); }
+    for (const n of [...shapes.againstEarly, { ...shapes.againstAnywhere[0], padding: "x".repeat(70_000) }]) await original(early(n));
+    for (const n of shapes.unrelatedEarly) await labeled(early(n));
+    const deep = Array.from({ length: 12 }).reduce<Row>(child => ({ child }), {});
+    for (const late of [...shapes.unreviewedLate, { ...classified, metadata: { openai_chatgpt_moderation_metadata: deep } },
+      { ...classified, metadata: { openai_chatgpt_moderation_metadata: { generation: { values: Array(1100).fill(0) } } } }]) await original(wire([late]));
+    const split = replyStream();
+    split.splice(2, 1, { type: "response.output_text.delta", ...at, delta: "isolated " }, { type: "response.output_text.done", ...at, text: "isolated " },
+      shapes.againstAnywhere[0], { type: "response.output_text.delta", ...at, delta: text.slice(9) });
+    await original(encode(numbered(split)));
+  });
 });

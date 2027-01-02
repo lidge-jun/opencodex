@@ -55,6 +55,7 @@ export const WRITES_MISSING_FROM_LEGACY: readonly RouteRow[] = [
   ["POST", "/api/vibe-acp/accounts"],
   ["PUT", "/api/vibe-acp/settings"],
   ["POST", "/api/combos/verify"],
+  ["PUT", "/api/combo-reply-labels"],
   ["POST", "/api/client-integrations/recover"],
   ["POST", "/api/client-integrations/aside/profiles/{profileId}/recover"],
 ];

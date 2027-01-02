@@ -1,0 +1,90 @@
+{
+  "neutralLate": [
+    [{"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"prompt":{"classifier":{"protection_type":"synthetic","outputs":[{"is_blocked":false,"results":[{"category_flags":{"A1":false,"B2+":false}}]}]}},"generation":{},"tool_call":{},"tool_response":{}}}}],
+    [{"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"final_answer_moderation":{"item_id":"m","moderated":false}}}}],
+    [{"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"final_answer_moderation":{"item_id":"m","moderated":false,"display":{"version":1,"mode":"show","trustedContacts":"skip"}}}}}],
+    [{"type":"response.metadata","response_id":"r","metadata":{"type":"safety_buffering","reasons":["policy-check"],"use_cases":["synthetic"]}}],
+    [{"type":"response.metadata","response_id":"r","metadata":{"type":"safety_buffering_released"}}],
+    [{"type":"response.metadata","response_id":"r","metadata":{"openai_verification_recommendation":["synthetic"]}}],
+    [{"type":"response.metadata","response_id":"r","metadata":{"guardian":{"item_id":"m","requires_review":false},"openai_chatgpt_moderation_metadata":{}}}],
+    [{"type":"response.metadata","response_id":"r","metadata":{}}],
+    [{"type":"codex.response.metadata","headers":{"openai-model":"target","x-codex-primary-used-percent":"12.5"}}],
+    [{"type":"keepalive"}],
+    [{"type":"response.heartbeat"}],
+    [{"type":"codex.rate_limits","rate_limits":{"allowed":true,"primary":{"used_percent":3,"window_minutes":300}}}],
+    [{"type":"codex.response.metadata","headers":{"openai-model":"target","x-codex-primary-used-percent":"12.5"}},{"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"prompt":{"classifier":{"protection_type":"synthetic","outputs":[{"is_blocked":false,"results":[{"category_flags":{"A1":false,"B2+":false}}]}]}},"generation":{},"tool_call":{},"tool_response":{}}}},{"type":"response.heartbeat","replayUnsafe":false}],
+    [{"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"generation":{"item_id":"m","classifier":{"category_flags":{"A1":false}}}}}}]
+  ],
+  "againstAnywhere": [
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"final_answer_moderation":{"item_id":"m","moderated":true}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"final_answer_moderation":{"item_id":"m","moderated":false,"display":{"version":1,"mode":"hide","trustedContacts":"skip"}}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"guardian":{"item_id":"m","requires_review":true}}}
+  ],
+  "againstEarly": [
+    {"type":"response.metadata","response_id":"r","metadata":{"new_field":1,"openai_chatgpt_moderation_metadata":{"final_answer_moderation":{"item_id":"m","moderated":true}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"type":"unfamiliar","openai_chatgpt_moderation_metadata":{"final_answer_moderation":{"item_id":"m","moderated":true}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"final_answer_moderation":{"moderated":true}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"final_answer_moderation":{"item_id":"m","moderated":true}}},"extra":1},
+    {"type":"response.metadata","metadata":{"guardian":{"item_id":"m","requires_review":true}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"safety_block":{"reason":"x"}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"generation":{"is_blocked":true}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"generation":{"status":"blocked"}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{},"safety_block":{"reason":"x"}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"generation":{"item_id":"m","classifier":{"category_flags":{"A1":true}}}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"prompt":{"classifier":{"protection_type":"synthetic","outputs":[{"is_blocked":false,"results":[{"category_flags":{"A1":true}}]}]}},"generation":{},"tool_call":{},"tool_response":{}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"generation":{"item_id":"m","classifier":{"category_flags":true}}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"generation":{"item_id":"m","classifier":{"category_flags":["A1"]}}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"generation":{"item_id":"m","classifier":{"category_flags":"A1"}}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"generation":{"item_id":"m","classifier":{"category_flags":null}}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"generation":{"item_id":"m","classifier":{"category_flags":false}}}}}
+  ],
+  "unrelatedEarly": [
+    {"type":"response.metadata","response_id":"r","metadata":{"new_field":1}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"prompt":{"is_blocked":false}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"final_answer_moderation":{"item_id":"other","moderated":true}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"generation":{"item_id":"m","classifier":{"category_flags":{"A1":false}}}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"generation":{"item_id":"m","classifier":{"category_flags":{}}}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"generation":{"item_id":"other","classifier":{"category_flags":{"A1":true}}}}}}
+  ],
+  "unreviewedLate": [
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"prompt":{"classifier":{"protection_type":"synthetic","outputs":[{"is_blocked":false,"results":[{"category_flags":{"A1":true}}]}]}},"generation":{},"tool_call":{},"tool_response":{}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"prompt":{"classifier":{"protection_type":"synthetic","outputs":[{"is_blocked":false,"results":[{"category_flags":{"A1":"false"}}]}]}},"generation":{},"tool_call":{},"tool_response":{}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"prompt":{"classifier":{"protection_type":"synthetic","outputs":[{"is_blocked":false,"results":[{"category_flags":{"A1":null}}]}]}},"generation":{},"tool_call":{},"tool_response":{}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"prompt":{"classifier":{"protection_type":"synthetic","outputs":[{"is_blocked":false,"results":[{"category_flags":{"A1":0}}]}]}},"generation":{},"tool_call":{},"tool_response":{}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"prompt":{"classifier":{"protection_type":"synthetic","outputs":[{"is_blocked":true,"results":[{"category_flags":{}}]}]}},"generation":{},"tool_call":{},"tool_response":{}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"prompt":{"classifier":{"protection_type":"synthetic","outputs":[{"is_blocked":null,"results":[{"category_flags":{}}]}]}},"generation":{},"tool_call":{},"tool_response":{}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"prompt":{"classifier":{"protection_type":"synthetic","outputs":[{"is_blocked":false,"results":[{"category_flags":{"bad key":false}}]}]}},"generation":{},"tool_call":{},"tool_response":{}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"tool_call":{},"tool_response":{"name":"x"},"prompt":{},"generation":{}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"tool_call":{}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"generation":{"output_text":"x"}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"generation":{"retryModel":"x"}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"generation":{"category_flags_x":{"A1":true},"blocked":true}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"category_flags":{"A1":false}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"final_answer_moderation":{"item_id":"other","moderated":false}}}},
+    {"type":"response.metadata","response_id":"other","metadata":{"openai_chatgpt_moderation_metadata":{"prompt":{"classifier":{"protection_type":"synthetic","outputs":[{"is_blocked":false,"results":[{"category_flags":{"A1":false,"B2+":false}}]}]}},"generation":{},"tool_call":{},"tool_response":{}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"type":"unknown"}},
+    {"type":"response.metadata","response_id":"r","metadata":{"provider_owned":true}},
+    {"type":"response.metadata","response_id":"r","metadata":{"unknown":true}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"prompt":{"classifier":{"protection_type":"synthetic","outputs":[{"is_blocked":false,"results":[{"category_flags":{"A1":false,"B2+":false}}]}]}},"generation":{},"tool_call":{},"tool_response":{}}},"replayUnsafe":true},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"prompt":{"classifier":{"protection_type":"synthetic","outputs":[{"is_blocked":false,"results":[{"category_flags":{"A1":false,"B2+":false}}]}]}},"generation":{},"tool_call":{},"tool_response":{}}},"headers":{}},
+    {"type":"codex.response.metadata","headers":{"openai-model":"other"}},
+    {"type":"codex.response.metadata","headers":{"x-codex-turn-state":"x"}},
+    {"type":"response.heartbeat","text":"x"},
+    {"type":"response.private_value"},
+    {"type":"response.output_text.delta","item_id":"m","output_index":0,"content_index":0,"delta":"x"},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"generation":{"item_id":"m","classifier":{"category_flags":{"A1":true}}}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"generation":{"item_id":"m","classifier":{"category_flags":true}}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"generation":{"item_id":"m","classifier":{"category_flags":["A1"]}}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"generation":{"item_id":"m","classifier":{"category_flags":"A1"}}}}},
+    {"type":"response.metadata","response_id":"r","metadata":{"openai_chatgpt_moderation_metadata":{"generation":{"item_id":"m","classifier":{"category_flags":null}}}}}
+  ],
+  "reviewedFrames": [
+    "event: error\ndata:\n\n",
+    "data:\n\n",
+    "event: error\ndata: \n\n"
+  ],
+  "commentFrames": [
+    ": keepalive\n\n",
+    "event: ping\n\n"
+  ]
+}

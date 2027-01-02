@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "sourceDir": "src/config/schema",
-  "counts": {"total":277,"root":144,"provider":133,"supported":132,"fallback":142,"blocked":3},
+  "counts": {"total":278,"root":145,"provider":133,"supported":132,"fallback":143,"blocked":3},
   "fields": [
     {"field":"accountAutoPausePolicyRevisions","scope":"root","schemaFile":"src/config/schema/config-schema.ts","status":"fallback","degradeRule":"custom"},
     {"field":"activeCodexAccountPinned","scope":"root","schemaFile":"src/config/schema/config-schema.ts","status":"fallback","degradeRule":"unset"},
@@ -52,7 +52,7 @@
     {"field":"codexUseRemainingQuotaAccountIds","scope":"root","schemaFile":"src/config/schema/config-schema.ts","status":"fallback","degradeRule":"unset"},
     {"field":"codexWsIncrementalUpload","scope":"root","schemaFile":"src/config/schema/config-schema.ts","status":"supported","degradeRule":"false"},
     {"field":"codexWsReuseAcrossTurns","scope":"root","schemaFile":"src/config/schema/config-schema.ts","status":"supported","degradeRule":"false"},
-    {"field":"comboSuggestionExcludedProviders","scope":"root","schemaFile":"src/config/schema/config-schema.ts","status":"fallback","degradeRule":"unset"},
+    {"field":"comboSuggestionExcludedProviders","scope":"root","schemaFile":"src/config/schema/combo-page.ts","status":"fallback","degradeRule":"unset"},
     {"field":"combos","scope":"root","schemaFile":"src/config/schema/config-schema.ts","status":"supported","degradeRule":"salvage"},
     {"field":"compactionAdditionalInstructions","scope":"root","schemaFile":"src/config/schema/leaf-validators.ts","status":"fallback","degradeRule":"unset"},
     {"field":"compactionOverflowShrink","scope":"root","schemaFile":"src/config/schema/config-schema.ts","status":"fallback","degradeRule":"unset"},
@@ -121,6 +121,7 @@
     {"field":"resetCreditAutoRedeem","scope":"root","schemaFile":"src/config/schema/config-schema.ts","status":"fallback","degradeRule":"unset"},
     {"field":"responseStatePersistence","scope":"root","schemaFile":"src/config/schema/config-schema.ts","status":"supported","degradeRule":"unset"},
     {"field":"routedCatalogDefaults","scope":"root","schemaFile":"src/config/schema/routed-catalog-defaults.ts","status":"fallback","degradeRule":"unset"},
+    {"field":"routedReplyLabels","scope":"root","schemaFile":"src/config/schema/combo-page.ts","status":"fallback","degradeRule":"unset"},
     {"field":"routingProfiles","scope":"root","schemaFile":"src/config/schema/config-schema.ts","status":"supported","degradeRule":"salvage"},
     {"field":"runtimeRole","scope":"root","schemaFile":"src/config/schema/leaf-validators.ts","status":"supported","degradeRule":"unset"},
     {"field":"serviceHealthRecovery","scope":"root","schemaFile":"src/config/schema/config-schema.ts","status":"fallback","degradeRule":"unset"},

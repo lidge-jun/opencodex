@@ -163,6 +163,18 @@ export function applyReasoningDisplayPolicy(
   parsed.options.hideRawReasoning = provider.hideRawReasoning === true;
 }
 
+function recordFinalReasoningIntent(parsed: OcxParsedRequest, logCtx: RequestLogContext): void {
+  const raw = parsed._rawBody as { reasoning?: { effort?: unknown } | null } | undefined;
+  const asked = logCtx.requestedEffort ?? logCtx.activeAttempt?.requestedEffort;
+  if (asked !== undefined && parsed.options.reasoning === undefined
+    && parsed.options.thinkingEnabled === undefined && raw?.reasoning?.effort === undefined) logCtx.reasoningOmitted = true;
+  else {
+    delete logCtx.reasoningOmitted;
+    delete logCtx.activeAttempt?.reasoningOmitted;
+  }
+  recordAttemptRequestedEffort(logCtx);
+}
+
 /**
  * Apply every route-dependent request mutation against the final selected route.
  * Must run only after subagent fallback has settled the model/provider.
@@ -479,7 +491,7 @@ export async function applyFinalRouteRequestNormalization(args: {
       else raw.reasoning = reasoning;
     }
   }
-  recordAttemptRequestedEffort(logCtx);
+  recordFinalReasoningIntent(parsed, logCtx);
   logCtx.modelSupportsServiceTier = SERVICE_TIER_ADAPTERS.has(route.provider.adapter)
     ? modelServiceTierSupport
     : undefined;

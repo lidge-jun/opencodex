@@ -8,6 +8,7 @@ import { advancedHubCopy } from "./advanced-hub-copy";
 import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { codexCliUpdateRefusalsCopy } from "./codex-cli-update-refusals-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
+import { replyLabelCopy } from "./reply-label-copy";
 import { logsHistoryCopy } from "./logs-history-copy";
 import { remoteLinkParityCopy } from "./remote-link-parity-copy";
 import { remoteLinkRecoveryCopy } from "./remote-link-recovery-copy";
@@ -73,6 +74,7 @@ export const en = {
   ...codexCliUpdateCopy("en"),
   ...codexCliUpdateRefusalsCopy("en"),
   ...remoteLinkDiagnosticsCopy("en"),
+  ...replyLabelCopy("en"),
   ...logsHistoryCopy("en"),
   ...remoteLinkParityCopy("en"),
   ...remoteLinkRecoveryCopy("en"),

@@ -9,7 +9,7 @@ export const CODEX_TURN_METADATA_HEADER = "x-codex-turn-metadata";
 export const CODEX_TURN_STATE_HEADER = "x-codex-turn-state";
 export const CODEX_ATTESTATION_HEADER = "x-oai-attestation";
 const CODEX_EXCLUDE_HEADER = "x-codex-exclude";
-const CODEX_EXCLUDE_STREAM_FIELDS_HEADER = "x-codex-exclude-stream-fields";
+export const CODEX_EXCLUDE_STREAM_FIELDS_HEADER = "x-codex-exclude-stream-fields";
 
 // Caller credentials are forwarded only to the canonical Codex destination, never by capability.
 export const FORWARD_HEADERS = [

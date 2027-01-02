@@ -42,6 +42,10 @@ const provider = {
   authMode: "forward" as const,
 };
 
+type PassthroughRequest = Parameters<ReturnType<typeof createResponsesPassthroughAdapter>["buildRequest"]>[0];
+const passthroughRequest = (rawBody: { model: string } & Record<string, unknown>): PassthroughRequest =>
+  ({ modelId: rawBody.model, context: { messages: [] }, stream: true, options: {}, _rawBody: rawBody });
+
 describe("Responses request and compaction byte accounting", () => {
   const encoder = new TextEncoder();
   const frame = (payload: unknown) => `data: ${JSON.stringify(payload)}\n\n`;
@@ -486,13 +490,7 @@ test("noncanonical forward providers cannot receive caller or runtime credential
         chatgptAccountId: "runtime-account",
       },
     } as Parameters<typeof createResponsesPassthroughAdapter>[0]);
-    const request = adapter.buildRequest({
-      modelId: "test-model",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: { model: "test-model", input: "ping" },
-    }, {
+    const request = adapter.buildRequest(passthroughRequest({ model: "test-model", input: "ping" }), {
       headers: new Headers({
         authorization: "Bearer caller-secret",
         "chatgpt-account-id": "caller-account",
@@ -518,13 +516,8 @@ test("canonical forward providers normalize trailing slashes and let the pool ov
       chatgptAccountId: "runtime-account",
     },
   } as Parameters<typeof createResponsesPassthroughAdapter>[0]);
-  const request = adapter.buildRequest({
-    modelId: "test-model",
-    context: { messages: [] },
-    stream: true,
-    options: {},
-    _rawBody: { model: "test-model", input: "ping" },
-  }, { headers: new Headers({ authorization: "Bearer caller-secret" }) });
+  const request = adapter.buildRequest(passthroughRequest({ model: "test-model", input: "ping" }),
+    { headers: new Headers({ authorization: "Bearer caller-secret" }) });
 
   expect(request.url).toBe("https://chatgpt.com/backend-api/codex/responses");
   expect(request.headers.authorization).toBe("Bearer runtime-secret");
@@ -589,13 +582,7 @@ test("noncanonical pool-required providers use only their configured static cred
     headers: { authorization: "Bearer provider-static", "x-provider-option": "enabled" },
     _codexAccountRequired: true,
   } as Parameters<typeof createResponsesPassthroughAdapter>[0]);
-  const request = adapter.buildRequest({
-    modelId: "test-model",
-    context: { messages: [] },
-    stream: true,
-    options: {},
-    _rawBody: { model: "test-model", input: "ping" },
-  }, {
+  const request = adapter.buildRequest(passthroughRequest({ model: "test-model", input: "ping" }), {
     headers: new Headers({
       authorization: "Bearer caller-secret",
       "chatgpt-account-id": "caller-account",
@@ -661,21 +648,15 @@ test("noncanonical Responses destinations strip Codex-private item metadata", ()
 });
 
 test("canonical ChatGPT forward preserves Codex-private item metadata", () => {
-  const request = createResponsesPassthroughAdapter(provider).buildRequest({
-    modelId: "gpt-5.6-sol",
-    context: { messages: [] },
-    stream: true,
-    options: {},
-    _rawBody: {
-      model: "gpt-5.6-sol",
-      input: [{
-        type: "message",
-        role: "user",
-        content: [{ type: "input_text", text: "ping" }],
-        internal_chat_message_metadata_passthrough: { turn_id: "turn-1" },
-      }],
-    },
-  }, { headers: new Headers({ authorization: "Bearer token" }) });
+  const request = createResponsesPassthroughAdapter(provider).buildRequest(passthroughRequest({
+    model: "gpt-5.6-sol",
+    input: [{
+      type: "message",
+      role: "user",
+      content: [{ type: "input_text", text: "ping" }],
+      internal_chat_message_metadata_passthrough: { turn_id: "turn-1" },
+    }],
+  }), { headers: new Headers({ authorization: "Bearer token" }) });
   const body = JSON.parse(request.body) as {
     input: { internal_chat_message_metadata_passthrough?: unknown }[];
   };
@@ -686,13 +667,9 @@ test("canonical ChatGPT forward preserves Codex-private item metadata", () => {
 
 test("passthrough serialized-body observation releases after the request settles", () => {
   const budget = createTranslatorBudget();
-  const request = createResponsesPassthroughAdapter(provider).buildRequest({
-    modelId: "test-model",
-    context: { messages: [] },
-    stream: true,
-    options: {},
-    _rawBody: { model: "test-model", input: "ping" },
-  }, { headers: new Headers({ authorization: "Bearer token" }), translatorBudget: budget });
+  const request = createResponsesPassthroughAdapter(provider).buildRequest(passthroughRequest({
+    model: "test-model", input: "ping",
+  }), { headers: new Headers({ authorization: "Bearer token" }), translatorBudget: budget });
   expect(budget.snapshot().currentBytes).toBeGreaterThan(0);
   request.releaseBodyObservation?.();
   expect(budget.snapshot().currentBytes).toBe(0);
@@ -1438,21 +1415,15 @@ describe("OpenAI Responses passthrough sanitization", () => {
       required: ["path"],
       additionalProperties: false,
     };
-    const request = createResponsesPassthroughAdapter(provider).buildRequest({
-      modelId: "gpt-5.5",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.5",
-        input: [],
-        tools: [
-          { type: "function", name: "missing_parameters" },
-          { type: "function", name: "missing_root_type", parameters: { properties: { query: { type: "string" } } } },
-          { type: "function", name: "valid_schema", parameters: validParameters },
-        ],
-      },
-    }, { headers: new Headers() });
+    const request = createResponsesPassthroughAdapter(provider).buildRequest(passthroughRequest({
+      model: "gpt-5.5",
+      input: [],
+      tools: [
+        { type: "function", name: "missing_parameters" },
+        { type: "function", name: "missing_root_type", parameters: { properties: { query: { type: "string" } } } },
+        { type: "function", name: "valid_schema", parameters: validParameters },
+      ],
+    }), { headers: new Headers() });
     const body = JSON.parse(request.body) as { tools: { name: string; parameters: Record<string, unknown> }[] };
 
     expect(body.tools).toEqual([
@@ -1473,23 +1444,17 @@ describe("OpenAI Responses passthrough sanitization", () => {
       required: ["path"],
       additionalProperties: false,
     };
-    const request = createResponsesPassthroughAdapter(provider).buildRequest({
-      modelId: "gpt-5.5",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.5",
-        input: [{
-          type: "additional_tools",
-          tools: [
-            { type: "function", name: "missing_parameters" },
-            { type: "function", name: "missing_root_type", parameters: { properties: { query: { type: "string" } } } },
-            { type: "function", name: "valid_schema", parameters: validParameters },
-          ],
-        }],
-      },
-    }, { headers: new Headers() });
+    const request = createResponsesPassthroughAdapter(provider).buildRequest(passthroughRequest({
+      model: "gpt-5.5",
+      input: [{
+        type: "additional_tools",
+        tools: [
+          { type: "function", name: "missing_parameters" },
+          { type: "function", name: "missing_root_type", parameters: { properties: { query: { type: "string" } } } },
+          { type: "function", name: "valid_schema", parameters: validParameters },
+        ],
+      }],
+    }), { headers: new Headers() });
     const body = JSON.parse(request.body) as {
       input: { type: string; tools: { name: string; parameters: Record<string, unknown> }[] }[];
     };
@@ -1553,17 +1518,11 @@ describe("OpenAI Responses passthrough sanitization", () => {
       authMode: "oauth",
       apiKey: "xai-test",
     });
-    const build = (lite: boolean) => JSON.parse(adapter.buildRequest({
-      modelId: "grok-4.6",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "grok-4.6",
-        input: lite ? [{ type: "additional_tools", tools: [namespace] }] : [],
-        ...(lite ? {} : { tools: [namespace] }),
-      },
-    }, { headers: new Headers() }).body) as {
+    const build = (lite: boolean) => JSON.parse(adapter.buildRequest(passthroughRequest({
+      model: "grok-4.6",
+      input: lite ? [{ type: "additional_tools", tools: [namespace] }] : [],
+      ...(lite ? {} : { tools: [namespace] }),
+    }), { headers: new Headers() }).body) as {
       tools?: Array<{ name?: string; parameters?: Record<string, unknown> }>;
       input: Array<{ type: string; tools?: Array<{ name?: string; parameters?: Record<string, unknown> }> }>;
     };
@@ -1616,13 +1575,9 @@ describe("OpenAI Responses passthrough sanitization", () => {
       authMode: "oauth",
       apiKey: "xai-test",
     });
-    const build = (toolChoice: unknown) => adapter.buildRequest({
-      modelId: "grok-4.6",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: { model: "grok-4.6", input: [], tools: [namespace], tool_choice: toolChoice },
-    }, { headers: new Headers() });
+    const build = (toolChoice: unknown) => adapter.buildRequest(passthroughRequest({
+      model: "grok-4.6", input: [], tools: [namespace], tool_choice: toolChoice,
+    }), { headers: new Headers() });
 
     // A forced selection has no safe replacement: relaxing it to auto would quietly run the turn
     // without the tool the caller required, so this fails locally instead of reaching Grok.
@@ -1665,17 +1620,11 @@ describe("OpenAI Responses passthrough sanitization", () => {
       baseUrl: "https://api.x.ai/v1",
       authMode: "key",
       apiKey: "xai-test",
-    }).buildRequest({
-      modelId: "grok-4.6",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "grok-4.6",
-        input: [],
-        tools: [{ type: "function", name: "automation_update", parameters }],
-      },
-    }, { headers: new Headers() });
+    }).buildRequest(passthroughRequest({
+      model: "grok-4.6",
+      input: [],
+      tools: [{ type: "function", name: "automation_update", parameters }],
+    }), { headers: new Headers() });
     const body = JSON.parse(request.body) as {
       tools: Array<{ parameters: Record<string, unknown> }>;
     };
@@ -1690,27 +1639,21 @@ describe("OpenAI Responses passthrough sanitization", () => {
     // from such a client fails, whether or not the tool is ever called.
     const field = '^(?!__.*__$)[^\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}"\\\\./[\\]]{1,200}$';
     const collection = "^(?!\\.\\.?(?:/|$))[A-Za-z0-9_\\-.~:@+]{1,200}$";
-    const request = createResponsesPassthroughAdapter(provider).buildRequest({
-      modelId: "test-model",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "test-model",
-        input: [],
-        tools: [{
-          type: "function",
-          name: "Artifact",
-          parameters: {
-            type: "object",
-            properties: {
-              field: { type: "string", pattern: field },
-              collection: { type: "string", pattern: collection },
-            },
+    const request = createResponsesPassthroughAdapter(provider).buildRequest(passthroughRequest({
+      model: "test-model",
+      input: [],
+      tools: [{
+        type: "function",
+        name: "Artifact",
+        parameters: {
+          type: "object",
+          properties: {
+            field: { type: "string", pattern: field },
+            collection: { type: "string", pattern: collection },
           },
-        }],
-      },
-    }, { headers: new Headers() });
+        },
+      }],
+    }), { headers: new Headers() });
     const body = JSON.parse(request.body) as {
       tools: Array<{ name: string; parameters: { properties: Record<string, Record<string, unknown>> } }>;
     };
@@ -1735,17 +1678,11 @@ describe("OpenAI Responses passthrough sanitization", () => {
       additionalProperties: false,
       minProperties: 1,
     };
-    const request = createResponsesPassthroughAdapter(provider).buildRequest({
-      modelId: "test-model",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "test-model",
-        input: [],
-        tools: [{ type: "function", name: "Label", parameters }],
-      },
-    }, { headers: new Headers() });
+    const request = createResponsesPassthroughAdapter(provider).buildRequest(passthroughRequest({
+      model: "test-model",
+      input: [],
+      tools: [{ type: "function", name: "Label", parameters }],
+    }), { headers: new Headers() });
     const body = JSON.parse(request.body) as {
       tools: Array<{ name: string; parameters: unknown }>;
     };
@@ -1791,25 +1728,19 @@ describe("OpenAI Responses passthrough sanitization", () => {
       apiKey: "sk-test",
       modelSupportsReasoningSummaries: { "strict-summary-model": false },
     });
-    const request = adapter.buildRequest({
-      modelId: "strict-summary-model",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "strict-summary-model",
-        input: [],
-        stream_options: {
-          include_usage: true,
-          reasoning_summary_delivery: "sequential_cutoff",
-        },
-        reasoning: {
-          effort: "high",
-          summary: "auto",
-          generate_summary: true,
-        },
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "strict-summary-model",
+      input: [],
+      stream_options: {
+        include_usage: true,
+        reasoning_summary_delivery: "sequential_cutoff",
       },
-    }, { headers: new Headers() });
+      reasoning: {
+        effort: "high",
+        summary: "auto",
+        generate_summary: true,
+      },
+    }), { headers: new Headers() });
     const body = JSON.parse(request.body) as Record<string, Record<string, unknown>>;
 
     expect(body.stream_options).toEqual({ include_usage: true });
@@ -1839,18 +1770,12 @@ describe("OpenAI Responses passthrough sanitization", () => {
     expect(provider.modelSupportsVerbosity?.["grok-4.6"]).toBe(false);
     expect(provider.adapter).toBe("openai-responses");
 
-    const request = createResponsesPassthroughAdapter(provider).buildRequest({
-      modelId: "grok-4.6",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "grok-4.6",
-        input: [],
-        reasoning: { effort: "high" },
-        text: { verbosity: "high", format: { type: "json_object" } },
-      },
-    }, { headers: new Headers() });
+    const request = createResponsesPassthroughAdapter(provider).buildRequest(passthroughRequest({
+      model: "grok-4.6",
+      input: [],
+      reasoning: { effort: "high" },
+      text: { verbosity: "high", format: { type: "json_object" } },
+    }), { headers: new Headers() });
     const body = JSON.parse(request.body) as Record<string, unknown>;
 
     expect(body.text).toEqual({ format: { type: "json_object" } });
@@ -1858,13 +1783,9 @@ describe("OpenAI Responses passthrough sanitization", () => {
   });
 
   test("xAI verbosity opt-out removes an emptied text object", () => {
-    const request = createResponsesPassthroughAdapter(routedXaiResponsesProvider()).buildRequest({
-      modelId: "grok-4.6",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: { model: "grok-4.6", input: [], text: { verbosity: "low" } },
-    }, { headers: new Headers() });
+    const request = createResponsesPassthroughAdapter(routedXaiResponsesProvider()).buildRequest(passthroughRequest({
+      model: "grok-4.6", input: [], text: { verbosity: "low" },
+    }), { headers: new Headers() });
     const body = JSON.parse(request.body) as Record<string, unknown>;
 
     expect(body).not.toHaveProperty("text");
@@ -1877,13 +1798,9 @@ describe("OpenAI Responses passthrough sanitization", () => {
       authMode: "key",
       apiKey: "sk-test",
     });
-    const request = adapter.buildRequest({
-      modelId: "other-model",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: { model: "other-model", input: [], text: { verbosity: "medium" } },
-    }, { headers: new Headers() });
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "other-model", input: [], text: { verbosity: "medium" },
+    }), { headers: new Headers() });
     const body = JSON.parse(request.body) as Record<string, unknown>;
 
     expect(body.text).toEqual({ verbosity: "medium" });
@@ -1897,21 +1814,15 @@ describe("OpenAI Responses passthrough sanitization", () => {
       apiKey: "sk-test",
       modelReasoningSummaryDelivery: { "summary-model": "sequential" },
     });
-    const request = adapter.buildRequest({
-      modelId: "summary-model",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "summary-model",
-        input: [],
-        stream_options: {
-          include_usage: true,
-          reasoning_summary_delivery: "sequential_cutoff",
-        },
-        reasoning: { effort: "high", summary: "auto" },
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "summary-model",
+      input: [],
+      stream_options: {
+        include_usage: true,
+        reasoning_summary_delivery: "sequential_cutoff",
       },
-    }, { headers: new Headers() });
+      reasoning: { effort: "high", summary: "auto" },
+    }), { headers: new Headers() });
     const body = JSON.parse(request.body) as Record<string, Record<string, unknown>>;
 
     expect(body.stream_options).toEqual({
@@ -1929,17 +1840,11 @@ describe("OpenAI Responses passthrough sanitization", () => {
       apiKey: "sk-test",
       modelReasoningSummaryDelivery: { "summary-model": "concurrent" },
     });
-    const request = adapter.buildRequest({
-      modelId: "summary-model",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "summary-model",
-        input: [],
-        stream_options: { include_usage: true },
-      },
-    }, { headers: new Headers() });
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "summary-model",
+      input: [],
+      stream_options: { include_usage: true },
+    }), { headers: new Headers() });
     const body = JSON.parse(request.body) as Record<string, Record<string, unknown>>;
 
     expect(body.stream_options).toEqual({ include_usage: true });
@@ -1952,17 +1857,11 @@ describe("OpenAI Responses passthrough sanitization", () => {
       authMode: "key",
       apiKey: "sk-test",
     });
-    const request = adapter.buildRequest({
-      modelId: "normal-model",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "normal-model",
-        input: [],
-        stream_options: { reasoning_summary_delivery: "sequential_cutoff" },
-      },
-    }, { headers: new Headers() });
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "normal-model",
+      input: [],
+      stream_options: { reasoning_summary_delivery: "sequential_cutoff" },
+    }), { headers: new Headers() });
     const body = JSON.parse(request.body) as Record<string, Record<string, unknown>>;
 
     expect(body.stream_options).toEqual({ reasoning_summary_delivery: "sequential_cutoff" });
@@ -2079,13 +1978,9 @@ describe("OpenAI Responses passthrough sanitization", () => {
       { item: { type: "agent_message", id: "amsg_1", content: [{ type: "output_text", text: "routed reply" }] }, expectedId: "amsg_1" },
     ];
     const input = cases.map(({ item }) => item), savedInput = structuredClone(input);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.5",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: { model: "gpt-5.5", tools: [{ type: "web_search" }], input },
-    }, { headers: new Headers({ authorization: "Bearer token" }) });
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.5", tools: [{ type: "web_search" }], input,
+    }), { headers: new Headers({ authorization: "Bearer token" }) });
     const body = JSON.parse(request.body) as { input: Record<string, unknown>[] };
     cases.forEach(({ expectedId }, index) => {
       if (expectedId === undefined) expect(body.input[index]).not.toHaveProperty("id");
@@ -2102,31 +1997,16 @@ describe("OpenAI Responses passthrough sanitization", () => {
       { type: "function_call", id: "fc_xyz", call_id: "call_1", name: "ping", arguments: "{}" },
       { type: "reasoning", id: "rs_123", summary: [] },
     ];
-    const unstoredBody = JSON.parse(adapter.buildRequest({
-      modelId: "gpt-5.5",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: { model: "gpt-5.5", store: false, input },
-    }, { headers: new Headers({ authorization: "Bearer token" }) }).body) as { input: Record<string, unknown>[] };
+    const unstoredBody = JSON.parse(adapter.buildRequest(passthroughRequest({ model: "gpt-5.5", store: false, input }),
+      { headers: new Headers({ authorization: "Bearer token" }) }).body) as { input: Record<string, unknown>[] };
 
     unstoredBody.input.forEach(item => expect(item).not.toHaveProperty("id"));
     expect(unstoredBody.input[1].call_id).toBe("call_1");
 
-    const omittedStoreBody = JSON.parse(adapter.buildRequest({
-      modelId: "gpt-5.5",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: { model: "gpt-5.5", input },
-    }, { headers: new Headers({ authorization: "Bearer token" }) }).body) as { input: Record<string, unknown>[] };
-    const storedBody = JSON.parse(adapter.buildRequest({
-      modelId: "gpt-5.5",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: { model: "gpt-5.5", store: true, input },
-    }, { headers: new Headers({ authorization: "Bearer token" }) }).body) as { input: Record<string, unknown>[] };
+    const omittedStoreBody = JSON.parse(adapter.buildRequest(passthroughRequest({ model: "gpt-5.5", input }),
+      { headers: new Headers({ authorization: "Bearer token" }) }).body) as { input: Record<string, unknown>[] };
+    const storedBody = JSON.parse(adapter.buildRequest(passthroughRequest({ model: "gpt-5.5", store: true, input }),
+      { headers: new Headers({ authorization: "Bearer token" }) }).body) as { input: Record<string, unknown>[] };
 
     expect(omittedStoreBody.input.map(item => item.id)).toEqual(["msg_abc", "fc_xyz", "rs_123"]);
     expect(storedBody.input.map(item => item.id)).toEqual(["msg_abc", "fc_xyz", "rs_123"]);
@@ -2135,28 +2015,22 @@ describe("OpenAI Responses passthrough sanitization", () => {
 
   test("drops raw reasoning input content before native GPT passthrough", () => {
     const adapter = createResponsesPassthroughAdapter(provider);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.5",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.5",
-        input: [
-          {
-            type: "reasoning",
-            id: "rs_1",
-            summary: [],
-            content: [{ type: "reasoning_text", text: "raw routed reasoning" }],
-          },
-          {
-            type: "message",
-            role: "user",
-            content: [{ type: "input_text", text: "hi" }],
-          },
-        ],
-      },
-    }, { headers: new Headers({ authorization: "Bearer token" }) });
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.5",
+      input: [
+        {
+          type: "reasoning",
+          id: "rs_1",
+          summary: [],
+          content: [{ type: "reasoning_text", text: "raw routed reasoning" }],
+        },
+        {
+          type: "message",
+          role: "user",
+          content: [{ type: "input_text", text: "hi" }],
+        },
+      ],
+    }), { headers: new Headers({ authorization: "Bearer token" }) });
     const body = JSON.parse(request.body) as { input: Record<string, unknown>[] };
 
     expect(body.input[0]).toMatchObject({
@@ -2182,17 +2056,11 @@ describe("OpenAI Responses passthrough sanitization", () => {
       encrypted_content: "backend-minted-blob",
       content: [],
     };
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.6-sol",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.6-sol",
-        store: true,
-        input: [reasoningItem],
-      },
-    }, { headers: new Headers({ authorization: "Bearer token" }) });
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.6-sol",
+      store: true,
+      input: [reasoningItem],
+    }), { headers: new Headers({ authorization: "Bearer token" }) });
     const body = JSON.parse(request.body) as { input: Record<string, unknown>[] };
 
     expect(body.input[0]).toEqual({
@@ -2206,22 +2074,16 @@ describe("OpenAI Responses passthrough sanitization", () => {
 
   test("keeps a native blob while blanking its raw reasoning content", () => {
     const adapter = createResponsesPassthroughAdapter(provider);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.6-sol",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.6-sol",
-        input: [{
-          type: "reasoning",
-          status: "completed",
-          summary: [],
-          encrypted_content: "native-backend-blob",
-          content: [{ type: "reasoning_text", text: "raw routed reasoning" }],
-        }],
-      },
-    }, { headers: new Headers({ authorization: "Bearer token" }) });
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.6-sol",
+      input: [{
+        type: "reasoning",
+        status: "completed",
+        summary: [],
+        encrypted_content: "native-backend-blob",
+        content: [{ type: "reasoning_text", text: "raw routed reasoning" }],
+      }],
+    }), { headers: new Headers({ authorization: "Bearer token" }) });
     const body = JSON.parse(request.body) as { input: Record<string, unknown>[] };
 
     expect(body.input[0]).toEqual({
@@ -2234,20 +2096,14 @@ describe("OpenAI Responses passthrough sanitization", () => {
 
   test("keeps encrypted reasoning content without a proven route switch", () => {
     const adapter = createResponsesPassthroughAdapter(provider);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.6-sol",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.6-sol",
-        input: [{
-          type: "reasoning",
-          summary: [],
-          encrypted_content: "same-backend-blob",
-        }],
-      },
-    }, { headers: new Headers({ authorization: "Bearer token" }) });
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.6-sol",
+      input: [{
+        type: "reasoning",
+        summary: [],
+        encrypted_content: "same-backend-blob",
+      }],
+    }), { headers: new Headers({ authorization: "Bearer token" }) });
     const body = JSON.parse(request.body) as { input: Record<string, unknown>[] };
 
     expect(body.input[0]).toEqual({
@@ -2301,21 +2157,15 @@ describe("OpenAI Responses passthrough sanitization", () => {
 
   test("strips status from a reasoning item that has no encrypted content", () => {
     const adapter = createResponsesPassthroughAdapter(provider);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.6-sol",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.6-sol",
-        input: [{
-          type: "reasoning",
-          id: "rs_without_blob",
-          status: "completed",
-          summary: [{ type: "summary_text", text: "summary" }],
-        }],
-      },
-    }, { headers: new Headers({ authorization: "Bearer token" }) });
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.6-sol",
+      input: [{
+        type: "reasoning",
+        id: "rs_without_blob",
+        status: "completed",
+        summary: [{ type: "summary_text", text: "summary" }],
+      }],
+    }), { headers: new Headers({ authorization: "Bearer token" }) });
     const body = JSON.parse(request.body) as { input: Record<string, unknown>[] };
 
     expect(body.input[0]).toEqual({
@@ -2342,22 +2192,16 @@ describe("OpenAI Responses passthrough sanitization", () => {
       name: "mcp__docs",
       tools: [{ type: "function", name: "search", parameters: { type: "object", properties: {} } }],
     };
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.6-sol",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.6-sol",
-        input: [
-          { type: "additional_tools", role: "developer", tools: [functionsGroup, mcpGroup] },
-          { type: "message", role: "user", content: [{ type: "input_text", text: "run pwd" }] },
-        ],
-        tools: [functionsGroup, mcpGroup],
-        parallel_tool_calls: true,
-        reasoning: { effort: "high", context: "all_turns", summary: "auto" },
-      },
-    }, { headers: new Headers({ authorization: "Bearer token" }) });
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.6-sol",
+      input: [
+        { type: "additional_tools", role: "developer", tools: [functionsGroup, mcpGroup] },
+        { type: "message", role: "user", content: [{ type: "input_text", text: "run pwd" }] },
+      ],
+      tools: [functionsGroup, mcpGroup],
+      parallel_tool_calls: true,
+      reasoning: { effort: "high", context: "all_turns", summary: "auto" },
+    }), { headers: new Headers({ authorization: "Bearer token" }) });
     const body = JSON.parse(request.body) as {
       tools: Array<Record<string, unknown>>;
       input: Array<{ type: string; tools?: Array<Record<string, unknown>> }>;
@@ -2373,26 +2217,20 @@ describe("OpenAI Responses passthrough sanitization", () => {
 
   test("does not apply retired Spark tool or reasoning restrictions to a manually supplied id", () => {
     const adapter = createResponsesPassthroughAdapter(provider);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.3-codex-spark",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.3-codex-spark",
-        input: [
-          { type: "custom_tool_call", call_id: "call_custom", name: "exec", input: "pwd" },
-          { type: "custom_tool_call_output", call_id: "call_custom", output: "workspace" },
-        ],
-        parallel_tool_calls: true,
-        reasoning: { effort: "high", context: "all_turns", summary: "auto" },
-        tools: [
-          { type: "function", name: "shell", parameters: {} },
-          { type: "image_generation" },
-          { type: "tool_search" },
-        ],
-      },
-    }, { headers: new Headers({ authorization: "Bearer token" }) });
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.3-codex-spark",
+      input: [
+        { type: "custom_tool_call", call_id: "call_custom", name: "exec", input: "pwd" },
+        { type: "custom_tool_call_output", call_id: "call_custom", output: "workspace" },
+      ],
+      parallel_tool_calls: true,
+      reasoning: { effort: "high", context: "all_turns", summary: "auto" },
+      tools: [
+        { type: "function", name: "shell", parameters: {} },
+        { type: "image_generation" },
+        { type: "tool_search" },
+      ],
+    }), { headers: new Headers({ authorization: "Bearer token" }) });
     const body = JSON.parse(request.body) as { tools: { type: string }[] };
 
     expect(body.tools).toHaveLength(3);
@@ -2411,17 +2249,11 @@ describe("OpenAI Responses passthrough sanitization", () => {
 
   test("keeps image_generation hosted tool for supported native slugs", () => {
     const adapter = createResponsesPassthroughAdapter(provider);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.5",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.5",
-        input: [],
-        tools: [{ type: "image_generation" }],
-      },
-    }, { headers: new Headers({ authorization: "Bearer token" }) });
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.5",
+      input: [],
+      tools: [{ type: "image_generation" }],
+    }), { headers: new Headers({ authorization: "Bearer token" }) });
     const body = JSON.parse(request.body) as { tools: { type: string }[] };
 
     expect(body.tools).toHaveLength(1);
@@ -2438,21 +2270,15 @@ describe("OpenAI Responses passthrough sanitization", () => {
       // hostname-driven (official OpenAI API-key traffic keeps the fields).
       supportsOpenAiWebSearchToolFields: false,
    });
-    const request = adapter.buildRequest({
-      modelId: "grok-4.6",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "grok-4.6",
-        input: [{
-          type: "additional_tools",
-          tools: [{ type: "web_search", external_web_access: true, search_context_size: "medium" }],
-        }],
-        tools: [{ type: "web_search", external_web_access: false, filters: { allowed_domains: ["example.com"] } }],
-        tool_choice: { type: "web_search" },
-      },
-    }, { headers: new Headers() });
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "grok-4.6",
+      input: [{
+        type: "additional_tools",
+        tools: [{ type: "web_search", external_web_access: true, search_context_size: "medium" }],
+      }],
+      tools: [{ type: "web_search", external_web_access: false, filters: { allowed_domains: ["example.com"] } }],
+      tool_choice: { type: "web_search" },
+    }), { headers: new Headers() });
     const body = JSON.parse(request.body) as {
       tools?: Record<string, unknown>[];
       input: Array<{ type: string; tools: Record<string, unknown>[] }>;
@@ -2466,17 +2292,11 @@ describe("OpenAI Responses passthrough sanitization", () => {
 
   test("preserves external_web_access on the canonical OpenAI forward route", () => {
     const adapter = createResponsesPassthroughAdapter(provider);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.5",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.5",
-        input: [],
-        tools: [{ type: "web_search", external_web_access: true }],
-      },
-    }, { headers: new Headers({ authorization: "Bearer token" }) });
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.5",
+      input: [],
+      tools: [{ type: "web_search", external_web_access: true }],
+    }), { headers: new Headers({ authorization: "Bearer token" }) });
     const body = JSON.parse(request.body) as { tools: Record<string, unknown>[] };
 
     expect(body.tools).toEqual([{ type: "web_search", external_web_access: true }]);
@@ -2500,18 +2320,12 @@ describe("OpenAI Responses passthrough sanitization", () => {
       apiKey: "xai-test",
       supportsOpenAiWebSearchToolFields: false,
       ...(enabled === undefined ? {} : { xaiResponsesXSearch: enabled }),
-    }).buildRequest({
-      modelId: "grok-4.6",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "grok-4.6",
-        input: [],
-        tools,
-        ...(toolChoice === undefined ? {} : { tool_choice: toolChoice }),
-      },
-    }, { headers: new Headers() });
+    }).buildRequest(passthroughRequest({
+      model: "grok-4.6",
+      input: [],
+      tools,
+      ...(toolChoice === undefined ? {} : { tool_choice: toolChoice }),
+    }), { headers: new Headers() });
     return JSON.parse(request.body) as Record<string, unknown>;
   }
 
@@ -2607,24 +2421,18 @@ describe("OpenAI Responses passthrough sanitization", () => {
      apiKey: "xai-test",
       supportsOpenAiWebSearchToolFields: false,
    });
-    const request = adapter.buildRequest({
-      modelId: "grok-4.6",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "grok-4.6",
-        tools: [
-          { type: "web_search_preview", external_web_access: true },
-          {
-            type: "namespace",
-            name: "workspace",
-            tools: [{ type: "function", name: "read", defer_loading: true, parameters: {} }],
-          },
-        ],
-        input: [{ type: "additional_tools", tools: [{ type: "function", name: "loose", defer_loading: true, parameters: {} }] }],
-      },
-    }, { headers: new Headers() });
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "grok-4.6",
+      tools: [
+        { type: "web_search_preview", external_web_access: true },
+        {
+          type: "namespace",
+          name: "workspace",
+          tools: [{ type: "function", name: "read", defer_loading: true, parameters: {} }],
+        },
+      ],
+      input: [{ type: "additional_tools", tools: [{ type: "function", name: "loose", defer_loading: true, parameters: {} }] }],
+    }), { headers: new Headers() });
     const body = JSON.parse(request.body) as {
       tools: Record<string, unknown>[];
       input: Array<{ tools: Record<string, unknown>[] }>;
@@ -2658,17 +2466,11 @@ describe("OpenAI Responses passthrough sanitization", () => {
 
   test("preserves prompt_cache_retention in the raw Responses passthrough body", () => {
     const adapter = createResponsesPassthroughAdapter(provider);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.5",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.5",
-        input: "hi",
-        prompt_cache_retention: "24h",
-      },
-    }, { headers: new Headers({ authorization: "Bearer token" }) });
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.5",
+      input: "hi",
+      prompt_cache_retention: "24h",
+    }), { headers: new Headers({ authorization: "Bearer token" }) });
     const body = JSON.parse(request.body) as { prompt_cache_retention?: string };
 
     expect(body.prompt_cache_retention).toBe("24h");
@@ -2731,17 +2533,11 @@ describe("OpenAI Responses passthrough sanitization", () => {
       },
     ]) {
       const adapter = createResponsesPassthroughAdapter(configuredProvider);
-      const request = adapter.buildRequest({
-        modelId: "gpt-5.6-sol",
-        context: { messages: [] },
-        stream: true,
-        options: {},
-        _rawBody: {
-          model: "gpt-5.6-sol",
-          input: "hi",
-          prompt_cache_options: { ttl: "30m" },
-        },
-      }, { headers: new Headers({ authorization: "Bearer token" }) });
+      const request = adapter.buildRequest(passthroughRequest({
+        model: "gpt-5.6-sol",
+        input: "hi",
+        prompt_cache_options: { ttl: "30m" },
+      }), { headers: new Headers({ authorization: "Bearer token" }) });
       const body = JSON.parse(request.body) as { prompt_cache_options?: { ttl?: string } };
 
       expect(body.prompt_cache_options).toEqual({ ttl: "30m" });
@@ -2750,13 +2546,9 @@ describe("OpenAI Responses passthrough sanitization", () => {
 
   test("a near-miss model id is not swept up by the gpt-5.6 family match", () => {
     const adapter = createResponsesPassthroughAdapter(provider);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.60",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: { model: "gpt-5.60", input: "hi", prompt_cache_retention: "24h" },
-    }, { headers: new Headers({ authorization: "Bearer token" }) });
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.60", input: "hi", prompt_cache_retention: "24h",
+    }), { headers: new Headers({ authorization: "Bearer token" }) });
     const body = JSON.parse(request.body) as { prompt_cache_retention?: string };
 
     expect(body.prompt_cache_retention).toBe("24h");
@@ -2768,13 +2560,9 @@ describe("OpenAI Responses passthrough sanitization", () => {
       baseUrl: "https://gateway.example/v1",
       authMode: "forward" as const,
     });
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.6-sol",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: { model: "gpt-5.6-sol", input: "hi", prompt_cache_retention: "24h" },
-    }, { headers: new Headers({ authorization: "Bearer token" }) });
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.6-sol", input: "hi", prompt_cache_retention: "24h",
+    }), { headers: new Headers({ authorization: "Bearer token" }) });
     const body = JSON.parse(request.body) as { prompt_cache_retention?: string };
 
     // Only the canonical ChatGPT backend is known to reject it. Stripping everywhere would be
@@ -3046,13 +2834,8 @@ describe("OpenAI Responses passthrough sanitization", () => {
       { type: "function_call_output", call_id: "call_sh", output: "files" },
       { role: "user", content: "go on" },
     ];
-    const body = JSON.parse(adapter.buildRequest({
-      modelId: "gpt-5.5",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: { model: "gpt-5.5", input },
-    }, meta).body) as { input: Record<string, unknown>[] };
+    const body = JSON.parse(adapter.buildRequest(passthroughRequest({ model: "gpt-5.5", input }),
+      meta).body) as { input: Record<string, unknown>[] };
 
     expect(body.input).toEqual(input);
   });
@@ -3067,13 +2850,8 @@ describe("OpenAI Responses passthrough sanitization", () => {
       { type: "function_call_output", call_id: "call_short", output: "kept" },
     ];
 
-    const body = JSON.parse(adapter.buildRequest({
-      modelId: "gpt-5.6-sol",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: { model: "gpt-5.6-sol", input },
-    }, meta).body) as { input: Record<string, unknown>[] };
+    const body = JSON.parse(adapter.buildRequest(passthroughRequest({ model: "gpt-5.6-sol", input }),
+      meta).body) as { input: Record<string, unknown>[] };
 
     const repairedCallId = body.input[0].call_id as string;
     expect(repairedCallId).toStartWith("call_ocx_");
@@ -3096,13 +2874,8 @@ describe("OpenAI Responses passthrough sanitization", () => {
       { type: "tool_search_output", call_id: searchCallId, tools: [] },
     ];
 
-    const build = () => JSON.parse(adapter.buildRequest({
-      modelId: "gpt-5.6-sol",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: { model: "gpt-5.6-sol", input },
-    }, meta).body) as { input: Record<string, unknown>[] };
+    const build = () => JSON.parse(adapter.buildRequest(passthroughRequest({ model: "gpt-5.6-sol", input }),
+      meta).body) as { input: Record<string, unknown>[] };
 
     const first = build().input;
     const second = build().input;
@@ -3199,21 +2972,15 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
 
   test("keyed platform replaces a dotted image_gen function with a safe alias", () => {
     const adapter = createResponsesPassthroughAdapter(keyedProvider);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.6-sol",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.6-sol",
-        input: [],
-        tools: [
-          { type: "function", name: "image_gen.imagegen", parameters: {} },
-          { type: "image_generation" },
-          { type: "web_search" },
-        ],
-      },
-    }, meta);
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.6-sol",
+      input: [],
+      tools: [
+        { type: "function", name: "image_gen.imagegen", parameters: {} },
+        { type: "image_generation" },
+        { type: "web_search" },
+      ],
+    }), meta);
     const body = JSON.parse(request.body) as { tools: { type: string; name?: string }[] };
 
     expect(body.tools).toHaveLength(2);
@@ -3224,31 +2991,25 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
 
   test("keyed platform flattens an image_gen namespace and removes the hosted duplicate", () => {
     const adapter = createResponsesPassthroughAdapter(keyedProvider);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.6-sol",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.6-sol",
-        input: [],
-        tools: [
-          {
-            type: "namespace",
-            name: "image_gen",
-            description: "Client image tools",
-            tools: [{
-              type: "function",
-              name: "imagegen",
-              description: "Generate or edit an image",
-              parameters: { type: "object", properties: { prompt: { type: "string" } } },
-              strict: true,
-            }],
-          },
-          { type: "image_generation" },
-        ],
-      },
-    }, meta);
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.6-sol",
+      input: [],
+      tools: [
+        {
+          type: "namespace",
+          name: "image_gen",
+          description: "Client image tools",
+          tools: [{
+            type: "function",
+            name: "imagegen",
+            description: "Generate or edit an image",
+            parameters: { type: "object", properties: { prompt: { type: "string" } } },
+            strict: true,
+          }],
+        },
+        { type: "image_generation" },
+      ],
+    }), meta);
     const body = JSON.parse(request.body) as { tools: Array<Record<string, unknown>> };
 
     expect(body.tools).toHaveLength(1);
@@ -3263,22 +3024,16 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
 
   test("keyed platform rewrites a forced image-gen tool choice with its declared alias", () => {
     const adapter = createResponsesPassthroughAdapter(keyedProvider);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.6-sol",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.6-sol",
-        input: [],
-        tools: [{
-          type: "namespace",
-          name: "image_gen",
-          tools: [{ type: "function", name: "imagegen", parameters: {} }],
-        }],
-        tool_choice: { type: "function", name: "image_gen.imagegen" },
-      },
-    }, meta);
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.6-sol",
+      input: [],
+      tools: [{
+        type: "namespace",
+        name: "image_gen",
+        tools: [{ type: "function", name: "imagegen", parameters: {} }],
+      }],
+      tool_choice: { type: "function", name: "image_gen.imagegen" },
+    }), meta);
     const body = JSON.parse(request.body) as {
       tool_choice: { type: string; name: string };
     };
@@ -3288,27 +3043,21 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
 
   test("keyed platform rewrites image-gen entries in an allowed-tools choice", () => {
     const adapter = createResponsesPassthroughAdapter(keyedProvider);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.6-sol",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.6-sol",
-        input: [{
-          type: "additional_tools",
-          tools: [{ type: "function", name: "image_gen.imagegen", parameters: {} }],
-        }],
-        tool_choice: {
-          type: "allowed_tools",
-          mode: "required",
-          tools: [
-            { type: "function", name: "image_gen.imagegen" },
-            { type: "function", name: "exec_command" },
-          ],
-        },
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.6-sol",
+      input: [{
+        type: "additional_tools",
+        tools: [{ type: "function", name: "image_gen.imagegen", parameters: {} }],
+      }],
+      tool_choice: {
+        type: "allowed_tools",
+        mode: "required",
+        tools: [
+          { type: "function", name: "image_gen.imagegen" },
+          { type: "function", name: "exec_command" },
+        ],
       },
-    }, meta);
+    }), meta);
     const body = JSON.parse(request.body) as {
       tool_choice: { type: string; mode: string; tools: Array<{ type: string; name: string }> };
     };
@@ -3325,30 +3074,24 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
 
   test("keyed responses-lite flattens a nested namespace without requiring a hosted tool", () => {
     const adapter = createResponsesPassthroughAdapter(keyedProvider);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.6-sol",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.6-sol",
-        input: [
-          {
-            type: "additional_tools",
-            role: "developer",
-            tools: [
-              {
-                type: "namespace",
-                name: "image_gen",
-                tools: [{ type: "function", name: "imagegen", parameters: { type: "object" } }],
-              },
-              { type: "web_search" },
-            ],
-          },
-          { type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] },
-        ],
-      },
-    }, meta);
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.6-sol",
+      input: [
+        {
+          type: "additional_tools",
+          role: "developer",
+          tools: [
+            {
+              type: "namespace",
+              name: "image_gen",
+              tools: [{ type: "function", name: "imagegen", parameters: { type: "object" } }],
+            },
+            { type: "web_search" },
+          ],
+        },
+        { type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] },
+      ],
+    }), meta);
     const body = JSON.parse(request.body) as {
       input: Array<{ type: string; role?: string; tools?: Array<{ type: string; name?: string }> }>;
     };
@@ -3366,26 +3109,20 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
 
   test("keyed responses-lite detects image_gen conflicts across top-level and nested tool groups", () => {
     const adapter = createResponsesPassthroughAdapter(keyedProvider);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.6-sol",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.6-sol",
-        tools: [
-          { type: "image_generation" },
-          { type: "web_search" },
-        ],
-        input: [
-          {
-            type: "additional_tools",
-            role: "developer",
-            tools: [{ type: "function", name: "image_gen.imagegen", parameters: {} }],
-          },
-        ],
-      },
-    }, meta);
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.6-sol",
+      tools: [
+        { type: "image_generation" },
+        { type: "web_search" },
+      ],
+      input: [
+        {
+          type: "additional_tools",
+          role: "developer",
+          tools: [{ type: "function", name: "image_gen.imagegen", parameters: {} }],
+        },
+      ],
+    }), meta);
     const body = JSON.parse(request.body) as {
       tools: Array<{ type: string }>;
       input: Array<{ type: string; tools?: Array<{ type: string; name?: string }> }>;
@@ -3401,36 +3138,30 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
 
   test("keyed platform encodes native and legacy image-gen calls for upstream replay", () => {
     const adapter = createResponsesPassthroughAdapter(keyedProvider);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.6-sol",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.6-sol",
-        tools: [{
-          type: "namespace",
-          name: "image_gen",
-          tools: [{ type: "function", name: "imagegen", parameters: {} }],
-        }],
-        input: [
-          {
-            type: "function_call",
-            namespace: "image_gen",
-            name: "imagegen",
-            call_id: "call_native",
-            arguments: "{}",
-          },
-          {
-            type: "function_call",
-            name: "image_gen.imagegen",
-            call_id: "call_legacy",
-            arguments: "{}",
-          },
-          { type: "function_call", name: "exec_command", call_id: "call_other", arguments: "{}" },
-        ],
-      },
-    }, meta);
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.6-sol",
+      tools: [{
+        type: "namespace",
+        name: "image_gen",
+        tools: [{ type: "function", name: "imagegen", parameters: {} }],
+      }],
+      input: [
+        {
+          type: "function_call",
+          namespace: "image_gen",
+          name: "imagegen",
+          call_id: "call_native",
+          arguments: "{}",
+        },
+        {
+          type: "function_call",
+          name: "image_gen.imagegen",
+          call_id: "call_legacy",
+          arguments: "{}",
+        },
+        { type: "function_call", name: "exec_command", call_id: "call_other", arguments: "{}" },
+      ],
+    }), meta);
     const body = JSON.parse(request.body) as {
       input: Array<{ name?: string; namespace?: string }>;
     };
@@ -3443,28 +3174,22 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
 
   test("keyed responses normalization is idempotent and deduplicates image-gen aliases", () => {
     const adapter = createResponsesPassthroughAdapter(keyedProvider);
-    const firstRequest = adapter.buildRequest({
-      modelId: "gpt-5.6-sol",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.6-sol",
-        tools: [{
-          type: "namespace",
-          name: "image_gen",
-          tools: [{ type: "function", name: "imagegen", parameters: { type: "object" } }],
-        }],
-        input: [{
-          type: "additional_tools",
-          role: "developer",
-          tools: [
-            { type: "function", name: "image_gen.imagegen", parameters: { type: "object" } },
-            { type: "web_search" },
-          ],
-        }],
-      },
-    }, meta);
+    const firstRequest = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.6-sol",
+      tools: [{
+        type: "namespace",
+        name: "image_gen",
+        tools: [{ type: "function", name: "imagegen", parameters: { type: "object" } }],
+      }],
+      input: [{
+        type: "additional_tools",
+        role: "developer",
+        tools: [
+          { type: "function", name: "image_gen.imagegen", parameters: { type: "object" } },
+          { type: "web_search" },
+        ],
+      }],
+    }), meta);
     const firstBody = JSON.parse(firstRequest.body) as {
       tools: Array<{ type: string; name?: string }>;
       input: Array<{ type: string; tools?: Array<{ type: string; name?: string }> }>;
@@ -3487,26 +3212,20 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
 
   test("keyed platform flattens complete namespaces and drops ones it cannot express", () => {
     const adapter = createResponsesPassthroughAdapter(keyedProvider);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.6-sol",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.6-sol",
-        input: [],
-        tools: [
-          { type: "namespace", name: "image_gen", tools: [] },
-          {
-            type: "namespace",
-            name: "web",
-            tools: [{ type: "function", name: "run", parameters: {} }],
-          },
-          { type: "image_generation" },
-        ],
-        tool_choice: { type: "function", name: "image_gen.imagegen" },
-      },
-    }, meta);
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.6-sol",
+      input: [],
+      tools: [
+        { type: "namespace", name: "image_gen", tools: [] },
+        {
+          type: "namespace",
+          name: "web",
+          tools: [{ type: "function", name: "run", parameters: {} }],
+        },
+        { type: "image_generation" },
+      ],
+      tool_choice: { type: "function", name: "image_gen.imagegen" },
+    }), meta);
     const body = JSON.parse(request.body) as {
       tools: Array<Record<string, unknown>>;
       tool_choice: { type: string; name: string };
@@ -3528,25 +3247,19 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
       ...keyedProvider,
       modelPreferHostedTools: { "provider-image-model": ["image_generation"] },
     });
-    const request = adapter.buildRequest({
-      modelId: "provider-image-model",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "provider-image-model",
-        tools: [{ type: "image_generation" }],
-        input: [{
-          type: "additional_tools",
-          role: "developer",
-          tools: [
-            { type: "namespace", name: "image_gen", tools: [] },
-            { type: "web_search" },
-          ],
-        }],
-        tool_choice: { type: "function", name: "image_gen.imagegen" },
-      },
-    }, meta);
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "provider-image-model",
+      tools: [{ type: "image_generation" }],
+      input: [{
+        type: "additional_tools",
+        role: "developer",
+        tools: [
+          { type: "namespace", name: "image_gen", tools: [] },
+          { type: "web_search" },
+        ],
+      }],
+      tool_choice: { type: "function", name: "image_gen.imagegen" },
+    }), meta);
     const body = JSON.parse(request.body) as {
       tools: Array<{ type: string }>;
       input: Array<{ type: string; tools?: Array<{ type: string; name?: string }> }>;
@@ -3593,27 +3306,21 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
       ...keyedProvider,
       modelPreferHostedTools: { "provider-image-model": ["image_generation"] },
     });
-    const request = adapter.buildRequest({
-      modelId: "provider-image-model",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "provider-image-model",
-        input: [
-          {
-            type: "additional_tools",
-            role: "developer",
-            tools: [{ type: "namespace", name: "image_gen", tools: [] }, { type: "web_search" }],
-          },
-          {
-            type: "additional_tools",
-            role: "developer",
-            tools: [{ type: "namespace", name: "image_gen", tools: [] }],
-          },
-        ],
-      },
-    }, meta);
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "provider-image-model",
+      input: [
+        {
+          type: "additional_tools",
+          role: "developer",
+          tools: [{ type: "namespace", name: "image_gen", tools: [] }, { type: "web_search" }],
+        },
+        {
+          type: "additional_tools",
+          role: "developer",
+          tools: [{ type: "namespace", name: "image_gen", tools: [] }],
+        },
+      ],
+    }), meta);
     const body = JSON.parse(request.body) as {
       input: Array<{ type: string; tools?: Array<{ type: string }> }>;
     };
@@ -3633,21 +3340,15 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
       ...keyedProvider,
       modelPreferHostedTools: { "provider-image-model": ["image_generation"] },
     });
-    const request = adapter.buildRequest({
-      modelId: "provider-image-model",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "provider-image-model",
-        input: [],
-        tools: [
-          { type: "custom", name: "image_gen.render" },
-          { type: "image_generation" },
-        ],
-        tool_choice: { type: "custom", name: "image_gen.render" },
-      },
-    }, meta);
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "provider-image-model",
+      input: [],
+      tools: [
+        { type: "custom", name: "image_gen.render" },
+        { type: "image_generation" },
+      ],
+      tool_choice: { type: "custom", name: "image_gen.render" },
+    }), meta);
     const body = JSON.parse(request.body) as {
       tools: Array<{ type: string }>;
       tool_choice: { type: string };
@@ -3662,18 +3363,12 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
       ...keyedProvider,
       modelPreferHostedTools: { "provider-image-model": ["image_generation"] },
     });
-    const request = adapter.buildRequest({
-      modelId: "provider-image-model",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "provider-image-model",
-        input: [],
-        tools: [{ type: "namespace", name: "image_gen", tools: [] }],
-        tool_choice: { type: "function", name: "image_gen.imagegen" },
-      },
-    }, meta);
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "provider-image-model",
+      input: [],
+      tools: [{ type: "namespace", name: "image_gen", tools: [] }],
+      tool_choice: { type: "function", name: "image_gen.imagegen" },
+    }), meta);
     const body = JSON.parse(request.body) as {
       tools: Array<{ type: string }>;
       tool_choice: { type: string };
@@ -3690,18 +3385,12 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
     });
 
     for (const toolChoice of ["auto", "none", undefined] as const) {
-      const request = adapter.buildRequest({
-        modelId: "provider-image-model",
-        context: { messages: [] },
-        stream: true,
-        options: {},
-        _rawBody: {
-          model: "provider-image-model",
-          input: [],
-          tools: [{ type: "namespace", name: "image_gen", tools: [] }],
-          ...(toolChoice === undefined ? {} : { tool_choice: toolChoice }),
-        },
-      }, meta);
+      const request = adapter.buildRequest(passthroughRequest({
+        model: "provider-image-model",
+        input: [],
+        tools: [{ type: "namespace", name: "image_gen", tools: [] }],
+        ...(toolChoice === undefined ? {} : { tool_choice: toolChoice }),
+      }), meta);
       const body = JSON.parse(request.body) as {
         tools: Array<{ type: string }>;
         tool_choice?: string;
@@ -3717,22 +3406,16 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
       ...keyedProvider,
       modelPreferHostedTools: { "provider-image-model": ["image_generation"] },
     });
-    const request = adapter.buildRequest({
-      modelId: "provider-image-model",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "provider-image-model",
-        tools: [],
-        input: [{
-          type: "additional_tools",
-          role: "developer",
-          tools: [{ type: "namespace", name: "image_gen", tools: [] }],
-        }],
-        tool_choice: { type: "function", name: "image_gen.imagegen" },
-      },
-    }, meta);
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "provider-image-model",
+      tools: [],
+      input: [{
+        type: "additional_tools",
+        role: "developer",
+        tools: [{ type: "namespace", name: "image_gen", tools: [] }],
+      }],
+      tool_choice: { type: "function", name: "image_gen.imagegen" },
+    }), meta);
     const body = JSON.parse(request.body) as {
       input: Array<{ type: string; tools?: Array<{ type: string }> }>;
       tool_choice: { type: string };
@@ -3748,22 +3431,16 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
       ...keyedProvider,
       modelPreferHostedTools: { "provider-image-model": ["image_generation"] },
     });
-    const request = adapter.buildRequest({
-      modelId: "provider-image-model",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "provider-image-model",
-        tools: [],
-        input: [{
-          type: "additional_tools",
-          role: "developer",
-          tools: [{ type: "namespace", name: "image_gen", tools: [] }],
-        }],
-        tool_choice: "auto",
-      },
-    }, meta);
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "provider-image-model",
+      tools: [],
+      input: [{
+        type: "additional_tools",
+        role: "developer",
+        tools: [{ type: "namespace", name: "image_gen", tools: [] }],
+      }],
+      tool_choice: "auto",
+    }), meta);
     const body = JSON.parse(request.body) as {
       input: Array<{ type: string; tools?: Array<{ type: string }> }>;
       tool_choice: string;
@@ -3779,29 +3456,23 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
       ...keyedProvider,
       modelPreferHostedTools: { "provider-image-model": ["image_generation"] },
     });
-    const request = adapter.buildRequest({
-      modelId: "provider-image-model",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "provider-image-model",
-        input: [],
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "provider-image-model",
+      input: [],
+      tools: [
+        { type: "namespace", name: "image_gen", tools: [] },
+        { type: "image_generation" },
+        { type: "function", name: "exec_command", parameters: {} },
+      ],
+      tool_choice: {
+        type: "allowed_tools",
+        mode: "required",
         tools: [
-          { type: "namespace", name: "image_gen", tools: [] },
-          { type: "image_generation" },
-          { type: "function", name: "exec_command", parameters: {} },
+          { type: "function", name: "image_gen.imagegen" },
+          { type: "function", name: "exec_command" },
         ],
-        tool_choice: {
-          type: "allowed_tools",
-          mode: "required",
-          tools: [
-            { type: "function", name: "image_gen.imagegen" },
-            { type: "function", name: "exec_command" },
-          ],
-        },
       },
-    }, meta);
+    }), meta);
     const body = JSON.parse(request.body) as {
       tools: Array<{ type: string; name?: string }>;
       tool_choice?: { type: string; mode: string; tools: Array<{ type: string; name?: string }> };
@@ -3826,29 +3497,23 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
       ...keyedProvider,
       modelPreferHostedTools: { "provider-image-model": ["image_generation"] },
     });
-    const request = adapter.buildRequest({
-      modelId: "provider-image-model",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "provider-image-model",
-        input: [],
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "provider-image-model",
+      input: [],
+      tools: [
+        { type: "custom", name: "image_gen.render" },
+        { type: "image_generation" },
+        { type: "custom", name: "exec_command" },
+      ],
+      tool_choice: {
+        type: "allowed_tools",
+        mode: "required",
         tools: [
           { type: "custom", name: "image_gen.render" },
-          { type: "image_generation" },
           { type: "custom", name: "exec_command" },
         ],
-        tool_choice: {
-          type: "allowed_tools",
-          mode: "required",
-          tools: [
-            { type: "custom", name: "image_gen.render" },
-            { type: "custom", name: "exec_command" },
-          ],
-        },
       },
-    }, meta);
+    }), meta);
     const body = JSON.parse(request.body) as {
       tools: Array<{ type: string; name?: string }>;
       tool_choice: { type: string; mode: string; tools: Array<{ type: string; name?: string }> };
@@ -3873,20 +3538,14 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
       ...keyedProvider,
       modelPreferHostedTools: { "provider-image-model": ["image_generation"] },
     });
-    const request = adapter.buildRequest({
-      modelId: "other-model",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "other-model",
-        input: [],
-        tools: [
-          { type: "namespace", name: "image_gen", tools: [] },
-          { type: "image_generation" },
-        ],
-      },
-    }, meta);
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "other-model",
+      input: [],
+      tools: [
+        { type: "namespace", name: "image_gen", tools: [] },
+        { type: "image_generation" },
+      ],
+    }), meta);
     const body = JSON.parse(request.body) as { tools: Array<Record<string, unknown>> };
 
     expect(body.tools).toEqual([{ type: "image_generation" }]);
@@ -3897,20 +3556,14 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
       ...keyedProvider,
       modelPreferHostedTools: { "provider-image-model": ["image_generation"] },
     });
-    const request = adapter.buildRequest({
-      modelId: "provider-image-model:variant",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "provider-image-model:variant",
-        input: [],
-        tools: [
-          { type: "namespace", name: "image_gen", tools: [] },
-          { type: "image_generation" },
-        ],
-      },
-    }, meta);
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "provider-image-model:variant",
+      input: [],
+      tools: [
+        { type: "namespace", name: "image_gen", tools: [] },
+        { type: "image_generation" },
+      ],
+    }), meta);
     const body = JSON.parse(request.body) as { tools: Array<Record<string, unknown>> };
 
     expect(body.tools).toEqual([{ type: "image_generation" }]);
@@ -3943,23 +3596,17 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
 
   test("keyed platform preserves hosted image_generation for replay-only image-gen calls", () => {
     const adapter = createResponsesPassthroughAdapter(keyedProvider);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.6-sol",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.6-sol",
-        tools: [{ type: "image_generation" }],
-        input: [{
-          type: "function_call",
-          namespace: "image_gen",
-          name: "imagegen",
-          call_id: "call_replay",
-          arguments: "{}",
-        }],
-      },
-    }, meta);
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.6-sol",
+      tools: [{ type: "image_generation" }],
+      input: [{
+        type: "function_call",
+        namespace: "image_gen",
+        name: "imagegen",
+        call_id: "call_replay",
+        arguments: "{}",
+      }],
+    }), meta);
     const body = JSON.parse(request.body) as {
       tools: Array<{ type: string }>;
       input: Array<{ name?: string; namespace?: string }>;
@@ -3976,20 +3623,14 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
 
   test("keyed platform preserves hosted image_generation for a bare image_gen function", () => {
     const adapter = createResponsesPassthroughAdapter(keyedProvider);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.6-sol",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.6-sol",
-        input: [],
-        tools: [
-          { type: "function", name: "image_gen", parameters: {} },
-          { type: "image_generation" },
-        ],
-      },
-    }, meta);
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.6-sol",
+      input: [],
+      tools: [
+        { type: "function", name: "image_gen", parameters: {} },
+        { type: "image_generation" },
+      ],
+    }), meta);
     const body = JSON.parse(request.body) as { tools: Array<Record<string, unknown>> };
 
     expect(body.tools).toEqual([
@@ -4000,20 +3641,14 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
 
   test("keyed platform keeps hosted image_generation when no conflicting tool is declared", () => {
     const adapter = createResponsesPassthroughAdapter(keyedProvider);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.6-sol",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.6-sol",
-        input: [],
-        tools: [
-          { type: "function", name: "shell", parameters: {} },
-          { type: "image_generation" },
-        ],
-      },
-    }, meta);
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.6-sol",
+      input: [],
+      tools: [
+        { type: "function", name: "shell", parameters: {} },
+        { type: "image_generation" },
+      ],
+    }), meta);
     const body = JSON.parse(request.body) as { tools: { type: string }[] };
 
     expect(body.tools).toHaveLength(2);
@@ -4022,25 +3657,19 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
 
   test("forward backend preserves the private image_gen namespace and hosted tool", () => {
     const adapter = createResponsesPassthroughAdapter(provider);
-    const request = adapter.buildRequest({
-      modelId: "gpt-5.5",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: {
-        model: "gpt-5.5",
-        input: [],
-        tools: [
-          {
-            type: "namespace",
-            name: "image_gen",
-            tools: [{ type: "function", name: "imagegen", parameters: {} }],
-          },
-          { type: "image_generation" },
-        ],
-        tool_choice: { type: "function", name: "image_gen.imagegen" },
-      },
-    }, meta);
+    const request = adapter.buildRequest(passthroughRequest({
+      model: "gpt-5.5",
+      input: [],
+      tools: [
+        {
+          type: "namespace",
+          name: "image_gen",
+          tools: [{ type: "function", name: "imagegen", parameters: {} }],
+        },
+        { type: "image_generation" },
+      ],
+      tool_choice: { type: "function", name: "image_gen.imagegen" },
+    }), meta);
     const body = JSON.parse(request.body) as {
       tools: Array<{ type: string; name?: string; tools?: Array<{ name?: string }> }>;
       tool_choice: { type: string; name: string };
@@ -4178,13 +3807,8 @@ describe("routed namespace and custom-tool identity", () => {
 
   test("round-trips same-named namespaced custom and function calls through JSON and SSE", async () => {
     const adapter = createResponsesPassthroughAdapter(config.providers.fixture!);
-    const built = adapter.buildRequest({
-      modelId: "routed-model",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: { model: "routed-model", input: "read", tools: rawTools },
-    }, { headers: new Headers() });
+    const built = adapter.buildRequest(passthroughRequest({ model: "routed-model", input: "read", tools: rawTools }),
+      { headers: new Headers() });
     const builtBody = JSON.parse(built.body) as { tools: Array<Record<string, unknown>> };
 
     expect(builtBody.tools.map(tool => ({ type: tool.type, name: tool.name }))).toEqual([
@@ -4548,13 +4172,9 @@ describe("reasoning input content channel", () => {
   };
 
   function forwarded(item: Record<string, unknown>): Record<string, unknown> {
-    const request = createResponsesPassthroughAdapter(routed).buildRequest({
-      modelId: "grok-4.6",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: { model: "grok-4.6", store: false, input: [item] },
-    }, { headers: new Headers() });
+    const request = createResponsesPassthroughAdapter(routed).buildRequest(passthroughRequest({
+      model: "grok-4.6", store: false, input: [item],
+    }), { headers: new Headers() });
     return (JSON.parse(request.body) as { input: Record<string, unknown>[] }).input[0];
   }
 
@@ -4592,13 +4212,9 @@ describe("reasoning input content channel", () => {
       { adapter: "openai-responses", baseUrl: "https://api.openai.com/v1", authMode: "key" as const, apiKey: "sk-t" },
       { adapter: "openai-responses", baseUrl: "https://api.openai.com", responsesPath: "/v1/responses", authMode: "key" as const, apiKey: "sk-t" },
     ]) {
-      const request = createResponsesPassthroughAdapter(target).buildRequest({
-        modelId: "gpt-5.6-sol",
-        context: { messages: [] },
-        stream: true,
-        options: {},
-        _rawBody: { model: "gpt-5.6-sol", store: false, input: [item] },
-      }, { headers: new Headers({ authorization: "Bearer token" }) });
+      const request = createResponsesPassthroughAdapter(target).buildRequest(passthroughRequest({
+        model: "gpt-5.6-sol", store: false, input: [item],
+      }), { headers: new Headers({ authorization: "Bearer token" }) });
       const out = (JSON.parse(request.body) as { input: Record<string, unknown>[] }).input[0];
       expect(out).toEqual(item);
     }
@@ -4611,13 +4227,9 @@ describe("reasoning input content channel", () => {
       adapter: "openai-responses",
       baseUrl: "https://relay.example/backend-api/codex",
       authMode: "forward",
-    }).buildRequest({
-      modelId: "grok-4.6",
-      context: { messages: [] },
-      stream: true,
-      options: {},
-      _rawBody: { model: "grok-4.6", store: false, input: [{ type: "reasoning", content: null, encrypted_content: "b" }] },
-    }, { headers: new Headers() });
+    }).buildRequest(passthroughRequest({
+      model: "grok-4.6", store: false, input: [{ type: "reasoning", content: null, encrypted_content: "b" }],
+    }), { headers: new Headers() });
     const out = (JSON.parse(request.body) as { input: Record<string, unknown>[] }).input[0];
     expect(out).not.toHaveProperty("content");
   });

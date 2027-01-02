@@ -22,7 +22,7 @@ import { readIngressJsonBody } from "../internal-json-request";
 import { resolveInboundBodyLimitBytes } from "../request-decompress";
 import { observeCacheDiagnosticInbound, type RequestLogContext } from "../request-log";
 import { promotePromptCacheKeySession, sessionLaneIdFromRequest } from "../request-log-conversation";
-import { redactHostedImageDisplayPaths } from "../responses-hosted-image-display";
+import { cleanClientHistory } from "./reply-label-history";
 import { mapCodexAuthContextErrorToResponse } from "./codex-auth-error";
 import { comboTargetRequiresConsent } from "./combo-admission-snapshot";
 import { peekComboTargetForLane, quotaOnlyComboForLane, recallComboForLane } from "./combo-session-recall";
@@ -99,7 +99,7 @@ async function readIngressBodyAndProvenance(
       || options.visionDescribeTerminal || options.shadowCallIntercepted ? undefined
       : body && typeof body === "object" ? (body as { model?: unknown }).model : undefined);
   const inboundSelector = options.clientModelLabel ??= clientFacingModelLabel(originalSelector);
-  redactHostedImageDisplayPaths(body);
+  cleanClientHistory(body, req.headers, config, options.admission, { inboundWire, concreteSelection });
   observeCacheDiagnosticInbound(
     logCtx, body, req.headers,
     options.promptCacheKeyIsSharedCohort === true ? "system-derived" : options.promptCacheKeyIsSharedCohort === false ? "metadata-derived" : "caller",

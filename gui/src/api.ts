@@ -403,18 +403,17 @@ function targetCheckUnavailableResponse(): Response {
   return response;
 }
 
-async function legacyRelayPreflight(capture: ApiTargetCapture): Promise<Response | null> {
+async function legacyRelayPreflight(capture: ApiTargetCapture, signal: RequestInit["signal"]): Promise<Response | null> {
   try {
-    const machineBase = runtime("machine").target.baseUrl;
-    const response = await globalThis.fetch(`${machineBase}/api/machine/status`, { cache: "no-store" });
+    const response = await globalThis.fetch(`${runtime("machine").target.baseUrl}/api/machine/status`, { cache: "no-store", signal });
     if (!response.ok) return targetCheckUnavailableResponse();
     const status = await response.json().catch(() => null) as { sharedServerOrigin?: unknown } | null;
     if (typeof status?.sharedServerOrigin !== "string" || status.sharedServerOrigin !== capture.origin) {
-      try { window.dispatchEvent(new window.Event(TARGET_CHANGED_EVENT)); } catch { /* non-browser */ }
+      try { if (!signal?.aborted) window.dispatchEvent(new window.Event(TARGET_CHANGED_EVENT)); } catch { /* non-browser */ }
       return targetChangedResponse();
     }
     try {
-      window.dispatchEvent(new window.CustomEvent(TARGET_PREFLIGHT_LEGACY_EVENT, { detail: { targetKey: capture.targetKey } }));
+      if (!signal?.aborted) window.dispatchEvent(new window.CustomEvent(TARGET_PREFLIGHT_LEGACY_EVENT, { detail: { targetKey: capture.targetKey } }));
     } catch { /* non-browser */ }
     return null;
   } catch {
@@ -445,7 +444,6 @@ export async function targetFetch(
     return targetChangedResponse();
   }
   const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
-  const mutation = method !== "GET" && method !== "HEAD";
   const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
   if (capture.transport === "relay") {
     // The capture names the target; the live target names the negotiated capability. A
@@ -454,8 +452,10 @@ export async function targetFetch(
     const negotiated = ensureTargets().relayTargetCheck;
     if (negotiated === "expected-target-v1") {
       headers.set(EXPECTED_TARGET_HEADER, capture.origin);
-    } else if (mutation) {
-      const refusal = await legacyRelayPreflight(capture);
+    } else if (method !== "GET" && method !== "HEAD") {
+      const signal = init?.signal === undefined && input instanceof Request ? input.signal : init?.signal;
+      const refusal = await legacyRelayPreflight(capture, signal);
+      signal?.throwIfAborted();
       if (refusal) return refusal;
       if (!targetCaptureMatches(capture)) return targetChangedResponse();
     }

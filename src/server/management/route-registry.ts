@@ -210,6 +210,9 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "GET", path: "/api/combos", module: "server/management/combo-read-routes", mutates: false },
   { method: "PUT", path: "/api/combos", module: "server/management/combo-write-routes", mechanism: "path-constant", mutates: true },
   { method: "POST", path: "/api/combos/verify", module: "server/management/combo-verify-routes", mutates: true, exempt: { reason: "gui-only", why: "Settles dashboard writes whose outcome is unknown. A CLI write carries no fence, and the CLI reports its own result." } },
+  // server/management/reply-label-routes
+  { method: "GET", path: "/api/combo-reply-labels", module: "server/management/reply-label-routes", mutates: false, mechanism: "path-constant", exempt: { reason: "gui-only", why: "The Combos page displays the effective dashboard reply label preference." } },
+  { method: "PUT", path: "/api/combo-reply-labels", module: "server/management/reply-label-routes", mutates: true, mechanism: "path-constant", exempt: { reason: "gui-only", why: "Only a dashboard session may opt in or apply its language to reply labels." } },
   // server/management/combo-suggestion-routes
   { method: "GET", path: "/api/combo-suggestions", module: "server/management/combo-suggestion-routes", mutates: false, exempt: { reason: "gui-only", why: "Combo suggestions exist only on the dashboard's Combos page; the CLI has no suggestion view to filter." } },
   { method: "PUT", path: "/api/combo-suggestions", module: "server/management/combo-suggestion-routes", mutates: true, exempt: { reason: "gui-only", why: "Combo suggestions exist only on the dashboard's Combos page; the CLI has no suggestion view to filter." } },
