@@ -27,6 +27,7 @@ export interface OcxDbBackupOptions {
   readonly backupDir?: string;
   readonly fromVersion: number;
   readonly toVersion: number;
+  readonly reason?: string;
   readonly nowUnixMs?: number;
   readonly afterVacuumHook?: (stagedPath: string) => void;
 }
@@ -37,10 +38,11 @@ export interface OcxDbBackupReceipt {
   readonly byteLen: number;
   readonly fromVersion: number;
   readonly toVersion: number;
+  readonly reason: string | null;
   readonly quickCheckOk: boolean;
 }
 
-function formatBackupTimestamp(unixMs: number): string {
+export function formatBackupTimestamp(unixMs: number): string {
   const date = new Date(Math.max(0, unixMs));
   const y = String(date.getUTCFullYear()).padStart(4, "0");
   const mo = String(date.getUTCMonth() + 1).padStart(2, "0");
@@ -52,7 +54,7 @@ function formatBackupTimestamp(unixMs: number): string {
   return `${y}${mo}${d}T${h}${mi}${s}-${ms}Z`;
 }
 
-function syncFilePath(path: string): void {
+export function syncFilePath(path: string): void {
   // Windows FlushFileBuffers requires GENERIC_WRITE, so open read+write for fsync.
   const fd = openSync(path, "r+");
   try {
@@ -62,7 +64,7 @@ function syncFilePath(path: string): void {
   }
 }
 
-function syncDirectoryPath(path: string): void {
+export function syncDirectoryPath(path: string): void {
   if (process.platform === "win32") return;
   const fd = openSync(path, "r");
   try {
@@ -72,7 +74,7 @@ function syncDirectoryPath(path: string): void {
   }
 }
 
-function verifyStagedBackup(
+export function verifyStagedBackup(
   stagedPath: string,
   expectedUserVersion: number,
   expectedApplicationId: number,
@@ -100,26 +102,57 @@ function verifyStagedBackup(
   });
 }
 
-export function createVerifiedOcxDbBackup(
-  handle: OcxDbHandle,
-  options: OcxDbBackupOptions,
-): OcxDbBackupReceipt {
-  const backupDir = options.backupDir ?? handle.backupDir;
+export function sanitizeBackupReason(reason: string | undefined): string | null {
+  if (reason === undefined) return null;
+  const cleaned = reason
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+  if (!cleaned) {
+    throw new OcxDbBackupError(`invalid backup reason: ${JSON.stringify(reason)}`);
+  }
+  return cleaned;
+}
+
+export function ensurePrivateBackupDir(backupDir: string): void {
   try {
+    const parent = join(backupDir, "..");
+    const parentInfo = lstatSync(parent, { throwIfNoEntry: false });
+    if (parentInfo?.isSymbolicLink()) {
+      throw new OcxDbBackupError("refusing symbolic link at backup parent directory");
+    }
     const existing = lstatSync(backupDir, { throwIfNoEntry: false });
     if (existing?.isSymbolicLink()) {
       throw new OcxDbBackupError("refusing symbolic link at backup directory");
     }
     mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+    const after = lstatSync(backupDir);
+    if (after.isSymbolicLink() || !after.isDirectory()) {
+      throw new OcxDbBackupError("refusing non-directory or symbolic link at backup directory");
+    }
     if (process.platform !== "win32") chmodSync(backupDir, 0o700);
   } catch (error) {
     if (error instanceof OcxDbBackupError) throw error;
     throw new OcxDbBackupError(`cannot create backup directory: ${String(error)}`);
   }
+}
+
+export function createVerifiedOcxDbBackup(
+  handle: OcxDbHandle,
+  options: OcxDbBackupOptions,
+): OcxDbBackupReceipt {
+  const backupDir = options.backupDir ?? handle.backupDir;
+  ensurePrivateBackupDir(backupDir);
+  const reason = sanitizeBackupReason(options.reason);
 
   backupSequence += 1;
   const stamp = formatBackupTimestamp(options.nowUnixMs ?? Date.now());
-  const stem = `ocx.v${options.fromVersion}-to-v${options.toVersion}.${stamp}.${process.pid}.${backupSequence}`;
+  const stem = reason
+    ? `ocx.${reason}.v${options.fromVersion}.${stamp}.${process.pid}.${backupSequence}`
+    : `ocx.v${options.fromVersion}-to-v${options.toVersion}.${stamp}.${process.pid}.${backupSequence}`;
   const stagedPath = join(backupDir, `.${stem}.sqlite.tmp`);
   const finalPath = join(backupDir, `${stem}.sqlite`);
 
@@ -142,6 +175,7 @@ export function createVerifiedOcxDbBackup(
       byteLen,
       fromVersion: options.fromVersion,
       toVersion: options.toVersion,
+      reason,
       quickCheckOk: true,
     };
   } catch (error) {

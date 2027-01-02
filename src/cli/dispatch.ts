@@ -180,13 +180,8 @@ const commandRunners: Record<string, CommandRunner> = {
     // approval-bound form answers with its summary's code; plain stop keeps its contract.
     return parsed.approval ? (outcome?.summary.exitCode ?? 1) : Number(process.exitCode ?? 0);
   },
-  resolve: async deps => {
-    // Same fail-closed shape as `ready`: parseCliHead pre-parsed the verb before any
-    // preflight side effect, so a missing resolveArgs means dispatch diverged. Refuse
-    // with code 64 and perform NO I/O.
-    if (!deps.head.resolveArgs) return 64;
-    return await deps.handleResolve(deps.head.resolveArgs);
-  },
+  resolve: async deps => (deps.head.resolveArgs ? await deps.handleResolve(deps.head.resolveArgs) : 64),
+  db: async deps => (await import("./db")).runDbCommand(deps.args.slice(1)),
   batch: async deps => (await import("./openai-batch")).handleOpenAiBatchCommand(deps.args.slice(1)),
   media: async deps => (await import("./media-mcp")).runMediaMcp(deps.args.slice(1)),
   message: async deps => (await import("./message-command")).runMessageCommand(deps.args.slice(1)),

@@ -12,11 +12,35 @@ use sha2::{Digest, Sha256};
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub fn ensure_private_dir(path: &Path) -> io::Result<()> {
+    ensure_not_symlink(path)?;
     fs::create_dir_all(path)?;
+    let meta = fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "refusing non-directory or symbolic link at storage directory",
+        ));
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+pub fn ensure_no_symlink_components(root: &Path, target: &Path) -> io::Result<()> {
+    ensure_not_symlink(root)?;
+    let rel = target.strip_prefix(root).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "storage path escapes root directory",
+        )
+    })?;
+    let mut current = root.to_path_buf();
+    for component in rel.components() {
+        current.push(component);
+        ensure_not_symlink(&current)?;
     }
     Ok(())
 }

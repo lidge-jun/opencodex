@@ -528,4 +528,14 @@ export const CAPABILITIES: readonly Capability[] = [
       text("--feature", "Request feature key to judge; repeatable or comma-separated."), jsonFlag("Emit the ProtocolPlanV1 preview.")],
     details: ["A read-only POST: nothing is sent upstream, no combo state advances and the input is not logged."],
     usage: "ocx api explain --model <id> --inbound <responses|chat|messages> [--feature <key>[,<key>]]... [--json]" }),
+
+  capability("db", "Inspect, verify, back up, restore, phase-manage, and export the unified ocx.db state store.", {
+    mutates: true, json: "envelope",
+    flags: [text("--reason", "Backup reason slug for `db backup`."), text("--for", "Target OpenCodex version for `db export`."),
+      text("--contract", "Optional path to target update-contract.json for `db export`."),
+      toggle("--dry-run", "Validate compatibility and render export checksums without writing files or changing phases."),
+      toggle("--force", "Bypass adjacent-step phase transition guard in `db phase`."), jsonFlag()],
+    details: ["Local operations against OPENCODEX_HOME without requiring a running proxy; status and verify are read-only.",
+      "Credential stores are refused so secrets never enter ocx.db, WAL, or backups; restore saves a pre-restore snapshot and marks outbox dirty."],
+    usage: "ocx db <status|verify|backup [--reason <name>]|restore <backup>|phase <store> <legacy|shadow|db|db_only> [--force]|export --for <version> [--contract <path>] [--dry-run]> [--json]" }),
 ];

@@ -32,6 +32,10 @@ pub fn ocx_db_backup_dir(home: &Path) -> PathBuf {
     home.join("backups").join("db")
 }
 
+pub fn ocx_db_conflicts_dir(home: &Path) -> PathBuf {
+    home.join("backups").join("conflicts")
+}
+
 pub fn wal_path(db_path: &Path) -> PathBuf {
     append_suffix(db_path, "-wal")
 }
