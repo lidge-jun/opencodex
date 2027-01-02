@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { featureDisabled, resetFeatureKillSwitchesForTests } from "../features/kill-switches";
+import type { OcxProviderCost, OcxUsage } from "../types/request";
 import {
   OCX_CORE_ABI_VERSION,
   createOcxCoreFallbackBridge,
@@ -10,6 +11,7 @@ import {
   type OcxCoreBackend,
   type OcxCoreBridge,
 } from "./ocx-wasm-bridge";
+import type { WasmCost4, WasmCostBreakdown, WasmCostTokens, WasmUsageTokenCounts } from "./ocx-wasm-contract";
 
 export const OCX_WASM_BRAIN_ENV = "OCX_WASM_BRAIN";
 export const OCX_WASM_BRAIN_REQUIRE_ENV = "OCX_WASM_BRAIN_REQUIRE";
@@ -194,6 +196,112 @@ export function inspectBodyReplayVetoWithBrain(
     return response.data.veto;
   } catch {
     return null;
+  }
+}
+
+function allFiniteNumbers(values: ReadonlyArray<number | undefined>): boolean {
+  return values.every(v => v === undefined || (typeof v === "number" && Number.isFinite(v)));
+}
+
+export function normalizeCostTokensWithBrain(
+  usage: OcxUsage,
+  env: NodeJS.ProcessEnv = process.env,
+): { input: number; output: number; cacheRead: number; cacheWrite: number; cacheWrite1h?: number } | null | undefined {
+  if (!isOcxWasmBrainEnabled(env)) return undefined;
+  const nums = [
+    usage.inputTokens, usage.outputTokens, usage.cachedInputTokens, usage.cacheReadInputTokens,
+    usage.cacheCreationInputTokens, usage.cacheCreation1hInputTokens,
+  ];
+  if (!allFiniteNumbers(nums)) return undefined;
+  const wire: WasmUsageTokenCounts = {
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    ...(typeof usage.cachedInputTokens === "number" ? { cachedInputTokens: usage.cachedInputTokens } : {}),
+    ...(typeof usage.cacheReadInputTokens === "number" ? { cacheReadInputTokens: usage.cacheReadInputTokens } : {}),
+    ...(typeof usage.cacheCreationInputTokens === "number" ? { cacheCreationInputTokens: usage.cacheCreationInputTokens } : {}),
+    ...(typeof usage.cacheCreation1hInputTokens === "number" ? { cacheCreation1hInputTokens: usage.cacheCreation1hInputTokens } : {}),
+  };
+  try {
+    const res = getOcxCoreBrain(env).calculateUsageCost({ usageStatus: "reported", usage: wire });
+    if (!res.ok || !res.data) return undefined;
+    const t = res.data.tokens;
+    if (!t) return null;
+    return {
+      input: t.input, output: t.output, cacheRead: t.cacheRead, cacheWrite: t.cacheWrite,
+      ...(t.cacheWrite1h !== undefined ? { cacheWrite1h: t.cacheWrite1h } : {}),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+export function calculateCostWithBrain(
+  tokens: WasmCostTokens,
+  cost4: WasmCost4,
+  env: NodeJS.ProcessEnv = process.env,
+): Pick<WasmCostBreakdown, "input" | "output" | "cacheRead" | "cacheWrite" | "total"> | null {
+  if (!isOcxWasmBrainEnabled(env)) return null;
+  if (!allFiniteNumbers([
+    tokens.input, tokens.output, tokens.cacheRead, tokens.cacheWrite, tokens.cacheWrite1h,
+    cost4.input, cost4.output, cost4.cacheRead, cost4.cacheWrite,
+  ])) return null;
+  try {
+    const res = getOcxCoreBrain(env).calculateUsageCost({
+      usageStatus: "reported",
+      tokens: {
+        input: tokens.input, output: tokens.output, cacheRead: tokens.cacheRead, cacheWrite: tokens.cacheWrite,
+        ...(tokens.cacheWrite1h !== undefined ? { cacheWrite1h: tokens.cacheWrite1h } : {}),
+      },
+      cost4,
+    });
+    if (!res.ok || !res.data?.priced || !res.data.cost) return null;
+    const { input, output, cacheRead, cacheWrite, total } = res.data.cost;
+    return { input, output, cacheRead, cacheWrite, total };
+  } catch {
+    return null;
+  }
+}
+
+export function sumProviderCostsWithBrain(
+  readings: readonly (OcxProviderCost | undefined)[],
+  env: NodeJS.ProcessEnv = process.env,
+): OcxProviderCost | null | undefined {
+  if (!isOcxWasmBrainEnabled(env)) return undefined;
+  const wire: Array<WasmCost4 | null> = [];
+  for (const r of readings) {
+    if (r === undefined || r === null) { wire.push(null); continue; }
+    if (typeof r !== "object" || Array.isArray(r)) return undefined;
+    if (!allFiniteNumbers([r.input, r.output, r.cacheRead, r.cacheWrite])) return undefined;
+    wire.push({ input: r.input, output: r.output, cacheRead: r.cacheRead, cacheWrite: r.cacheWrite });
+  }
+  try {
+    const res = getOcxCoreBrain(env).sumProviderCosts({ readings: wire });
+    if (!res.ok || !res.data) return undefined;
+    return res.data.cost ?? null;
+  } catch {
+    return undefined;
+  }
+}
+
+export function calculateCacheHitRateWithBrain(
+  cacheObserved: boolean,
+  observedInputTokens: number,
+  cacheReadTokens: number,
+  env: NodeJS.ProcessEnv = process.env,
+): number | null | undefined {
+  if (!isOcxWasmBrainEnabled(env)) return undefined;
+  if (!allFiniteNumbers([observedInputTokens, cacheReadTokens])) return undefined;
+  try {
+    const res = getOcxCoreBrain(env).calculateUsageCost({
+      usageStatus: "unreported",
+      cacheObserved,
+      observedInputTokens,
+      cacheReadTokens,
+    });
+    if (!res.ok || !res.data) return undefined;
+    return res.data.cacheHitRate ?? null;
+  } catch {
+    return undefined;
   }
 }
 
