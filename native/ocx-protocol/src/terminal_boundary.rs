@@ -9,10 +9,13 @@
 
 use std::borrow::Cow;
 
+use crate::commit_gate::completion_has_embedded_error;
 use crate::frame_buffer::{SseFrame, SseFrameBuffer, SseFrameError};
-use crate::json_lite::sse_data_payload;
-use crate::json_terminal_scan::{CyberPolicyMatch, scan_terminal_json};
-use crate::json_veto_scan::{scan_canonical_replay_verdict, scan_replay_refusal_code};
+use crate::json_lite::{JsonValue, event_fields, project_event};
+use crate::json_terminal_scan::{CyberPolicyMatch, terminal_fields};
+use crate::turn_state::canonical_verdict;
+use crate::{EventObservation, ObservedFrame};
+
 use crate::terminal_format::{
     format_replay_refusal_block, is_bare_done_block, policy_terminal_block,
     resolve_explicit_veto_class, tail_frame,
@@ -119,14 +122,25 @@ impl TerminalBoundary {
     }
 
     pub fn feed(&mut self, chunk: &[u8]) -> Result<Vec<SseFrame>, SseFrameError> {
+        self.feed_observed(chunk).map(raw_frames)
+    }
+
+    pub fn feed_observed(&mut self, chunk: &[u8]) -> Result<Vec<ObservedFrame>, SseFrameError> {
         if self.disposed || self.terminal_seen.is_some() || chunk.is_empty() {
             return Ok(Vec::new());
         }
-        let initial_typed_bare = self.typed_bare_seen;
-        let frames = self.framer.feed_with_terminal_pred(chunk, |batch| {
-            batch_has_accepted_terminal(batch, initial_typed_bare)
-        })?;
-        Ok(self.process_frames(frames))
+        match self.framer.feed_batch(chunk) {
+            Ok(frames) => Ok(self.process_frames(frames)),
+            Err((frames, error)) => {
+                let mut recovery = self.clone();
+                let out = recovery.process_frames(frames);
+                if recovery.terminal_seen.is_none() {
+                    return Err(error);
+                }
+                *self = recovery;
+                Ok(out)
+            }
+        }
     }
 
     /// Settle the stream on clean upstream EOF.
@@ -135,6 +149,13 @@ impl TerminalBoundary {
     /// `[DONE]` sentinel if a terminal was seen without one, and reports
     /// `Complete` vs `IncompleteEof`.
     pub fn finish_eof(&mut self) -> Result<(Vec<SseFrame>, BoundaryClose), SseFrameError> {
+        self.finish_observed()
+            .map(|(frames, close)| (raw_frames(frames), close))
+    }
+
+    pub fn finish_observed(
+        &mut self,
+    ) -> Result<(Vec<ObservedFrame>, BoundaryClose), SseFrameError> {
         let mut out = Vec::new();
         if !self.disposed && self.terminal_seen.is_none() {
             let tail = self.framer.finish()?;
@@ -174,15 +195,24 @@ impl TerminalBoundary {
     /// and settles `Complete`; otherwise disposes retained bytes and reports
     /// `MidStreamReset`.
     pub fn on_mid_stream_reset(&mut self) -> (Vec<SseFrame>, BoundaryClose) {
+        let (frames, close) = self.reset_observed();
+        (raw_frames(frames), close)
+    }
+
+    pub fn reset_observed(&mut self) -> (Vec<ObservedFrame>, BoundaryClose) {
         let mut out = Vec::new();
         let had_partial_bytes = self.framer.pending_bytes() > 0;
         if !self.disposed
             && self.terminal_seen.is_none()
             && let Ok(tail) = self.framer.finish()
             && !tail.is_empty()
-            && self.tail_is_terminal(&tail)
         {
-            out = self.process_frames(vec![tail_frame(tail)]);
+            let mut recovery = self.clone();
+            let frames = recovery.process_frames(vec![tail_frame(tail)]);
+            if recovery.terminal_seen.is_some() {
+                *self = recovery;
+                out = frames;
+            }
         }
         if let Some(terminal) = self.terminal_seen {
             self.disposed = true;
@@ -206,32 +236,24 @@ impl TerminalBoundary {
         )
     }
 
-    fn tail_is_terminal(&self, block: &[u8]) -> bool {
-        let text = decode_block_for_classification(block);
-        let Some(payload) = sse_data_payload(&text) else {
-            return false;
-        };
-        matches!(
-            classify_boundary_payload(&payload, self.typed_bare_seen),
-            PayloadOutcome::Terminal(_)
-        )
-    }
-
-    fn emit_done_if_needed(&mut self, out: &mut Vec<SseFrame>) -> bool {
+    fn emit_done_if_needed(&mut self, out: &mut Vec<ObservedFrame>) -> bool {
         if self.done_emitted {
             return false;
         }
         self.done_emitted = true;
         self.pending_done = None;
-        out.push(SseFrame {
-            block: b"data: [DONE]".to_vec(),
-            delimiter: b"\n\n",
-            continuation: false,
-        });
+        out.push(
+            SseFrame {
+                block: b"data: [DONE]".to_vec(),
+                delimiter: b"\n\n",
+                continuation: false,
+            }
+            .into(),
+        );
         true
     }
 
-    fn process_frames(&mut self, frames: Vec<SseFrame>) -> Vec<SseFrame> {
+    fn process_frames(&mut self, frames: Vec<SseFrame>) -> Vec<ObservedFrame> {
         if self.disposed || self.terminal_seen.is_some() || frames.is_empty() {
             return Vec::new();
         }
@@ -241,12 +263,12 @@ impl TerminalBoundary {
         for mut frame in frames {
             if frame.continuation {
                 if !terminal_in_batch {
-                    out.push(frame);
+                    out.push(frame.into());
                 }
                 continue;
             }
             let text = decode_block_for_classification(&frame.block);
-            let payload = sse_data_payload(&text);
+            let (name, payload) = event_fields(&text);
             let is_done = payload.as_deref() == Some("[DONE]");
             if terminal_in_batch && !is_done {
                 continue;
@@ -265,7 +287,7 @@ impl TerminalBoundary {
                 };
                 if terminal_in_batch {
                     if !self.done_emitted {
-                        out.push(normalized);
+                        out.push(normalized.into());
                         self.done_emitted = true;
                     }
                 } else if self.pending_done.is_none() {
@@ -274,11 +296,16 @@ impl TerminalBoundary {
                 continue;
             }
 
-            let outcome = payload
-                .as_deref()
-                .map(|p| classify_boundary_payload(p, self.typed_bare_seen))
+            let projection = payload.as_deref().and_then(project_event);
+            let outcome = projection
+                .as_ref()
+                .map(|p| classify_boundary_payload(&p.value, self.typed_bare_seen))
                 .unwrap_or(PayloadOutcome::Forward { typed_bare: false });
-
+            let named_without_data = name.is_some() && payload.is_none();
+            let event = payload
+                .as_deref()
+                .filter(|s| s.trim() != "[DONE]")
+                .map(|_| EventObservation::new(name, projection.as_ref()));
             match outcome {
                 PayloadOutcome::DropUntypedBare => continue,
                 PayloadOutcome::Forward { typed_bare } => {
@@ -286,17 +313,33 @@ impl TerminalBoundary {
                         self.typed_bare_seen = true;
                     }
                     self.had_frames = true;
-                    out.push(frame);
+                    out.push(ObservedFrame {
+                        frame,
+                        event,
+                        terminal: None,
+                        named_without_data,
+                    });
                 }
                 PayloadOutcome::Terminal(matched) => {
+                    let mut event = event.expect("terminal payload");
+
                     match matched {
                         TerminalMatch::PolicyError {
                             ref policy,
                             untyped,
                         } => {
-                            let raw_payload = payload.as_deref().unwrap_or("");
-                            frame.block =
-                                policy_terminal_block(policy, untyped, raw_payload, &text);
+                            let ty = if untyped {
+                                "cyber_policy"
+                            } else {
+                                &policy.error_type
+                            };
+                            let source = projection.as_ref().expect("policy payload");
+                            event.rewrite_failure(
+                                ty,
+                                Some("cyber_policy"),
+                                (!untyped).then_some(&source.value),
+                            );
+                            frame.block = policy_terminal_block(policy, untyped, source, &text);
                         }
                         TerminalMatch::ReplayRefusal {
                             refusal_code,
@@ -304,6 +347,7 @@ impl TerminalBoundary {
                             ref explicit_code,
                         } => {
                             frame.block = format_replay_refusal_block(
+                                &mut event,
                                 refusal_code,
                                 explicit_error_type.as_deref(),
                                 explicit_code.as_deref(),
@@ -312,13 +356,18 @@ impl TerminalBoundary {
                         TerminalMatch::Standard(_) => {}
                     }
                     self.had_frames = true;
-                    out.push(frame);
+                    out.push(ObservedFrame {
+                        frame,
+                        event: Some(event),
+                        terminal: Some(matched.kind()),
+                        named_without_data: false,
+                    });
                     terminal_in_batch = true;
                     self.terminal_seen = Some(matched.kind());
                     if let Some(done_frame) = self.pending_done.take()
                         && !self.done_emitted
                     {
-                        out.push(done_frame);
+                        out.push(done_frame.into());
                         self.done_emitted = true;
                     }
                 }
@@ -369,35 +418,14 @@ enum PayloadOutcome {
     Terminal(TerminalMatch),
 }
 
-/// Ordered batch-level terminal predicate mirroring [`TerminalBoundary::process_frames`]
-/// so overflow recovery uses the boundary's live `typed_bare_seen` state.
-fn batch_has_accepted_terminal(frames: &[SseFrame], mut typed_bare_seen: bool) -> bool {
-    for frame in frames {
-        if frame.continuation {
-            continue;
-        }
-        let text = decode_block_for_classification(&frame.block);
-        let Some(payload) = sse_data_payload(&text) else {
-            continue;
-        };
-        match classify_boundary_payload(&payload, typed_bare_seen) {
-            PayloadOutcome::Terminal(_) => return true,
-            PayloadOutcome::Forward { typed_bare: true } => typed_bare_seen = true,
-            PayloadOutcome::Forward { typed_bare: false } | PayloadOutcome::DropUntypedBare => {}
-        }
-    }
-    false
+fn raw_frames(frames: Vec<ObservedFrame>) -> Vec<SseFrame> {
+    frames.into_iter().map(|f| f.frame).collect()
 }
 
 /// Matches `terminalStatusFromParsed`, `reduceBareUpstreamEvidence`, and
 /// `isPolicyRewriteType` in `src/server/relay.ts:390-418, 853-868`.
-fn classify_boundary_payload(payload: &str, typed_bare_seen: bool) -> PayloadOutcome {
-    if payload == "[DONE]" {
-        return PayloadOutcome::Forward { typed_bare: false };
-    }
-    let Some(scanned) = scan_terminal_json(payload) else {
-        return PayloadOutcome::Forward { typed_bare: false };
-    };
+fn classify_boundary_payload(payload: &JsonValue, typed_bare_seen: bool) -> PayloadOutcome {
+    let scanned = terminal_fields(payload);
     if scanned.is_untyped_bare_error {
         // Replay-refusal projection takes precedence over DropUntypedBare and over
         // earlier typed bare evidence (`bare-upstream-error.ts:211`, `relay.ts:390-418`).
@@ -423,7 +451,7 @@ fn classify_boundary_payload(payload: &str, typed_bare_seen: bool) -> PayloadOut
     }
     match scanned.event_type.as_deref() {
         Some("response.completed") => {
-            if scanned.has_completion_error || scan_replay_refusal_code(payload) {
+            if completion_has_embedded_error(payload) {
                 PayloadOutcome::Terminal(TerminalMatch::Standard(TerminalKind::Failed))
             } else {
                 PayloadOutcome::Terminal(TerminalMatch::Standard(TerminalKind::Completed))
@@ -471,13 +499,13 @@ fn classify_boundary_payload(payload: &str, typed_bare_seen: bool) -> PayloadOut
 }
 
 fn replay_refusal_outcome(
-    payload: &str,
+    payload: &JsonValue,
     is_policy: bool,
     bare_type: Option<String>,
     bare_code: Option<String>,
     bare_message: Option<&str>,
 ) -> Option<PayloadOutcome> {
-    let verdict = scan_canonical_replay_verdict(payload)?;
+    let verdict = canonical_verdict(payload);
     if !verdict.is_vetoed() {
         return None;
     }
@@ -492,11 +520,12 @@ fn replay_refusal_outcome(
 
 pub(crate) fn is_responses_terminal_block(block: &[u8]) -> bool {
     let text = decode_block_for_classification(block);
-    let Some(payload) = sse_data_payload(&text) else {
+    let (_, data) = event_fields(&text);
+    let Some(payload) = data.as_deref().and_then(project_event) else {
         return false;
     };
     matches!(
-        classify_boundary_payload(&payload, false),
+        classify_boundary_payload(&payload.value, false),
         PayloadOutcome::Terminal(_)
     )
 }
@@ -504,6 +533,154 @@ pub(crate) fn is_responses_terminal_block(block: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{BoundaryClose, TerminalBoundary, TerminalKind};
+
+    #[test]
+    fn one_json_pass_per_event_including_rewrites_overflow_and_reset() {
+        use crate::json_cursor::PARSES;
+        for (payload, expected) in [
+            (
+                r#"{"type":"response.completed","response":{"usage":{"input_tokens":8}}}"#,
+                TerminalKind::Completed,
+            ),
+            (
+                r#"{"type":"error","retryable":false}"#,
+                TerminalKind::Failed,
+            ),
+            (
+                r#"{"type":"response.incomplete","code":"cyber_policy"}"#,
+                TerminalKind::Failed,
+            ),
+        ] {
+            for reset in [true, false] {
+                let mut b = TerminalBoundary::try_with_limits(4096, 1).unwrap();
+                PARSES.set(0);
+                let wire = format!("data: {payload}");
+                let frames = if reset {
+                    assert!(b.feed(wire.as_bytes()).unwrap().is_empty());
+                    b.on_mid_stream_reset().0
+                } else {
+                    b.feed(format!("{wire}\r\n\r\ndata: excess\n\n").as_bytes())
+                        .unwrap()
+                };
+                assert_eq!(b.terminal_seen(), Some(expected));
+                assert_eq!(
+                    frames[0].delimiter,
+                    if reset {
+                        &b"\n\n"[..]
+                    } else {
+                        &b"\r\n\r\n"[..]
+                    }
+                );
+                assert_eq!(PARSES.get(), 1, "{wire} reset={reset}");
+            }
+        }
+    }
+
+    #[test]
+    fn split_frames_keep_their_bytes_and_share_evidence_with_the_turn() {
+        use crate::{TurnCoordinatorState, json_cursor::PARSES};
+        let first = "\u{feff}event: error\r\ndata: {\"type\":\"error\",\r\ndata: \"status\":503,\"message\":\"바쁨\",\"usage\":{\"input_tokens\":11}}\r\n\r\n";
+        let second = "event: error\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"total_tokens\":9,\"total_tokens\":13}},\"details\":[{\"retryable\":false}]}\n\n";
+        let wire = format!(": hello\n\n{first}{second}data: [DONE]\n\ndata: trailing\n\n");
+        for step in [1, 7, wire.len()] {
+            PARSES.set(0);
+            let mut b = TerminalBoundary::new();
+            let mut frames = Vec::new();
+            for part in wire.as_bytes().chunks(step) {
+                frames.extend(b.feed_observed(part).unwrap());
+            }
+            frames.extend(b.finish_observed().unwrap().0);
+            let bytes: Vec<_> = frames
+                .iter()
+                .flat_map(|f| f.frame.block.iter().chain(f.frame.delimiter))
+                .copied()
+                .collect();
+            assert_eq!(
+                bytes,
+                format!(": hello\n\n{first}{second}data: [DONE]\n\n").as_bytes()
+            );
+            let events: Vec<_> = frames.iter().filter_map(|f| f.event.as_ref()).collect();
+            assert_eq!(events.len(), 2);
+            assert!(events[0].error.as_ref().unwrap().bare);
+            assert_eq!(events[0].error.as_ref().unwrap().status, Some(503));
+            assert_eq!(events[0].usage.as_ref().unwrap().input, 11);
+            assert!(events[1].error.is_none());
+            assert!(events[1].body_veto);
+            assert_eq!(events[1].usage.as_ref().unwrap().total, Some(13));
+            let mut coord = TurnCoordinatorState::new();
+            coord.observe_event(events[1], second.len());
+            assert!(!coord.can_replay());
+            assert_eq!(
+                frames.iter().filter_map(|f| f.terminal).collect::<Vec<_>>(),
+                [TerminalKind::Completed]
+            );
+            assert_eq!(PARSES.get(), 2);
+        }
+    }
+
+    #[test]
+    fn observation_matches_replay_gate_even_when_output_is_skipped() {
+        use crate::{TurnCoordinatorState, json_cursor::PARSES};
+        for padding in [
+            "[]".to_owned(),
+            format!("[{}0]", "0,".repeat(17_000)),
+            format!("{}0{}", "[".repeat(70), "]".repeat(70)),
+        ] {
+            for fields in [
+                r#""type":"codex.rate_limits""#,
+                r#""type":"response.failed","error":{"cause":{"details":[{"retryable":false}]}}"#,
+                r#""type":"response.output_text.delta","delta":"hello""#,
+                r#""type":"response.completed","response":{"usage":{"output_tokens":7}}"#,
+            ] {
+                let data = format!("{{{fields},\"padding\":{padding}}}");
+                let wire = format!("data: {data}\n\n");
+                let mut expected = TurnCoordinatorState::new();
+                let decision = expected.observe_sse_event(None, &data, wire.len());
+                PARSES.set(0);
+                let frame = TerminalBoundary::new()
+                    .feed_observed(wire.as_bytes())
+                    .unwrap()
+                    .remove(0);
+                let mut actual = TurnCoordinatorState::new();
+                let event = frame.event.unwrap();
+                assert_eq!(actual.observe_event(&event, wire.len()), decision);
+                assert_eq!(actual.seal(), expected.seal());
+                if frame.terminal == Some(TerminalKind::Completed) {
+                    assert_eq!(event.usage.unwrap().output, 7);
+                }
+                assert_eq!(PARSES.get(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn observed_frames_respect_default_size_and_batch_limits() {
+        use crate::{DEFAULT_MAX_SSE_FRAME_BYTES as LIMIT, SseFrameError, json_cursor::PARSES};
+        let mut input = br#"data: {"type":"response.output_text.delta","delta":""#.to_vec();
+        input.resize(LIMIT - 2, b'x');
+        input.extend_from_slice(b"\"}\r\n\r\n");
+        let mut b = TerminalBoundary::new();
+        PARSES.set(0);
+        for chunk in input[..LIMIT].chunks(8191) {
+            assert!(b.feed_observed(chunk).unwrap().is_empty());
+        }
+        let frame = b.feed_observed(&input[LIMIT..]).unwrap().remove(0);
+        assert_eq!(frame.frame.block, &input[..LIMIT]);
+        assert!(frame.event.unwrap().semantic_output);
+        assert_eq!(PARSES.get(), 1);
+        assert!(matches!(b.feed_observed(&input[..LIMIT]), Ok(v) if v.is_empty()));
+        assert!(matches!(
+            b.feed_observed(b"x\n\n"),
+            Err(SseFrameError::FrameTooLarge { .. })
+        ));
+        let batch = b": ping\n\n".repeat(4096);
+        let mut b = TerminalBoundary::new();
+        assert_eq!(b.feed_observed(&batch).unwrap().len(), 4096);
+        assert!(matches!(
+            b.feed_observed(&[&batch[..], b": ping\n\n"].concat()),
+            Err(SseFrameError::FrameCountLimit { .. })
+        ));
+    }
 
     #[test]
     fn drops_post_terminal_and_normalizes_single_done() {

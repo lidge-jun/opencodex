@@ -2,22 +2,6 @@
   "v": 1,
   "groups": [
     {
-      "id": "connection-reuse",
-      "reason": "ocx-host opens a new connection for every provider request. It has to reuse open ones, as the TypeScript engine does.",
-      "owner": "@lidge-jun",
-      "expires": "2027-02-15",
-      "differences": [
-        "R03 up.request|/upstream/dispatches/1/connection|19|0|value ts=09e69308dd85 rust=6fac70fed44a",
-        "R05 up.request|/upstream/dispatches/1/connection|19|0|value ts=09e69308dd85 rust=6fac70fed44a",
-        "R08 up.request|/upstream/dispatches/1/connection|19|0|value ts=09e69308dd85 rust=6fac70fed44a",
-        "R08 up.request|/upstream/dispatches/2/connection|19|0|value ts=09e69308dd85 rust=9394f95b53fb",
-        "R08 up.request|/upstream/dispatches/3/connection|19|0|value ts=09e69308dd85 rust=ca010b7edd0b",
-        "R09 up.request|/upstream/dispatches/1/connection|19|0|value ts=09e69308dd85 rust=6fac70fed44a",
-        "R09 up.request|/upstream/dispatches/2/connection|19|0|value ts=09e69308dd85 rust=9394f95b53fb",
-        "R09 up.request|/upstream/dispatches/3/connection|19|0|value ts=09e69308dd85 rust=ca010b7edd0b"
-      ]
-    },
-    {
       "id": "request-headers",
       "reason": "ocx-host sends no User-Agent and no Accept-Encoding to the provider.",
       "owner": "@lidge-jun",

@@ -417,6 +417,57 @@ data: {"type":"response.failed","response":{"status":"failed","output":[],"error
 }
 
 #[tokio::test]
+async fn ambiguous_bare_errors_cannot_dispatch_the_next_target() {
+    const AMBIGUOUS: &[&[&[u8]]] = &[
+        &[b"event: response.output_text.delta\ndata: {\"type\":\"error\",\"status\":503,\"extra\":1e400}\n\n"],
+        &[b"event: error\ndata: {\"status\":503}\n\n"],
+    ];
+    for frames in AMBIGUOUS {
+        let home = TestHome::new("ambiguous_bare");
+        let hits = Arc::new(AtomicUsize::new(0));
+        let p1 = sse_upstream(Arc::default(), "", frames).await;
+        let p2 = sse_upstream(hits.clone(), "", &[BARE_OVERLOAD]).await;
+        let server = spawn_host(&home, make_host_config(p1, p2)).await;
+        let (status, body) = stream_turn(server.port()).await;
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.starts_with(frames[0]));
+        server.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn a_genuine_terminal_supersedes_provisional_overload_cooldown() {
+    let home = TestHome::new("superseded_overload");
+    let hits = Arc::new(AtomicUsize::new(0));
+    let p1 = sse_upstream(hits.clone(), "", &[BARE_OVERLOAD,
+        b"data: {\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}\n\n"
+    ]).await;
+    let server = spawn_host(&home, single_target_config(p1)).await;
+    for _ in 0..2 {
+        let (status, body) = stream_turn(server.port()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(String::from_utf8_lossy(&body).contains("max_output_tokens"));
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn policy_terminal_logs_only_status_surviving_the_rewrite() {
+    let home = TestHome::new("policy_status");
+    let p1 = sse_upstream(Arc::default(), "", &[
+        b"data: {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"code\":\"cyber_policy\",\"status\":503}}\n\n"
+    ]).await;
+    let server = spawn_host(&home, single_target_config(p1)).await;
+    let (_, body) = stream_turn(server.port()).await;
+    assert!(String::from_utf8_lossy(&body).contains("response.failed"));
+    let logs = get_admin_json(server.port(), "/api/logs").await;
+    assert_eq!(logs["logs"][0]["status"], 400);
+    server.shutdown().await;
+}
+
+#[tokio::test]
 async fn same_target_sse_retries_only_transient_statuses() {
     for (status, attempts) in [(429, 1), (507, 1), (529, 1), (503, 2)] {
         let home = TestHome::new("sse_retry");
@@ -426,7 +477,7 @@ async fn same_target_sse_retries_only_transient_statuses() {
             observed.fetch_add(1, Ordering::SeqCst);
             async move {
                 let frame = format!("event: error\ndata: {{\"type\":\"error\",\"status\":{status}}}\n\n");
-                let head = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n", frame.len());
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n", frame.len());
                 sock.write_all(head.as_bytes()).await.unwrap();
                 sock.write_all(frame.as_bytes()).await.unwrap();
             }

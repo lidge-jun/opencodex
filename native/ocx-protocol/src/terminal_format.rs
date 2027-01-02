@@ -4,10 +4,10 @@
 //! `projectNativeTerminalReplayVeto` (`src/server/responses/native-terminal-replay.ts:19-45`),
 //! and `ownedChatErrorPayload` (`src/lib/client-error-body.ts:7, 113-124`).
 
-use std::collections::HashMap;
+use crate::json_lite::{EventProjection, JsonValue};
 
 use crate::frame_buffer::SseFrame;
-use crate::json_cursor::JsonCursor;
+
 use crate::json_terminal_scan::{
     CYBER_POLICY_ERROR_CODE, CyberPolicyMatch, NON_REPLAYABLE_COMPLETION_MESSAGE,
     is_cyber_policy_message,
@@ -212,59 +212,6 @@ pub(crate) fn resolve_explicit_veto_class(
     (bare_type, bare_code)
 }
 
-/// Iteratively extract top-level `(decoded_key, raw_json_value_slice)` pairs
-/// from a JSON object with JS last-key-wins deduplication and NO depth/node cap.
-/// A key index keeps deduplication linear; `only` restricts collection to one key
-/// while still validating the whole object.
-fn extract_object_spans<'a>(src: &'a str, only: Option<&str>) -> Option<Vec<(String, &'a str)>> {
-    let mut cursor = JsonCursor::new(src);
-    cursor.skip_ws();
-    if cursor.peek() != Some(b'{') {
-        return None;
-    }
-    cursor.advance();
-    cursor.skip_ws();
-    let mut entries: Vec<(String, &str)> = Vec::new();
-    let mut index: HashMap<String, usize> = HashMap::new();
-    if cursor.peek() == Some(b'}') {
-        cursor.advance();
-        cursor.skip_ws();
-        return cursor.is_eof().then_some(entries);
-    }
-    loop {
-        cursor.skip_ws();
-        let key = cursor.parse_string()?;
-        cursor.skip_ws();
-        if cursor.peek() != Some(b':') {
-            return None;
-        }
-        cursor.advance();
-        cursor.skip_ws();
-        let val_start = cursor.pos();
-        cursor.skip_value()?;
-        let val_end = cursor.pos();
-        let raw_val = &src[val_start..val_end];
-        if only.is_some_and(|wanted| wanted != key) {
-            // Not collected; the value was still validated above.
-        } else if let Some(&slot) = index.get(&key) {
-            entries[slot].1 = raw_val;
-        } else {
-            index.insert(key.clone(), entries.len());
-            entries.push((key, raw_val));
-        }
-        cursor.skip_ws();
-        match cursor.peek()? {
-            b',' => cursor.advance(),
-            b'}' => {
-                cursor.advance();
-                cursor.skip_ws();
-                return cursor.is_eof().then_some(entries);
-            }
-            _ => return None,
-        }
-    }
-}
-
 fn is_json_number_slice(raw: &str) -> bool {
     matches!(raw.as_bytes().first(), Some(b'-' | b'0'..=b'9'))
 }
@@ -337,37 +284,20 @@ fn write_error_object_with(
 pub(crate) fn policy_terminal_block(
     policy: &CyberPolicyMatch,
     untyped: bool,
-    original_payload: &str,
+    source: &EventProjection<'_>,
     original_block: &str,
 ) -> Vec<u8> {
+    let payload = policy_failed_payload(policy, untyped, source);
     if untyped {
-        return format_policy_failed_block(policy, true, original_payload);
+        return format!("event: response.failed\ndata: {payload}").into_bytes();
     }
-    let payload = policy_failed_payload(policy, false, original_payload);
     rewrite_policy_terminal_block(original_block, &payload).into_bytes()
 }
 
-/// Build a normalized `event: response.failed` block for a cyber-policy terminal.
-///
-/// Uses an iterative raw-span extractor so valid typed JSON snapshots of
-/// arbitrary depth or node count preserve `response` (`id`, `model`, `output`,
-/// `usage`, etc.) and root metadata (`sequence_number`, etc.), while untyped
-/// envelopes drop diagnostics and retain only numeric `sequence_number`.
-pub(crate) fn format_policy_failed_block(
-    policy: &CyberPolicyMatch,
-    untyped: bool,
-    original_payload: &str,
-) -> Vec<u8> {
-    let mut out = String::from("event: response.failed\ndata: ");
-    out.push_str(&policy_failed_payload(policy, untyped, original_payload));
-    out.into_bytes()
-}
-
-/// `policyFailurePayload` in `src/server/relay.ts:750-795`.
 fn policy_failed_payload(
     policy: &CyberPolicyMatch,
     untyped: bool,
-    original_payload: &str,
+    source: &EventProjection<'_>,
 ) -> String {
     let error_type = if untyped {
         CYBER_POLICY_ERROR_CODE
@@ -391,21 +321,20 @@ fn policy_failed_payload(
         },
     );
 
-    let root_spans = extract_object_spans(original_payload, untyped.then_some("sequence_number"));
-    let resp_spans = if !untyped {
-        root_spans
-            .as_ref()
-            .and_then(|entries| entries.iter().find(|(k, _)| k == "response"))
-            .and_then(|(_, raw)| extract_object_spans(raw, None))
-    } else {
-        None
-    };
-
     let mut out = String::from("{");
     let mut need_comma = false;
-    if let Some(entries) = root_spans.as_ref() {
+    {
+        let entries = source
+            .value
+            .as_object()
+            .unwrap_or_default()
+            .iter()
+            .map(|(k, _)| k)
+            .zip(&source.spans.root);
         if untyped {
-            if let Some((_, seq_raw)) = entries.iter().find(|(k, _)| k == "sequence_number")
+            if let Some((_, seq_raw)) = entries
+                .into_iter()
+                .find(|(k, _)| k.as_str() == "sequence_number")
                 && is_json_number_slice(seq_raw)
             {
                 out.push_str("\"sequence_number\":");
@@ -435,7 +364,15 @@ fn policy_failed_payload(
     }
     out.push_str("\"type\":\"response.failed\",\"retryable\":false,\"response\":{");
     let mut resp_comma = false;
-    if let Some(entries) = resp_spans.as_ref() {
+    if !untyped {
+        let entries = source
+            .value
+            .get("response")
+            .and_then(JsonValue::as_object)
+            .unwrap_or_default()
+            .iter()
+            .map(|(k, _)| k)
+            .zip(&source.spans.response);
         for (k, raw_val) in entries {
             if matches!(
                 k.as_str(),
@@ -466,6 +403,7 @@ fn policy_failed_payload(
 /// Build a normalized `event: response.failed` block for a replay-refusal or
 /// explicit `retryable: false` veto on a bare error envelope.
 pub(crate) fn format_replay_refusal_block(
+    observation: &mut crate::EventObservation,
     refusal_code: Option<&str>,
     explicit_error_type: Option<&str>,
     explicit_code: Option<&str>,
@@ -487,6 +425,7 @@ pub(crate) fn format_replay_refusal_block(
             (norm_type, norm_code, NON_REPLAYABLE_COMPLETION_MESSAGE)
         }
     };
+    observation.rewrite_failure(err_type, code, None);
     let mut error_json = String::new();
     write_error_object(err_type, code, message, &mut error_json);
     let mut out = String::from(

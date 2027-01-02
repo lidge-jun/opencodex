@@ -399,7 +399,7 @@ async fn p1_h6_mid_stream_reset_with_buffered_terminal_preserves_usage() {
 async fn p1_h7_config_validation_and_top_level_allow_private_inheritance() {
     for (raw, needle) in [
         (
-            r#"{"providers":{"p1":{"baseUrl":"https://api.example.com/v1"}}}"#,
+            r#"{"providers":{"p1":{"baseUrl":"ftp://api.example.com/v1"}}}"#,
             "baseUrl",
         ),
         (

@@ -21,6 +21,11 @@ pub(crate) struct VetoVerdict {
 }
 
 impl VetoVerdict {
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.explicit_veto |= other.explicit_veto;
+        self.refusal_code = self.refusal_code.or(other.refusal_code);
+    }
+
     pub(crate) fn is_vetoed(self) -> bool {
         self.explicit_veto || self.refusal_code.is_some()
     }
@@ -30,17 +35,6 @@ impl VetoVerdict {
 /// (includes legacy `error.last_error`).
 pub(crate) fn scan_body_replay_veto(input: &str) -> bool {
     scan_veto_verdict(input, true).is_some_and(VetoVerdict::is_vetoed)
-}
-
-/// Canonical replay refusal scanner matching `replayRefusalVerdict`
-/// (excludes provider-only legacy `error.last_error`).
-pub(crate) fn scan_canonical_replay_verdict(input: &str) -> Option<VetoVerdict> {
-    scan_veto_verdict(input, false)
-}
-
-/// Canonical refusal-code check used by `responsesCompletionError` (`src/lib/errors.ts:128`).
-pub(crate) fn scan_replay_refusal_code(input: &str) -> bool {
-    scan_canonical_replay_verdict(input).is_some_and(|v| v.refusal_code.is_some())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,18 +162,38 @@ fn scan_veto_verdict(input: &str, include_legacy_error_last_error: bool) -> Opti
     if cursor.peek() != Some(b'{') {
         return None;
     }
-    cursor.advance();
+    let verdict = scan_branch(
+        &mut cursor,
+        ChildSpec::Object {
+            role: CarrierRole::Root,
+            depth: 0,
+            slot: 0,
+        },
+        0,
+        include_legacy_error_last_error,
+    )?;
+    cursor.skip_ws();
+    cursor.is_eof().then_some(verdict)
+}
 
-    let mut stack = vec![VetoFrame::CarrierObject {
-        role: CarrierRole::Root,
-        depth: 0,
-        parent_slot: None,
-        expect_first: true,
-        retryable: None,
-        own_refusal_code: None,
-        sub_explicit: [false; 6],
-        sub_refusal: [None; 6],
-    }];
+pub(crate) fn scan_nested(
+    cursor: &mut JsonCursor<'_>,
+    key: &str,
+    depth: usize,
+    json_depth: usize,
+) -> Option<VetoVerdict> {
+    let spec = child_spec_for(CarrierRole::Generic, depth, key, false);
+    scan_branch(cursor, spec, json_depth, false)
+}
+
+fn scan_branch(
+    cursor: &mut JsonCursor<'_>,
+    spec: ChildSpec,
+    json_depth: usize,
+    include_legacy_error_last_error: bool,
+) -> Option<VetoVerdict> {
+    let mut stack = Vec::new();
+    scan_value(cursor, &mut stack, spec, json_depth)?;
     let mut root_verdict = VetoVerdict::default();
 
     while !stack.is_empty() {
@@ -200,7 +214,7 @@ fn scan_veto_verdict(input: &str, include_legacy_error_last_error: bool) -> Opti
                     cursor.skip_ws();
                 }
                 *expect_first = false;
-                scan_value(&mut cursor, &mut stack, ChildSpec::Skip)?;
+                scan_value(cursor, &mut stack, ChildSpec::Skip, json_depth)?;
             }
             VetoFrame::SkipObject { expect_first } => {
                 if cursor.peek() == Some(b'}') {
@@ -223,7 +237,7 @@ fn scan_veto_verdict(input: &str, include_legacy_error_last_error: bool) -> Opti
                 }
                 cursor.advance();
                 cursor.skip_ws();
-                scan_value(&mut cursor, &mut stack, ChildSpec::Skip)?;
+                scan_value(cursor, &mut stack, ChildSpec::Skip, json_depth)?;
             }
             VetoFrame::DetailsArray {
                 depth,
@@ -269,7 +283,7 @@ fn scan_veto_verdict(input: &str, include_legacy_error_last_error: bool) -> Opti
                 } else {
                     ChildSpec::Skip
                 };
-                scan_value(&mut cursor, &mut stack, spec)?;
+                scan_value(cursor, &mut stack, spec, json_depth)?;
             }
             VetoFrame::CarrierObject {
                 role,
@@ -337,13 +351,12 @@ fn scan_veto_verdict(input: &str, include_legacy_error_last_error: bool) -> Opti
                     sub_explicit[slot] = false;
                     sub_refusal[slot] = None;
                 }
-                scan_value(&mut cursor, &mut stack, spec)?;
+                scan_value(cursor, &mut stack, spec, json_depth)?;
             }
         }
     }
 
-    cursor.skip_ws();
-    cursor.is_eof().then_some(root_verdict)
+    Some(root_verdict)
 }
 
 fn propagate(
@@ -397,7 +410,9 @@ fn scan_value(
     cursor: &mut JsonCursor<'_>,
     stack: &mut Vec<VetoFrame>,
     spec: ChildSpec,
+    json_depth: usize,
 ) -> Option<()> {
+    cursor.count_value(json_depth + stack.len());
     let b = cursor.peek()?;
     let parent_is_details_array = matches!(stack.last(), Some(VetoFrame::DetailsArray { .. }));
     match b {
