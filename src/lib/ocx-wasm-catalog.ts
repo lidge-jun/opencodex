@@ -319,7 +319,7 @@ function handleMergeEntries(raw: Record<string, unknown>): AbiResponse<{ entries
     baseline: recordToMap(req.baseline),
     featured: req.featured ?? [],
     modelPickerOrder: req.modelPickerOrder ?? [],
-    modelPickerOrderMode: req.modelPickerOrderMode,
+    modelPickerOrderMode: req.modelPickerOrderMode ?? undefined,
     accountSelectors: req.accountSelectors ?? [],
     wsEnabled: req.wsEnabled === true,
     template: req.template ?? null,
@@ -345,7 +345,7 @@ function handleMergeEntries(raw: Record<string, unknown>): AbiResponse<{ entries
       unsupportedNativeEntries: req.policy?.unsupportedNativeEntries ?? "drop",
       warningPolicy: "suppress",
     },
-    openaiContextCap: req.openaiContextCap,
+    openaiContextCap: req.openaiContextCap ?? undefined,
     nativeDisplayNames: req.nativeDisplayNames,
     nativeMultiAgentDefaults: req.nativeMultiAgentDefaults ? recordToMap(req.nativeMultiAgentDefaults) : undefined,
   }));
@@ -391,8 +391,8 @@ function handleFilterVisibility(raw: Record<string, unknown>): AbiResponse<unkno
     const cfg = {
       disabledModels: req.config.disabledModels ?? [],
       providers: (req.config.providers ?? {}) as Record<string, OcxProviderConfig>,
-      modelDiscovery: req.config.modelDiscovery,
-      codexModelVisibility: req.config.codexModelVisibility,
+      modelDiscovery: req.config.modelDiscovery ?? undefined,
+      codexModelVisibility: req.config.codexModelVisibility ?? undefined,
     };
     const models = req.codexClient ? filterCodexCatalogVisibleModels(req.models, cfg) : filterCatalogVisibleModels(req.models, cfg);
     return okEnvelope({ models });
@@ -429,7 +429,7 @@ function handleOrderPriority(raw: Record<string, unknown>): AbiResponse<unknown>
   }
   if (req.action === "order_for_subagents") return okEnvelope({ models: orderForSubagents(req.models, req.featured) });
   if (req.action === "order_for_model_picker") {
-    return okEnvelope({ models: orderForModelPicker(req.models, req.order ?? [], req.featured ?? [], req.mode) });
+    return okEnvelope({ models: orderForModelPicker(req.models, req.order ?? [], req.featured ?? [], req.mode ?? undefined) });
   }
   if (req.action === "effective_subagent_roster") {
     return okEnvelope(withCatalogEnv(req.env, () => effectiveSubagentRoster(req.configuredModels, req.surface, req.entries)));
@@ -455,9 +455,10 @@ function handleNativeMetadata(raw: Record<string, unknown>): AbiResponse<unknown
         .filter(slug => !ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(slug) || gated.has(slug))
         .filter(slug => !shadowed.has(slug))
         .map(slug => {
-          const contextWindow = nativeOpenAiContextWindow(slug, req.limits);
-          const maxInputTokens = nativeOpenAiMaxInputTokens(slug, req.limits);
-          const autoCompactTokenLimit = nativeOpenAiAutoCompactTokenLimit(slug, req.limits);
+          const limits = req.limits ?? undefined;
+          const contextWindow = nativeOpenAiContextWindow(slug, limits);
+          const maxInputTokens = nativeOpenAiMaxInputTokens(slug, limits);
+          const autoCompactTokenLimit = nativeOpenAiAutoCompactTokenLimit(slug, limits);
           return {
             slug,
             disabled: disabled.has(slug),
@@ -471,9 +472,10 @@ function handleNativeMetadata(raw: Record<string, unknown>): AbiResponse<unknown
   }
   if (req.action === "native_capabilities") {
     return okEnvelope(withCatalogEnv(req.env, () => {
-      const contextWindow = nativeOpenAiContextWindow(req.slug, req.limits);
-      const maxInputTokens = nativeOpenAiMaxInputTokens(req.slug, req.limits);
-      const autoCompactTokenLimit = nativeOpenAiAutoCompactTokenLimit(req.slug, req.limits);
+      const limits = req.limits ?? undefined;
+      const contextWindow = nativeOpenAiContextWindow(req.slug, limits);
+      const maxInputTokens = nativeOpenAiMaxInputTokens(req.slug, limits);
+      const autoCompactTokenLimit = nativeOpenAiAutoCompactTokenLimit(req.slug, limits);
       const defaultReasoningEffort = nativeDefaultReasoningEffort(req.slug);
       const multiAgentVersion = nativeMultiAgentVersion(req.slug);
       return {
@@ -491,7 +493,7 @@ function handleNativeMetadata(raw: Record<string, unknown>): AbiResponse<unknown
   if (req.action === "pricing_status") {
     if (!isPlainObject(req.item)) return errEnvelope("invalid_json", "pricing_status requires object item");
     const item = { id: typeof req.item.id === "string" ? req.item.id : "", ...req.item };
-    return okEnvelope({ pricingStatus: discoveredPricingStatus(item, req.providerName) });
+    return okEnvelope({ pricingStatus: discoveredPricingStatus(item, req.providerName ?? undefined) });
   }
   return errEnvelope("invalid_json", "unsupported catalog_native_metadata action");
 }

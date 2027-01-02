@@ -22,6 +22,14 @@ pub struct BuiltinGeneratedMeta {
 struct GeneratedMetadataTable {
     aliases: BTreeMap<String, String>,
     rows: BTreeMap<String, BTreeMap<String, BuiltinGeneratedMeta>>,
+    lower_rows: BTreeMap<String, BTreeMap<String, BuiltinGeneratedMeta>>,
+}
+
+fn should_case_fold_metadata_model_id(provider: &str) -> bool {
+    matches!(
+        provider,
+        "alibaba-token-plan-intl" | "minimax" | "minimax-cn"
+    )
 }
 
 fn parse_generated_metadata_table() -> GeneratedMetadataTable {
@@ -36,6 +44,7 @@ fn parse_generated_metadata_table() -> GeneratedMetadataTable {
         }
     }
     let mut rows: BTreeMap<String, BTreeMap<String, BuiltinGeneratedMeta>> = BTreeMap::new();
+    let mut lower_rows: BTreeMap<String, BTreeMap<String, BuiltinGeneratedMeta>> = BTreeMap::new();
     let data_marker = "const DATA: Record<string, readonly Row[]> = {";
     if let Some(start) = GENERATED_MODEL_METADATA_TS.find(data_marker) {
         let rest = &GENERATED_MODEL_METADATA_TS[start + data_marker.len()..];
@@ -56,6 +65,7 @@ fn parse_generated_metadata_table() -> GeneratedMetadataTable {
                 continue;
             };
             let mut by_id = BTreeMap::new();
+            let mut by_lower = BTreeMap::new();
             for row in entries {
                 let Some(id) = row.first().and_then(Value::as_str) else {
                     continue;
@@ -66,18 +76,24 @@ fn parse_generated_metadata_table() -> GeneratedMetadataTable {
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
                     .map(|s| s.split(',').map(str::to_string).collect());
-                by_id.insert(
-                    id.to_string(),
-                    BuiltinGeneratedMeta {
-                        context_window,
-                        input,
-                    },
-                );
+                let meta = BuiltinGeneratedMeta {
+                    context_window,
+                    input,
+                };
+                by_lower
+                    .entry(id.to_ascii_lowercase())
+                    .or_insert_with(|| meta.clone());
+                by_id.insert(id.to_string(), meta);
             }
-            rows.insert(provider, by_id);
+            rows.insert(provider.clone(), by_id);
+            lower_rows.insert(provider, by_lower);
         }
     }
-    GeneratedMetadataTable { aliases, rows }
+    GeneratedMetadataTable {
+        aliases,
+        rows,
+        lower_rows,
+    }
 }
 
 pub fn generated_model_metadata(
@@ -90,7 +106,16 @@ pub fn generated_model_metadata(
         .aliases
         .get(provider)
         .or_else(|| table.aliases.get(&provider.to_ascii_lowercase()))?;
-    table.rows.get(resolved)?.get(model_id)
+    table.rows.get(resolved)?.get(model_id).or_else(|| {
+        should_case_fold_metadata_model_id(provider)
+            .then(|| {
+                table
+                    .lower_rows
+                    .get(resolved)
+                    .and_then(|m| m.get(&model_id.to_ascii_lowercase()))
+            })
+            .flatten()
+    })
 }
 
 pub const NEUTRAL_IDENTITY_LINE: &str =

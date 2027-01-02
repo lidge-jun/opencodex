@@ -139,6 +139,26 @@ describe("ocx-core-wasm <-> TS byte-identical model catalog parity (P16-27a)", (
       }
     }
 
+    assertByteIdenticalParity(
+      "catalog_native_metadata",
+      { action: "native_model_rows", limits: null },
+      "native_model_rows:null-limits",
+    );
+    assertByteIdenticalParity(
+      "catalog_native_metadata",
+      { action: "native_capabilities", slug: "gpt-6.3-astra", limits: null },
+      "native_capabilities:null-limits",
+    );
+    assertByteIdenticalParity(
+      "catalog_native_metadata",
+      {
+        action: "pricing_status",
+        item: { id: "m-null-prov", cost: { text: { input: { price: 0 }, output: { price: 0 } } } },
+        providerName: null,
+      },
+      "pricing_status:null-providerName",
+    );
+
     const dupDiscovered = assertByteIdenticalParity(
       "catalog_native_metadata",
       {
@@ -385,6 +405,9 @@ describe("ocx-core-wasm <-> TS byte-identical model catalog parity (P16-27a)", (
       { id: "claude-opus-4[1m]", provider: "anthropic" },
       { id: "claude-opus-4@v1", provider: "anthropic" },
       { id: "claude-opus-4+fast", provider: "anthropic" },
+      { id: "gpt-5.6", provider: "openai" },
+      { id: "gpt-50", provider: "openai" },
+      { id: "gpt-5a", provider: "openai" },
       { id: "gemini-3-pro", provider: "google" },
       { id: "vendor/alpha-1", provider: "openrouter" },
       { id: "combo-fast", provider: "combo", alias: "gpt-6.2-sol", nativeAlias: true },
@@ -500,6 +523,19 @@ describe("ocx-core-wasm <-> TS byte-identical model catalog parity (P16-27a)", (
     );
     expect((builtinMeta.data as { entry: Record<string, unknown> }).entry.context_window).toBe(200_000);
     expect((builtinMeta.data as { entry: Record<string, unknown> }).entry.input_modalities).toEqual(["text", "image"]);
+
+    const caseFoldMeta = assertByteIdenticalParity(
+      "catalog_derive_entry",
+      {
+        template,
+        slug: "minimax/minimax-m2.5",
+        desc: "Routed via opencodex → minimax (minimax).",
+        priority: 5,
+        model: { id: "minimax-m2.5", provider: "minimax" },
+      },
+      "derive_entry:case-fold-minimax-metadata",
+    );
+    expect((caseFoldMeta.data as { entry: Record<string, unknown> }).entry.context_window).toBe(204_800);
 
     const ufTemplate = {
       ...template,
@@ -706,6 +742,12 @@ describe("ocx-core-wasm <-> TS byte-identical model catalog parity (P16-27a)", (
     expect(hiddenClone?.visibility).toBe("hide");
     const clampedNoLevels = mergedEntries.find(e => e.slug === "degraded/no-levels-max");
     expect(clampedNoLevels?.default_reasoning_level).toBe("medium");
+
+    assertByteIdenticalParity(
+      "catalog_merge_entries",
+      { catalogModels: [], routedEntries: [], openaiContextCap: null, modelPickerOrderMode: null },
+      "catalog_merge_entries:null-options",
+    );
   });
 
   test("negative malformed requests fail closed identically with zero outbound network calls", () => {

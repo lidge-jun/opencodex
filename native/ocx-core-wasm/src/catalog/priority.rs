@@ -111,7 +111,7 @@ pub fn apply_native_priority(
     );
 }
 
-const ICU_EN_ASCII_PUNCT: &[u8] = b" _-,;:!?'\"()[]{}@*/\\&#%`^+<=>|~$";
+const ICU_EN_ASCII_PUNCT: &[u8] = b" _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$";
 
 fn primary_weight(ch: char) -> u32 {
     if let Some(pos) = ch
