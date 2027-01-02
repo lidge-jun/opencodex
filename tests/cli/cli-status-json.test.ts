@@ -499,7 +499,7 @@ describe("CLI status JSON", () => {
       });
 
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain("Usage: ocx status [--json]");
+      expect(result.stderr).toContain("Usage: ocx status [--runtime] [--json]");
       expect(result.stdout).toBe("");
     } finally {
       removeTreeWithRetry(opencodexHome);
@@ -526,7 +526,7 @@ describe("CLI status JSON", () => {
       });
 
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain("Usage: ocx status [--json]");
+      expect(result.stderr).toContain("Usage: ocx status [--runtime] [--json]");
       expect(result.stdout).toBe("");
     } finally {
       removeTreeWithRetry(opencodexHome);

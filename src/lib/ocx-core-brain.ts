@@ -100,6 +100,45 @@ export function warmOcxCoreBrain(env: NodeJS.ProcessEnv = process.env): OcxCoreB
   };
 }
 
+export interface OcxCoreBrainPassiveSnapshot {
+  readonly loaded: boolean;
+  readonly backend: OcxCoreBackend | "unknown";
+  readonly abiVersion: number;
+  readonly wasmEnabled: boolean;
+  readonly fallbackReason: string | null;
+}
+
+/** Pure in-memory snapshot for read-only introspection. Never compiles or probes WASM. */
+export function peekOcxCoreBrainDiagnostics(env: NodeJS.ProcessEnv = process.env): OcxCoreBrainPassiveSnapshot {
+  const off = offReason(env);
+  if (off) {
+    return {
+      loaded: false,
+      backend: "ts-fallback",
+      abiVersion: OCX_CORE_ABI_VERSION,
+      wasmEnabled: false,
+      fallbackReason: off,
+    };
+  }
+  const key = cacheKeyForEnv(env);
+  if (cachedBridge && cachedKey === key) {
+    return {
+      loaded: true,
+      backend: cachedBridge.backend,
+      abiVersion: cachedBridge.abiVersion,
+      wasmEnabled: true,
+      fallbackReason: cachedBridge.fallbackReason ?? null,
+    };
+  }
+  return {
+    loaded: false,
+    backend: "unknown",
+    abiVersion: OCX_CORE_ABI_VERSION,
+    wasmEnabled: true,
+    fallbackReason: "not_loaded",
+  };
+}
+
 /** Scalar-only health snapshot safe for `GET /api/system/health`. Never leaks paths or throws. */
 export function getOcxCoreBrainDiagnostics(env: NodeJS.ProcessEnv = process.env): OcxCoreBrainDiagnostics {
   const off = offReason(env);

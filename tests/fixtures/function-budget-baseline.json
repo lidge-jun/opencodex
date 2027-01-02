@@ -265,7 +265,7 @@
   "src/cli/provider.ts::handleAdd/withConfigDirHardeningSettled[1]": {"lines":154,"branches":63},
   "src/cli/resolve.ts::runResolve": {"lines":149,"branches":76},
   "src/cli/route-to.ts::routeToAction": {"lines":122,"branches":104},
-  "src/cli/status-command.ts::runStatusCommand": {"lines":138,"branches":53},
+  "src/cli/status-command.ts::runStatusCommand": {"lines":117,"branches":44},
   "src/cli/status.ts::collectRemoteHubStatus": {"lines":66,"branches":43},
   "src/cli/status.ts::collectStatus": {"lines":259,"branches":73},
   "src/cli/status.ts::fetchLiveStartupHealth": {"lines":50,"branches":69},

@@ -70,17 +70,22 @@ Drives no management route.
 
 ### `ocx status`
 
+Usage: `ocx status [--runtime] [--json]`
+
 Proxy status, engine selection and blockers, injection state, and version skew between this CLI and the running proxy.
 
 State-changing: no. JSON mode: `envelope`.
 
-Drives no management route.
+| Method | Route |
+|---|---|
+| GET | `/api/system/runtime` |
 
 | Flag | Value | Meaning |
 |---|---|---|
-| `--json` | boolean | Emit the status envelope as JSON. |
+| `--runtime` | boolean | Read the passive runtime summary (engine, WASM core, helpers, storage, update and rollback) from the running proxy or offline local state. |
+| `--json` | boolean | Emit the status envelope or runtime summary as JSON. |
 
-- Reads /healthz plus local config; drives no management API route.
+- Reads /healthz plus local config; with --runtime, fetches GET /api/system/runtime over a bound local read and falls back to offline local metadata when no proxy answers.
 - --json reports the local engineSelection (requested, engine, blockers) separately from the running proxy.engine.
 - --json includes install: {method: bun|npm|pnpm|mise|source|standalone|unknown, evidence: {basis, mise?, error?}} from the updater's install detector.
 
