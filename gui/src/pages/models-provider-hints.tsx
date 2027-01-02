@@ -45,3 +45,27 @@ export function DiscoveryDependencyHint() {
     </div>
   );
 }
+
+export function RetainedDiscoveryFailureHint({ discovery, retained }: {
+  discovery?: Extract<ProviderDiscoverySummary, { status: "failed" }>;
+  retained: number;
+}) {
+  const t = useT();
+  if (!discovery || retained === 0) return null;
+  return (
+    <div className="row muted text-label leading-body" role="status" style={{ alignItems: "flex-start", gap: 8, padding: "0 14px 10px" }}>
+      <IconInfo width={15} height={15} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+      <span>{discoveryFailureLabel(t, discovery)}</span>
+    </div>
+  );
+}
+
+export function ProviderBodyHints({ native, noFreeMatch }: { native: boolean; noFreeMatch: boolean }) {
+  const t = useT();
+  return (
+    <>
+      {native && <p className="muted text-label models-provider-hint">{t("models.nativeHint")}</p>}
+      {noFreeMatch && <p className="muted text-label" role="status">{t("models.noFreeMatch")}</p>}
+    </>
+  );
+}

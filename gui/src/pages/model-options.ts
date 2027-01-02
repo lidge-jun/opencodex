@@ -29,6 +29,16 @@ export function discoveryFailureLabel(
   }
 }
 
+export function retainedDiscoveryFailureText(
+  t: TFn,
+  count: number,
+  discovery: Extract<ProviderDiscoverySummary, { status: "failed" }> | undefined,
+): string {
+  const retained = t("pws.firstResponse.modelsReadyDiscoveryFailed", { count });
+  if (discovery?.reason !== "response_too_large") return retained;
+  return retained + " — " + discoveryFailureLabel(t, discovery);
+}
+
 /** Effective per-1M-token price of a row and where it came from; absent on the row means unknown. */
 export interface ModelRowPrice {
   source: "manual" | "official" | "models-dev" | "openrouter";
