@@ -116,6 +116,7 @@ async fn p1_sec_3_ssrf_default_deny_blocks_loopback_when_allow_private_omitted()
         providers,
         combos: BTreeMap::new(),
         dashboard_trusted_proxy: None,
+        ..HostConfig::default()
     };
     let server = spawn_host(&home, cfg).await;
     let (st, _, body) = send_http(

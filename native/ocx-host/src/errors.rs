@@ -9,7 +9,10 @@ use std::io;
 
 use hyper::{Response, StatusCode};
 
-use crate::management::{RespBody, error_json_response, not_found_response, unauthorized_response};
+use crate::management::{
+    RespBody, error_json_response, not_found_response, unauthorized_response,
+    unported_route_response,
+};
 use crate::secret::redact_text;
 use crate::turn_guard::error_with_request_id;
 use crate::upstream_http::UpstreamError;
@@ -72,6 +75,8 @@ pub enum RequestBodyError {
 #[derive(Clone, PartialEq, Eq)]
 pub enum RouteError {
     NotFound { method: String, path: String },
+    Unported { method: String, path: String },
+    UpgradeRequired,
     MalformedUsageQuery,
     UnsupportedUsageFilter,
 }
@@ -212,6 +217,9 @@ impl HostError {
         match self {
             Self::Auth(AuthError::Unauthorized) => unauthorized_response(),
             Self::Route(RouteError::NotFound { method, path }) => not_found_response(method, path),
+            Self::Route(RouteError::Unported { method, path }) => {
+                unported_route_response(method, path)
+            }
             Self::Config(_)
             | Self::Auth(
                 AuthError::EmptyToken
@@ -228,7 +236,11 @@ impl HostError {
             )
             | Self::Bind(_)
             | Self::RequestBody(_)
-            | Self::Route(RouteError::MalformedUsageQuery | RouteError::UnsupportedUsageFilter)
+            | Self::Route(
+                RouteError::UpgradeRequired
+                | RouteError::MalformedUsageQuery
+                | RouteError::UnsupportedUsageFilter,
+            )
             | Self::Upstream(_)
             | Self::UsageLog(_)
             | Self::Io(_) => {
@@ -491,13 +503,18 @@ impl RouteError {
     pub fn kind(&self) -> io::ErrorKind {
         match self {
             Self::NotFound { .. } => io::ErrorKind::NotFound,
-            Self::MalformedUsageQuery | Self::UnsupportedUsageFilter => io::ErrorKind::InvalidInput,
+            Self::Unported { .. } => io::ErrorKind::Unsupported,
+            Self::UpgradeRequired | Self::MalformedUsageQuery | Self::UnsupportedUsageFilter => {
+                io::ErrorKind::InvalidInput
+            }
         }
     }
 
     pub fn status_code(&self) -> StatusCode {
         match self {
             Self::NotFound { .. } => StatusCode::NOT_FOUND,
+            Self::Unported { .. } => StatusCode::NOT_IMPLEMENTED,
+            Self::UpgradeRequired => StatusCode::UPGRADE_REQUIRED,
             Self::MalformedUsageQuery | Self::UnsupportedUsageFilter => StatusCode::BAD_REQUEST,
         }
     }
@@ -505,6 +522,8 @@ impl RouteError {
     pub fn error_type(&self) -> &'static str {
         match self {
             Self::NotFound { .. } => "not_found",
+            Self::Unported { .. } => "not_implemented",
+            Self::UpgradeRequired => "upgrade_required",
             Self::MalformedUsageQuery | Self::UnsupportedUsageFilter => "unsupported_filter",
         }
     }
@@ -512,6 +531,8 @@ impl RouteError {
     pub fn error_code(&self) -> &'static str {
         match self {
             Self::NotFound { .. } => "not_found",
+            Self::Unported { .. } => "engine_route_unported",
+            Self::UpgradeRequired => "upgrade_required",
             Self::MalformedUsageQuery => "malformed_usage_query",
             Self::UnsupportedUsageFilter => "unsupported_usage_filter",
         }
@@ -725,6 +746,12 @@ impl fmt::Display for RouteError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let raw = match self {
             Self::NotFound { method, path } => format!("Unknown endpoint: {method} {path}"),
+            Self::Unported { method, path } => {
+                format!("Route {method} {path} is not yet ported to ocx-host")
+            }
+            Self::UpgradeRequired => {
+                "Responses WebSocket transport is disabled; use HTTP".to_owned()
+            }
             Self::MalformedUsageQuery => "Malformed query encoding on /api/usage".to_owned(),
             Self::UnsupportedUsageFilter => {
                 "ocx-host /api/usage supports range=today|7d|30d|all and surface=all".to_owned()

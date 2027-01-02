@@ -7,6 +7,7 @@ mod value;
 use std::fmt;
 
 pub use js_string::JsString;
+pub(crate) use value::JsonObjectEditError;
 pub use value::{JsonObject, JsonValue};
 
 pub const DEFAULT_MAX_DEPTH: usize = 1024;
