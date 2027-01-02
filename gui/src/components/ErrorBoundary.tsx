@@ -10,6 +10,10 @@ interface ErrorBoundaryProps {
   message: string;
   detailsLabel: string;
   reloadLabel: string;
+  recoveryHref?: string;
+  recoveryLabel?: string;
+  recoveryNewTab?: boolean;
+  onErrorCaught?: () => void;
 }
 
 interface ErrorBoundaryState {
@@ -23,6 +27,10 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
     return {
       error: error instanceof Error ? error : new Error(String(error)),
     };
+  }
+
+  componentDidCatch() {
+    this.props.onErrorCaught?.();
   }
 
   componentWillUnmount() {
@@ -57,9 +65,20 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
         <p style={{ margin: "0 0 var(--space-5)", overflowWrap: "anywhere" }}>
           <strong>{this.props.detailsLabel}:</strong> {this.state.error.message}
         </p>
-        <button type="button" className="btn btn-primary" onClick={this.reload}>
-          {this.props.reloadLabel}
-        </button>
+        <div className="chunk-load-notice-actions">
+          <button type="button" className="btn btn-primary" onClick={this.reload}>
+            {this.props.reloadLabel}
+          </button>
+          {this.props.recoveryHref && this.props.recoveryLabel && (
+            <a
+              href={this.props.recoveryHref}
+              target={this.props.recoveryNewTab ? "_blank" : undefined}
+              rel={this.props.recoveryNewTab ? "noreferrer" : undefined}
+            >
+              {this.props.recoveryLabel}
+            </a>
+          )}
+        </div>
       </section>
     );
   }

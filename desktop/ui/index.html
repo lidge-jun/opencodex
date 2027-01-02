@@ -49,9 +49,14 @@
       #consentNote, #consentVersions { color: var(--fg-muted); font-size: 12px !important; }
       button { background: var(--accent); color: var(--on-accent); box-shadow: none; }
       button:hover:not([disabled]) { background: var(--accent-hover); }
-      button.secondary { background: var(--raised); color: var(--fg); box-shadow: inset 0 0 0 1px var(--line-strong); }
-      button.secondary:hover:not([disabled]) { background: var(--surface-2); }
-      summary:focus-visible, textarea:focus-visible { outline: 2px solid var(--highlight); outline-offset: 2px; }
+      button.secondary, a.button-link { background: var(--raised); color: var(--fg); box-shadow: inset 0 0 0 1px var(--line-strong); }
+      button.secondary:hover:not([disabled]), a.button-link:hover { background: var(--surface-2); }
+      a.button-link { display: inline-flex; align-items: center; justify-content: center; height: var(--control-h, 32px); padding: 0 12px; border-radius: 8px; font-size: 13px; font-weight: 500; text-decoration: none; }
+      a.button-link[hidden], #recoveryHint[hidden], #slowRecovery[hidden] { display: none; }
+      #recoveryHint { margin: 0; color: var(--fg-muted); font-size: 12px; }
+      #slowRecovery { margin: 14px 0 0; color: var(--fg-muted); font-size: 12px; }
+      #slowRecovery a { color: var(--highlight); text-underline-offset: 2px; }
+      summary:focus-visible, textarea:focus-visible, a:focus-visible { outline: 2px solid var(--highlight); outline-offset: 2px; }
       #copyState { color: var(--fg-muted); font-size: 12px; }
       textarea { width: 100%; min-height: 9rem; resize: vertical; font: 11.5px/1.55 var(--font-code); border-radius: 8px; border: 0; box-shadow: inset 0 0 0 1px var(--line); padding: 10px 12px; background: var(--raised); color: inherit; }
       @keyframes spin { to { transform: rotate(360deg); } }
@@ -89,6 +94,7 @@
         <summary>Details</summary>
         <ol id="phases"></ol>
       </details>
+      <p id="slowRecovery" role="status" aria-live="polite" hidden>Taking longer than usual? <a id="slowRecoveryLink" target="_blank" rel="noreferrer">Open recovery</a></p>
       <div id="consent" class="card" hidden>
         <p id="consentLead">A runtime is already listening. Take it over?</p>
         <dl id="consentTarget">
@@ -107,8 +113,10 @@
         <div class="actions">
           <button id="retry" type="button">Retry</button>
           <button id="copy" class="secondary" type="button">Copy diagnostic</button>
+          <a id="openRecovery" class="button-link" target="_blank" rel="noreferrer" hidden>Open recovery</a>
           <span id="copyState"></span>
         </div>
+        <p id="recoveryHint" hidden>If the local runtime is not listening yet, run <code>ocx doctor</code> or <code>ocx start --safe-mode</code> in a terminal.</p>
         <textarea id="diagnostic" readonly spellcheck="false"></textarea>
       </div>
     </main>
@@ -184,10 +192,87 @@ const statusMark = document.querySelector("#statusMark");
 const progressBar = document.querySelector("#progressBar");
 const stepCount = document.querySelector("#stepCount");
 const steps = document.querySelector("#steps");
+const openRecovery = document.querySelector("#openRecovery");
+const recoveryHint = document.querySelector("#recoveryHint");
+const slowRecovery = document.querySelector("#slowRecovery");
+const slowRecoveryLink = document.querySelector("#slowRecoveryLink");
 
+const SLOW_STARTUP_MS = typeof window.__OCX_DESKTOP_SLOW_MS__ === "number" && window.__OCX_DESKTOP_SLOW_MS__ > 0
+  ? window.__OCX_DESKTOP_SLOW_MS__
+  : 8000;
 const MARKS = { done: "✓", failed: "✕", active: "", pending: "" };
 
 let phases = [];
+let recoveryOrigin = null;
+let slowTimer = null;
+
+function extractLoopbackOrigin(text) {
+  if (typeof text !== "string" || !text) return null;
+  const match = /\bhttp:\/\/127\.0\.0\.1:(\d{1,5})(?=[/\s,;#?]|$)/.exec(text);
+  if (!match) return null;
+  const port = Number(match[1]);
+  return Number.isInteger(port) && port >= 1 && port <= 65535 ? "http://127.0.0.1:" + port : null;
+}
+
+function captureRecoveryOrigin(progress) {
+  if (!progress) return;
+  const candidates = [
+    progress.dashboard,
+    progress.consent && progress.consent.endpoint,
+    progress.detail,
+    progress.diagnostic,
+  ];
+  for (const candidate of candidates) {
+    const origin = extractLoopbackOrigin(candidate);
+    if (origin) {
+      recoveryOrigin = origin;
+      return;
+    }
+  }
+}
+
+function clearSlowNotice() {
+  if (slowTimer !== null) {
+    clearTimeout(slowTimer);
+    slowTimer = null;
+  }
+  slowRecovery.hidden = true;
+}
+
+function syncSlowNotice() {
+  const hidden = document.documentElement.hasAttribute("data-host-hidden");
+  if (surface.dataset.state !== "running" || hidden || !recoveryOrigin) {
+    clearSlowNotice();
+    return;
+  }
+  slowRecoveryLink.href = recoveryOrigin + "/recovery";
+  if (slowTimer === null && slowRecovery.hidden) {
+    slowTimer = setTimeout(() => {
+      slowTimer = null;
+      if (surface.dataset.state === "running" && !document.documentElement.hasAttribute("data-host-hidden") && recoveryOrigin) {
+        slowRecoveryLink.href = recoveryOrigin + "/recovery";
+        slowRecovery.hidden = false;
+      }
+    }, SLOW_STARTUP_MS);
+  }
+}
+
+function syncRecoveryHandoff(failed) {
+  if (!failed) {
+    openRecovery.hidden = true;
+    openRecovery.removeAttribute("href");
+    recoveryHint.hidden = true;
+    return;
+  }
+  if (recoveryOrigin) {
+    openRecovery.href = recoveryOrigin + "/recovery";
+    openRecovery.hidden = false;
+  } else {
+    openRecovery.hidden = true;
+    openRecovery.removeAttribute("href");
+  }
+  recoveryHint.hidden = false;
+}
 
 // One surface state drives the spinner, the progress bar and the status mark together, so the
 // spinner can never keep turning over a failure or a question the user has to answer.
@@ -196,6 +281,7 @@ function setSurface(state) {
   surface.setAttribute("aria-busy", state === "running" ? "true" : "false");
   statusMark.textContent = state === "failed" ? "✕" : state === "consent" ? "?" : "";
   if (state === "failed") steps.open = true;
+  if (state !== "running") clearSlowNotice();
 }
 
 function render(progress) {
@@ -232,6 +318,7 @@ function render(progress) {
 
 function apply(progress) {
   if (!progress) return;
+  captureRecoveryOrigin(progress);
   headline.textContent = progress.label;
   detail.textContent = progress.detail || "";
   consent.hidden = !progress.consent;
@@ -249,6 +336,8 @@ function apply(progress) {
   setSurface(failed ? "failed" : progress.consent ? "consent" : ready ? "idle" : "running");
   failure.hidden = !failed;
   retry.disabled = !progress.canRetry;
+  syncRecoveryHandoff(failed);
+  syncSlowNotice();
   if (failed) {
     diagnostic.value = progress.diagnostic || "";
     copyState.textContent = "";
@@ -263,6 +352,7 @@ function reportPageFailure(message, error) {
   detail.textContent = message;
   failure.hidden = false;
   retry.disabled = false;
+  syncRecoveryHandoff(true);
   diagnostic.value = [message, cause].join("\n");
 }
 
@@ -293,9 +383,14 @@ retry.addEventListener("click", async () => {
   if (!invoke) return;
   copyState.textContent = "";
   retry.disabled = true;
+  const previousOrigin = recoveryOrigin;
+  recoveryOrigin = null;
+  syncRecoveryHandoff(false);
+  clearSlowNotice();
   try {
     await invoke("retry_startup");
   } catch (error) {
+    recoveryOrigin = previousOrigin;
     reportPageFailure("The retry could not be sent to the shell.", error);
   }
 });
@@ -354,6 +449,7 @@ if (invoke && macWebview) {
 function syncHostHidden() {
   const hidden = document.visibilityState === "hidden" || window.__OPENCODEX_HOST_VISIBLE__ === false;
   document.documentElement.toggleAttribute("data-host-hidden", hidden);
+  syncSlowNotice();
 }
 document.addEventListener("visibilitychange", syncHostHidden);
 window.addEventListener("opencodex:host-visibility", (event) => {

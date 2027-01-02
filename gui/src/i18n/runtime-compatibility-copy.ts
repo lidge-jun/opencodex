@@ -453,6 +453,20 @@ const rows = {
     "O opencodex pode ter sido atualizado depois que você abriu esta página. Atualize-a para carregar os arquivos atuais.",
     "Es posible que opencodex se haya actualizado después de abrir esta página. Actualízala para cargar los archivos actuales.",
   ],
+  openRecovery: [
+    "Open recovery",
+    "복구 페이지 열기",
+    "Wiederherstellung öffnen",
+    "Ouvrir la récupération",
+    "打开恢复页面",
+    "開啟復原頁面",
+    "Открыть восстановление",
+    "リカバリを開く",
+    "Kurtarmayı aç",
+    "Mở trang khôi phục",
+    "Abrir recuperação",
+    "Abrir recuperación",
+  ],
 } as const;
 
 export const runtimeCompatibilityCopy = copyTable("runtimeCompat", rows);

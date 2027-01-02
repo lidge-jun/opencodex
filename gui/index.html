@@ -8,6 +8,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <title>opencodex · proxy dashboard</title>
+    <style>
+      #ocx-boot-fallback[hidden] { display: none; }
+      #ocx-boot-fallback { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #18181b; }
+      :root[data-theme="dark"] #ocx-boot-fallback { color: #f4f4f5; }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) #ocx-boot-fallback { color: #f4f4f5; }
+      }
+      .ocx-boot-card { max-width: 34rem; margin: 4rem auto; padding: 1.5rem; border-radius: 12px; border: 1px solid rgba(128, 128, 128, 0.28); background: rgba(128, 128, 128, 0.08); }
+      .ocx-boot-card h2 { margin: 0 0 0.5rem; font-size: 1.125rem; }
+      .ocx-boot-card p { margin: 0 0 0.75rem; font-size: 0.9rem; line-height: 1.5; overflow-wrap: anywhere; }
+      .ocx-boot-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: 1rem; }
+      .ocx-boot-btn { padding: 0.45rem 0.9rem; border-radius: 8px; border: 1px solid rgba(128, 128, 128, 0.35); background: transparent; color: inherit; font: inherit; font-size: 0.875rem; cursor: pointer; }
+      .ocx-boot-link { color: inherit; font-size: 0.875rem; text-decoration: underline; text-underline-offset: 2px; }
+      .ocx-boot-slow { position: fixed; right: 1rem; bottom: 1rem; z-index: 9999; display: flex; align-items: center; gap: 0.6rem; padding: 0.6rem 0.9rem; border-radius: 10px; border: 1px solid rgba(128, 128, 128, 0.3); background: canvas; color: inherit; font-size: 0.85rem; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); }
+    </style>
     <script>
       // FOWT guard: apply an explicit light/dark choice before first paint. "system" leaves the
       // attribute unset so color-scheme:light-dark follows the OS. Mirrors App.tsx.
@@ -47,10 +62,279 @@
           // storage blocked: stay on this dashboard
         }
       })();
+      (function () {
+        var MARK_PREFIX = "ocx.chunk-refresh:";
+        var CHUNK_RE = /dynamically imported module|importing a module script failed|unable to preload css/i;
+        var SHA_RE = /^[0-9a-f]{40}$/;
+        var cfg = window.__OCX_BOOT_CONFIG__ || {};
+        var slowMs = typeof cfg.slowMs === "number" && cfg.slowMs > 0 ? cfg.slowMs : 8000;
+        var checkTimeoutMs = typeof cfg.checkTimeoutMs === "number" && cfg.checkTimeoutMs > 0 ? cfg.checkTimeoutMs : 5000;
+        var reloadGraceMs = typeof cfg.reloadGraceMs === "number" && cfg.reloadGraceMs > 0 ? cfg.reloadGraceMs : 10000;
+        var doReload = typeof cfg.reload === "function" ? cfg.reload : function () { window.location.reload(); };
+        var phase = "html";
+        var slowTimer = null;
+        var graceTimer = null;
+        var reloadInFlight = false;
+
+        function isTrayRoute() {
+          var hash = (window.location && window.location.hash) || "";
+          return hash.split("?")[0] === "#/tray";
+        }
+        function isHostHidden() {
+          return document.visibilityState === "hidden"
+            || window.__OPENCODEX_HOST_VISIBLE__ === false
+            || document.documentElement.hasAttribute("data-host-hidden");
+        }
+        function clearTimers() {
+          if (slowTimer !== null) { clearTimeout(slowTimer); slowTimer = null; }
+          if (graceTimer !== null) { clearTimeout(graceTimer); graceTimer = null; }
+        }
+        function fallbackHost() {
+          var host = document.getElementById("ocx-boot-fallback");
+          if (!host && document.body) {
+            host = document.createElement("div");
+            host.id = "ocx-boot-fallback";
+            document.body.appendChild(host);
+          }
+          return host;
+        }
+        function hideFallback() {
+          var host = document.getElementById("ocx-boot-fallback");
+          if (!host) return;
+          host.replaceChildren();
+          host.hidden = true;
+        }
+        function createRecoveryLink() {
+          var link = document.createElement("a");
+          link.className = "ocx-boot-link";
+          link.href = "/recovery";
+          link.textContent = "Open recovery";
+          if (isTrayRoute()) {
+            link.target = "_blank";
+            link.rel = "noreferrer";
+          }
+          return link;
+        }
+        function mountWhenReady(renderFn) {
+          if (document.body) { renderFn(); return; }
+          document.addEventListener("DOMContentLoaded", renderFn, { once: true });
+        }
+        function showSlowNotice() {
+          if (phase !== "html" && phase !== "react") return;
+          mountWhenReady(function () {
+            if (phase !== "html" && phase !== "react") return;
+            var host = fallbackHost();
+            if (!host) return;
+            var bar = document.createElement("div");
+            bar.className = "ocx-boot-slow";
+            bar.setAttribute("role", "status");
+            bar.setAttribute("aria-live", "polite");
+            var text = document.createElement("span");
+            text.textContent = "Still loading dashboard…";
+            bar.appendChild(text);
+            bar.appendChild(createRecoveryLink());
+            host.replaceChildren(bar);
+            host.hidden = false;
+          });
+        }
+        function showBootError(detail) {
+          if (phase === "ready") return;
+          clearTimers();
+          phase = "failed";
+          mountWhenReady(function () {
+            if (phase !== "failed") return;
+            var host = fallbackHost();
+            if (!host) return;
+            var card = document.createElement("section");
+            card.className = "ocx-boot-card";
+            card.setAttribute("role", "alert");
+            var heading = document.createElement("h2");
+            heading.textContent = "Dashboard failed to start";
+            var summary = document.createElement("p");
+            summary.textContent = "Refresh the page or open the standalone recovery page to inspect and recover opencodex.";
+            card.appendChild(heading);
+            card.appendChild(summary);
+            if (detail) {
+              var detailEl = document.createElement("p");
+              detailEl.textContent = String(detail).slice(0, 300);
+              card.appendChild(detailEl);
+            }
+            var actions = document.createElement("div");
+            actions.className = "ocx-boot-actions";
+            var refreshBtn = document.createElement("button");
+            refreshBtn.type = "button";
+            refreshBtn.className = "ocx-boot-btn";
+            refreshBtn.textContent = "Refresh page";
+            refreshBtn.addEventListener("click", function () { doReload(); });
+            actions.appendChild(refreshBtn);
+            actions.appendChild(createRecoveryLink());
+            card.appendChild(actions);
+            host.replaceChildren(card);
+            host.hidden = false;
+          });
+        }
+        function isSameOriginUrl(rawUrl) {
+          if (!rawUrl) return false;
+          try {
+            return new URL(rawUrl, window.location.href).origin === window.location.origin;
+          } catch {
+            return false;
+          }
+        }
+        function isSameOriginAsset(rawUrl) {
+          if (!rawUrl) return false;
+          try {
+            var resolved = new URL(rawUrl, window.location.href);
+            if (resolved.origin !== window.location.origin) return false;
+            return /^\/(?:assets|src)\//.test(resolved.pathname);
+          } catch {
+            return false;
+          }
+        }
+        function isBundleElement(el) {
+          if (!el || el.nodeType !== 1) return false;
+          var tag = String(el.tagName || "").toUpperCase();
+          if (tag === "SCRIPT") {
+            var src = el.getAttribute("src");
+            if (!src) return false;
+            return (el.type === "module" && isSameOriginUrl(src)) || isSameOriginAsset(src);
+          }
+          if (tag === "LINK") {
+            var rel = String(el.getAttribute("rel") || "").toLowerCase();
+            var href = el.getAttribute("href");
+            if (!href) return false;
+            if (rel === "modulepreload") return isSameOriginUrl(href);
+            if (rel === "stylesheet") return isSameOriginAsset(href);
+          }
+          return false;
+        }
+        function readHealthBuild() {
+          if (typeof fetch !== "function") return Promise.resolve(null);
+          var ctrl = typeof AbortController === "function" ? new AbortController() : null;
+          var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, checkTimeoutMs) : null;
+          return fetch("/healthz", { cache: "no-store", signal: ctrl ? ctrl.signal : undefined })
+            .then(function (res) { return res && res.ok ? res.json().catch(function () { return null; }) : null; })
+            .then(function (body) {
+              if (!body || body.service !== "opencodex" || typeof body.version !== "string" || !body.version) return null;
+              var sha = typeof body.buildSha === "string" && SHA_RE.test(body.buildSha) ? body.buildSha : "";
+              return body.version + "+" + sha;
+            })
+            .catch(function () { return null; })
+            .finally(function () { if (timer !== null) clearTimeout(timer); });
+        }
+        function attemptSingleBuildReload(detail) {
+          if (phase !== "html" || reloadInFlight) return;
+          reloadInFlight = true;
+          readHealthBuild().then(function (buildKey) {
+            if (phase !== "html") return;
+            if (!buildKey) { showBootError(detail); return; }
+            var mark = MARK_PREFIX + buildKey;
+            try {
+              if (sessionStorage.getItem(mark) !== null) { showBootError(detail); return; }
+              sessionStorage.setItem(mark, "1");
+              if (sessionStorage.getItem(mark) !== "1") { showBootError(detail); return; }
+            } catch {
+              showBootError(detail);
+              return;
+            }
+            doReload();
+            graceTimer = setTimeout(function () {
+              graceTimer = null;
+              if (phase === "html") showBootError(detail);
+            }, reloadGraceMs);
+          });
+        }
+        function isChunkFailure(err, msg) {
+          return Boolean((err && err.name === "ChunkLoadError") || CHUNK_RE.test(msg));
+        }
+        function onError(event) {
+          if (phase === "ready" || phase === "failed") return;
+          var target = event && event.target;
+          if (target && target !== window && target.nodeType === 1) {
+            if (phase === "html" && isBundleElement(target)) {
+              attemptSingleBuildReload("A required dashboard bundle could not be loaded.");
+            }
+            return;
+          }
+          var filename = event && event.filename;
+          if (filename && !isSameOriginUrl(filename)) return;
+          var err = event && event.error;
+          var msg = (err && err.message) || (event && event.message) || "Unexpected dashboard boot error.";
+          if (phase === "react" && isChunkFailure(err, msg)) return;
+          if (phase === "html" && isChunkFailure(err, msg)) {
+            attemptSingleBuildReload(msg);
+            return;
+          }
+          showBootError(msg);
+        }
+        function onRejection(event) {
+          if (phase === "ready" || phase === "failed") return;
+          var reason = event && event.reason;
+          var msg = reason instanceof Error ? reason.message : String(reason || "Unhandled startup rejection.");
+          if (phase === "react" && isChunkFailure(reason, msg)) return;
+          if (phase === "html" && isChunkFailure(reason, msg)) {
+            attemptSingleBuildReload(msg);
+            return;
+          }
+          showBootError(msg);
+        }
+        function onPreloadError(event) {
+          if (phase !== "html") return;
+          if (event && typeof event.preventDefault === "function") event.preventDefault();
+          attemptSingleBuildReload("A dashboard module failed to preload.");
+        }
+        function syncSlowTimer() {
+          if (phase !== "html" && phase !== "react") {
+            if (slowTimer !== null) { clearTimeout(slowTimer); slowTimer = null; }
+            return;
+          }
+          if (isHostHidden()) {
+            if (slowTimer !== null) { clearTimeout(slowTimer); slowTimer = null; }
+            return;
+          }
+          if (slowTimer === null) {
+            slowTimer = setTimeout(function () {
+              slowTimer = null;
+              showSlowNotice();
+            }, slowMs);
+          }
+        }
+        function cleanupListeners() {
+          clearTimers();
+          window.removeEventListener("error", onError, true);
+          window.removeEventListener("unhandledrejection", onRejection);
+          window.removeEventListener("vite:preloadError", onPreloadError);
+          document.removeEventListener("visibilitychange", syncSlowTimer);
+          window.removeEventListener("opencodex:host-visibility", syncSlowTimer);
+        }
+        window.__OCX_BOOT__ = {
+          handOffToReact: function () {
+            if (phase === "html") phase = "react";
+          },
+          markFailed: function () {
+            if (phase === "ready") return;
+            phase = "failed";
+            cleanupListeners();
+            hideFallback();
+          },
+          markReady: function () {
+            phase = "ready";
+            cleanupListeners();
+            hideFallback();
+          },
+        };
+        window.addEventListener("error", onError, true);
+        window.addEventListener("unhandledrejection", onRejection);
+        window.addEventListener("vite:preloadError", onPreloadError);
+        document.addEventListener("visibilitychange", syncSlowTimer);
+        window.addEventListener("opencodex:host-visibility", syncSlowTimer);
+        syncSlowTimer();
+      })();
     </script>
   </head>
   <body>
     <div id="root"></div>
+    <div id="ocx-boot-fallback" hidden></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

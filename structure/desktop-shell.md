@@ -66,12 +66,7 @@ answer extends the shared deadline before clearing the prompt. An approved Windo
 60 seconds once to the machinery budget (90 seconds total), covering guarded stop, ownership claim,
 and replacement startup. Declined consent and other platforms retain 30 seconds. Calls and the
 deadline guard share the same remaining budget; no phase renews it.
-The failure state carries a retry, the
-child's exit code and a copyable diagnostic naming the state, the endpoint, the configuration home
-and the runtime's last output; `desktop/src-tauri/src/sidecar.rs` consumes the spawn event stream
-into that record instead of discarding it, which is what makes an immediate sidecar exit
-distinguishable from a slow start. The page asks for the state list and the run's progress rather
-than reconstructing either, because the early states finish faster than a listener can attach.
+The failure state carries a retry, the child's exit code, a copyable diagnostic naming the state, endpoint, home and runtime's last output, and a `/recovery` handoff (`target="_blank"` to the validated loopback origin when resolved, or a CLI hint otherwise; slow startup shows only a non-intrusive `/recovery` link without redirecting, `tests/clients/desktop-boot-recovery-handoff.test.ts`). `desktop/src-tauri/src/sidecar.rs` consumes the spawn event stream into that record instead of discarding it, making an immediate exit distinguishable from a slow start. The page asks for the state list and the run's progress rather than reconstructing either, because the early states finish faster than a listener can attach.
 
 The deadline is a promise that the screen stops changing, so something keeps it when the run does
 not. The sequence publishes its first state before any lookup that can fail, and a guard bound to
