@@ -322,3 +322,167 @@ fn step_4_skips_linked_codex_and_step_8_handles_drift_unverified_and_terminal_re
         WalRead::Record(rec) if rec.state == WalState::Unknown
     ));
 }
+
+#[test]
+fn cgate_r2_refused_request_partial_same_token_and_retained_wal_regressions() {
+    let tmp = TempDir::new().expect("tempdir");
+    let home = tmp.path();
+    initialize_or_claim_ownership(home, "rust", 1).unwrap();
+    let protocol = RefreshProtocol::new(home, OwnershipClaim::new("rust", 1));
+
+    // 1) RefusedRequest with 500 or unknown 400 code MUST fail closed as UncertainOutcome (no WAL delete).
+    seed_auth_kimi(home, "acc-r1", "rt-refuse-uncertain", "at-1", 1000);
+    let RecoveryStepOutcome::Clean(c1) = protocol
+        .check_ownership(RefreshTarget::auth("kimi", "acc-r1", "rt-refuse-uncertain"))
+        .unwrap()
+        .acquire_lock()
+        .unwrap()
+        .recover_wal()
+        .unwrap()
+    else {
+        panic!("clean");
+    };
+    let ReloadOutcome::Ready(r1) = c1.reload_from_disk().unwrap() else {
+        panic!("ready");
+    };
+    let p1 = r1.persist_dispatched_wal().unwrap();
+    let g1 = p1.base_grant().to_owned();
+    let err1 = p1
+        .send_once(|_| {
+            Err(TransportError::RefusedRequest {
+                status: 400,
+                oauth_error: Some("unknown_custom_error".to_owned()),
+                message: "ambiguous 400".to_owned(),
+            })
+        })
+        .expect_err("ambiguous RefusedRequest must fail uncertain");
+    assert!(matches!(err1, CredentialError::UncertainOutcome { .. }));
+    assert!(is_grant_retired(home, &g1).unwrap());
+    assert!(matches!(
+        read_wal_record(home, &g1).unwrap(),
+        WalRead::Record(rec) if rec.state == WalState::Unknown
+    ));
+
+    // 2) partial=true with unchanged refresh token MUST keep WAL in Dispatched (not overwrite live access with "").
+    seed_auth_kimi(home, "acc-p1", "rt-partial-same", "at-live-keep", 9000);
+    let RecoveryStepOutcome::Clean(c2) = protocol
+        .check_ownership(RefreshTarget::auth("kimi", "acc-p1", "rt-partial-same"))
+        .unwrap()
+        .acquire_lock()
+        .unwrap()
+        .recover_wal()
+        .unwrap()
+    else {
+        panic!("clean");
+    };
+    let ReloadOutcome::Ready(r2) = c2.reload_from_disk().unwrap() else {
+        panic!("ready");
+    };
+    let p2 = r2.persist_dispatched_wal().unwrap();
+    let g2 = p2.base_grant().to_owned();
+    let SendOnceOutcome::Rotated(rot2) = p2
+        .send_once(|_| {
+            Ok(TokenExchangeOutput {
+                refresh_token: Some("rt-partial-same".to_owned()),
+                access_token: String::new(),
+                expires_at: 0,
+                partial: true,
+                unverified: None,
+                needs_login: None,
+                extra: None,
+            })
+        })
+        .unwrap()
+    else {
+        panic!("rotated");
+    };
+    let commit_ready2 = rot2.persist_rotated_wal().unwrap();
+    // WAL on disk MUST still be Dispatched (next=None), not Rotated with access="".
+    assert!(matches!(
+        read_wal_record(home, &g2).unwrap(),
+        WalRead::Record(rec) if rec.state == WalState::Dispatched && rec.next.is_none()
+    ));
+    // Completing enrichment with the final access token then transitions WAL to Rotated and commits cleanly.
+    let summary2 = commit_ready2
+        .apply_enrichment(Map::new(), Some(("at-final-2".to_owned(), 99_000)))
+        .unwrap()
+        .commit_cas()
+        .unwrap()
+        .finish();
+    assert_eq!(summary2.status, CommitStatus::Committed);
+    assert!(!summary2.wal_retained);
+    assert_eq!(
+        read_auth_store(home)
+            .unwrap()
+            .find_account("kimi", "acc-p1")
+            .unwrap()
+            .credential
+            .access,
+        "at-final-2"
+    );
+
+    // 3) Step 8/9 retains rotated WAL when a sibling account still holds base_grant (never drops next.refresh).
+    let mut sibling_root = Map::new();
+    sibling_root.insert(
+        "kimi".to_owned(),
+        json!({
+            "activeAccountId": "sib-1",
+            "accounts": [
+                {
+                    "id": "sib-1",
+                    "loginId": "ls-1",
+                    "credential": { "refresh": "rt-shared-1", "access": "at-1", "expires": 1000 }
+                },
+                {
+                    "id": "sib-2",
+                    "loginId": "ls-2",
+                    "credential": { "refresh": "rt-shared-1", "access": "at-1", "expires": 1000 }
+                }
+            ]
+        }),
+    );
+    write_auth_store_atomic(home, &sibling_root).unwrap();
+    let RecoveryStepOutcome::Clean(c3) = protocol
+        .check_ownership(RefreshTarget::auth("kimi", "sib-1", "rt-shared-1"))
+        .unwrap()
+        .acquire_lock()
+        .unwrap()
+        .recover_wal()
+        .unwrap()
+    else {
+        panic!("clean");
+    };
+    let ReloadOutcome::Ready(r3) = c3.reload_from_disk().unwrap() else {
+        panic!("ready");
+    };
+    let p3 = r3.persist_dispatched_wal().unwrap();
+    let g3 = p3.base_grant().to_owned();
+    let SendOnceOutcome::Rotated(rot3) = p3
+        .send_once(|_| {
+            Ok(TokenExchangeOutput {
+                refresh_token: Some("rt-shared-2".to_owned()),
+                access_token: "at-shared-2".to_owned(),
+                expires_at: 88_000,
+                partial: false,
+                unverified: None,
+                needs_login: None,
+                extra: None,
+            })
+        })
+        .unwrap()
+    else {
+        panic!("rotated");
+    };
+    let summary3 = rot3
+        .persist_rotated_wal()
+        .unwrap()
+        .commit_cas()
+        .unwrap()
+        .finish();
+    assert_eq!(summary3.status, CommitStatus::Committed);
+    assert!(summary3.wal_retained);
+    assert!(matches!(
+        read_wal_record(home, &g3).unwrap(),
+        WalRead::Record(rec) if rec.state == WalState::Rotated
+    ));
+}

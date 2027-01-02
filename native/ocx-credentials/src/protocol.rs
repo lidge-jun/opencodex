@@ -1,19 +1,17 @@
 use crate::auth_store::{
-    AuthCasOutcome, AuthCasUpdate, OAuthCredentials, cas_update_auth_account,
-    mark_auth_account_needs_reauth, read_auth_store,
+    OAuthCredentials, mark_auth_account_needs_reauth_with_grant, read_auth_store,
 };
-use crate::codex_store::{
-    CodexCasOutcome, CodexCasUpdate, cas_update_codex_account, mark_codex_account_needs_reauth,
-    read_codex_accounts,
-};
+use crate::codex_store::{mark_codex_account_needs_reauth_with_grant, read_codex_accounts};
+pub use crate::commit::{CleanupStep, CommitReadyStep, CommitStatus, CommitSummary, RotatedStep};
 use crate::error::CredentialError;
 use crate::hash::{credential_grant, credential_identity, uuid_v4};
 use crate::lock::{BundleLock, DEFAULT_LOCK_TIMEOUT, acquire_bundle_lock};
 use crate::ownership::{OwnershipClaim, OwnershipProof, verify_shared_ownership};
 use crate::provider::{
-    OmittedRefreshBehavior, ProviderPolicy, RateLimitedBehavior, TransportError, provider_policy,
+    OmittedRefreshBehavior, ProviderPolicy, RateLimitedBehavior, TransportError,
+    is_request_oauth_code, provider_policy,
 };
-use crate::recovery::{RecoveryAction, settle_wal_record};
+use crate::recovery::{RecoveryAction, any_unmarked_holder_of_grant, settle_wal_record};
 use crate::redaction::{REDACTED_LITERAL, SecretString};
 use crate::retired::{is_grant_retired, retire_grant};
 use crate::wal::{
@@ -617,6 +615,28 @@ impl SendOncePermit {
                 {
                     return self.handle_terminal_oauth(oauth_error, message);
                 }
+                if status == 429 {
+                    return match self.policy.rate_limited {
+                        RateLimitedBehavior::Refused => {
+                            let _ = delete_wal_record(&self.home, &self.record.base_grant);
+                            drop(self.lock);
+                            Ok(SendOnceOutcome::RateLimitedRetryable {
+                                retry_after_ms: None,
+                            })
+                        }
+                        RateLimitedBehavior::Uncertain => self.fail_uncertain(
+                            "HTTP 429 on single-use token policy; cannot safely retry",
+                        ),
+                    };
+                }
+                let validated_4xx_refusal = (400..500).contains(&status)
+                    && (oauth_error.as_deref().is_some_and(is_request_oauth_code)
+                        || self.policy.is_refused_status(status));
+                if !validated_4xx_refusal {
+                    return self.fail_uncertain(&format!(
+                        "HTTP {status} ({oauth_error:?}) is not a proven pre-rotation refusal: {message}"
+                    ));
+                }
                 let _ = delete_wal_record(&self.home, &self.record.base_grant);
                 drop(self.lock);
                 Err(CredentialError::Retryable {
@@ -653,13 +673,22 @@ impl SendOncePermit {
         message: String,
     ) -> Result<SendOnceOutcome, CredentialError> {
         let target = &self.record.targets[0];
-        let mark_res =
-            mark_target_needs_reauth(&self.home, target, &message, Some(&self.ownership));
+        let mark_res = mark_target_needs_reauth(
+            &self.home,
+            target,
+            &self.record.issuer,
+            &self.record.base_grant,
+            &message,
+            Some(&self.ownership),
+        );
         let retire_res = retire_grant(&self.home, &self.record.base_grant, None);
-        if mark_res.is_ok() && retire_res.is_ok() {
+        let unmarked_remains =
+            any_unmarked_holder_of_grant(&self.home, &self.record.issuer, &self.record.base_grant)
+                .unwrap_or(true);
+        if mark_res.is_ok() && retire_res.is_ok() && !unmarked_remains {
             let _ = delete_wal_record(&self.home, &self.record.base_grant);
         } else {
-            // Keep WAL as replay barrier whenever marking or retiring failed.
+            // Keep WAL as replay barrier whenever marking/retiring failed or any unmarked holder remains.
             let mut unknown = self.record.clone();
             unknown.state = WalState::Unknown;
             let _ = replace_wal_record(&self.home, &unknown);
@@ -688,234 +717,33 @@ impl SendOncePermit {
 fn mark_target_needs_reauth(
     home: &Path,
     target: &CredentialRecordTarget,
+    issuer: &str,
+    base_grant: &str,
     reason: &str,
     ownership: Option<&OwnershipClaim>,
 ) -> Result<bool, CredentialError> {
     match (&target.store, &target.base_gen) {
         (CredentialStoreKind::Auth, BaseGeneration::String(gen_str)) => {
-            mark_auth_account_needs_reauth(
+            mark_auth_account_needs_reauth_with_grant(
                 home,
                 &target.provider,
                 &target.account,
                 target.login_id.as_deref(),
                 gen_str,
+                Some((issuer, base_grant)),
                 ownership,
             )
         }
         (CredentialStoreKind::Codex, BaseGeneration::Number(gen_num)) => {
-            mark_codex_account_needs_reauth(home, &target.account, *gen_num, reason, ownership)
+            mark_codex_account_needs_reauth_with_grant(
+                home,
+                &target.account,
+                *gen_num,
+                Some((issuer, base_grant)),
+                reason,
+                ownership,
+            )
         }
         _ => Ok(false),
-    }
-}
-
-/// Step 7 input: holds the rotated refresh token prior to durable WAL persistence.
-pub struct RotatedStep {
-    home: PathBuf,
-    ownership: OwnershipClaim,
-    record: CredentialRecord,
-    next: CredentialRecordNext,
-    lock: BundleLock,
-}
-
-impl fmt::Debug for RotatedStep {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RotatedStep")
-            .field("grant", &self.record.base_grant)
-            .field("next", &self.next)
-            .finish()
-    }
-}
-
-impl RotatedStep {
-    /// Step 7: Durably persist new refresh token to WAL `state=rotated` BEFORE any profile/plan/project lookups.
-    pub fn persist_rotated_wal(self) -> Result<CommitReadyStep, CredentialError> {
-        let mut rotated = self.record;
-        rotated.state = WalState::Rotated;
-        rotated.next = Some(self.next);
-        replace_wal_record(&self.home, &rotated)?;
-        Ok(CommitReadyStep {
-            home: self.home,
-            ownership: self.ownership,
-            record: rotated,
-            lock: self.lock,
-        })
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CommitStatus {
-    Committed,
-    AlreadyCommitted,
-    SkippedLoggedOut,
-    SkippedReplaced,
-}
-
-/// Step 8 input: rotated refresh token is already durable in WAL; enrichment & CAS commit may proceed.
-pub struct CommitReadyStep {
-    home: PathBuf,
-    ownership: OwnershipClaim,
-    record: CredentialRecord,
-    lock: BundleLock,
-}
-
-impl fmt::Debug for CommitReadyStep {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CommitReadyStep")
-            .field("grant", &self.record.base_grant)
-            .finish()
-    }
-}
-
-impl CommitReadyStep {
-    pub fn next_credential(&self) -> Option<&CredentialRecordNext> {
-        self.record.next.as_ref()
-    }
-
-    /// Optional profile/plan/project enrichment AFTER Step 7 has durably persisted the rotated token.
-    pub fn apply_enrichment(
-        mut self,
-        extra: Map<String, Value>,
-        access_override: Option<(String, i64)>,
-    ) -> Result<Self, CredentialError> {
-        if let Some(next) = self.record.next.as_mut() {
-            let map = next.extra.get_or_insert_with(Map::new);
-            for (k, v) in extra {
-                map.insert(k, v);
-            }
-            if let Some((access, expires)) = access_override {
-                next.access = access;
-                next.expires = expires;
-                next.partial = false;
-            }
-        }
-        replace_wal_record(&self.home, &self.record)?;
-        Ok(self)
-    }
-
-    /// Marks an unverified rotated token as verified after account proof succeeds.
-    pub fn mark_verified(mut self) -> Result<Self, CredentialError> {
-        if let Some(next) = self.record.next.as_mut() {
-            next.unverified = None;
-        }
-        replace_wal_record(&self.home, &self.record)?;
-        Ok(self)
-    }
-
-    /// Step 8: Generation-checked CAS atomic 0600 write to `auth.json` or `codex-accounts.json`.
-    pub fn commit_cas(self) -> Result<CleanupStep, CredentialError> {
-        verify_shared_ownership(&self.home, &self.ownership)?;
-        let next = self.record.next.as_ref().ok_or_else(|| {
-            CredentialError::InvalidInput("rotated WAL missing next credential".to_owned())
-        })?;
-        if next.unverified == Some(true) {
-            return Err(CredentialError::Retryable {
-                code: "CREDENTIAL_UNVERIFIED",
-                message: "rotated credential must be verified before committing to store"
-                    .to_owned(),
-            });
-        }
-        let target = &self.record.targets[0];
-
-        let status = match (&target.store, &target.base_gen) {
-            (CredentialStoreKind::Auth, BaseGeneration::String(expected_gen)) => {
-                let update = AuthCasUpdate {
-                    provider: &target.provider,
-                    account_id: &target.account,
-                    expected_login_id: target.login_id.as_deref(),
-                    expected_generation: expected_gen,
-                    expected_base_grant: Some((&self.record.issuer, &self.record.base_grant)),
-                    new_refresh: &next.refresh,
-                    new_access: &next.access,
-                    new_expires: next.expires,
-                    partial: next.partial,
-                    clear_mark: true,
-                    needs_login: next.needs_login == Some(true),
-                    extra: next.extra.as_ref(),
-                    ownership: Some(&self.ownership),
-                };
-                match cas_update_auth_account(&self.home, &update)? {
-                    AuthCasOutcome::Applied { .. } => CommitStatus::Committed,
-                    AuthCasOutcome::AlreadyApplied { .. } => CommitStatus::AlreadyCommitted,
-                    AuthCasOutcome::AccountMissing => CommitStatus::SkippedLoggedOut,
-                    AuthCasOutcome::GenerationMismatch { .. } => CommitStatus::SkippedReplaced,
-                }
-            }
-            (CredentialStoreKind::Codex, BaseGeneration::Number(expected_gen)) => {
-                let update = CodexCasUpdate {
-                    account_id: &target.account,
-                    expected_generation: *expected_gen,
-                    expected_base_grant: Some((&self.record.issuer, &self.record.base_grant)),
-                    new_access_token: &next.access,
-                    new_refresh_token: &next.refresh,
-                    new_expires_at: next.expires,
-                    needs_login: next.needs_login == Some(true),
-                    ownership: Some(&self.ownership),
-                };
-                match cas_update_codex_account(&self.home, &update)? {
-                    CodexCasOutcome::Applied { .. } => CommitStatus::Committed,
-                    CodexCasOutcome::AlreadyApplied { .. } => CommitStatus::AlreadyCommitted,
-                    CodexCasOutcome::AccountMissing => CommitStatus::SkippedLoggedOut,
-                    CodexCasOutcome::SkippedLinkedAccount
-                    | CodexCasOutcome::GenerationMismatch { .. } => CommitStatus::SkippedReplaced,
-                }
-            }
-            _ => CommitStatus::SkippedReplaced,
-        };
-
-        let next_grant = credential_grant(&self.record.issuer, &next.refresh)?;
-        if next_grant != self.record.base_grant {
-            retire_grant(&self.home, &self.record.base_grant, Some(&next_grant))?;
-        }
-
-        Ok(CleanupStep {
-            home: self.home,
-            base_grant: self.record.base_grant,
-            next_grant,
-            status,
-            lock: self.lock,
-        })
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommitSummary {
-    pub base_grant: String,
-    pub next_grant: String,
-    pub status: CommitStatus,
-    pub cleanup_warning: Option<String>,
-}
-
-/// Step 9: Delete WAL & release lock. Cleanup failure is non-fatal.
-pub struct CleanupStep {
-    home: PathBuf,
-    base_grant: String,
-    next_grant: String,
-    status: CommitStatus,
-    lock: BundleLock,
-}
-
-impl fmt::Debug for CleanupStep {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CleanupStep")
-            .field("base_grant", &self.base_grant)
-            .field("status", &self.status)
-            .finish()
-    }
-}
-
-impl CleanupStep {
-    /// Step 9: Infallible cleanup — WAL deletion errors are reported as non-fatal warnings.
-    pub fn finish(self) -> CommitSummary {
-        let cleanup_warning = delete_wal_record(&self.home, &self.base_grant)
-            .err()
-            .map(|err| err.to_string());
-        self.lock.release();
-        CommitSummary {
-            base_grant: self.base_grant,
-            next_grant: self.next_grant,
-            status: self.status,
-            cleanup_warning,
-        }
     }
 }

@@ -1,7 +1,5 @@
 use crate::error::CredentialError;
-use crate::fs_atomic::{
-    assert_private_sqlite_path, ensure_private_dir, harden_file_0600, open_private_rw_file,
-};
+use crate::fs_atomic::{ensure_private_dir, open_private_rw_file, prepare_private_sqlite_file};
 use crate::hash::is_credential_grant;
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 use std::fs::{File, TryLockError};
@@ -155,14 +153,11 @@ fn try_acquire_once(home: &Path, grant: &str) -> Result<Option<BundleLock>, Cred
     }
 
     let sqlite_path = credential_lease_sqlite_path(home, grant)?;
-    if let Err(err) = assert_private_sqlite_path(&sqlite_path) {
+    if let Err(err) = prepare_private_sqlite_file(&sqlite_path) {
         let _ = os_file.unlock();
         return Err(err);
     }
-    let conn = match Connection::open_with_flags(
-        &sqlite_path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
-    ) {
+    let conn = match Connection::open_with_flags(&sqlite_path, OpenFlags::SQLITE_OPEN_READ_WRITE) {
         Ok(conn) => conn,
         Err(err) => {
             let _ = os_file.unlock();
@@ -175,11 +170,6 @@ fn try_acquire_once(home: &Path, grant: &str) -> Result<Option<BundleLock>, Cred
             )));
         }
     };
-    if let Err(err) = harden_file_0600(&sqlite_path) {
-        drop(conn);
-        let _ = os_file.unlock();
-        return Err(err);
-    }
 
     if let Err(err) = conn.execute_batch("PRAGMA busy_timeout=0;") {
         drop(conn);

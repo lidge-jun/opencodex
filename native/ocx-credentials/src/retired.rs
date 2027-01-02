@@ -1,6 +1,7 @@
 use crate::error::CredentialError;
 use crate::fs_atomic::{
-    PathPresence, assert_private_sqlite_path, ensure_private_dir, harden_file_0600, sync_parent_dir,
+    PathPresence, assert_private_sqlite_path, ensure_private_dir, prepare_private_sqlite_file,
+    sync_parent_dir,
 };
 use crate::hash::is_credential_grant;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
@@ -29,16 +30,14 @@ fn with_retired_db<T>(
 ) -> Result<T, CredentialError> {
     ensure_private_dir(home)?;
     let path = retired_list_path(home);
-    let created = assert_private_sqlite_path(&path)? == PathPresence::Absent;
-    let conn = Connection::open_with_flags(
-        &path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
-    )
-    .map_err(|err| CredentialError::Retryable {
-        code: "CREDENTIAL_RETIRED_LIST",
-        message: format!("cannot open {CREDENTIAL_RETIRED_FILENAME}: {err}"),
-    })?;
-    harden_file_0600(&path)?;
+    let created = prepare_private_sqlite_file(&path)?;
+    let conn =
+        Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|err| {
+            CredentialError::Retryable {
+                code: "CREDENTIAL_RETIRED_LIST",
+                message: format!("cannot open {CREDENTIAL_RETIRED_FILENAME}: {err}"),
+            }
+        })?;
     conn.execute_batch(&format!(
         "PRAGMA busy_timeout={BUSY_WAIT_MS}; \
          PRAGMA journal_mode=DELETE; \

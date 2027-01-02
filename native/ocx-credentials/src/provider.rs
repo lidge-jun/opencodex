@@ -76,8 +76,20 @@ const TERMINAL_OAUTH_CODES: &[&str] = &[
     "access_denied",
 ];
 
+const REQUEST_OAUTH_CODES: &[&str] = &[
+    "invalid_request",
+    "invalid_client",
+    "unauthorized_client",
+    "unsupported_grant_type",
+    "invalid_scope",
+];
+
 pub fn is_terminal_oauth_code(code: &str) -> bool {
     TERMINAL_OAUTH_CODES.contains(&code)
+}
+
+pub fn is_request_oauth_code(code: &str) -> bool {
+    REQUEST_OAUTH_CODES.contains(&code)
 }
 
 fn rotating(issuer: &str) -> ProviderPolicy {

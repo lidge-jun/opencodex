@@ -46,7 +46,11 @@ pub struct RecoverySummary {
     pub busy: usize,
 }
 
-fn any_store_holds_grant(home: &Path, issuer: &str, grant: &str) -> Result<bool, CredentialError> {
+pub(crate) fn any_store_holds_grant(
+    home: &Path,
+    issuer: &str,
+    grant: &str,
+) -> Result<bool, CredentialError> {
     let auth = read_auth_store(home)?;
     for (provider, set) in &auth.providers {
         if provider_policy(provider).issuer != issuer {
@@ -64,6 +68,43 @@ fn any_store_holds_grant(home: &Path, issuer: &str, grant: &str) -> Result<bool,
         let codex = read_codex_accounts(home)?;
         for rec in codex.records.values() {
             if rec.deleted_at.is_some() {
+                continue;
+            }
+            if let Some(cred) = rec.credential.as_ref()
+                && cred.source_auth_path.is_none()
+                && !cred.refresh_token.is_empty()
+                && credential_grant(issuer, &cred.refresh_token)? == grant
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+pub(crate) fn any_unmarked_holder_of_grant(
+    home: &Path,
+    issuer: &str,
+    grant: &str,
+) -> Result<bool, CredentialError> {
+    let auth = read_auth_store(home)?;
+    for (provider, set) in &auth.providers {
+        if provider_policy(provider).issuer != issuer {
+            continue;
+        }
+        for acc in &set.accounts {
+            if !acc.credential.refresh.is_empty()
+                && !acc.needs_reauth
+                && credential_grant(issuer, &acc.credential.refresh)? == grant
+            {
+                return Ok(true);
+            }
+        }
+    }
+    if issuer == CHATGPT_CREDENTIAL_ISSUER {
+        let codex = read_codex_accounts(home)?;
+        for rec in codex.records.values() {
+            if rec.deleted_at.is_some() || rec.needs_reauth {
                 continue;
             }
             if let Some(cred) = rec.credential.as_ref()
@@ -310,6 +351,26 @@ pub fn settle_wal_record(
             return Ok(RecoveryAction::HeldUnverified);
         }
 
+        let next_grant = credential_grant(&record.issuer, &next.refresh)?;
+        let next_already_retired =
+            next_grant != record.base_grant && is_grant_retired(home, &next_grant)?;
+        if next_already_retired {
+            // Do not overwrite live accounts with a successor token that was already retired.
+            retire_grant(home, &record.base_grant, Some(&next_grant))?;
+            if record
+                .targets
+                .iter()
+                .any(|t| t.store == CredentialStoreKind::Native)
+            {
+                return Ok(RecoveryAction::HeldNativeTarget);
+            }
+            if any_store_holds_grant(home, &record.issuer, &record.base_grant)? {
+                return Ok(RecoveryAction::HeldUnsettled);
+            }
+            delete_wal_record(home, &record.base_grant)?;
+            return Ok(RecoveryAction::CleanedUpOrphaned);
+        }
+
         let mut applied = 0;
         let mut already_applied = 0;
         let mut skipped_logged_out = 0;
@@ -326,7 +387,6 @@ pub fn settle_wal_record(
             }
         }
 
-        let next_grant = credential_grant(&record.issuer, &next.refresh)?;
         if has_native {
             // Native CLI login lives outside Layer-2 scope; keep WAL until its owner settles it.
             return Ok(RecoveryAction::HeldNativeTarget);

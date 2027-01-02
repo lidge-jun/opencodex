@@ -1,6 +1,7 @@
 use crate::error::CredentialError;
 use crate::fs_atomic::{
-    PathPresence, assert_private_sqlite_path, ensure_private_dir, harden_file_0600, sync_parent_dir,
+    PathPresence, assert_private_sqlite_path, ensure_private_dir, prepare_private_sqlite_file,
+    sync_parent_dir,
 };
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension};
 use std::path::{Path, PathBuf};
@@ -149,50 +150,68 @@ pub fn initialize_or_claim_ownership(
     }
     ensure_private_dir(home)?;
     let path = credential_engine_path(home);
-    let existed = assert_private_sqlite_path(&path)? == PathPresence::RegularFile;
-    let conn = Connection::open_with_flags(
-        &path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
-    )
-    .map_err(|err| CredentialError::Sqlite(format!("open {CREDENTIAL_ENGINE_FILENAME}: {err}")))?;
-    harden_file_0600(&path)?;
+    let created = prepare_private_sqlite_file(&path)?;
+    let conn =
+        Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|err| {
+            CredentialError::Sqlite(format!("open {CREDENTIAL_ENGINE_FILENAME}: {err}"))
+        })?;
     conn.execute_batch(&format!(
         "PRAGMA busy_timeout={OWNERSHIP_BUSY_TIMEOUT_MS}; \
-         PRAGMA journal_mode=DELETE; \
-         PRAGMA synchronous=FULL; \
-         BEGIN IMMEDIATE; \
+         PRAGMA synchronous=FULL;"
+    ))
+    .map_err(|err| CredentialError::Sqlite(format!("init {CREDENTIAL_ENGINE_FILENAME}: {err}")))?;
+    let mode: String = conn
+        .query_row("PRAGMA journal_mode=DELETE;", [], |row| row.get(0))
+        .map_err(|err| {
+            CredentialError::Sqlite(format!(
+                "set journal_mode {CREDENTIAL_ENGINE_FILENAME}: {err}"
+            ))
+        })?;
+    if !mode.eq_ignore_ascii_case("delete") {
+        return Err(CredentialError::Sqlite(format!(
+            "{CREDENTIAL_ENGINE_FILENAME} requires rollback-journal mode, got {mode}"
+        )));
+    }
+    conn.execute_batch(
+        "BEGIN IMMEDIATE; \
          CREATE TABLE IF NOT EXISTS engine_ownership ( \
            singleton INTEGER PRIMARY KEY CHECK (singleton = 1), \
            engine TEXT NOT NULL, \
            generation INTEGER NOT NULL, \
            updated_at INTEGER NOT NULL \
-         );"
-    ))
-    .map_err(|err| CredentialError::Sqlite(format!("init {CREDENTIAL_ENGINE_FILENAME}: {err}")))?;
+         );",
+    )
+    .map_err(|err| CredentialError::Sqlite(format!("begin {CREDENTIAL_ENGINE_FILENAME}: {err}")))?;
 
     let generation_i64 = i64::try_from(generation).map_err(|_| {
         let _ = conn.execute_batch("ROLLBACK");
         CredentialError::InvalidInput("ownership generation overflows i64".to_owned())
     })?;
 
-    let existing_gen: Option<i64> = conn
+    let existing: Option<(String, i64)> = conn
         .query_row(
-            "SELECT generation FROM engine_ownership WHERE singleton = 1",
+            "SELECT engine, generation FROM engine_ownership WHERE singleton = 1",
             [],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
         .map_err(|err| {
             let _ = conn.execute_batch("ROLLBACK");
             CredentialError::Sqlite(format!("read current generation: {err}"))
         })?;
-    if let Some(prev) = existing_gen
-        && generation_i64 < prev
-    {
-        let _ = conn.execute_batch("ROLLBACK");
-        return Err(CredentialError::InvalidInput(format!(
-            "ownership generation must not regress ({generation_i64} < {prev})"
-        )));
+    if let Some((prev_engine, prev_gen)) = existing {
+        if generation_i64 < prev_gen {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(CredentialError::InvalidInput(format!(
+                "ownership generation must not regress ({generation_i64} < {prev_gen})"
+            )));
+        }
+        if generation_i64 == prev_gen && prev_engine != engine {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(CredentialError::InvalidInput(format!(
+                "different engine ({engine}) cannot reuse generation {prev_gen} held by {prev_engine}"
+            )));
+        }
     }
 
     conn.execute(
@@ -211,7 +230,7 @@ pub fn initialize_or_claim_ownership(
     conn.execute_batch("COMMIT").map_err(|err| {
         CredentialError::Sqlite(format!("commit {CREDENTIAL_ENGINE_FILENAME}: {err}"))
     })?;
-    if !existed {
+    if created {
         sync_parent_dir(&path)?;
     }
     Ok(())
@@ -441,7 +460,14 @@ fn hold_writer_epoch_fence(
 ) -> Result<Option<Connection>, CredentialError> {
     let fence_path = home.join(FENCE_DATABASE_FILENAME);
     match assert_private_sqlite_path(&fence_path) {
-        Ok(PathPresence::Absent) => return Ok(None),
+        Ok(PathPresence::Absent) => {
+            return Err(read_only_err(
+                expected,
+                Some(expected.engine.clone()),
+                Some(expected.generation),
+                "writer epoch fence database is absent",
+            ));
+        }
         Ok(PathPresence::RegularFile) => {}
         Err(err) => {
             return Err(read_only_err(

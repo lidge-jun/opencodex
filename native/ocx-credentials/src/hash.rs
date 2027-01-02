@@ -87,7 +87,11 @@ pub fn credential_generation(cred: &OAuthCredentials) -> Result<String, Credenti
         out.push(',');
         push_m365_normalized(&mut out, m365)?;
     }
-    if let Some(host) = cred.github_copilot_host.as_deref() {
+    if let Some(host) = cred
+        .github_copilot_host
+        .as_deref()
+        .filter(|s| !s.is_empty())
+    {
         out.push(',');
         push_json_string(&mut out, host)?;
     }

@@ -2,6 +2,7 @@
 
 pub mod auth_store;
 pub mod codex_store;
+pub mod commit;
 pub mod error;
 pub mod fs_atomic;
 pub mod hash;

@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[cfg(unix)]
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 
 const SQLITE_SIDECAR_SUFFIXES: &[&str] = &["-journal", "-wal", "-shm"];
 
@@ -51,7 +51,8 @@ pub fn ensure_private_dir(dir: &Path) -> Result<(), CredentialError> {
     Ok(())
 }
 
-/// Inspects `path` via `lstat` without following symlinks. Only `NotFound` is treated as absent.
+/// Inspects `path` via `lstat` without following symlinks. Rejects symlinks, non-regular files,
+/// and hard-linked files (`nlink > 1` on Unix). Only `NotFound` is treated as absent.
 pub fn inspect_private_file(path: &Path) -> Result<PathPresence, CredentialError> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => Err(CredentialError::Io(format!(
@@ -60,6 +61,11 @@ pub fn inspect_private_file(path: &Path) -> Result<PathPresence, CredentialError
         ))),
         Ok(meta) if !meta.file_type().is_file() => Err(CredentialError::Io(format!(
             "refusing non-regular file path: {}",
+            path.display()
+        ))),
+        #[cfg(unix)]
+        Ok(meta) if meta.nlink() > 1 => Err(CredentialError::Io(format!(
+            "refusing hard-linked file path: {}",
             path.display()
         ))),
         Ok(_) => Ok(PathPresence::RegularFile),
@@ -85,6 +91,39 @@ pub fn assert_private_sqlite_path(path: &Path) -> Result<PathPresence, Credentia
         let _ = inspect_private_file(Path::new(&sidecar))?;
     }
     Ok(presence)
+}
+
+/// Pre-creates a private `0600` SQLite file atomically before SQLite opens it so no world-readable
+/// window exists. Returns `true` if this call created the file.
+pub fn prepare_private_sqlite_file(path: &Path) -> Result<bool, CredentialError> {
+    if let Some(parent) = path.parent() {
+        ensure_private_dir(parent)?;
+    }
+    if assert_private_sqlite_path(path)? == PathPresence::RegularFile {
+        harden_file_0600(path)?;
+        return Ok(false);
+    }
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        opts.mode(0o600);
+    }
+    match opts.open(path) {
+        Ok(file) => {
+            harden_open_file_0600(&file, path)?;
+            Ok(true)
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+            let _ = assert_private_sqlite_path(path)?;
+            harden_file_0600(path)?;
+            Ok(false)
+        }
+        Err(err) => Err(CredentialError::Io(format!(
+            "create private sqlite {}: {err}",
+            path.display()
+        ))),
+    }
 }
 
 pub fn harden_file_0600(path: &Path) -> Result<(), CredentialError> {

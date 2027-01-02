@@ -160,6 +160,9 @@ fn cas_rejects_stale_generation_and_preserves_unknown_fields_for_both_stores() {
     );
     write_auth_store_atomic(home, &auth_root).unwrap();
     let snap = read_auth_store(home).unwrap();
+    let snap_dbg = format!("{snap:?}");
+    assert!(!snap_dbg.contains("rt-1"));
+    assert!(!snap_dbg.contains("at-1"));
     let gen1 = snap.find_account("kimi", "a1").unwrap().generation.clone();
     assert_eq!(gen1.len(), 64);
 
@@ -274,6 +277,9 @@ fn cas_rejects_stale_generation_and_preserves_unknown_fields_for_both_stores() {
     .unwrap();
     assert_eq!(capplied, CodexCasOutcome::Applied { new_generation: 8 });
     let csnap = read_codex_accounts(home).unwrap();
+    let csnap_dbg = format!("{csnap:?}");
+    assert!(!csnap_dbg.contains("cat-8"));
+    assert!(!csnap_dbg.contains("crt-8"));
     assert_eq!(csnap.raw["c1"]["unknownRecordField"], json!("stay"));
     assert_eq!(
         csnap.raw["c1"]["credential"]["unknownCredField"],

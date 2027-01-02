@@ -115,10 +115,24 @@ fn step_1_respects_writer_epoch_fence_superseded() {
     assert_eq!(busy_err.http_status(), Some(503));
     writer.execute_batch("ROLLBACK;").expect("rollback");
 
-    // Ownership generation must never regress.
+    // Ownership generation must never regress, and a different engine cannot reuse the same generation.
     let reg_err = initialize_or_claim_ownership(home, "ts", 2)
         .expect_err("generation regression must be rejected");
     assert!(matches!(reg_err, CredentialError::InvalidInput(_)));
+    let reuse_err = initialize_or_claim_ownership(home, "ts", 3)
+        .expect_err("different engine reusing generation must be rejected");
+    assert!(matches!(reuse_err, CredentialError::InvalidInput(_)));
+
+    // Absent config-mutation.sqlite when expected_writer_epoch is Some MUST fail closed (ReadOnly 503).
+    let tmp_absent = TempDir::new().expect("tempdir");
+    initialize_or_claim_ownership(tmp_absent.path(), "rust", 1).expect("claim");
+    let absent_fence_err = verify_shared_ownership(
+        tmp_absent.path(),
+        &OwnershipClaim::new("rust", 1).with_writer_epoch(1),
+    )
+    .expect_err("absent fence db must fail closed when writer epoch is required");
+    assert!(absent_fence_err.is_read_only());
+    assert_eq!(absent_fence_err.http_status(), Some(503));
 
     // recover_all_wal_records without valid ownership must return ReadOnly 503.
     let rec_err = recover_all_wal_records(home, &OwnershipClaim::new("ts", 3))

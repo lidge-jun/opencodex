@@ -78,10 +78,20 @@ pub struct AuthAccountSet {
     pub accounts: Vec<AuthAccount>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AuthStoreSnapshot {
     pub raw: Map<String, Value>,
     pub providers: BTreeMap<String, AuthAccountSet>,
+}
+
+impl fmt::Debug for AuthStoreSnapshot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let raw_keys: Vec<&str> = self.raw.keys().map(String::as_str).collect();
+        f.debug_struct("AuthStoreSnapshot")
+            .field("providers", &self.providers)
+            .field("raw_keys", &raw_keys)
+            .finish()
+    }
 }
 
 impl AuthStoreSnapshot {
@@ -511,6 +521,8 @@ pub fn cas_update_auth_account(
     }
 
     let needs_reauth_already = account_obj.get("needsReauth") == Some(&Value::Bool(true));
+    let needs_verification_already =
+        account_obj.get("needsReauthReason").and_then(Value::as_str) == Some("verify_account");
     let Some(cred_val) = account_obj.get_mut("credential") else {
         return Ok(AuthCasOutcome::AccountMissing);
     };
@@ -522,7 +534,12 @@ pub fn cas_update_auth_account(
     let already_matches = current_cred.refresh == update.new_refresh
         && current_cred.access == update.new_access
         && current_cred.expires == update.new_expires;
-    if already_matches && (!update.needs_login || needs_reauth_already) {
+    let should_clear_reauth = update.clear_mark
+        && !update.partial
+        && !update.needs_login
+        && needs_reauth_already
+        && !needs_verification_already;
+    if already_matches && (!update.needs_login || needs_reauth_already) && !should_clear_reauth {
         return Ok(AuthCasOutcome::AlreadyApplied {
             generation: current_gen,
         });
@@ -620,16 +637,77 @@ pub fn mark_auth_account_needs_reauth(
     expected_generation: &str,
     ownership: Option<&OwnershipClaim>,
 ) -> Result<bool, CredentialError> {
+    mark_auth_account_needs_reauth_with_grant(
+        home,
+        provider,
+        account_id,
+        expected_login_id,
+        expected_generation,
+        None,
+        ownership,
+    )
+}
+
+pub fn mark_auth_account_needs_reauth_with_grant(
+    home: &Path,
+    provider: &str,
+    account_id: &str,
+    expected_login_id: Option<&str>,
+    expected_generation: &str,
+    expected_base_grant: Option<(&str, &str)>,
+    ownership: Option<&OwnershipClaim>,
+) -> Result<bool, CredentialError> {
     let _store_lock = acquire_store_lock(home, "auth", DEFAULT_STORE_LOCK_TIMEOUT)?;
     let mut snapshot = read_auth_store(home)?;
-    let Some(accounts) = snapshot
-        .raw
-        .get_mut(provider)
-        .and_then(Value::as_object_mut)
+    let Some(provider_val) = snapshot.raw.get_mut(provider) else {
+        return Ok(false);
+    };
+    let Some(accounts) = provider_val
+        .as_object_mut()
         .and_then(|p| p.get_mut("accounts"))
         .and_then(Value::as_array_mut)
     else {
-        return Ok(false);
+        // Legacy single-credential entry: upgrade to multi-account wrapper so needsReauth is durable.
+        let Some(current_cred) = parse_credential(provider_val) else {
+            return Ok(false);
+        };
+        let derived_id = new_account_id(
+            current_cred.account_id.as_deref(),
+            current_cred.email.as_deref(),
+            &current_cred.refresh,
+        );
+        if derived_id != account_id {
+            return Ok(false);
+        }
+        let current_gen = credential_generation(&current_cred)?;
+        let holds_base = expected_base_grant.is_some_and(|(issuer, base)| {
+            !current_cred.refresh.is_empty()
+                && credential_grant(issuer, &current_cred.refresh)
+                    .ok()
+                    .as_deref()
+                    == Some(base)
+        });
+        if current_gen != expected_generation && !holds_base {
+            return Ok(false);
+        }
+        let legacy_cred_val = provider_val.clone();
+        let mut account_obj = Map::new();
+        account_obj.insert("id".to_owned(), Value::String(derived_id.clone()));
+        account_obj.insert("credential".to_owned(), legacy_cred_val);
+        account_obj.insert("needsReauth".to_owned(), Value::Bool(true));
+        let mut set_obj = Map::new();
+        set_obj.insert("activeAccountId".to_owned(), Value::String(derived_id));
+        set_obj.insert(
+            "accounts".to_owned(),
+            Value::Array(vec![Value::Object(account_obj)]),
+        );
+        *provider_val = Value::Object(set_obj);
+        let _ownership_guard = match ownership {
+            Some(claim) => Some(hold_shared_ownership(home, claim)?),
+            None => None,
+        };
+        write_auth_store_atomic(home, &snapshot.raw)?;
+        return Ok(true);
     };
     let Some(account_obj) = accounts.iter_mut().find_map(|entry| {
         let obj = entry.as_object_mut()?;
@@ -647,7 +725,11 @@ pub fn mark_auth_account_needs_reauth(
     let Some(cred) = account_obj.get("credential").and_then(parse_credential) else {
         return Ok(false);
     };
-    if credential_generation(&cred)? != expected_generation {
+    let holds_base = expected_base_grant.is_some_and(|(issuer, base)| {
+        !cred.refresh.is_empty()
+            && credential_grant(issuer, &cred.refresh).ok().as_deref() == Some(base)
+    });
+    if credential_generation(&cred)? != expected_generation && !holds_base {
         return Ok(false);
     }
     account_obj.insert("needsReauth".to_owned(), Value::Bool(true));

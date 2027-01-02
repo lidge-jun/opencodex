@@ -55,10 +55,20 @@ pub struct CodexAccountRecord {
     pub needs_reauth: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CodexStoreSnapshot {
     pub raw: Map<String, Value>,
     pub records: BTreeMap<String, CodexAccountRecord>,
+}
+
+impl fmt::Debug for CodexStoreSnapshot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let raw_keys: Vec<&str> = self.raw.keys().map(String::as_str).collect();
+        f.debug_struct("CodexStoreSnapshot")
+            .field("records", &self.records)
+            .field("raw_keys", &raw_keys)
+            .finish()
+    }
 }
 
 impl CodexStoreSnapshot {
@@ -415,6 +425,24 @@ pub fn mark_codex_account_needs_reauth(
     reason: &str,
     ownership: Option<&OwnershipClaim>,
 ) -> Result<bool, CredentialError> {
+    mark_codex_account_needs_reauth_with_grant(
+        home,
+        account_id,
+        expected_generation,
+        None,
+        reason,
+        ownership,
+    )
+}
+
+pub fn mark_codex_account_needs_reauth_with_grant(
+    home: &Path,
+    account_id: &str,
+    expected_generation: u64,
+    expected_base_grant: Option<(&str, &str)>,
+    reason: &str,
+    ownership: Option<&OwnershipClaim>,
+) -> Result<bool, CredentialError> {
     let _store_lock = acquire_store_lock(home, "codex", DEFAULT_STORE_LOCK_TIMEOUT)?;
     let mut snapshot = read_codex_accounts(home)?;
     let Some(entry_val) = snapshot.raw.get_mut(account_id) else {
@@ -423,10 +451,17 @@ pub fn mark_codex_account_needs_reauth(
     let Some(parsed) = parse_codex_record(account_id, entry_val) else {
         return Ok(false);
     };
-    if parsed.deleted_at.is_some()
-        || parsed.credential.is_none()
-        || parsed.generation != expected_generation
-    {
+    let Some(cred) = parsed.credential.as_ref() else {
+        return Ok(false);
+    };
+    let holds_base = expected_base_grant.is_some_and(|(issuer, base)| {
+        !cred.refresh_token.is_empty()
+            && credential_grant(issuer, &cred.refresh_token)
+                .ok()
+                .as_deref()
+                == Some(base)
+    });
+    if parsed.deleted_at.is_some() || (parsed.generation != expected_generation && !holds_base) {
         return Ok(false);
     }
     let Some(entry_obj) = entry_val.as_object_mut() else {
