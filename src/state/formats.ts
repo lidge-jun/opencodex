@@ -174,6 +174,7 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   authoritative("usage-ledger-manifest", "usage-segments/manifest.json", "src/usage/ledger-layout.ts"),
   derived("usage-ledger-status", "usage-segments/status.json", "src/usage/ledger-compaction.ts"),
   derived("usage-filter-index", "usage-filter-index.sqlite", "src/usage/filter-index-contract.ts", { format: 7 }),
+  derived("usage-index", "usage-index.sqlite", "src/usage/index/open.ts", { format: 1 }),
   derived("usage-totals-cache", "usage-totals-cache.json", "src/usage/saved-totals.ts"),
   derived("usage-debug", "usage-debug.jsonl", "src/usage/debug.ts"),
   derived("cache-debug", "cache-debug.jsonl", "src/usage/cache-diagnostic.ts"),
