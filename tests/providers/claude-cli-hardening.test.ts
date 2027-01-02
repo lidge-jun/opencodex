@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Readable, Writable } from "node:stream";
+import { PassThrough, Readable, Writable } from "node:stream";
 import { spawn as realSpawn, type ChildProcess } from "node:child_process";
 import {
   buildArgs,
@@ -672,11 +672,14 @@ describe("6. Stable replay & multimodal image edge cases", () => {
           return child as never;
         },
       });
+      const events: { type: string }[] = [];
       await adapter.runTurn!(parsed({ modelId, options: { reasoning } }), {
         headers: new Headers(), translatorBudget: createTranslatorBudget(),
         onPhysicalSend: () => { sends++; },
         onReasoningLog: log => logs.push(log),
-      }, () => {});
+      }, event => { events.push(event); });
+      expect(events.some(event => event.type === "done")).toBe(true);
+      expect(events.some(event => event.type === "error")).toBe(false);
       return { logs, sends };
     };
 

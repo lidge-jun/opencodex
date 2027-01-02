@@ -520,6 +520,24 @@ test("openai-chat falls back to medium thinking_budget or logs default when a ne
   expect(JSON.parse(toggleBuilt.body).reasoning_effort).toBeUndefined();
   expect(toggleBuilt.reasoningLog).toEqual({ effectiveEffort: "default" });
 
+  const explicitToggleAdapter = createOpenAIChatAdapter(provider({
+    thinkingToggleModels: ["toggle-m"],
+    modelReasoningEfforts: { "toggle-m": ["low", "future"] },
+    modelCapabilities: { "toggle-m": { supportsThinkingToggle: true } },
+  }));
+  const disabledToggleBuilt = await explicitToggleAdapter.buildRequest({
+    ...parsedReq("toggle-m"),
+    options: { reasoning: "future", thinkingEnabled: false },
+  }, meta);
+  expect(JSON.parse(disabledToggleBuilt.body).thinking).toEqual({ type: "disabled" });
+  expect(disabledToggleBuilt.reasoningLog).toEqual({ effectiveEffort: "disabled", wireField: "thinking.type", wireValue: "disabled" });
+  const enabledToggleBuilt = await explicitToggleAdapter.buildRequest({
+    ...parsedReq("toggle-m"),
+    options: { reasoning: "future", thinkingEnabled: true },
+  }, meta);
+  expect(JSON.parse(enabledToggleBuilt.body).thinking).toEqual({ type: "enabled" });
+  expect(enabledToggleBuilt.reasoningLog).toEqual({ effectiveEffort: "enabled", wireField: "thinking.type", wireValue: "enabled" });
+
   const disabledAdapter = createOpenAIChatAdapter(provider({ noReasoningModels: ["no-r"] }));
   expect((await disabledAdapter.buildRequest(parsedReq("no-r"), meta)).reasoningLog).toEqual({ effectiveEffort: "default" });
 

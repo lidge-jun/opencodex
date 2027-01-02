@@ -229,6 +229,17 @@ function thinkingBudgetForEffort(parsed: OcxParsedRequest, reasoningEffort: stri
   return fraction === undefined ? undefined : Math.max(1, Math.floor(maxBudget * fraction));
 }
 
+function fallbackReasoningLogForNewLevel(
+  requestedEffort: string | undefined,
+  body: Record<string, unknown>,
+): AdapterRequest["reasoningLog"] {
+  const thinkingType = (body.thinking as { type?: string } | undefined)?.type;
+  if (isNewReasoningLevel(requestedEffort) && isThinkingToggleType(thinkingType)) {
+    return { effectiveEffort: thinkingType, wireField: "thinking.type", wireValue: thinkingType };
+  }
+  return defaultReasoningLogForNewLevel(requestedEffort);
+}
+
 export function applyChatReasoningToBody(options: {
   provider: OcxProviderConfig;
   parsed: OcxParsedRequest;
@@ -246,16 +257,10 @@ export function applyChatReasoningToBody(options: {
     requestedEffort, wireEffort: reasoningEffort, reasoningDisabled, body,
   });
   if (explicitReasoning.handled) return explicitReasoning.reasoningLog;
-  if (reasoningEffort === undefined) {
-    const thinkingType = (body.thinking as { type?: string } | undefined)?.type;
-    if (isNewReasoningLevel(requestedEffort) && isThinkingToggleType(thinkingType)) {
-      return { effectiveEffort: thinkingType, wireField: "thinking.type", wireValue: thinkingType };
-    }
-    return defaultReasoningLogForNewLevel(requestedEffort);
-  }
+  if (reasoningEffort === undefined) return fallbackReasoningLogForNewLevel(requestedEffort, body);
   if (modelInList(provider.thinkingBudgetModels, parsed.modelId)) {
     const budget = thinkingBudgetForEffort(parsed, reasoningEffort, maxTokens);
-    if (budget === undefined) return defaultReasoningLogForNewLevel(requestedEffort);
+    if (budget === undefined) return fallbackReasoningLogForNewLevel(requestedEffort, body);
     body.thinking_budget = budget;
     return {
       effectiveEffort: parsed.options.reasoning === "minimal" ? "minimal"
@@ -269,7 +274,7 @@ export function applyChatReasoningToBody(options: {
       body.thinking = { type: reasoningEffort };
       return { effectiveEffort: reasoningEffort, wireField: "thinking.type", wireValue: reasoningEffort };
     }
-    return defaultReasoningLogForNewLevel(requestedEffort);
+    return fallbackReasoningLogForNewLevel(requestedEffort, body);
   }
   body.reasoning_effort = reasoningEffort;
   return { effectiveEffort: reasoningEffort, wireField: "reasoning_effort", wireValue: reasoningEffort };

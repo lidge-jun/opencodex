@@ -73,9 +73,10 @@ Before a request is built, `src/server/new-reasoning-level.ts` checks it against
 - Arbitrary-string client config exporters (OpenCode V1/V2, Kilo, ZCode/ZCode store, MCode) and
   `knownReasoningSupport` preserve listed new levels and defaults; strict-enum exporters (`t3code`,
   `github-copilot-app`, `dsh`, `kimi`, `omp`, `pi`, `gajae`, `commandcode`) stay on their fixed sets.
-- Synthetic effort rows (`src/server/effort-row.ts`) expand listed new levels after known levels and
-  parse `<base>--<level>` for a new level only when that level is configured or cached for `<base>`,
-  so real model IDs containing `--` are never falsely split.
+- Synthetic effort rows (`src/server/effort-row.ts`) expand listed new levels (excluding `fast` and
+  names containing `--`) after known levels and parse `<base>--<level>` for a new level only when
+  that level is configured or cached for `<base>`, so real model IDs containing `--` are never
+  falsely split and the Fast-selector grammar stays unambiguous.
 - JEV combo selection and session pinning stay on ranked levels because JEV compares relative effort
   tiers across candidates and unranked new level names have no rank order.
 See tests/responses/responses-new-reasoning-level.test.ts.

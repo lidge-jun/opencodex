@@ -1,5 +1,6 @@
 import { reportedReasoningEfforts } from "../codex/catalog/model-hints";
 import { getRoutingCached } from "../codex/model-cache";
+import { resolveComboTargetProvider } from "../combos/target-provider";
 import { comboModelId, comboPublicModelId, resolveComboId } from "../combos/types";
 import { detectCursorInstalls } from "../integrations/cursor-detect";
 import {
@@ -64,13 +65,19 @@ function providerTargetListsNewEffort(
   return reportedReasoningEfforts(row)?.includes(effort) === true || row.reasoningEfforts?.includes(effort) === true;
 }
 
+function isEffortRowSuffixSafe(effort: string): boolean {
+  return effort !== "none" && effort !== "fast" && !effort.includes(EFFORT_ROW_SEPARATOR);
+}
+
 function isNewEffortListedForBaseId(baseId: string, effort: string, config: OcxConfig): boolean {
   const comboId = resolveComboId(config, baseId);
   const combo = comboId ? config.combos?.[comboId] : undefined;
   if (combo) {
     return (combo.targets ?? []).some(target => {
-      const provider = Object.hasOwn(config.providers, target.provider) ? config.providers[target.provider] : undefined;
-      return provider ? providerTargetListsNewEffort(target.provider, provider, target.model, config, effort) : false;
+      const resolved = resolveComboTargetProvider(config, target);
+      return resolved.provider
+        ? providerTargetListsNewEffort(resolved.providerName, resolved.provider, target.model, config, effort)
+        : false;
     });
   }
   try {
@@ -145,8 +152,8 @@ export function parseEffortRowId(
   if (separator <= 0) return null;
   const baseId = id.slice(0, separator);
   const effort = id.slice(separator + EFFORT_ROW_SEPARATOR.length);
-  // "none" is never published as a row (discovery filters it), so it is never accepted either.
-  if (effort === "none") return null;
+  // "none", "fast" (reserved for the Fast selector), and names carrying "--" are never published or parsed as effort rows.
+  if (!isEffortRowSuffixSafe(effort)) return null;
   if (!isDeclaredReasoningEffort(effort)) {
     if (!isNewReasoningLevel(effort)) return null;
     const listed = options.listedEfforts
@@ -180,7 +187,7 @@ export function expandCursorEffortRow<T extends { id: string }>(
   if (config.cursorEffortRows !== true) return [row];
 
   const supported = canonicalizeListedReasoningLevels(
-    (efforts ?? []).filter(effort => effort !== "none" && isListableReasoningLevel(effort)),
+    (efforts ?? []).filter(effort => isEffortRowSuffixSafe(effort) && isListableReasoningLevel(effort)),
   );
   const supportsReasoning = options.supportsReasoning ?? supported.length > 0;
   if (predictCursorEffort(row.id, options.table ?? null, supportsReasoning).ladder !== null) {
