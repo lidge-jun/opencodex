@@ -1,10 +1,11 @@
 use std::fmt;
 use std::fs;
+use std::io;
 use std::path::Path;
 
 use serde_json::Value;
 
-use super::private_fs::{read_leading_nofollow, read_regular_nofollow};
+use super::private_fs::{SafeReadError, read_leading_nofollow, read_regular_nofollow};
 
 const LEADING_FORMAT_CHECK_BYTES: u64 = 4096;
 
@@ -26,6 +27,18 @@ impl fmt::Display for ForwardFormatError {
 }
 
 impl std::error::Error for ForwardFormatError {}
+
+#[derive(Debug)]
+pub enum StoreGuardError {
+    ForwardFormat(ForwardFormatError),
+    Unreadable,
+}
+
+impl From<ForwardFormatError> for StoreGuardError {
+    fn from(err: ForwardFormatError) -> Self {
+        Self::ForwardFormat(err)
+    }
+}
 
 /// Check leading JSON scalar fields (`field` and `"minReader"`) against `max_supported`,
 /// mirroring `assertLeadingJsonSupported` in `src/state/format-guard.ts`.
@@ -160,7 +173,7 @@ pub fn parse_json_store_guarded(
     }
 }
 
-fn scan_min_reader_in_corrupt_text(
+pub fn scan_min_reader_in_corrupt_text(
     store_id: &str,
     text: &str,
     max_supported: u64,
@@ -192,25 +205,34 @@ fn scan_min_reader_in_corrupt_text(
 }
 
 /// Check an on-disk JSON store file for forward-format version/minReader before writing.
+/// Missing files pass; unreadable or symlinked existing files fail closed (`Unreadable`).
 pub fn assert_json_store_file_supported(
     store_id: &str,
     path: &Path,
     max_parse_bytes: usize,
     max_supported: u64,
-) -> Result<(), ForwardFormatError> {
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return Ok(());
+) -> Result<(), StoreGuardError> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err(StoreGuardError::Unreadable),
     };
     if !meta.file_type().is_file() {
-        return Ok(());
+        return Err(StoreGuardError::Unreadable);
     }
-    if let Ok(leading) = read_leading_nofollow(path, LEADING_FORMAT_CHECK_BYTES) {
-        let text = String::from_utf8_lossy(&leading);
-        check_leading_json_supported(store_id, &text, "version", max_supported)?;
-    }
-    if meta.len() <= max_parse_bytes as u64
-        && let Ok(bytes) = read_regular_nofollow(path, max_parse_bytes as u64, false)
-    {
+    let leading = read_leading_nofollow(path, LEADING_FORMAT_CHECK_BYTES)
+        .map_err(|_| StoreGuardError::Unreadable)?;
+    let leading_text = String::from_utf8_lossy(&leading);
+    check_leading_json_supported(store_id, &leading_text, "version", max_supported)?;
+    if meta.len() <= max_parse_bytes as u64 {
+        let bytes = match read_regular_nofollow(path, max_parse_bytes as u64, false) {
+            Ok(b) => b,
+            Err(SafeReadError::NotFound) => return Ok(()),
+            Err(SafeReadError::TooLarge) => return Ok(()),
+            Err(SafeReadError::InsecureOrSymlink | SafeReadError::Io) => {
+                return Err(StoreGuardError::Unreadable);
+            }
+        };
         let text = String::from_utf8_lossy(&bytes);
         let _ = parse_json_store_guarded(store_id, &text, "version", max_supported)?;
     }

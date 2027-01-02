@@ -5,8 +5,8 @@ use serde_json::{Map, Value};
 
 use super::expand::validate_lowered_agent_indices;
 pub use super::format_guard::{
-    ForwardFormatError, assert_json_store_file_supported, check_leading_json_supported,
-    parse_json_store_guarded,
+    ForwardFormatError, StoreGuardError, assert_json_store_file_supported,
+    check_leading_json_supported, parse_json_store_guarded,
 };
 use super::owner::{
     ConnectionReplayScopeHandle, normalized_client_thread_id, valid_replay_owner_key,
@@ -531,16 +531,20 @@ pub fn load_snapshot_file(path: &Path, max_bytes: usize, cutoff_ms: i64) -> Snap
         }
     };
     let digest = sha256_hex(&bytes);
-    let Ok(text) = std::str::from_utf8(&bytes) else {
-        return SnapshotFileLoad::Absent;
+    let lossy = String::from_utf8_lossy(&bytes);
+    let parsed = match parse_json_store_guarded(
+        "responses-state",
+        &lossy,
+        "version",
+        SNAPSHOT_VERSION as u64,
+    ) {
+        Ok(Some(v)) => v,
+        Ok(None) => return SnapshotFileLoad::Absent,
+        Err(refusal) => return SnapshotFileLoad::Refused(refusal),
     };
-    let parsed =
-        match parse_json_store_guarded("responses-state", text, "version", SNAPSHOT_VERSION as u64)
-        {
-            Ok(Some(v)) => v,
-            Ok(None) => return SnapshotFileLoad::Absent,
-            Err(refusal) => return SnapshotFileLoad::Refused(refusal),
-        };
+    if std::str::from_utf8(&bytes).is_err() {
+        return SnapshotFileLoad::Absent;
+    }
     let version = parsed.get("version").and_then(Value::as_u64).unwrap_or(0) as u32;
     let mut entries = Vec::new();
     if (version == 1 || version == 2)

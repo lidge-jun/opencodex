@@ -10,7 +10,7 @@ use super::private_fs::{
     read_regular_nofollow, sha256_hex,
 };
 use super::snapshot::{
-    ForwardFormatError, StoredResponseState, check_leading_json_supported,
+    ForwardFormatError, StoreGuardError, StoredResponseState, check_leading_json_supported,
     parse_json_store_guarded, serialize_snapshot_entry_state,
 };
 
@@ -139,23 +139,31 @@ pub fn base_snapshot_identity_still_intact(
 }
 
 /// Check every line (or leading bytes if oversized) of `<snapshot>.delta.jsonl` for forward formats.
-pub fn assert_delta_journal_supported(snapshot_path: &Path) -> Result<(), ForwardFormatError> {
+/// Missing journals pass; unreadable or symlinked existing journals fail closed (`Unreadable`).
+pub fn assert_delta_journal_supported(snapshot_path: &Path) -> Result<(), StoreGuardError> {
     let journal_path = delta_journal_path(snapshot_path);
-    let Ok(meta) = fs::symlink_metadata(&journal_path) else {
-        return Ok(());
+    let meta = match fs::symlink_metadata(&journal_path) {
+        Ok(m) => m,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err(StoreGuardError::Unreadable),
     };
     if !meta.file_type().is_file() || is_symlink_or_reparse(&meta) {
-        return Ok(());
+        return Err(StoreGuardError::Unreadable);
     }
     let raw = if meta.len() > DELTA_JOURNAL_FILE_MAX_BYTES as u64 {
-        match read_leading_nofollow(&journal_path, LEADING_CHECK_BYTES) {
-            Ok(b) => b,
-            Err(_) => return Ok(()),
-        }
+        read_leading_nofollow(&journal_path, LEADING_CHECK_BYTES)
+            .map_err(|_| StoreGuardError::Unreadable)?
     } else {
         match read_regular_nofollow(&journal_path, DELTA_JOURNAL_FILE_MAX_BYTES as u64, false) {
             Ok(b) => b,
-            Err(_) => return Ok(()),
+            Err(SafeReadError::NotFound) => return Ok(()),
+            Err(SafeReadError::TooLarge) => {
+                read_leading_nofollow(&journal_path, LEADING_CHECK_BYTES)
+                    .map_err(|_| StoreGuardError::Unreadable)?
+            }
+            Err(SafeReadError::InsecureOrSymlink | SafeReadError::Io) => {
+                return Err(StoreGuardError::Unreadable);
+            }
         }
     };
     let text = String::from_utf8_lossy(&raw);
@@ -177,6 +185,13 @@ pub fn assert_delta_journal_supported(snapshot_path: &Path) -> Result<(), Forwar
         )?;
     }
     Ok(())
+}
+
+pub fn delta_journal_format_refusal(snapshot_path: &Path) -> Option<ForwardFormatError> {
+    match assert_delta_journal_supported(snapshot_path) {
+        Err(StoreGuardError::ForwardFormat(err)) => Some(err),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone)]

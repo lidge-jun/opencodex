@@ -10,8 +10,8 @@ use super::private_fs::{
 };
 use super::reasoning::ReasoningReplayScope;
 use super::snapshot::{
-    ForwardFormatError, assert_json_store_file_supported, check_leading_json_supported,
-    parse_json_store_guarded,
+    ForwardFormatError, StoreGuardError, assert_json_store_file_supported,
+    check_leading_json_supported, parse_json_store_guarded,
 };
 use super::spill::{now_unix_ms, parse_finite_timestamp_ms};
 
@@ -241,12 +241,10 @@ impl ThoughtSignatureStore {
                 return;
             }
         };
-        let Ok(text) = std::str::from_utf8(&bytes) else {
-            return;
-        };
+        let lossy = String::from_utf8_lossy(&bytes);
         let parsed = match parse_json_store_guarded(
             "thought-signature-replay",
-            text,
+            &lossy,
             "version",
             THOUGHT_SIGNATURE_STORE_VERSION as u64,
         ) {
@@ -257,6 +255,9 @@ impl ThoughtSignatureStore {
                 return;
             }
         };
+        if std::str::from_utf8(&bytes).is_err() {
+            return;
+        }
         if parsed.get("version").and_then(Value::as_u64)
             != Some(THOUGHT_SIGNATURE_STORE_VERSION as u64)
         {
@@ -338,14 +339,18 @@ impl ThoughtSignatureStore {
             return Ok(false);
         }
         let path = self.store_path();
-        if let Err(refusal) = assert_json_store_file_supported(
+        match assert_json_store_file_supported(
             "thought-signature-replay",
             &path,
             STORE_READ_MAX_BYTES as usize,
             THOUGHT_SIGNATURE_STORE_VERSION as u64,
         ) {
-            self.refusal = Some(refusal);
-            return Ok(false);
+            Ok(()) => {}
+            Err(StoreGuardError::ForwardFormat(refusal)) => {
+                self.refusal = Some(refusal);
+                return Ok(false);
+            }
+            Err(StoreGuardError::Unreadable) => return Ok(false),
         }
         let mut persisted: Vec<PersistedEntry> = self
             .entries

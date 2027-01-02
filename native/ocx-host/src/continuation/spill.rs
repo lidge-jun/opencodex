@@ -63,6 +63,9 @@ pub enum ResponseSpillReadError {
     Missing,
     Corrupt,
     TooLarge,
+    /// Valid `ocxSpillCodec: "zstd/1"` envelope written by TypeScript that this crate
+    /// cannot decode without a zstd dependency; callers must preserve the stub and file.
+    UnsupportedCodec,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -436,8 +439,30 @@ fn classify_codec_envelope(
     if decoded_bytes > decoded_limit as u64 {
         return ResponseSpillReadError::TooLarge;
     }
-    // Fail closed when encountering a zstd/1 envelope without a zstd decoder dependency.
-    ResponseSpillReadError::Corrupt
+    let Some(data) = obj.get("data").and_then(Value::as_str) else {
+        return ResponseSpillReadError::Corrupt;
+    };
+    if !is_valid_standard_base64(data) {
+        return ResponseSpillReadError::Corrupt;
+    }
+    ResponseSpillReadError::UnsupportedCodec
+}
+
+fn is_valid_standard_base64(data: &str) -> bool {
+    if data.is_empty() || !data.len().is_multiple_of(4) {
+        return false;
+    }
+    let bytes = data.as_bytes();
+    let pad = if bytes.ends_with(b"==") {
+        2
+    } else if bytes.ends_with(b"=") {
+        1
+    } else {
+        0
+    };
+    bytes[..bytes.len() - pad]
+        .iter()
+        .all(|&b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
 }
 
 pub fn delete_response_spill(home: &Path, spill: &ResponseSpillRef) -> bool {

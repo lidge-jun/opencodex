@@ -469,8 +469,8 @@ impl ContinuationStore {
         removed
     }
 
-    pub fn sweep_orphaned_spills(&self) -> ResponseSpillCleanupResult {
-        if !self.loaded || self.is_memory_only() {
+    pub fn sweep_orphaned_spills(&mut self) -> ResponseSpillCleanupResult {
+        if !self.loaded || !self.disk_state_writable() {
             return ResponseSpillCleanupResult::default();
         }
         let referenced = self.owned_spill_file_names();
@@ -495,7 +495,7 @@ impl ContinuationStore {
             self.now_ms(),
             RESPONSE_SPILL_ORPHAN_GRACE_MS,
         );
-        if let Some(refusal) = &self.format_refusal {
+        if let Some(refusal) = self.current_disk_format_refusal() {
             report.format_refusal = Some(refusal.to_string());
         }
         report

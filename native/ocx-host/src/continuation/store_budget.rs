@@ -3,7 +3,6 @@ use std::collections::{HashMap, HashSet};
 use super::ContinuationStore;
 use super::expand::{cmp_utf16, validate_lowered_agent_indices};
 use super::journal::apply_delta_journal_spill_references;
-use super::owner::ConnectionReplayScopeHandle;
 use super::snapshot::{
     PreviousResponseReplayFailure, ReplayFailureReason, ResidentResponseState, SnapshotFileLoad,
     SpilledResponseState, StoredResponseState, load_snapshot_file, make_tombstone,
@@ -81,37 +80,6 @@ impl ContinuationStore {
         }
     }
 
-    pub(crate) fn admit_connection_scoped(
-        &mut self,
-        id: &str,
-        candidate: ResidentResponseState,
-        scope: ConnectionReplayScopeHandle,
-    ) {
-        if let Some(existing) = self.states.get(id)
-            && !matches!(
-                existing,
-                StoredResponseState::Resident(r)
-                    if r.connection_owned && r.connection_scope == Some(scope)
-            )
-        {
-            return;
-        }
-        if candidate.size_bytes > self.config.max_stored_response_bytes {
-            self.oversized_drops += 1;
-            return;
-        }
-        if let Some(oldest) = self
-            .connection_scopes
-            .oldest_entry_if_full(scope, id)
-            .map(str::to_owned)
-        {
-            self.delete_entry(&oldest, false);
-        }
-        self.replace_map_entry(id, StoredResponseState::Resident(candidate));
-        self.connection_scopes.note_entry(scope, id);
-        self.prune_responses(self.now_ms());
-    }
-
     pub(crate) fn replace_map_entry(&mut self, id: &str, next: StoredResponseState) {
         let next_conn_owned = next.is_connection_owned();
         let next_size = next.size_bytes();
@@ -143,6 +111,12 @@ impl ContinuationStore {
         }
     }
 
+    pub(crate) fn release_spill(&mut self, spill: &ResponseSpillRef) {
+        if self.disk_state_writable() {
+            delete_response_spill(&self.home, spill);
+        }
+    }
+
     pub(crate) fn delete_entry(&mut self, id: &str, delete_spill: bool) {
         let Some(existing) = self.states.remove(id) else {
             return;
@@ -161,35 +135,28 @@ impl ContinuationStore {
             self.deleted_ids.insert(id.to_owned());
             self.dirty_ids.remove(id);
         }
-        if delete_spill
-            && !self.is_memory_only()
-            && let StoredResponseState::Spill(stub) = existing
-        {
-            delete_response_spill(&self.home, &stub.spill);
+        if delete_spill && let StoredResponseState::Spill(stub) = existing {
+            self.release_spill(&stub.spill);
         }
     }
 
     pub(crate) fn defer_superseded_spill(&mut self, spill: ResponseSpillRef) {
         self.pending_spill_unlinks.push_back(spill);
         while self.pending_spill_unlinks.len() > PENDING_SPILL_UNLINKS_MAX {
-            if let Some(old) = self.pending_spill_unlinks.pop_front()
-                && !self.is_memory_only()
-            {
-                delete_response_spill(&self.home, &old);
+            if let Some(old) = self.pending_spill_unlinks.pop_front() {
+                self.release_spill(&old);
             }
         }
     }
 
     pub(crate) fn drain_pending_spill_unlinks(&mut self) {
         while let Some(spill) = self.pending_spill_unlinks.pop_front() {
-            if !self.is_memory_only() {
-                delete_response_spill(&self.home, &spill);
-            }
+            self.release_spill(&spill);
         }
     }
 
     pub(crate) fn admit_oversized_candidate(&mut self, id: &str, candidate: ResidentResponseState) {
-        if self.is_memory_only() {
+        if !self.disk_state_writable() {
             self.oversized_drops += 1;
             self.delete_entry(id, false);
             return;
@@ -226,7 +193,7 @@ impl ContinuationStore {
         id: &str,
         candidate: ResidentResponseState,
     ) {
-        if candidate.connection_owned || self.is_memory_only() {
+        if candidate.connection_owned || !self.disk_state_writable() {
             return;
         }
         let old_spill = match self.states.get(id) {
@@ -267,8 +234,8 @@ impl ContinuationStore {
         if let Some(old) = prev_spill {
             if defer_spill_unlink {
                 self.defer_superseded_spill(old);
-            } else if !self.is_memory_only() {
-                delete_response_spill(&self.home, &old);
+            } else {
+                self.release_spill(&old);
             }
         }
     }
@@ -319,7 +286,7 @@ impl ContinuationStore {
                 .map(|(id, _)| id.to_owned());
             let victim_id = oldest_resident.or_else(|| self.states.oldest_id().map(str::to_owned));
             let Some(id) = victim_id else { break };
-            if self.is_memory_only() {
+            if !self.disk_state_writable() {
                 self.delete_entry(&id, false);
                 continue;
             }
@@ -373,15 +340,18 @@ impl ContinuationStore {
     pub(crate) fn enforce_spilled_response_budget(&mut self) {
         let mut total = self.spilled_response_bytes();
         let cap = self.config.max_spilled_response_bytes;
-        if total <= cap {
+        if total <= cap || !self.disk_state_writable() {
             return;
         }
         while total > cap {
+            if !self.disk_state_writable() {
+                return;
+            }
             let Some(deferred) = self.pending_spill_unlinks.pop_front() else {
                 break;
             };
             total = total.saturating_sub(deferred.payload_bytes);
-            delete_response_spill(&self.home, &deferred);
+            self.release_spill(&deferred);
         }
         if total <= cap {
             return;
@@ -398,7 +368,7 @@ impl ContinuationStore {
             .collect();
         spilled.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| cmp_utf16(&a.0, &b.0)));
         for (id, _, bytes) in spilled {
-            if total <= cap {
+            if total <= cap || !self.disk_state_writable() {
                 break;
             }
             total = total.saturating_sub(bytes);
@@ -424,12 +394,23 @@ impl ContinuationStore {
                     self.config.max_spill_payload_bytes,
                 ) {
                     Ok(p) => p,
+                    Err(ResponseSpillReadError::UnsupportedCodec) => {
+                        // Valid TS zstd/1 envelope: do NOT tombstone or unlink the spill file
+                        // so rollback to TS (or a zstd-capable build) preserves the continuation.
+                        self.spill_read_failures += 1;
+                        return Err(PreviousResponseReplayFailure::new(
+                            ReplayFailureReason::SpillCorrupt,
+                        ));
+                    }
                     Err(err) => {
                         self.spill_read_failures += 1;
                         let reason = match err {
                             ResponseSpillReadError::Missing => ReplayFailureReason::SpillMissing,
                             ResponseSpillReadError::TooLarge => ReplayFailureReason::SpillTooLarge,
-                            ResponseSpillReadError::Corrupt => ReplayFailureReason::SpillCorrupt,
+                            ResponseSpillReadError::Corrupt
+                            | ResponseSpillReadError::UnsupportedCodec => {
+                                ReplayFailureReason::SpillCorrupt
+                            }
                         };
                         self.replace_with_tombstone(id, stub.created_at, false);
                         return Err(PreviousResponseReplayFailure::new(reason));
@@ -525,7 +506,7 @@ impl ContinuationStore {
     }
 
     pub(crate) fn recover_orphaned_spills_best_effort(&self) {
-        if self.is_memory_only() {
+        if self.is_memory_only() || self.current_disk_format_refusal().is_some() {
             return;
         }
         let referenced = self.owned_spill_file_names();

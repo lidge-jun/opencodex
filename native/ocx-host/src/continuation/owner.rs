@@ -241,7 +241,7 @@ pub struct ProviderContinuationOwner {
 }
 
 fn is_bounded_str(value: &str, max_len: usize) -> bool {
-    !value.is_empty() && value.chars().count() <= max_len
+    !value.is_empty() && value.encode_utf16().count() <= max_len
 }
 
 fn is_prefixed_hex64(value: &str, prefix: &str) -> bool {
