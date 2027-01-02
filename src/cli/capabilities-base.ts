@@ -332,14 +332,15 @@ export const CAPABILITIES: readonly Capability[] = [
     details: ["`policy set` never enables implicitly: omitting `--enabled` keeps the stored value.", "`policy run` forces a run regardless of schedule, so it needs `--yes`.",
       "Mixed family: show/default reads; set persists submitted fields; run requires --yes and starts immediate cleanup. At least one setting is required by set."],
     usage: "ocx storage policy [show] [--json] | ocx storage policy set [--enabled <true|false>] [--percent <1-100>] [--mode <quarantine|permanent>] [--schedule <startup|daily|weekly|manual>] [--json] | ocx storage policy run --yes [--json]" }),
-  capability("storage ledger", "Show, print or restore the compressed request history.", {
+  capability("storage ledger", "Show, analyze, print or restore the compressed request history.", {
     mutates: true, json: "payload",
     flags: [toggle("--yes", "Required for restore, which rewrites usage.jsonl."),
-      toggle("--ignore-running", "Restore although another OpenCodex command may be writing to the history."), jsonFlag("Emit the status or restore result as JSON.")],
-    details: ["Works on the files in the OpenCodex home; no management HTTP. Status and print also work while the proxy runs.",
+      toggle("--ignore-running", "Restore although another OpenCodex command may be writing to the history."), jsonFlag("Emit the status, field breakdown, or restore result as JSON.")],
+    details: ["Works on the files in the OpenCodex home; no management HTTP. Status, fields, and print also work while the proxy runs.",
+      "Fields streams the history and reports per-field byte and line counts using only static schema field names, never emitting field values or dynamic keys.",
       "Restore puts all rows back into one plain usage.jsonl. It refuses while the proxy or an `ocx batch` runs, and without --yes it only says what it would do. Run it before going back to a version that cannot read compressed history.",
       "Print writes the whole history to standard output, one JSON row per line, whether or not it is compressed."],
-    usage: "ocx storage ledger [status] [--json] | ocx storage ledger print | ocx storage ledger restore [--yes] [--ignore-running] [--json]" }),
+    usage: "ocx storage ledger [status] [--json] | ocx storage ledger fields [--json] | ocx storage ledger print | ocx storage ledger restore [--yes] [--ignore-running] [--json]" }),
 
   capability("inspect config", "The effective merged configuration the proxy is running.", {
     mutates: false, json: "payload", routes: [get("/api/config")], flags: [jsonFlag("Emit the config as JSON.")] }),

@@ -7,12 +7,15 @@
 import { execFileSync } from "node:child_process";
 import { CliUsageError, printData, rejectArgs, takeFlag } from "./runtime-api";
 import type { UsageLedgerStatus } from "../usage/ledger-status";
+import type { UsageLedgerFieldReport, UsageLedgerFieldStat } from "../usage/ledger-field-report";
 
 const STORAGE_LEDGER_USAGE = `Usage:
   ocx storage ledger [status] [--json]
+  ocx storage ledger fields [--json]
   ocx storage ledger print
   ocx storage ledger restore [--yes] [--ignore-running] [--json]
 
+fields reports per-field byte contribution across the request history without emitting field values.
 print writes the whole request history to standard output, one JSON row per line.
 restore puts it back into one plain usage.jsonl. Stop the proxy first. It also stops if
 another OpenCodex command may be writing to the history; --ignore-running continues anyway.
@@ -183,11 +186,52 @@ async function restore(argv: string[]): Promise<void> {
   }
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(2)} GB`;
+  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(2)} MB`;
+  if (bytes >= 1e3) return `${(bytes / 1e3).toFixed(1)} KB`;
+  return `${bytes} B`;
+}
+
+function formatFieldTable(rows: readonly UsageLedgerFieldStat[]): string[] {
+  const width = Math.max(5, ...rows.map(row => row.field.length));
+  return [
+    `  ${"Field".padEnd(width)}  ${"Bytes".padStart(10)}  ${"Share".padStart(7)}  ${"Lines".padStart(8)}  ${"Avg/line".padStart(10)}`,
+    ...rows.map(row =>
+      `  ${row.field.padEnd(width)}  ${formatBytes(row.bytes).padStart(10)}  ${`${row.sharePct.toFixed(2)}%`.padStart(7)}  ${String(row.lines).padStart(8)}  ${formatBytes(Math.round(row.avgBytesPerLine)).padStart(10)}`,
+    ),
+  ];
+}
+
+function fieldReportLines(report: UsageLedgerFieldReport): string[] {
+  const lines = [
+    `Total bytes: ${report.totalBytes} (${formatBytes(report.totalBytes)}), lines: ${report.lines} (parsed: ${report.parsedLines}, blank: ${report.blankLines}, malformed: ${report.malformedLines}, oversized: ${report.oversizedLines})`,
+    `Accounting: fields ${report.attributedBytes} B + framing ${report.framingBytes} B + unparsed ${report.unparsedBytes} B = ${report.totalBytes} B`,
+  ];
+  if (report.fields.length > 0) {
+    lines.push("Top-level fields:", ...formatFieldTable(report.fields));
+  }
+  if (report.nestedFields.length > 0) {
+    lines.push("Nested fields (included in parent bytes):", ...formatFieldTable(report.nestedFields.slice(0, 20)));
+  }
+  return lines;
+}
+
+async function fields(argv: string[]): Promise<void> {
+  const args = [...argv];
+  const wantsJson = takeFlag(args, "--json");
+  rejectArgs(args, STORAGE_LEDGER_USAGE);
+  const { analyzeUsageLedgerFields } = await import("../usage/ledger-field-report");
+  const report = analyzeUsageLedgerFields();
+  printData(report, wantsJson, fieldReportLines(report));
+}
+
 export async function handleStorageLedger(argv: string[]): Promise<void> {
   const named = argv[0] !== undefined && !argv[0].startsWith("-");
   const action = named ? argv[0]! : "status";
   const rest = named ? argv.slice(1) : [...argv];
   if (action === "restore") return restore(rest);
+  if (action === "fields") return fields(rest);
   if (action === "print") {
     rejectArgs(rest, STORAGE_LEDGER_USAGE);
     return print();

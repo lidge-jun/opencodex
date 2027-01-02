@@ -41,6 +41,7 @@ const USAGE = `Usage:
       [--mode <quarantine|permanent>] [--schedule <startup|daily|weekly|manual>] [--json]
   ocx storage policy run [--yes] [--json]
   ocx storage ledger [status] [--json]
+  ocx storage ledger fields [--json]
   ocx storage ledger print
   ocx storage ledger restore [--yes] [--ignore-running] [--json]
 
