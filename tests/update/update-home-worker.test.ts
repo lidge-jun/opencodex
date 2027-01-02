@@ -5,7 +5,20 @@ import { createTempHome } from "../helpers/temp-home";
 import { automaticUpdateLauncherSupported, packageOnlyUpdateSucceeded, prepareWorkerUpdateHome } from "../../src/update/job-update-home";
 import { join } from "node:path";
 import { readUpdateJob, runGuiUpdateWorker, updateJobPath } from "../../src/update/job";
-import { dashboardStopFailureMessage, dashboardStopMarker, GUI_UPDATE_FAILURE_NEXT_STEP, takeDashboardStopToken } from "../../src/update/update-failure-guidance.mjs";
+import {
+  DASHBOARD_FAILURE_ARG,
+  dashboardFailureMarker,
+  dashboardFailureMessage,
+  dashboardStopFailureMessage,
+  dashboardStopMarker,
+  GUI_UPDATE_FAILURE_NEXT_STEP,
+  npmPhaseFailureReason,
+  readDashboardFailure,
+  takeDashboardFailureToken,
+  takeDashboardStopToken,
+} from "../../src/update/update-failure-guidance.mjs";
+import { sanitizePersistedUpdateJob } from "../../src/update/job-text";
+import { summarizeCommandOutput } from "../../src/update/job-command-summary";
 import { planWindowsTrayUpdate } from "../../src/update/tray-update-plan.mjs";
 import type { UpdateServiceHomeAuthority } from "../../src/update/service-home-policy.mjs";
 
@@ -74,6 +87,7 @@ test.each(["npm", "pnpm"] as const)("a failed %s dashboard update reports the ch
         const argv = [node, ...args];
         token = takeDashboardStopToken(argv, "win32");
         expect(token).toMatch(/^[0-9a-f]{32}$/);
+        expect(takeDashboardFailureToken(argv)).toMatch(/^[0-9a-f]{32}$/);
         expect(argv.at(-1)).toBe("--update-worker-result");
         const report = { schema: "ocx-stop/1", ok: false, outcome: "failed", exitCode: 1,
           serviceStopReason: "unverified-budget", message: "private-child-detail" };
@@ -453,4 +467,246 @@ for (const initial of [{ kind: "absent" }, { kind: "foreign", subject: "a".repea
     expect(readUpdateJob("recovery-baseline")).toMatchObject({ status: "failed", restarted: false });
     expect(readUpdateJob("recovery-baseline")?.error).toContain("Automatic update restart refused");
   } finally { box.remove(); }
+});
+
+test.each(["service", "direct", null] as const)(
+  "post-stop runtime-ownership-refused surfaces reason and proxy-restored=%s without leaking token",
+  async restored => {
+    const box = createTempHome("ocx-update-failure-marker-");
+    try {
+      let failureToken: string | null = null;
+      let stopToken: string | null = null;
+      await runGuiUpdateWorker(`ownership-${restored ?? "none"}`, "latest", false, {
+        checkForUpdateFn: () => ({ currentVersion: "1.0.0", latestVersion: "1.0.1", channel: "latest",
+          installer: "npm", updateAvailable: true, canUpdate: true, command: "ocx update", releaseNotesUrl: "" }),
+        platform: "win32",
+        integrityFn: () => ({ ok: true, integrity: "sha512-fixture" }),
+        cachePreflightFn: () => ({ ok: true, reason: "" }),
+        serviceHomeAuthorityFn: () => ({ kind: "same" }),
+        launcherSupportsUpdateHomeFn: () => true,
+        trayHandoffFn: () => planWindowsTrayUpdate({}),
+        spawnMutationFn: spawnWithResult((node, args) => {
+          const argv = [node, ...args];
+          stopToken = takeDashboardStopToken(argv, "win32");
+          failureToken = takeDashboardFailureToken(argv);
+          expect(stopToken).toMatch(/^[0-9a-f]{32}$/);
+          expect(failureToken).toMatch(/^[0-9a-f]{32}$/);
+          expect(argv.at(-1)).toBe("--update-worker-result");
+          const marker = dashboardFailureMarker(failureToken, "runtime-ownership-refused", restored);
+          return {
+            status: 1,
+            signal: null,
+            stdout: "C:\\Users\\private\\launcher preamble\n" + marker + "\n",
+            stderr: "opencodex: update stopped because runtime ownership changed\n",
+          };
+        }),
+      });
+      const job = readUpdateJob(`ownership-${restored ?? "none"}`);
+      expect(job).toMatchObject({
+        status: "failed",
+        exitCode: 1,
+        error: dashboardFailureMessage({ reason: "runtime-ownership-refused", proxyRestored: restored }),
+      });
+      expect(job?.error).toContain("runtime ownership");
+      if (restored === "service") expect(job?.error).toContain("previous background service was restored");
+      if (restored === "direct") expect(job?.error).toContain("previous proxy was restarted directly");
+      expect(job?.error).toContain(GUI_UPDATE_FAILURE_NEXT_STEP);
+      expect(job?.log.some(line => line.includes("reason: runtime-ownership-refused") && line.includes("bytes of output withheld"))).toBe(true);
+      expect(job?.log.some(line => line.includes("no recognized diagnostic fields"))).toBe(false);
+      expect(job?.error).not.toContain("<withheld");
+      expect(job?.log.at(-1)).not.toContain("<withheld");
+      const persisted = readFileSync(updateJobPath(), "utf8");
+      expect(persisted).not.toContain(failureToken!);
+      expect(persisted).not.toContain(stopToken!);
+      expect(persisted).not.toContain("private");
+    } finally { box.remove(); }
+  },
+);
+
+test("forged, mid-stream, unknown-reason, or status-0 failure markers are rejected", async () => {
+  const token = "a".repeat(32);
+  const wrongToken = "b".repeat(32);
+  const valid = dashboardFailureMarker(token, "runtime-ownership-refused", "service")!;
+  expect(valid).toBe(`ocx-dashboard-failure/1 ${token} runtime-ownership-refused proxy-restored=service`);
+  expect(readDashboardFailure(valid, 1, token)).toEqual({ reason: "runtime-ownership-refused", proxyRestored: "service" });
+  expect(readDashboardFailure(`preamble\n${valid}\r\n\n`, 1, token)).toEqual({ reason: "runtime-ownership-refused", proxyRestored: "service" });
+  for (const bad of [
+    `ocx-dashboard-failure/1 ${wrongToken} runtime-ownership-refused`,
+    `${valid}\nextra trailing line`,
+    `vendor: ${valid}`,
+    `ocx-dashboard-failure/1 ${token} unknown-reason`,
+    `ocx-dashboard-failure/1 ${token} C:\\Users\\secret`,
+    `ocx-dashboard-failure/1 ${token} runtime-ownership-refused proxy-restored=other`,
+    `ocx-dashboard-failure/1 ${token} runtime-ownership-refused extra`,
+    `ocx-dashboard-failure/1 ${token} runtime-ownership-refused  proxy-restored=service`,
+  ]) {
+    expect(readDashboardFailure(bad, 1, token)).toBeNull();
+  }
+  expect(readDashboardFailure(valid, 0, token)).toBeNull();
+  expect(readDashboardFailure(valid, null, token)).toBeNull();
+  expect(readDashboardFailure(valid, 1, "not-hex")).toBeNull();
+  expect(readDashboardFailure(valid, 1, null)).toBeNull();
+  expect(summarizeCommandOutput("out", "err", 1, null, "C:\\Users\\secret")).toContain("no recognized diagnostic fields");
+
+  const box = createTempHome("ocx-update-forged-failure-");
+  try {
+    await runGuiUpdateWorker("forged-failure", "latest", false, {
+      checkForUpdateFn: () => ({ currentVersion: "1.0.0", latestVersion: "1.0.1", channel: "latest",
+        installer: "npm", updateAvailable: true, canUpdate: true, command: "ocx update", releaseNotesUrl: "" }),
+      platform: "linux",
+      integrityFn: () => ({ ok: true, integrity: "sha512-fixture" }),
+      cachePreflightFn: () => ({ ok: true, reason: "" }),
+      serviceHomeAuthorityFn: () => ({ kind: "same" }),
+      launcherSupportsUpdateHomeFn: () => true,
+      spawnMutationFn: spawnWithResult(() => ({
+        status: 1,
+        signal: null,
+        stdout: `ocx-dashboard-failure/1 ${wrongToken} runtime-ownership-refused proxy-restored=service\n`,
+        stderr: "private-stderr",
+      })),
+    });
+    const job = readUpdateJob("forged-failure");
+    expect(job).toMatchObject({ status: "failed", exitCode: 1, error: `update command failed (1). ${GUI_UPDATE_FAILURE_NEXT_STEP}` });
+    expect(job?.log.some(line => line.includes("no recognized diagnostic fields"))).toBe(true);
+  } finally { box.remove(); }
+});
+
+test.each([
+  ["linux", "same", "install-dir-not-writable"],
+  ["darwin", "same", "npm-swap-failed"],
+  ["win32", "unknown", "pending-teardown-outstanding"],
+] as const)(
+  "cross-platform (%s, home=%s) launcher failure marker surfaces %s",
+  async (platform, homeKind, reason) => {
+    const box = createTempHome("ocx-update-xplat-failure-");
+    try {
+      let failureToken: string | null = null;
+      await runGuiUpdateWorker(`xplat-${platform}-${homeKind}`, "latest", false, {
+        checkForUpdateFn: () => ({ currentVersion: "1.0.0", latestVersion: "1.0.1", channel: "latest",
+          installer: "npm", updateAvailable: true, canUpdate: true, command: "ocx update", releaseNotesUrl: "" }),
+        platform,
+        integrityFn: () => ({ ok: true, integrity: "sha512-fixture" }),
+        cachePreflightFn: () => ({ ok: true, reason: "" }),
+        serviceHomeAuthorityFn: () => ({ kind: homeKind }),
+        launcherSupportsUpdateHomeFn: () => true,
+        trayHandoffFn: () => planWindowsTrayUpdate({}),
+        spawnMutationFn: spawnWithResult((node, args) => {
+          const argv = [node, ...args];
+          expect(takeDashboardStopToken(argv, platform)).toBeNull();
+          failureToken = takeDashboardFailureToken(argv);
+          expect(failureToken).toMatch(/^[0-9a-f]{32}$/);
+          expect(argv.at(-1)).toBe("--update-worker-result");
+          if (homeKind === "unknown") expect(argv).toContain("--update-package-only");
+          return {
+            status: 1,
+            signal: null,
+            stdout: dashboardFailureMarker(failureToken, reason) + "\n",
+            stderr: "private-launcher-stderr",
+          };
+        }),
+      });
+      const job = readUpdateJob(`xplat-${platform}-${homeKind}`);
+      expect(job).toMatchObject({
+        status: "failed",
+        exitCode: 1,
+        error: dashboardFailureMessage({ reason, proxyRestored: null }),
+      });
+      expect(job?.log.some(line => line.includes(`reason: ${reason}`))).toBe(true);
+      expect(readFileSync(updateJobPath(), "utf8")).not.toContain(failureToken!);
+    } finally { box.remove(); }
+  },
+);
+
+test("every closed launcher failure reason survives persisted job sanitization and argv parsing", () => {
+  const token = "d".repeat(32);
+  const base = ["node", "launcher", "update", "--tag", "latest", "--update-worker-result"];
+  expect(takeDashboardFailureToken([...base.slice(0, -1), DASHBOARD_FAILURE_ARG + token])).toBeNull();
+  expect(takeDashboardFailureToken([...base, DASHBOARD_FAILURE_ARG + "bad"])).toBeNull();
+  expect(takeDashboardFailureToken([...base, DASHBOARD_FAILURE_ARG + token, DASHBOARD_FAILURE_ARG + token])).toBeNull();
+  const reasons = [
+    "runtime-ownership-refused", "proxy-still-running", "home-authority-refused", "update-in-flight",
+    "install-dir-not-writable", "downgrade-refused", "downgrade-recovery-unavailable", "integrity-check-failed",
+    "package-manager-unresolved", "npm-cache-preflight-failed", "activation-admission-refused",
+    "tray-handoff-refused", "pending-teardown-outstanding", "npm-stage-failed", "npm-verify-failed",
+    "npm-compatibility-failed", "npm-authorize-failed", "npm-swap-failed", "npm-state-restore-failed",
+    "npm-install-failed", "pnpm-install-failed", "credential-drain-failed",
+    "post-update-service-unsettled", "post-update-restart-failed",
+  ] as const;
+  for (const reason of reasons) {
+    for (const proxyRestored of [null, "service", "direct"] as const) {
+      const marker = dashboardFailureMarker(token, reason, proxyRestored);
+      expect(readDashboardFailure(marker!, 1, token)).toEqual({ reason, proxyRestored });
+      const msg = dashboardFailureMessage({ reason, proxyRestored })!;
+      expect(msg).toContain(GUI_UPDATE_FAILURE_NEXT_STEP);
+      const sanitized = sanitizePersistedUpdateJob({
+        id: "san", status: "failed", startedAt: "", updatedAt: "", currentVersion: "1.0.0", latestVersion: "1.0.1",
+        channel: "latest", installer: "npm", restart: false, command: "node <path> update --tag latest",
+        releaseNotesUrl: "", log: [summarizeCommandOutput("x", "y", 1, null, reason)!], error: msg,
+      });
+      expect(sanitized.error).toBe(msg);
+      const expectedLogReason = reason === "home-authority-refused" ? "service-authority-refused" : reason;
+      expect(sanitized.log[0]).toContain(`reason: ${expectedLogReason}`);
+      expect(sanitized.log[0]).not.toContain("<withheld");
+    }
+  }
+  expect(npmPhaseFailureReason("stage")).toBe("npm-stage-failed");
+  expect(npmPhaseFailureReason("verify")).toBe("npm-verify-failed");
+  expect(npmPhaseFailureReason("compatibility")).toBe("npm-compatibility-failed");
+  expect(npmPhaseFailureReason("authorize")).toBe("npm-authorize-failed");
+  expect(npmPhaseFailureReason("swap")).toBe("npm-swap-failed");
+  expect(npmPhaseFailureReason("state-restore")).toBe("npm-state-restore-failed");
+  expect(npmPhaseFailureReason("other")).toBe("npm-install-failed");
+});
+
+test("production bin/ocx.mjs post-stop refusal emits token-bound failure marker with proxy-restored", async () => {
+  const { repoPath } = await import("../helpers/repo-root");
+  const { updateSourceFunction } = await import("../helpers/update-source-body");
+  const { createUpdateServiceHomePolicy } = await import("../../src/update/service-home-policy.mjs");
+  const { planUpdateRuntimeHandling } = await import("../../src/update/runtime-ownership.mjs");
+  const { mayLowerVersion } = await import("../../src/update/plain-downgrade-guard.mjs");
+  const launcherSource = readFileSync(repoPath("bin/ocx.mjs"), "utf8");
+  const start = launcherSource.indexOf("    const replacementOwnership =");
+  const end = launcherSource.indexOf("    } catch (error) {", start);
+  const section = launcherSource.slice(start, end);
+  const token = "e".repeat(32);
+  const cases = [
+    ["ownership", "runtime-ownership-refused", "service"],
+    ["liveness", "proxy-still-running", "direct"],
+    ["home", "home-authority-refused", null],
+    ["drain", "credential-drain-failed", "service"],
+  ] as const;
+  for (const [scenario, expectedReason, restored] of cases) {
+    const stdout: string[] = [];
+    const exits: number[] = [];
+    let homeReads = 0;
+    const js = new Bun.Transpiler({ loader: "ts" }).transformSync(`async function run() { ${section} }`);
+    await updateSourceFunction("deps", `with (deps) { ${js}; return run(); }`)({
+      readOwnership: () => ({ ownership: null, ownershipUnknown: false, subjectToken: scenario === "ownership" ? "changed" : "original" }),
+      planUpdateRuntimeHandling,
+      serviceWasInstalled: true,
+      observeSupervision: () => false,
+      currentPackageRuntimeLiveness: () => (scenario === "liveness" ? "live" : "dead"),
+      homePolicy: createUpdateServiceHomePolicy(() => ({ kind: scenario === "home" && ++homeReads > 1 ? "unknown" : "same" }), () => {}),
+      admittedToken: "original",
+      canRecoverDowngrade: () => true,
+      mayLowerVersion,
+      current: scenario === "drain" ? "2.0.0" : "1.0.0",
+      latest: scenario === "drain" ? "1.0.0" : "2.0.0",
+      drainCredentials: () => (scenario === "drain" ? "pending OAuth refresh" : null),
+      closeActivationBestEffort: () => {},
+      recoverStoppedRuntimeAfterFailure: () => ({ action: restored ?? "none", reason: "ok", restored }),
+      releaseUpdateLease: () => {},
+      trayBeforeUpdate: { restoreOnFailure: false },
+      launcher: "fixture",
+      runTrayLifecycle: () => {},
+      emitDashboardFailure: (reason: string, proxyRestored: "service" | "direct" | null = null) => {
+        const marker = dashboardFailureMarker(token, reason, proxyRestored);
+        if (marker) stdout.push("\n" + marker);
+      },
+      console: { warn: () => {}, error: () => {} },
+      process: { exit: (code: number) => { exits.push(code); throw code; } },
+    }).catch((error: unknown) => { if (error !== 1) throw error; });
+    expect(exits).toEqual([1]);
+    expect(readDashboardFailure(stdout.join("\n"), 1, token)).toEqual({ reason: expectedReason, proxyRestored: restored });
+  }
 });

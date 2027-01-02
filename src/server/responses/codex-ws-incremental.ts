@@ -114,14 +114,21 @@ export type IncrementalPlan = { session: object; caller: string; frameText: stri
 // caller after the session was reserved, where it would leave the pooled socket busy.
 // A retained prefix belongs to the caller that created it: only the same admitted caller may
 // continue it, and a request with no admitted caller neither continues nor seeds one.
-export function prepareIncrementalFrame(session: object, fullFrame: string, caller: string | undefined): IncrementalPlan | undefined {
-  try { return planIncrementalFrame(session, fullFrame, caller); } catch { forgetIncrementalSession(session); return undefined; }
+export function prepareIncrementalFrame(session: object, fullFrame: string, caller: string | undefined, parsedFrame?: unknown): IncrementalPlan | undefined {
+  try { return planIncrementalFrame(session, fullFrame, caller, parsedFrame); } catch { forgetIncrementalSession(session); return undefined; }
 }
-function planIncrementalFrame(session: object, fullFrame: string, caller: string | undefined): IncrementalPlan | undefined {
+export function clearIncrementalPlanFrames(plan: IncrementalPlan | undefined): void {
+  if (!plan) return;
+  plan.frameText = "";
+  plan.fullFrameText = "";
+}
+function planIncrementalFrame(session: object, fullFrame: string, caller: string | undefined, parsedFrame?: unknown): IncrementalPlan | undefined {
   if (!codexWsIncrementalUploadEnabled()) return undefined;
   if (!caller) { counters.unidentifiedCaller++; forgetIncrementalSession(session); return undefined; }
-  let body: unknown;
-  try { body = JSON.parse(fullFrame); } catch { return undefined; }
+  let body: unknown = parsedFrame;
+  if (body === undefined) {
+    try { body = JSON.parse(fullFrame); } catch { return undefined; }
+  }
   if (!record(body) || body.type !== 'response.create' || !Array.isArray(body.input)
     || body.previous_response_id != null || body.background === true
     || Object.hasOwn(body, 'stream_id') || Object.hasOwn(body, 'generate')) {

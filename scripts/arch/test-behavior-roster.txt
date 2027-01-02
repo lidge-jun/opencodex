@@ -1083,6 +1083,7 @@
 1	Pool-only pause with an absent home still respects native-main admission
 1	PowerShell Vibe sign-in saves and restores every temporary variable on failure
 1	PowerShell parses the remote command as sh invocation
+1	PreparedUpstreamBody releases canonical >16 MiB source and coded buffers on mismatch
 1	Qoder catalogs with selector-hostile IDs support status, preview and apply
 2	Qoder records only admitted spawns after a 401 (deny replacement=%s)
 1	R1 inactive weekly retains both shared projections
@@ -1211,7 +1212,9 @@
 1	W1/W3 envelope writers are covered by explicit dispositions
 1	W2 local fail calls each retain a producer disposition
 2	WHAM included-plan refusal respects the main spending control (%j)
+1	WS upstream avoids redundant JSON.parse calls across providerFetch, pool identity and incremental planning
 1	WS upstream does not reload config after reserving its session
+1	WS upstream releases large non-delta and post-recovery frames while stream stays open
 1	WSL probe preserves the explicit Windows profile among two Codex homes
 3	WSL with networking mode %s keeps the refusal-only rule and never binds (#9416)
 1	WebSocket before the header is read from frames: off
@@ -5191,6 +5194,7 @@
 1	already-cancelled request opens no proxy connection
 1	already-running ensure leaves Raycast untouched when saved host and listener policy diverge
 2	alternate Aside spelling %s cannot reach the legacy writer
+1	alternate-account pool retry preserves codexWsCaller and seeds incremental reuse on the new account
 1	ambiguous aliases refuse before writes; exact ID wins even against another alias
 1	ambiguous and mismatched original resource errors cannot authorize model denial
 1	ambiguous key aliases are never rewritten when they contain OAuth
@@ -6745,6 +6749,7 @@
 1	cross-coordinate namespace conflict cannot publish continuation
 1	cross-home discovery marks only a live other-process owner
 1	cross-model, new-thread/fork and reset cache misses project unknown-source cells instead of guessing from ids
+3	cross-platform (%s, home=%s) launcher failure marker surfaces %s
 1	cross-platform workflows have only PR and manual triggers and reject non-dev dispatches
 1	cross-process manual selection revokes affinity without a local publication
 1	cross-turn reuse keys on account and thread
@@ -7188,6 +7193,7 @@
 1	every ad-hoc holder probe reads the kernel through the shared rule
 1	every authentication rejection includes a Basic proxy challenge before any dial
 1	every character a catalog path can hold is recognized as OpenCodex writes it
+1	every closed launcher failure reason survives persisted job sanitization and argv parsing
 1	every confirm-host write goes through the locked pin check
 1	every contended entry point and probe answers from one attempt that never waits
 1	every cooperating writer bumps only when its committed bytes change
@@ -7584,6 +7590,7 @@
 1	foreign upload destinations, aborted requests and malformed upstream references are rejected
 1	foreign valid providerless sync preserves catalog and cache
 1	forged and non-object lease values fail without creating a lock file
+1	forged, mid-stream, unknown-reason, or status-0 failure markers are rejected
 1	forward-auth failure surfaces its own error when no keyed provider exists
 1	forwarded headers cannot upgrade plaintext or change the origin binding
 1	four featured precede distinct discovered native source priorities including fallback
@@ -8323,6 +8330,8 @@
 1	loop deadline returns verified subset
 1	loopback CLI bridge accepts only its bearer and delegates to the E2EE coordinator
 1	loopback CLI bridge rejects excess work before buffering another request
+1	loopback ChatGPT OAuth JWT enables socket reuse and incremental deltas in direct and pool modes, isolated per bearer
+1	loopback WS with live ConnectionReplayScope reuses within socket and isolates across sockets
 1	loopback hub reads only the explicitly authenticated key and strips account attribution
 1	loopback inspection failure is joined and never treated as a lost candidate
 1	loopback metered consent is explicit on/off, survives partial edits and rejects malformed input before transport
@@ -8900,6 +8909,7 @@
 1	non-loopback enable REMOVES an existing fence: 200, not a refusal
 1	non-loopback enable over an orphaned marker refuses, never absent
 1	non-loopback enable with no fence reports changed:false
+1	non-loopback, forwarded, unrecognized API key, revoked WS principal, and unauthenticated HTTP fail closed
 4	non-native 401 never sends inference
 1	non-native gateway targets keep their reasoning object
 1	non-pnpm registry lookups keep the caller's working directory
@@ -9553,6 +9563,7 @@
 3	post-rename ACL %s reports unknown publication without retry or rollback
 1	post-send disconnect never replays accepted steering through HTTP or another socket
 1	post-stop restore reports unowned Link file receipts despite disconnected saved state
+3	post-stop runtime-ownership-refused surfaces reason and proxy-restored=%s without leaking token
 1	post-update probe resolves Bun and its compatibility floor from the actual new package
 1	post-version custom models never expand legacy ownership
 1	powershell environment drops module paths case-insensitively
@@ -9662,6 +9673,7 @@
 1	production Node uncaught throw in stopForReplacement or pre-swap closes activation before propagating
 1	production Windows inspector binds selected npm shim, package, backing and toolchain with no candidate execution
 1	production adapter contract rejects omitted translator budgets at typecheck
+1	production bin/ocx.mjs post-stop refusal emits token-bound failure marker with proxy-restored
 4	production catalog refuses redirect %i without contacting its target
 1	production catalog transport ignores proxy environment; its control reaches the proxy
 1	production child checker refuses client and competing runtime before acquisition
@@ -9712,6 +9724,7 @@
 1	proof covers every distinct endpoint, not just the preferred one
 1	proof stays out of cookies, bootstrap HTML, URLs, disk plaintext and logs
 1	proofs bind direction, both machines, transaction and both fresh nonces
+1	prospectiveResponseSpillBytes avoids JSON.stringify above 16 MiB and matches exact on-disk size
 1	protected source bytes displace unrelated batches within the read budget
 1	protected store retains validated metadata and fences identity changes
 1	proven spent window still respects the 18-send physical ceiling on a 20-account pool
@@ -10043,6 +10056,7 @@
 1	refresh waiting for its lock observes a newly persisted pause without upstream use
 1	refresh, pause, replacement and fresh-process reads retain threshold; deletion cleans it
 1	refreshOnly skips an enabled unowned Aside profile before loading models
+1	refreshToolGuardState skips outbound JSON.parse on canonical forward routes and still parses when needed
 1	refreshing B catalog retains captured target when registry discovery changes after admission
 1	refreshing catalog checks the captured row even when persisted/live config changes
 1	refreshing discovery unions usable siblings while retaining each account's own roster
@@ -10323,6 +10337,7 @@
 1	reset-first retains account-bound Kiro headroom and exhaustion when resets are unknown
 1	reset-only rejects malformed bodies and unrelated providers without selecting an account
 1	resets_at is the upstream window reset, and is omitted when any held account's reset is unknown
+1	residentEntryBytes matches JSON.stringify replacer across edge cases without calling JSON.stringify
 1	residue inspection detects adjacent large file identities
 1	resolve authorizes automatic restart only for an older proxy bound to this macOS bundle's service
 1	resolve binds the probe to live PID and retains exit zero on failure or mismatch
@@ -10707,6 +10722,7 @@
 1	secret files refuse symbolic-link targets
 1	seed cleanup checks the owning reporter count and rejects another owner
 1	seed reverse indexes release all sends and retain shared scope pins until the last seed closes
+1	selectProtocolSafeResetResponse releases recover closure once output commits behind an open held stream
 1	selected Pool bearer owns Authorization despite a differently cased configured header
 1	selected empty B refuses instead of borrowing healthy A for search
 1	selection and previews share one main decision
@@ -12264,6 +12280,7 @@
 1	wrapper root slots reject extra occurrences
 1	writable homes, redirected records, oversized files and live/crashed mutation locks fail closed
 1	writeDesktop3pConfig emits a config whose model list passes the guard end to end
+1	writeResponseSpillDurablyAsync releases its serialized buffer before awaiting temp ACL hardening
 2	writer + " retains operator Ultra Fast across two catalog/cache writes and removes it when disabled"
 2	writer + " updates both app catalog and cache across declaration changes"
 2	writer + " writes native and Combo Ultrafast to the catalog and cache, and removes it when disabled"
@@ -32673,7 +32690,11 @@
 # canonical management API thread limits
 2	API accepts the largest safe backend limit with V2 enabled=%s
 1	hybrid GET and limit-only PUT use canonical agents storage without enabling global V2
+1	mode switching v1 <-> v2-plaintext mirrors and cleans up the V2 limit key
+1	per-model v2 pins mirror and clean up the V2 limit key with global flag off
+1	prepareInjectedV1SurfaceReconcile preserves the V2 limit in v2-plaintext and removes it in v1
 2	unsafe API limit %s returns 400 before combined mutations
+1	v2-plaintext limit saves mirror V2 total via PUT /api/v2 and ocx v2 threads, and stale agents-only reads null
 # canonical plain-data structural identity
 3	distinguishes different container shapes: %j and %j
 1	keeps array order and primitive types significant

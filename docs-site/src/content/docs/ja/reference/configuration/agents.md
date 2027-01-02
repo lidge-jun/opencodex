@@ -24,7 +24,7 @@ description: マルチエージェント サーフェス、委任ガイダンス
 | `subagentEffortCap?` | `string` | — |スポーンされた子のターンのみの追加の上限。両方の上限が適用される場合は、低い方が優先されます。 |
 | `plaintextV2AgentMessages?` | `boolean` | — (未設定) | 実験的なオプトイン。明示的な `true` またはモデルに適用される `v2-plaintext` モードで、対象の ChatGPT ネイティブ V2 親に `spawn_agent`、`send_message`、`followup_task` のメッセージ引数を平文で出力させます。[詳細](#plaintext-v2-agent-messages)を参照してください。 |
 
-ダッシュボードまたは `ocx v2 status|on|off|mode <v1|default|v2|v2-plaintext>|threads <n>` でサーフェスを管理します。カタログのピンの変更は新しいセッションに適用されます。 `maxConcurrentThreadsPerSession` は `PUT /api/v2` フィールドであり、`config.json` キーではありません。 `ocx v2 threads <n>` は、v2 が有効になった後、Codex の `$CODEX_HOME/config.toml` の `[features.multi_agent_v2]` の下に `max_concurrent_threads_per_session` を書き込みます。
+ダッシュボードまたは `ocx v2 status|on|off|mode <v1|default|v2|v2-plaintext>|threads <n>` でサーフェスを管理します。カタログのピンの変更は新しいセッションに適用されます。 `maxConcurrentThreadsPerSession` は `PUT /api/v2` フィールドであり、`config.json` キーではありません。 `ocx v2 threads <n>` は、グローバル v2 が有効なときは Codex の `$CODEX_HOME/config.toml` の `[features.multi_agent_v2]` に `max_concurrent_threads_per_session` を書き込みます。グローバル設定がオフのままカタログのピンで V2 が選択される場合（`v2-plaintext`、ハイブリッド `v2`、モデル別 V2 ピン）は、API/CLI の子エージェント単位（`N`）を保ったまま `[agents]` に `N`、`[features.multi_agent_v2]`（`enabled = false`）に `N + 1` をミラー書き込みし、非 V2 へ戻すときに削除します。
 
 管理 API は、`GET`/`PUT /api/v2`、`/api/injection-model`、`/api/effort-caps`、`/api/subagent-models`、および `/api/subagent-model-fallback` を公開します。`PUT /api/v2` で新たに `v2-plaintext` に入るには `plaintextAgentMessagesAcknowledged: true` が必要です。インジェクションモデルの更新は部分的です。カスタム プロンプトは、その API の `prompt` フィールドです。
 

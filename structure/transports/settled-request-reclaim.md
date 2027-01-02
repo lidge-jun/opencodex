@@ -30,8 +30,9 @@ Every Responses WebSocket create reaches the pipeline as the frame its socket pa
 socket detaches the containers with `src/lib/detached-json.ts` and shares the strings. No internal request body is
 serialized, and none stays referenced for the turn. The ordinary passthrough relay keeps parsed input for continuation storage.
 `src/server/responses/passthrough-delivery.ts` passes only request headers to long-lived inspection and quota callbacks.
-The combo guard reads the outbound request during setup. A web-search bridge keeps the body for continuation, and
-opt-in deferred reset selection can keep the dispatch request while its held response streams.
+The combo guard reads the outbound request during setup. A web-search bridge keeps the body for continuation;
+opt-in deferred reset selection clears its recovery closure, options and setup references as soon as preflight settles
+while its held response continues streaming.
 An [incremental upstream WebSocket](upload-reduction.md) drops the delta's full recovery text at response commitment.
 tests/server/image-turn-memory-reclaim.test.ts covers the trigger, the rest, both transports under overlap,
 chained turns and the copies a running WebSocket turn holds.

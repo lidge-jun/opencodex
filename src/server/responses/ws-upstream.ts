@@ -1,4 +1,4 @@
-import { codexWsIncrementalUploadEnabled, prepareIncrementalFrame } from "./codex-ws-incremental";
+import { clearIncrementalPlanFrames, codexWsIncrementalUploadEnabled, prepareIncrementalFrame, type IncrementalPlan } from "./codex-ws-incremental";
 import { assertSendAdmission, assertTurnReplayAdmission } from "./send-admission";
 import type { PhysicalHeaderGuard } from "./http-send";
 import { OPENAI_API_RESPONSES_URL } from "./native-response-control";
@@ -11,7 +11,7 @@ import { compareBunVersions } from "../../lib/bun-stream-caps";
 import { processNoProxyExempts, resolveProxyRoute, socks5ProxyFromEnv } from "../../lib/proxy-env";
 import { estimateTokens } from "../../lib/token-estimate";
 import type { CodexWsQuotaObserver } from "./codex-ws-metadata";
-import { CODEX_RESPONSES_HTTP_URL, CODEX_RESPONSES_WS_URL, CODEX_WS_FRAME_HEADERS, prepareCodexHttpInit, prepareCodexWsRequest } from "./codex-ws-request";
+import { CODEX_RESPONSES_HTTP_URL, CODEX_RESPONSES_WS_URL, CODEX_WS_FRAME_HEADERS, prepareCodexHttpInit, prepareCodexWsRequest, type PreparedCodexWsRequest } from "./codex-ws-request";
 import { codexWsExchange } from "./codex-ws-exchange";
 import { TURN_STATE_BINDING_INIT } from "../turn-state-handles";
 import { CodexWsSession } from "./codex-ws-session";
@@ -28,6 +28,7 @@ import {
   type CodexWsCooldownDecision, type CodexWsCooldownOutcome,
 } from "./codex-ws-cooldown";
 export { CodexWsCooldownTurn } from "./codex-ws-cooldown";
+export { PRE_PARSED_CODEX_WS_BODY } from "./codex-ws-request";
 export { CODEX_WS_LIVENESS_PING_INTERVAL_MS, CODEX_WS_RESPONSE_PRELUDE_TIMEOUT_MS, MAX_CODEX_WS_FRAME_BYTES, MAX_CODEX_WS_QUEUE_BYTES,
   MAX_CODEX_WS_CREATE_FRAME_BYTES, CODEX_WS_CREATE_FRAME_LIMIT_BYTES, codexWsCreateFrameExceedsLimit,
   isCodexWsQuotaObservedResponse, isCodexWsUpstreamResponse, isCodexWsPreludeProjection } from "./codex-ws-wire";
@@ -128,6 +129,7 @@ export function shouldUseCodexWsUpstream(
   init?: RequestInit,
   runtime: BunRuntimeGateInput = currentBunRuntimeIdentity(),
   upstreamWebsocketConfigured?: boolean,
+  onParsed?: (parsed: Record<string, unknown>) => void,
 ): boolean {
   if (!bunSupportsBoundedCodexWsRelay(runtime)) return false;
   if (socks5ProxyFromEnv()) return false;
@@ -148,8 +150,10 @@ export function shouldUseCodexWsUpstream(
   // substring matching) also keeps whitespace-formatted bodies routable.
   try {
     const parsed = JSON.parse(body) as unknown;
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      && (parsed as Record<string, unknown>).stream === true;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)
+      || (parsed as Record<string, unknown>).stream !== true) return false;
+    onParsed?.(parsed as Record<string, unknown>);
+    return true;
   } catch {
     return false;
   }
@@ -195,33 +199,58 @@ function createCooldownObserver() {
 
 type ExchangeOptions = Parameters<typeof codexWsExchange>[0];
 
+function buildOutboundPlan(
+  session: CodexWsSession,
+  prepared: PreparedCodexWsRequest,
+  caller: string | undefined,
+  allowIncremental: boolean,
+): { incrementalPlan: IncrementalPlan | undefined; outboundPrepared: PreparedCodexWsRequest } {
+  const parsedFrame = prepared.parsedFrame;
+  prepared.parsedFrame = undefined;
+  const incrementalPlan = allowIncremental && codexWsIncrementalUploadEnabled() && prepared.canonical
+    ? prepareIncrementalFrame(session, prepared.frameText, caller, parsedFrame)
+    : undefined;
+  const outboundPrepared = incrementalPlan ? { ...prepared, frameText: incrementalPlan.frameText } : prepared;
+  return { incrementalPlan, outboundPrepared };
+}
+
 // The socket keeps its listeners until the terminal event. Only native control can send
 // another create after the response commits. A delta still needs its comparison keys then.
-function sendCodexCreate(options: ExchangeOptions): Promise<Response> {
-  if (options.nativeControl) return codexWsExchange(options);
-  const { incrementalPlan, prepared } = options;
-  const init = { signal: options.init.signal };
-  let pending: ExchangeOptions | undefined = options;
+function sendCodexCreate(initial: ExchangeOptions): Promise<Response> {
+  initial.prepared.parsedFrame = undefined;
+  if (initial.nativeControl) {
+    return codexWsExchange(initial).finally(() => {
+      initial.prepared.frameText = "";
+      initial.recoverPhysicalSend = undefined;
+    });
+  }
+  let pending: ExchangeOptions | undefined = initial;
+  initial = undefined as never;
+  const init = { signal: pending.init.signal };
   const dispatch = () => {
     if (!pending) throw new Error("Codex WebSocket create already settled");
     return pending;
   };
   const exchange: ExchangeOptions = {
-    ...options, init, prepared: { ...prepared, httpInit: init },
+    ...pending, init, prepared: { ...pending.prepared, httpInit: init },
     sseFallback: ((url) => {
       const { sseFallback, init } = dispatch();
       return sseFallback(url, init);
     }) as typeof globalThis.fetch,
     beforeDispatch: headers => dispatch().beforeDispatch?.(headers),
-    beforeContinuation: options.beforeContinuation ? () => dispatch().beforeContinuation!() : undefined,
+    beforeContinuation: pending.beforeContinuation ? () => dispatch().beforeContinuation!() : undefined,
   };
   return codexWsExchange(exchange).finally(() => {
+    if (pending) {
+      pending.prepared.frameText = "";
+      clearIncrementalPlanFrames(pending.incrementalPlan);
+    }
     pending = undefined;
     exchange.recoverPhysicalSend = undefined;
     exchange.onPhysicalDispatch = undefined;
     exchange.onContinuationDispatch = undefined;
     exchange.onFrameSent = undefined;
-    if (incrementalPlan?.delta) incrementalPlan.fullFrameText = "";
+    exchange.prepared.frameText = "";
   });
 }
 
@@ -261,7 +290,7 @@ export async function codexWsUpstreamFetch(
   const { frameText, headers } = prepared;
   // Never infer backend support from a model name or enable controls on a gateway.
   const control = nativeControl?.kind === "injection"
-    ? ((prepared.canonical || url === OPENAI_API_RESPONSES_URL) && isInjectionRequest(JSON.parse(frameText)) ? nativeControl : undefined)
+    ? ((prepared.canonical || url === OPENAI_API_RESPONSES_URL) && isInjectionRequest(prepared.parsedFrame!) ? nativeControl : undefined)
     : prepared.canonical ? nativeControl : undefined;
   if (control?.kind === "injection" && url === OPENAI_API_RESPONSES_URL) {
     const beta = headers["openai-beta"];
@@ -337,7 +366,7 @@ export async function codexWsUpstreamFetch(
     // per-turn headers planning drops from the upgrade still reach it inside the frame metadata.
     outboundCredentials().remember(headers);
     outboundCredentials().remember(dial.headers);
-    const identity = control ? null : codexWsReuseIdentity(url, dial.headers, frameText, dial.proxy, dial.url, caller, providerName);
+    const identity = control ? null : codexWsReuseIdentity(url, dial.headers, frameText, dial.proxy, dial.url, caller, providerName, prepared.parsedFrame);
     const reuseAcrossTurns = identity !== null && codexWsReuseAcrossTurnsEnabled();
     const pooled = identity
       ? reuseAcrossTurns
@@ -361,9 +390,7 @@ export async function codexWsUpstreamFetch(
   }
   // Only this socket knows its accepted prefix and its upload ceiling. The exchange checks
   // the final frame at open, when even a cold connection has validated its handshake.
-  const incrementalEligible = codexWsIncrementalUploadEnabled() && prepared.canonical && !control;
-  const incrementalPlan = incrementalEligible ? prepareIncrementalFrame(session, frameText, caller) : undefined;
-  const outboundPrepared = incrementalPlan ? { ...prepared, frameText: incrementalPlan.frameText } : prepared;
+  const { incrementalPlan, outboundPrepared } = buildOutboundPlan(session, prepared, caller, !control);
   let exchange: Promise<Response>;
   try {
     exchange = sendCodexCreate({

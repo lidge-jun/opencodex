@@ -16,6 +16,7 @@ import { resolveContextPrincipal } from "../auth-cors";
 import { noteAttemptRecoveryWithheld } from "../request-log";
 import { credentialRecoveryStatus } from "../request-log-attempt-recovery";
 import { isCodexDaybreakAlias } from "./codex-daybreak-wire";
+import { resolveCodexWsCaller } from "./codex-ws-caller";
 import { CodexWsCooldownTurn } from "./codex-ws-cooldown";
 import { capturePhysicalSendRecovery, codexWsReceiptMode } from "./codex-ws-send-accounting";
 import { isCodexWsUpstreamResponse } from "./codex-ws-wire";
@@ -350,7 +351,8 @@ export async function preparePassthroughExchange(
   const { config, logCtx, options, req } = requestContext;
   const { route, parsed, clientRequestedStream } = requestState;
   const { transientSendReporter, claimAmbiguousResend, compactHandoffSendCeiling } = sendBudgetState;
-  const codexWsCaller = codexWsAdmittedCaller(options.replayPrincipal, () => resolveContextPrincipal(req, config, options.admission));
+  const admittedCaller = codexWsAdmittedCaller(options.replayPrincipal, () => resolveContextPrincipal(req, config, options.admission));
+  const codexWsCaller = admittedCaller ?? resolveCodexWsCaller(req, config, options);
   const admitted = await admitInitialPassthroughRequest({ requestContext, admissionState, nativeHostState, requestState, transportState, responseEffects });
   if (admitted instanceof Response) return admitted;
   const { tools, state, hostCircuit } = admitted;
@@ -377,8 +379,9 @@ export async function preparePassthroughExchange(
   const { bindRefreshedAdapter, handoffToChat } = createPassthroughHandoffHelpers({ requestContext, requestState, transportState, upstream, cleanupUpstreamAbort });
   const preOutputRefusals = new PoolPreOutputRefusals();
   const env: PassthroughDispatchEnv = {
-    requestContext, admissionState, requestState, transportState, responseEffects, sendBudgetState, hostCircuit,
-    codexWsCooldown: new CodexWsCooldownTurn(codexWsCaller), upstream, cleanupUpstreamAbort, connectMs,
+    requestContext: { ...requestContext, options: { ...options, codexWsCaller } },
+    admissionState, requestState, transportState, responseEffects, sendBudgetState, hostCircuit,
+    codexWsCooldown: new CodexWsCooldownTurn(admittedCaller), upstream, cleanupUpstreamAbort, connectMs,
     sendConnectMs: () => route.provider.authMode === "forward" ? resolveConnectTimeoutMs(config.connectTimeoutMs, { localUpstream: isLocalUpstream(state.request.url) }) : 0,
     upstreamRequestsStream: parsed.stream === true || isCanonicalOpenAiForwardProvider(route.provider),
     canonicalBufferedJson: clientRequestedStream !== true && isCanonicalOpenAiForwardProvider(route.provider),

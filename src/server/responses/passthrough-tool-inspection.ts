@@ -132,13 +132,21 @@ function populateRoutedToolSets(
 }
 
 function refreshToolGuardState(shared: ToolInspectionShared, builtRequest: AdapterRequest): void {
-  const { options } = shared.requestContext;
-  const { route, toolBridgeMaps, inboundWire, clientDeclaredEmptyToolCatalog } = shared.requestState;
+  const { logCtx, options } = shared.requestContext;
+  const { route, toolBridgeMaps, parsed, inboundWire, clientDeclaredEmptyToolCatalog } = shared.requestState;
   const { state } = shared;
-  const outboundRequestBody = parseOutboundRequestBody(builtRequest.body);
-  state.outboundRequestScope = outboundToolScope(outboundRequestBody);
+  const needsOutboundScope = hasResponsesSnapshotRepair(route.provider.responsesSnapshotRepair) || logCtx.surface === "grok";
+  const isXai = isXaiResponsesDestination(route.provider);
+  const canonicalForwardUnchangedTools = route.provider.authMode === "forward"
+    && isCanonicalOpenAiForwardProvider(route.provider)
+    && route.provider.promoteAdditionalTools !== true
+    && parsed._plaintextV2AgentMessages !== true;
+  const needsOutboundParse = needsOutboundScope || isXai
+    || (shared.replayedInputPrefixLength === 0 && !canonicalForwardUnchangedTools);
+  const outboundRequestBody = needsOutboundParse ? parseOutboundRequestBody(builtRequest.body) : undefined;
+  state.outboundRequestScope = needsOutboundScope ? outboundToolScope(outboundRequestBody) : undefined;
   shared.providerExecutedCallTypes.clear();
-  if (isXaiResponsesDestination(route.provider)) {
+  if (isXai) {
     for (const callType of collectProviderExecutedCallTypes(shared.clientToolAuthorizationBody)) shared.providerExecutedCallTypes.add(callType);
     for (const callType of collectProviderExecutedCallTypes({ tools: outboundRequestBody?.tools })) shared.providerExecutedCallTypes.add(callType);
   }
@@ -146,9 +154,11 @@ function refreshToolGuardState(shared: ToolInspectionShared, builtRequest: Adapt
   shared.declaredBareWireToolNames.clear();
   shared.declaredNamelessClientCallTypes.clear();
   if (shared.replayedInputPrefixLength === 0) {
-    for (const name of collectDeclaredWireToolNames(outboundRequestBody)) shared.declaredWireToolNames.add(name);
-    for (const name of collectDeclaredBareWireToolNames(outboundRequestBody)) shared.declaredBareWireToolNames.add(name);
-    for (const callType of collectDeclaredNamelessClientCallTypes(outboundRequestBody)) shared.declaredNamelessClientCallTypes.add(callType);
+    if (outboundRequestBody) {
+      for (const name of collectDeclaredWireToolNames(outboundRequestBody)) shared.declaredWireToolNames.add(name);
+      for (const name of collectDeclaredBareWireToolNames(outboundRequestBody)) shared.declaredBareWireToolNames.add(name);
+      for (const callType of collectDeclaredNamelessClientCallTypes(outboundRequestBody)) shared.declaredNamelessClientCallTypes.add(callType);
+    }
     for (const name of toolBridgeMaps.declaredToolNames) {
       if (name === CODE_MODE_EXEC_TOOL_NAME && !shared.clientDeclaredWireToolNames.has(CODE_MODE_EXEC_TOOL_NAME)) continue;
       shared.declaredWireToolNames.add(name);

@@ -101,20 +101,35 @@ children automatically nor guarantees faster execution.
 
 `GET/PUT /api/v2` retains its existing `maxConcurrentThreadsPerSession` units: with `enabled: false`, N means N
 children; with `enabled: true`, N+1 includes the primary thread. The GUI subtracts one for display
-and adds one on save only when that global flag is enabled. Catalog-selected v2 in hybrid mode
-does not change those API units. A stored V2 total of 1 displays zero children in both the
-selector and folded summary; new child-limit edits still require at least 1. Both the child
-input and converted API value must be safe integers. PUT rejects unsafe API limits with 400
-before toggles or configuration writes. An unset limit leaves the default to the native runtime.
+and adds one on save only when that global flag is enabled. Catalog-selected v2 in hybrid mode,
+`v2-plaintext`, or per-model v2 pins does not change those API units. A stored V2 total of 1 displays
+zero children in both the selector and folded summary; new child-limit edits still require at least 1.
+Both the child input and converted API value must be safe integers. PUT rejects unsafe API limits with
+400 before toggles or configuration writes. An unset limit leaves the default to the native runtime.
 New sessions consume limit changes; a long-running App host may need a normal restart.
 
 `src/codex/features.ts` reads and writes the canonical `[agents].max_concurrent_threads_per_session`
 child limit, falling back to the legacy `max_threads` alias. Equal-valued aliases normalize to
 the canonical key on write; conflicting aliases refuse a write unless an explicit replacement
 limit resolves them. Unsupported or unsafe writes refuse before mutation. With the global v2
-flag disabled, a limit edit updates the canonical child count and removes a stale feature-level
-v2 limit without enabling that flag. These rules establish configuration consistency; they do
-not attest the effective capacity of a running native or routed session.
+flag disabled:
+- When no catalog pin selects v2 (pure `v1` or `default` with no per-model `v2`/`v2-plaintext` pins),
+  a limit edit updates `[agents].max_concurrent_threads_per_session = N` and removes any stale
+  `features.multi_agent_v2.max_concurrent_threads_per_session` key without enabling the flag.
+- When catalog pins select v2 (`multiAgentPinsSelectV2`: `v2-plaintext`, hybrid `v2`, `v2` with
+  per-model `v1` pins, or per-model `v2`/`v2-plaintext` pins), `transitionMultiAgentV2(..., { mirrorV2Limit: true })`
+  atomically dual-writes `[agents].max_concurrent_threads_per_session = N` and
+  `[features.multi_agent_v2]` (`enabled = false`, `max_concurrent_threads_per_session = N + 1`) so
+  V2 sessions started via catalog pins honor the configured cap without enabling the global override.
+  Mode or per-model-pin transitions that cross `multiAgentPinsSelectV2` mirror an existing limit on
+  entry and remove the mirrored V2 key on exit; unset limits remove both keys without leaving an empty
+  `[features.multi_agent_v2]` table.
+- When all sessions are pinned to V2 (`multiAgentPinsAllV2`: `v2-plaintext` with no `v1` model pins)
+  and the global flag is off, `getLogicalMaxThreads(..., { preferV2Only: true })` reads the effective
+  `[features.multi_agent_v2].max_concurrent_threads_per_session` key translated back to child units
+  (or `null` when absent, even if a stale `[agents]` key exists).
+These rules establish configuration consistency; they do not attest the effective capacity of a running
+native or routed session.
 Reads of `[agents]` and `[features.multi_agent_v2]` accept LF and CRLF files, including table
 headers with trailing comments.
 CLI and dashboard global-v2 conflict warnings name both supported agents keys.
