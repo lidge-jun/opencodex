@@ -135,6 +135,7 @@ export async function deliverAdapterResponse(
             })();
         for await (const event of retryEvents) {
           observeRetrySpend?.(event);
+          releaseSettledRequestBody(transportState, event);
           options.onCompactionRecoveryAdapterEvent?.(event);
           if (event.type === "error" && isReplayRefusalCode(event.code) && hasExplicitClientReplayVeto(response)) {
             yield { ...event, ...replayRefusalEvent(event.code, true) };
@@ -144,8 +145,7 @@ export async function deliverAdapterResponse(
         }
       } catch (error) {
         if (!(error instanceof ResponseBodyInactivityError)) throw error;
-        yield { type: "error", message: error.message,
-          status: 504, errorType: "upstream_error", code: "upstream_stall_timeout" };
+        yield { type: "error", message: error.message, status: 504, errorType: "upstream_error", code: "upstream_stall_timeout" };
       }
     }, () => transportState.activeAdapter.name, !isAutomaticReplayBlocked(upstreamResponse), upstreamResponse);
 
