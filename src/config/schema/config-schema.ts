@@ -12,6 +12,7 @@ import { compactionRecoverySchema } from "./compaction-recovery";
 import { compactionProtectionSchema } from "./compaction-protection";
 import { nativeReasoningRetentionSchema } from "./native-reasoning-retention";
 import { workflowBudgetSchema } from "./workflow-budget";
+import { spendFields } from "./spend";
 import { routedCatalogDefaultsSchema } from "./routed-catalog-defaults";
 import { desktopCompatibilitySchema } from "./desktop-compatibility";
 import { blockedModelRedirectsSchema } from "./blocked-model-redirects";
@@ -35,7 +36,6 @@ import {
   quotaResetNotifySchema,
   remoteGuiConfigSchema,
   runtimeRoleSchema,
-  spendSchema,
   chatgptDesktopSchema,
   skillsConfigSchema,
   telemetryConfigSchema,
@@ -400,11 +400,7 @@ export const configSchema = z.object({
   quotaResetNotify: quotaResetNotifySchema.optional().catch(undefined),
   // Same rationale: a bad auto-refresh section must not cost the operator their providers.
   catalogAutoRefresh: catalogAutoRefreshSchema.optional().catch(undefined),
-  // Same rationale again, with the failure direction stated: a malformed spend section
-  // degrades to "no ceiling", which means observe-only accounting rather than an outage. That
-  // is the safe degrade for traffic and the dangerous one for the operator, so the write path
-  // rejects it and loadConfig warns -- the same pair codexPool uses below.
-  spend: spendSchema.optional().catch(undefined),
+  ...spendFields,
   // Invalid hand edits must disable only the optional delegation/native-default feature, not reject
   // the whole config and hide otherwise valid providers, accounts, or the configured listen port.
   injectionModel: z.string().optional().catch(undefined),
