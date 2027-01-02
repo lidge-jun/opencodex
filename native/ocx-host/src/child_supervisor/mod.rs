@@ -171,14 +171,14 @@ impl ChildSupervisor {
             None => generate_uuid_v4()
                 .map_err(|e| SupervisorError::Io(format!("generate engine instance id: {e}")))?,
         };
-        let registry = ChildRegistry::new(
-            config.home,
-            config.home_id,
-            config.writer_epoch,
-            config.engine,
-            instance_id,
-            config.lock_unsupported,
-        )?;
+        let registry = ChildRegistry::new(registry::RegistryInit {
+            home: config.home,
+            home_id: config.home_id,
+            writer_epoch: config.writer_epoch,
+            engine: config.engine,
+            engine_instance_id: instance_id,
+            lock_unsupported: config.lock_unsupported,
+        })?;
         Ok(Arc::new(Self {
             registry: Mutex::new(registry),
             active_children: Mutex::new(BTreeMap::new()),
@@ -272,7 +272,7 @@ impl ChildSupervisor {
 
         for entry in &entries {
             entry.close_stdin();
-            entry.send_term_signal();
+            entry.send_signal(SignalKind::Term);
         }
 
         let deadline = Instant::now() + total_budget;
@@ -293,16 +293,37 @@ impl ChildSupervisor {
             std::thread::sleep(Duration::from_millis(10).min(rem));
         }
 
-        for entry in remaining_entries {
-            match entry.terminate_and_unregister(
-                &self.registry,
-                Some(Duration::ZERO),
-                DEFAULT_KILL_REAP_TIMEOUT,
-            ) {
-                ShutdownOutcome::AlreadyExited => report.already_exited += 1,
-                ShutdownOutcome::GracefulExit(_) => report.graceful_exits += 1,
-                ShutdownOutcome::KilledAfterGrace(_) => report.killed_after_grace += 1,
-                ShutdownOutcome::ReapTimeout => report.reap_timeouts += 1,
+        if !remaining_entries.is_empty() {
+            for entry in &remaining_entries {
+                entry.send_kill_signal();
+            }
+            let kill_deadline = Instant::now() + DEFAULT_KILL_REAP_TIMEOUT;
+            while !remaining_entries.is_empty() && Instant::now() < kill_deadline {
+                remaining_entries.retain(|entry| {
+                    if entry.poll_exit_and_unregister(&self.registry).is_some() {
+                        report.killed_after_grace += 1;
+                        false
+                    } else {
+                        true
+                    }
+                });
+                if remaining_entries.is_empty() || Instant::now() >= kill_deadline {
+                    break;
+                }
+                let rem = kill_deadline.saturating_duration_since(Instant::now());
+                std::thread::sleep(Duration::from_millis(10).min(rem));
+            }
+            for entry in remaining_entries {
+                match entry.terminate_and_unregister(
+                    &self.registry,
+                    Some(Duration::ZERO),
+                    Duration::from_millis(50),
+                ) {
+                    ShutdownOutcome::AlreadyExited => report.already_exited += 1,
+                    ShutdownOutcome::GracefulExit(_) => report.graceful_exits += 1,
+                    ShutdownOutcome::KilledAfterGrace(_) => report.killed_after_grace += 1,
+                    ShutdownOutcome::ReapTimeout => report.reap_timeouts += 1,
+                }
             }
         }
         report
@@ -343,6 +364,9 @@ impl ChildSupervisor {
             .active_children
             .lock()
             .map_err(|_| SupervisorError::Io("active children lock poisoned".to_owned()))?;
+        if self.shutdown_token.is_cancelled() {
+            return Err(SupervisorError::ShuttingDown);
+        }
         map.insert(entry.id, entry);
         Ok(())
     }

@@ -10,6 +10,8 @@ use crate::security::generate_csprng_hex_token;
 use crate::state::unix_now_ms;
 
 use super::SupervisorError;
+#[cfg(unix)]
+use super::identity::O_NOFOLLOW;
 pub use super::identity::{
     OwnerScope, ProcessObservation, compute_owner_scope, current_boot_id, init_pid_namespace_scope,
     is_valid_child_pid, is_valid_pid, is_valid_start_id, lockless_owner_filename, observe_process,
@@ -21,42 +23,6 @@ pub const REGISTRY_FILENAME: &str = "owned-processes.json";
 pub const MAX_REGISTRY_BYTES: usize = 2 * 1024 * 1024;
 pub const REGISTRY_SCHEMA_VERSION: u32 = 1;
 pub const MAX_WRITER_EPOCH: u64 = (1u64 << 48) - 1;
-
-#[cfg(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "freebsd",
-    target_os = "netbsd",
-    target_os = "openbsd",
-    target_os = "dragonfly"
-))]
-const O_NOFOLLOW: i32 = 0x0100;
-#[cfg(all(
-    any(target_os = "linux", target_os = "android"),
-    any(
-        target_arch = "aarch64",
-        target_arch = "arm",
-        target_arch = "powerpc",
-        target_arch = "powerpc64",
-        target_arch = "m68k"
-    )
-))]
-const O_NOFOLLOW: i32 = 0x8000;
-#[cfg(any(
-    all(
-        any(target_os = "linux", target_os = "android"),
-        not(any(
-            target_arch = "aarch64",
-            target_arch = "arm",
-            target_arch = "powerpc",
-            target_arch = "powerpc64",
-            target_arch = "m68k"
-        ))
-    ),
-    target_os = "solaris",
-    target_os = "illumos"
-))]
-const O_NOFOLLOW: i32 = 0x2_0000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -132,6 +98,8 @@ impl ChildRecord {
     pub fn same_identity(&self, other: &Self) -> bool {
         self.pid == other.pid
             && self.start_id == other.start_id
+            && self.boot_id == other.boot_id
+            && self.owner_scope == other.owner_scope
             && self.owner_pid == other.owner_pid
             && self.owner_start_id == other.owner_start_id
             && self.writer_epoch == other.writer_epoch
@@ -184,30 +152,35 @@ pub fn serialize_registry(children: &[ChildRecord]) -> Result<String, Supervisor
     Ok(bytes)
 }
 
+fn check_regular_unlinked_meta(meta: &fs::Metadata, label: &str) -> Result<(), SupervisorError> {
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Err(SupervisorError::InvalidRegistry(format!(
+            "{label} must be a regular non-symlink file"
+        )));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() != 1 {
+            return Err(SupervisorError::InvalidRegistry(format!(
+                "{label} must not be hard-linked"
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub fn read_registry_raw(path: &Path) -> Result<Option<String>, SupervisorError> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(SupervisorError::Io(format!("stat child registry: {err}"))),
     };
-    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
-        return Err(SupervisorError::InvalidRegistry(
-            "child registry must be a regular non-symlink file".to_owned(),
-        ));
-    }
+    check_regular_unlinked_meta(&meta, "child registry")?;
     if meta.len() > MAX_REGISTRY_BYTES as u64 {
         return Err(SupervisorError::InvalidRegistry(
-            "child registry exceeds 2 MiB limit".to_owned(),
+            "child registry exceeds 2 MiB limit".into(),
         ));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if meta.nlink() != 1 {
-            return Err(SupervisorError::InvalidRegistry(
-                "child registry must not be hard-linked".to_owned(),
-            ));
-        }
     }
 
     let file = open_regular_nofollow(path)?;
@@ -216,7 +189,7 @@ pub fn read_registry_raw(path: &Path) -> Result<Option<String>, SupervisorError>
         .map_err(|e| SupervisorError::Io(format!("fstat child registry: {e}")))?;
     if !fd_meta.file_type().is_file() || fd_meta.len() > MAX_REGISTRY_BYTES as u64 {
         return Err(SupervisorError::InvalidRegistry(
-            "child registry changed or exceeded size limit".to_owned(),
+            "child registry changed or exceeded size limit".into(),
         ));
     }
     #[cfg(unix)]
@@ -224,7 +197,7 @@ pub fn read_registry_raw(path: &Path) -> Result<Option<String>, SupervisorError>
         use std::os::unix::fs::MetadataExt;
         if fd_meta.dev() != meta.dev() || fd_meta.ino() != meta.ino() || fd_meta.nlink() != 1 {
             return Err(SupervisorError::InvalidRegistry(
-                "child registry replaced during open".to_owned(),
+                "child registry replaced during open".into(),
             ));
         }
     }
@@ -235,13 +208,12 @@ pub fn read_registry_raw(path: &Path) -> Result<Option<String>, SupervisorError>
         .map_err(|e| SupervisorError::Io(format!("read child registry: {e}")))?;
     if buf.len() > MAX_REGISTRY_BYTES {
         return Err(SupervisorError::InvalidRegistry(
-            "child registry exceeds 2 MiB limit".to_owned(),
+            "child registry exceeds 2 MiB limit".into(),
         ));
     }
-    let text = String::from_utf8(buf).map_err(|_| {
-        SupervisorError::InvalidRegistry("child registry is not valid UTF-8".to_owned())
-    })?;
-    Ok(Some(text))
+    String::from_utf8(buf)
+        .map(Some)
+        .map_err(|_| SupervisorError::InvalidRegistry("child registry is not valid UTF-8".into()))
 }
 
 fn open_regular_nofollow(path: &Path) -> Result<File, SupervisorError> {
@@ -261,26 +233,23 @@ pub fn write_registry_atomic(
     target: &Path,
     content: &str,
 ) -> Result<(), SupervisorError> {
+    write_registry_atomic_checked(home, target, content, || Ok(()))
+}
+
+pub(crate) fn write_registry_atomic_checked<F>(
+    home: &Path,
+    target: &Path,
+    content: &str,
+    before_rename: F,
+) -> Result<(), SupervisorError>
+where
+    F: FnOnce() -> Result<(), SupervisorError>,
+{
     if content.len() > MAX_REGISTRY_BYTES {
         return Err(SupervisorError::RegistryFull);
     }
     match fs::symlink_metadata(target) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() || !meta.file_type().is_file() {
-                return Err(SupervisorError::InvalidRegistry(
-                    "refusing to replace non-regular or symlinked child registry".to_owned(),
-                ));
-            }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                if meta.nlink() != 1 {
-                    return Err(SupervisorError::InvalidRegistry(
-                        "refusing to replace hard-linked child registry".to_owned(),
-                    ));
-                }
-            }
-        }
+        Ok(meta) => check_regular_unlinked_meta(&meta, "target child registry")?,
         Err(err) if err.kind() == io::ErrorKind::NotFound => {}
         Err(err) => return Err(SupervisorError::Io(format!("stat target registry: {err}"))),
     }
@@ -326,6 +295,10 @@ pub fn write_registry_atomic(
         let _ = fs::remove_file(&tmp_path);
         return Err(SupervisorError::Io(format!("write temp registry: {err}")));
     }
+    if let Err(err) = before_rename() {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
     if let Err(err) = fs::rename(&tmp_path, target) {
         let _ = fs::remove_file(&tmp_path);
         return Err(SupervisorError::Io(format!("rename child registry: {err}")));
@@ -364,16 +337,26 @@ pub struct ChildRegistry {
     pub(crate) blocked: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct RegistryInit {
+    pub home: PathBuf,
+    pub home_id: String,
+    pub writer_epoch: u64,
+    pub engine: String,
+    pub engine_instance_id: String,
+    pub lock_unsupported: bool,
+}
+
 impl ChildRegistry {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        home: PathBuf,
-        home_id: String,
-        writer_epoch: u64,
-        engine: String,
-        engine_instance_id: String,
-        lock_unsupported: bool,
-    ) -> Result<Self, SupervisorError> {
+    pub fn new(init: RegistryInit) -> Result<Self, SupervisorError> {
+        let RegistryInit {
+            home,
+            home_id,
+            writer_epoch,
+            engine,
+            engine_instance_id,
+            lock_unsupported,
+        } = init;
         if !is_valid_writer_epoch(writer_epoch) {
             return Err(SupervisorError::InvalidConfig(
                 "writer_epoch must be in 1..2^48".to_owned(),
@@ -478,7 +461,9 @@ impl ChildRegistry {
             self.children = next;
             return Ok(());
         }
-        write_registry_atomic(&self.home, &self.path, &serialized)?;
+        write_registry_atomic_checked(&self.home, &self.path, &serialized, || {
+            self.verify_unchanged_on_disk()
+        })?;
         self.last_written_bytes = Some(serialized);
         self.children = next;
         Ok(())
@@ -542,6 +527,7 @@ impl ChildRegistry {
         &mut self,
         params: RegisterParams,
     ) -> Result<ChildRecord, SupervisorError> {
+        self.admit(params.key.as_deref())?;
         let Some(owner_start_id) = self.owner_start_id.clone() else {
             return Err(SupervisorError::IdentityUnavailable);
         };

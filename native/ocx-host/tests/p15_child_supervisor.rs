@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![cfg(target_os = "linux")]
 
 mod common;
 
@@ -66,7 +67,6 @@ fn wait_for_pid_exit(pid: u32, start_id: &str, scope: &OwnerScope, timeout: Dura
     observe_process(pid, start_id, scope, scope) == ProcessObservation::Exited
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn graceful_shutdown_leaves_zero_children_and_zero_grandchildren() {
     let home = TestHome::new("p15_graceful");
@@ -182,7 +182,6 @@ async fn graceful_shutdown_leaves_zero_children_and_zero_grandchildren() {
     drop(tree_child);
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn crash_recovery_reaps_orphaned_child_and_leaves_zero_orphans() {
     let home = TestHome::new("p15_crash_reap");
@@ -263,7 +262,6 @@ async fn crash_recovery_reaps_orphaned_child_and_leaves_zero_orphans() {
     assert!(after.is_empty());
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn pid_reuse_live_owner_and_foreign_scope_never_kill_unrelated_process() {
     let home = TestHome::new("p15_pid_reuse");
@@ -390,7 +388,6 @@ async fn pid_reuse_live_owner_and_foreign_scope_never_kill_unrelated_process() {
     assert!(matches!(blocked, Err(SupervisorError::CleanupUnconfirmed)));
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn symlink_corrupt_and_external_replacement_fail_closed() {
     let home = TestHome::new("p15_fail_closed");
@@ -446,7 +443,6 @@ async fn symlink_corrupt_and_external_replacement_fail_closed() {
     assert!(Path::new(&reg_path).is_file());
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn disable_cleanup_lockless_mode_and_late_exit_retirement() {
     let home = TestHome::new("p15_modes");
@@ -536,4 +532,66 @@ async fn disable_cleanup_lockless_mode_and_late_exit_retirement() {
     );
 
     orphan.kill_and_wait();
+
+    // 3. Late-exit retirement: an unconfirmed orphan blocks launches while alive,
+    //    and once it exits the next spawn retires its stale record and succeeds.
+    let mut late_owner = TestChildGuard::spawn_sh("sleep 60");
+    let late_owner_pid = late_owner.pid();
+    let late_owner_start = start_identity_of(late_owner_pid).expect("late owner start");
+    let mut late_child = TestChildGuard::spawn_sh("sleep 60");
+    let late_child_pid = late_child.pid();
+    let late_child_start = start_identity_of(late_child_pid).expect("late child start");
+
+    let late_home = TestHome::new("p15_late_retire");
+    let late_reg_path = late_home.dir.join(REGISTRY_FILENAME);
+    let late_record = ChildRecord {
+        role: "server".to_owned(),
+        engine: "rust".to_owned(),
+        pid: late_child_pid,
+        start_id: late_child_start,
+        boot_id: current_boot_id(),
+        owner_scope: scope,
+        kind: ChildKind::Cli,
+        key: None,
+        home_id: "home_late".to_owned(),
+        writer_epoch: 1,
+        owner_pid: late_owner_pid,
+        owner_start_id: late_owner_start,
+        engine_instance_id: None,
+        created_at_ms: None,
+        boot_nonce: None,
+        adapter_kind: None,
+        extra: Default::default(),
+    };
+    write_registry_atomic(
+        &late_home.dir,
+        &late_reg_path,
+        &serialize_registry(&[late_record]).expect("serialize late"),
+    )
+    .expect("write late");
+
+    let sup_late =
+        ChildSupervisor::new(SupervisorConfig::new(&late_home.dir, "home_late", 2)).expect("sup");
+    let late_rep = sup_late.recover_orphans().expect("recover with live owner");
+    assert_eq!(late_rep.unconfirmed, 1);
+    assert!(matches!(
+        sup_late
+            .spawn(SpawnSpec::new(
+                ManagedChildProfile::ClaudeCli,
+                "/bin/sh",
+                &late_home.dir
+            ))
+            .await,
+        Err(SupervisorError::CleanupUnconfirmed)
+    ));
+
+    late_owner.kill_and_wait();
+    late_child.kill_and_wait();
+    let mut ok_spec = SpawnSpec::new(ManagedChildProfile::ClaudeCli, "/bin/sh", &late_home.dir);
+    ok_spec.args = vec!["-c".to_owned(), "sleep 10".to_owned()];
+    let admitted = sup_late
+        .spawn(ok_spec)
+        .await
+        .expect("retired late exit admits spawn");
+    admitted.shutdown(Some(Duration::from_millis(100)));
 }

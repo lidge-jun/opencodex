@@ -154,7 +154,7 @@ impl BunAdapterWorker {
 
     pub fn is_alive(&mut self) -> bool {
         match self.child.as_mut() {
-            Some(child) => matches!(child.try_wait(), Ok(None)),
+            Some(child) => child.has_live_handle() && matches!(child.try_wait(), Ok(None)),
             None => false,
         }
     }
@@ -190,6 +190,28 @@ impl BunAdapterWorker {
         let supervisor = Arc::clone(child.supervisor());
         let entry_id = child.entry_id();
 
+        struct CancelTeardown {
+            supervisor: Arc<ChildSupervisor>,
+            entry_id: u64,
+            armed: bool,
+        }
+        impl Drop for CancelTeardown {
+            fn drop(&mut self) {
+                if self.armed {
+                    let sup = Arc::clone(&self.supervisor);
+                    let id = self.entry_id;
+                    drop(tokio::task::spawn_blocking(move || {
+                        sup.force_terminate_entry(id)
+                    }));
+                }
+            }
+        }
+        let mut cancel_guard = CancelTeardown {
+            supervisor: Arc::clone(&supervisor),
+            entry_id,
+            armed: true,
+        };
+
         let timeout = self.request_timeout;
         let grace = self.grace_timeout;
         let mut handle = tokio::task::spawn_blocking(move || {
@@ -222,18 +244,29 @@ impl BunAdapterWorker {
 
         match tokio::time::timeout(timeout, &mut handle).await {
             Ok(Ok((child, Ok(resp)))) => {
+                cancel_guard.armed = false;
                 self.child = Some(child);
                 Ok(resp)
             }
             Ok(Ok((child, Err(err)))) => {
-                let _ = child.shutdown(Some(grace));
+                cancel_guard.armed = false;
+                let _ = tokio::task::spawn_blocking(move || child.shutdown(Some(grace))).await;
                 Err(err)
             }
-            Ok(Err(join_err)) => Err(SupervisorError::Io(format!(
-                "bun adapter worker task failed: {join_err}"
-            ))),
+            Ok(Err(join_err)) => {
+                cancel_guard.armed = false;
+                let sup = Arc::clone(&supervisor);
+                let _ =
+                    tokio::task::spawn_blocking(move || sup.force_terminate_entry(entry_id)).await;
+                Err(SupervisorError::Io(format!(
+                    "bun adapter worker task failed: {join_err}"
+                )))
+            }
             Err(_) => {
-                supervisor.force_terminate_entry(entry_id);
+                cancel_guard.armed = false;
+                let sup = Arc::clone(&supervisor);
+                let _ =
+                    tokio::task::spawn_blocking(move || sup.force_terminate_entry(entry_id)).await;
                 let _ = tokio::time::timeout(Duration::from_millis(250), handle).await;
                 Err(SupervisorError::RequestTimeout {
                     provider: self.provider.as_str(),

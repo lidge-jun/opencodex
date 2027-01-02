@@ -10,6 +10,42 @@ use sha2::{Digest, Sha256};
 #[cfg(target_os = "linux")]
 use crate::security::generate_uuid_v4;
 
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "dragonfly"
+))]
+pub(crate) const O_NOFOLLOW: i32 = 0x0100;
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    any(
+        target_arch = "aarch64",
+        target_arch = "arm",
+        target_arch = "powerpc",
+        target_arch = "powerpc64",
+        target_arch = "m68k"
+    )
+))]
+pub(crate) const O_NOFOLLOW: i32 = 0x8000;
+#[cfg(any(
+    all(
+        any(target_os = "linux", target_os = "android"),
+        not(any(
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "powerpc",
+            target_arch = "powerpc64",
+            target_arch = "m68k"
+        ))
+    ),
+    target_os = "solaris",
+    target_os = "illumos"
+))]
+pub(crate) const O_NOFOLLOW: i32 = 0x2_0000;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OwnerScope {
@@ -337,6 +373,21 @@ pub fn start_identity_of(pid: u32) -> Option<String> {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn is_process_defunct_linux(pid: u32) -> bool {
+    let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    let prefix = format!("{pid} (");
+    if !stat.starts_with(&prefix) {
+        return false;
+    }
+    let Some(end) = stat.rfind(") ") else {
+        return false;
+    };
+    matches!(stat.as_bytes().get(end + 2), Some(b'Z' | b'X'))
+}
+
 pub fn observe_process(
     pid: u32,
     recorded_start_id: &str,
@@ -354,8 +405,10 @@ pub fn observe_process(
         let Some(boot) = current_boot_id() else {
             return ProcessObservation::Unknown;
         };
-        if let Some(rest) = recorded_start_id.strip_prefix("linux:")
-            && let Some((recorded_boot, _)) = rest.split_once(':')
+        let Some(rest) = recorded_start_id.strip_prefix("linux:") else {
+            return ProcessObservation::Unknown;
+        };
+        if let Some((recorded_boot, _)) = rest.split_once(':')
             && recorded_boot != boot
         {
             return ProcessObservation::Exited;
@@ -371,7 +424,13 @@ pub fn observe_process(
                     ProcessObservation::Running
                 }
             }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => ProcessObservation::Exited,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                if super::cleanup::probe_pid_eperm_or_alive_unix(pid) {
+                    ProcessObservation::Unknown
+                } else {
+                    ProcessObservation::Exited
+                }
+            }
             Err(_) => ProcessObservation::Unknown,
         }
     }

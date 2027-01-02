@@ -185,15 +185,24 @@ impl LiveChildEntry {
         }
     }
 
-    pub(crate) fn send_term_signal(&self) {
+    pub(crate) fn send_signal(&self, signal: SignalKind) {
         let live = self.child.lock().ok().is_some_and(|guard| guard.is_some());
         if !live {
             return;
         }
         if self.in_own_process_group {
-            let _ = signal_owned_process_group(self.pid, SignalKind::Term);
+            let _ = signal_owned_process_group(self.pid, signal);
         } else {
-            let _ = super::cleanup::signal_verified_pid(self.pid, SignalKind::Term);
+            let _ = super::cleanup::signal_verified_pid(self.pid, signal);
+        }
+    }
+
+    pub(crate) fn send_kill_signal(&self) {
+        self.send_signal(SignalKind::Kill);
+        if let Ok(mut guard) = self.child.lock()
+            && let Some(child) = guard.as_mut()
+        {
+            let _ = child.kill();
         }
     }
 
@@ -203,28 +212,35 @@ impl LiveChildEntry {
     ) -> Option<ExitStatus> {
         let mut guard = self.child.lock().ok()?;
         let child = guard.as_mut()?;
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let _ = guard.take();
-                drop(guard);
-                if let Ok(mut cached) = self.exited_status.lock() {
-                    *cached = Some(status);
-                }
-                if self.in_own_process_group {
-                    super::cleanup::kill_straggler_group(self.pid, DEFAULT_KILL_REAP_TIMEOUT);
-                }
-                self.close_stdin();
-                if let Some(ref record) = self.record
-                    && let Ok(mut reg) = registry.lock()
-                {
-                    let _ = reg.unregister_child(record);
-                }
-                if let Ok(mut permit_guard) = self.permit.lock() {
-                    let _ = permit_guard.take();
-                }
-                Some(status)
-            }
-            _ => None,
+        #[cfg(target_os = "linux")]
+        if self.in_own_process_group && super::identity::is_process_defunct_linux(self.pid) {
+            super::cleanup::kill_pinned_group_before_reap(self.pid);
+        }
+        let status = child.try_wait().ok().flatten()?;
+        let _ = guard.take();
+        drop(guard);
+        self.finish_confirmed_exit(Some(status), registry);
+        Some(status)
+    }
+
+    pub(crate) fn finish_confirmed_exit(
+        &self,
+        status: Option<ExitStatus>,
+        registry: &Mutex<ChildRegistry>,
+    ) {
+        if let Some(st) = status
+            && let Ok(mut cached) = self.exited_status.lock()
+        {
+            *cached = Some(st);
+        }
+        self.close_stdin();
+        if let Some(ref record) = self.record
+            && let Ok(mut reg) = registry.lock()
+        {
+            let _ = reg.unregister_child(record);
+        }
+        if let Ok(mut permit_guard) = self.permit.lock() {
+            let _ = permit_guard.take();
         }
     }
 
@@ -245,13 +261,18 @@ impl LiveChildEntry {
             ),
             None => ShutdownOutcome::AlreadyExited,
         };
-        if let Some(ref record) = self.record
-            && let Ok(mut reg) = registry.lock()
-        {
-            let _ = reg.unregister_child(record);
-        }
-        if let Ok(mut permit_guard) = self.permit.lock() {
-            let _ = permit_guard.take();
+        match outcome {
+            ShutdownOutcome::GracefulExit(status) | ShutdownOutcome::KilledAfterGrace(status) => {
+                self.finish_confirmed_exit(Some(status), registry);
+            }
+            ShutdownOutcome::AlreadyExited => {
+                self.finish_confirmed_exit(None, registry);
+            }
+            ShutdownOutcome::ReapTimeout => {
+                if let Ok(mut reg) = registry.lock() {
+                    reg.block();
+                }
+            }
         }
         outcome
     }
@@ -280,14 +301,15 @@ pub(crate) fn spawn_and_register(
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
 
-    let initial_exit = child.try_wait().ok().flatten();
+    let mut initial_exit = child.try_wait().ok().flatten();
     let record = if initial_exit.is_some() {
         None
     } else {
         let start_id = match start_identity_of(pid) {
             Some(id) => Some(id),
             None => {
-                if child.try_wait().ok().flatten().is_some() {
+                if let Some(status) = child.try_wait().ok().flatten() {
+                    initial_exit = Some(status);
                     None
                 } else {
                     kill_unregistered_child(&mut child, in_own_process_group);
@@ -314,10 +336,16 @@ pub(crate) fn spawn_and_register(
                 Ok(rec) => Some(rec),
                 Err(cause) => {
                     kill_unregistered_child(&mut child, in_own_process_group);
-                    if let Ok(mut reg) = supervisor.lock_registry() {
-                        reg.block();
-                    }
-                    return Err(SupervisorError::RegistrationFailed(cause.to_string()));
+                    return match cause {
+                        SupervisorError::DuplicateLiveKey(_)
+                        | SupervisorError::CleanupUnconfirmed => Err(cause),
+                        other => {
+                            if let Ok(mut reg) = supervisor.lock_registry() {
+                                reg.block();
+                            }
+                            Err(SupervisorError::RegistrationFailed(other.to_string()))
+                        }
+                    };
                 }
             }
         } else {
@@ -339,8 +367,13 @@ pub(crate) fn spawn_and_register(
         exited_status: Mutex::new(initial_exit),
         permit: Mutex::new(still_running.then_some(permit)),
     });
-    if still_running {
-        supervisor.insert_live_entry(Arc::clone(&entry))?;
+    if still_running && let Err(err) = supervisor.insert_live_entry(Arc::clone(&entry)) {
+        let _ = entry.terminate_and_unregister(
+            &supervisor.registry,
+            Some(Duration::ZERO),
+            DEFAULT_KILL_REAP_TIMEOUT,
+        );
+        return Err(err);
     }
 
     Ok(SupervisedChild {
@@ -354,11 +387,6 @@ pub(crate) fn spawn_and_register(
 }
 
 fn kill_unregistered_child(child: &mut Child, in_own_process_group: bool) {
-    let pid = child.id();
-    if in_own_process_group {
-        let _ = signal_owned_process_group(pid, SignalKind::Kill);
-    }
-    let _ = child.kill();
     let _ = terminate_live_child(
         child,
         in_own_process_group,
@@ -448,6 +476,14 @@ impl SupervisedChild {
         Ok(String::from_utf8_lossy(&buf).into_owned())
     }
 
+    pub fn has_live_handle(&self) -> bool {
+        self.entry
+            .child
+            .lock()
+            .ok()
+            .is_some_and(|guard| guard.is_some())
+    }
+
     pub fn try_wait(&mut self) -> Result<Option<ExitStatus>, SupervisorError> {
         if let Ok(cached) = self.entry.exited_status.lock()
             && let Some(status) = *cached
@@ -471,10 +507,9 @@ impl SupervisedChild {
             Ok(Some(status)) => {
                 let _ = guard.take();
                 drop(guard);
-                if let Ok(mut cached) = self.entry.exited_status.lock() {
-                    *cached = Some(status);
-                }
-                self.finish_cleanup_after_exit();
+                self.supervisor.remove_live_entry(self.entry.id);
+                self.entry
+                    .finish_confirmed_exit(Some(status), &self.supervisor.registry);
                 Ok(Some(status))
             }
             Ok(None) => Ok(None),
@@ -490,30 +525,11 @@ impl SupervisedChild {
             DEFAULT_KILL_REAP_TIMEOUT,
         )
     }
-
-    fn finish_cleanup_after_exit(&self) {
-        self.supervisor.remove_live_entry(self.entry.id);
-        self.entry.close_stdin();
-        if let Some(ref record) = self.entry.record
-            && let Ok(mut reg) = self.supervisor.lock_registry()
-        {
-            let _ = reg.unregister_child(record);
-        }
-        if let Ok(mut permit_guard) = self.entry.permit.lock() {
-            let _ = permit_guard.take();
-        }
-    }
 }
 
 impl Drop for SupervisedChild {
     fn drop(&mut self) {
-        let still_live = self
-            .entry
-            .child
-            .lock()
-            .ok()
-            .is_some_and(|guard| guard.is_some());
-        if still_live {
+        if self.has_live_handle() {
             self.supervisor.remove_live_entry(self.entry.id);
             let _ = self.entry.terminate_and_unregister(
                 &self.supervisor.registry,

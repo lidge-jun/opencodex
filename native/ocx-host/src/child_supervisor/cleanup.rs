@@ -192,6 +192,30 @@ pub fn signal_owned_process_group(
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn probe_pid_eperm_or_alive_unix(pid: u32) -> bool {
+    if !super::identity::is_valid_pid(pid) || pid == std::process::id() {
+        return false;
+    }
+    let Ok(bin) = resolve_unix_kill_binary() else {
+        return false;
+    };
+    let Ok(out) = build_signal_command(bin)
+        .args(["-s", "0", "--", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+    else {
+        return false;
+    };
+    if out.status.success() {
+        return true;
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr).to_ascii_lowercase();
+    stderr.contains("not permitted") || stderr.contains("eperm")
+}
+
 #[cfg(unix)]
 fn process_group_is_alive(leader_pid: u32) -> bool {
     if !is_valid_child_pid(leader_pid) || leader_pid == std::process::id() {
@@ -228,25 +252,24 @@ pub fn reap_orphans(
     registry: &mut ChildRegistry,
     config: &ReapConfig,
 ) -> Result<ReapReport, SupervisorError> {
+    let result = reap_orphans_inner(registry, config);
+    if result.is_err() {
+        registry.block();
+    }
+    result
+}
+
+fn reap_orphans_inner(
+    registry: &mut ChildRegistry,
+    config: &ReapConfig,
+) -> Result<ReapReport, SupervisorError> {
     if registry.lock_unsupported {
         registry.verify_unchanged_on_disk()?;
         return Ok(ReapReport::default());
     }
 
-    let raw = match read_registry_raw(&registry.path) {
-        Ok(raw) => raw,
-        Err(err) => {
-            registry.block();
-            return Err(err);
-        }
-    };
-    let records = match parse_registry(raw.as_deref()) {
-        Ok(records) => records,
-        Err(err) => {
-            registry.block();
-            return Err(err);
-        }
-    };
+    let raw = read_registry_raw(&registry.path)?;
+    let records = parse_registry(raw.as_deref())?;
     registry.last_written_bytes = raw;
     registry.children = records.clone();
 
@@ -352,13 +375,13 @@ pub fn reap_orphans(
         );
     }
 
-    if pending.len() != registry.children.len() {
-        registry.save_children(pending.clone())?;
-    }
-
     if !pending.is_empty() {
         registry.unconfirmed = pending.iter().cloned().map(|r| (r, false)).collect();
         report.unconfirmed = registry.unconfirmed.len();
+    }
+
+    if pending.len() != registry.children.len() {
+        registry.save_children(pending)?;
     }
 
     Ok(report)
@@ -418,10 +441,15 @@ pub fn terminate_live_child(
         }
         let grace_deadline = Instant::now() + grace_budget;
         loop {
-            if let Ok(Some(status)) = child.try_wait() {
-                if in_own_process_group {
-                    kill_straggler_group(pid, kill_reap_budget);
+            #[cfg(target_os = "linux")]
+            if in_own_process_group && super::identity::is_process_defunct_linux(pid) {
+                // Leader zombie still pins `pid` until `try_wait()`, making `-pid` PGID kill reuse-safe.
+                let _ = signal_owned_process_group(pid, SignalKind::Kill);
+                if let Ok(Some(status)) = child.try_wait() {
+                    return ShutdownOutcome::GracefulExit(status);
                 }
+            }
+            if let Ok(Some(status)) = child.try_wait() {
                 return ShutdownOutcome::GracefulExit(status);
             }
             if Instant::now() >= grace_deadline {
@@ -451,31 +479,15 @@ pub fn terminate_live_child(
         thread::sleep(poll_step.min(rem));
     }
 
-    if in_own_process_group {
-        kill_straggler_group(pid, kill_deadline.saturating_duration_since(Instant::now()));
-    }
-
     match final_status {
         Some(status) => ShutdownOutcome::KilledAfterGrace(status),
         None => ShutdownOutcome::ReapTimeout,
     }
 }
 
-pub(crate) fn kill_straggler_group(leader_pid: u32, budget: Duration) {
-    #[cfg(unix)]
-    {
-        if !process_group_is_alive(leader_pid) {
-            return;
-        }
+#[cfg(unix)]
+pub(crate) fn kill_pinned_group_before_reap(leader_pid: u32) {
+    if process_group_is_alive(leader_pid) {
         let _ = signal_owned_process_group(leader_pid, SignalKind::Kill);
-        let deadline = Instant::now() + budget.max(Duration::from_millis(50));
-        while process_group_is_alive(leader_pid) && Instant::now() < deadline {
-            let rem = deadline.saturating_duration_since(Instant::now());
-            thread::sleep(Duration::from_millis(10).min(rem));
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (leader_pid, budget);
     }
 }

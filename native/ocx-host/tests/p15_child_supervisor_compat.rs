@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![cfg(target_os = "linux")]
 
 mod common;
 
@@ -57,7 +58,6 @@ impl Drop for FixtureChild {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn ts_and_rust_u20b_registry_schema_and_live_identity_are_compatible() {
     let home = TestHome::new("p15_ts_compat");
@@ -201,7 +201,6 @@ fn ts_and_rust_u20b_registry_schema_and_live_identity_are_compatible() {
     assert_eq!(parse_registry(Some(&raw)).expect("re-parse").len(), 1);
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn bounded_concurrency_env_isolation_and_framing_safety() {
     let home = TestHome::new("p15_framing");
@@ -269,7 +268,6 @@ async fn bounded_concurrency_env_isolation_and_framing_safety() {
     assert_eq!(sup.active_count(), 0);
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn bun_adapter_worker_rpc_and_timeout_cleanup_leave_zero_orphans() {
     let home = TestHome::new("p15_bun_worker");
@@ -361,9 +359,32 @@ done
     let after =
         parse_registry(read_registry_raw(&reg_path).expect("read").as_deref()).expect("parse");
     assert!(after.is_empty());
+
+    // Cancelling an in-flight BunAdapterWorker::call via select! must tear down the wedged worker.
+    let mut cancel_cfg =
+        BunAdapterWorkerConfig::new(BunAdapterProvider::Cursor, "/bin/sh", &script, &home.dir);
+    cancel_cfg.request_timeout = Duration::from_secs(30);
+    let mut cancelled = BunAdapterWorker::spawn(&sup, cancel_cfg)
+        .await
+        .expect("spawn cancellable worker");
+    let cancel_pid = cancelled.pid().expect("cancel pid");
+    let cancel_start = start_identity_of(cancel_pid).expect("cancel startId");
+    tokio::select! {
+        _ = cancelled.call("req-cancel", "hang", json!({})) => panic!("expected cancellation"),
+        _ = tokio::time::sleep(Duration::from_millis(80)) => {}
+    }
+    let cancel_deadline = Instant::now() + Duration::from_secs(2);
+    while observe_process(cancel_pid, &cancel_start, &scope, &scope) != ProcessObservation::Exited
+        && Instant::now() < cancel_deadline
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        observe_process(cancel_pid, &cancel_start, &scope, &scope),
+        ProcessObservation::Exited
+    );
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn dropping_supervised_child_reaps_process_and_clears_registry() {
     let home = TestHome::new("p15_drop_cleanup");
@@ -391,4 +412,53 @@ async fn dropping_supervised_child_reaps_process_and_clears_registry() {
     let after =
         parse_registry(read_registry_raw(&reg_path).expect("read").as_deref()).expect("parse");
     assert!(after.is_empty());
+}
+
+#[tokio::test]
+async fn fast_exit_status_and_shutdown_cached_exit_and_concurrent_duplicate_key() {
+    let home = TestHome::new("p15_r1_regressions");
+    let sup =
+        ChildSupervisor::new(SupervisorConfig::new(&home.dir, "home_r1", 2)).expect("supervisor");
+    sup.recover_orphans().expect("recover");
+
+    // 1. Fast-exiting child preserves its ExitStatus and leaves 0 registry entries.
+    let mut fast_spec = SpawnSpec::new(ManagedChildProfile::ClaudeCli, "/bin/sh", &home.dir);
+    fast_spec.args = vec!["-c".to_owned(), "exit 7".to_owned()];
+    let mut fast = sup.spawn(fast_spec).await.expect("spawn fast");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut code = fast.try_wait().expect("try_wait").and_then(|s| s.code());
+    while code.is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+        code = fast.try_wait().expect("try_wait").and_then(|s| s.code());
+    }
+    assert_eq!(code, Some(7));
+
+    // 2. Concurrent duplicate-key spawns admit exactly one winner and never block registry.
+    let mut k1 = SpawnSpec::new(ManagedChildProfile::StepCli, "/bin/sh", &home.dir);
+    k1.args = vec!["-c".to_owned(), "sleep 30".to_owned()];
+    k1.key = Some("shared-key".to_owned());
+    let mut k2 = k1.clone();
+    k2.profile = ManagedChildProfile::Qoder;
+    let (r1, r2) = tokio::join!(sup.spawn(k1), sup.spawn(k2));
+    let mut winner = match (r1, r2) {
+        (Ok(c), Err(SupervisorError::DuplicateLiveKey(_)))
+        | (Err(SupervisorError::DuplicateLiveKey(_)), Ok(c)) => c,
+        (a, b) => panic!(
+            "expected one winner and one DuplicateLiveKey, got ok=({}, {})",
+            a.is_ok(),
+            b.is_ok()
+        ),
+    };
+    assert!(
+        !sup.is_blocked(),
+        "DuplicateLiveKey must not block registry"
+    );
+
+    // 3. shutdown_all caches ExitStatus on held SupervisedChild handle.
+    let rep = sup.shutdown_all(Duration::from_millis(200));
+    assert_eq!(rep.total_children, 1);
+    assert!(
+        winner.try_wait().expect("cached try_wait").is_some(),
+        "held SupervisedChild must report ExitStatus after shutdown_all"
+    );
 }
