@@ -31,4 +31,4 @@ runs:
         test -n "$SOURCE_SHA"
         cargo build --release --locked --manifest-path native/ocx-core-wasm/Cargo.toml --target wasm32-wasip1 --bin ocx-core-wasm-wasi
         bun trusted-release-policy/scripts/generate-native-set.ts generate --root . --commit "$SOURCE_SHA" \
-          --core-wasm native/ocx-core-wasm/target/wasm32-wasip1/release/ocx-core-wasm-wasi.wasm
+          --core-wasm native/target/wasm32-wasip1/release/ocx-core-wasm-wasi.wasm

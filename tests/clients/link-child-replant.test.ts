@@ -505,7 +505,7 @@ describe("a Home downgrade never leaves a Child behind", () => {
     };
     for (const [dir, name, words] of [["env", file, "OPENCODEX_CHILD_BIN_DIR"], ["repo/native-bin/" + triple, plain, "native-bin/ in the OpenCodex package"],
       ["repo/native-bin", file, "native-bin/ in the OpenCodex package"], ["exec", file, "the directory of the executable that runs OpenCodex"],
-      ["exec/native-bin/" + triple, plain, "and native-bin/ in it"], ["repo/native/ocx-child/target/release", plain, "native/ocx-child/target/release/"]] as const) {
+      ["exec/native-bin/" + triple, plain, "and native-bin/ in it"], ["repo/native/target/release", plain, "native/target/release/"]] as const) {
       const root = home();
       const found = () => resolveChildBinarySource(triple, { env: { OPENCODEX_CHILD_BIN_DIR: join(root, "env") }, repoRoot: join(root, "repo"), execPath: join(root, "exec", "bun"),
         opencodexHome: join(root, "ocx"), version: HOME });

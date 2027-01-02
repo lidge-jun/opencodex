@@ -45,19 +45,5 @@ process-wrap = { version = "11.1.0", default-features = false, features = ["toki
 [lints.rust]
 unsafe_code = "forbid"
 
-[profile.dev]
-# Tests inherit this profile. Avoid debug bundles and incremental state per worktree.
-debug = false
-incremental = false
-
-[profile.release]
-codegen-units = 1
-lto = "thin"
-opt-level = "s"
-strip = "symbols"
-
-[profile.release.build-override]
-strip = false
-
 [lints.clippy]
 disallowed_methods = "deny"

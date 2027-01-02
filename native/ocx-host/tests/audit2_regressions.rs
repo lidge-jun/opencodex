@@ -30,7 +30,8 @@ fn p1_h1_build_rs_watches_sources_manifests_index_and_packed_refs() {
     for needle in [
         "\"src\"",
         "\"Cargo.toml\"",
-        "\"Cargo.lock\"",
+        "\"../Cargo.toml\"",
+        "\"../Cargo.lock\"",
         "\"index\"",
         "\"packed-refs\"",
     ] {

@@ -80,7 +80,7 @@ jobs:
           suffix=""
           case "$ASSET" in *.exe) suffix=".exe" ;; esac
           mkdir -p dist/ocx-child
-          cp "native/ocx-child/target/$RUST_TARGET/release/ocx-child$suffix" "dist/ocx-child/$ASSET"
+          cp "native/target/$RUST_TARGET/release/ocx-child$suffix" "dist/ocx-child/$ASSET"
           if [ "$SMOKE" = "true" ]; then
             identity="$("dist/ocx-child/$ASSET" version --json)"
             IDENTITY="$identity" node -e 'const v = JSON.parse(process.env.IDENTITY); if (v.buildVersion !== process.env.RELEASE_VERSION || !/^[0-9a-f]{64}$/.test(v.binarySha256 || "")) { console.error("ocx-child build identity mismatch"); process.exit(1); }'

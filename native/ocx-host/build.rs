@@ -26,7 +26,8 @@ const BUILD_INPUT_PATHS: &[&str] = &[
     "src",
     "build.rs",
     "Cargo.toml",
-    "Cargo.lock",
+    "../Cargo.toml",
+    "../Cargo.lock",
     "../ocx-protocol/src",
     "../ocx-protocol/Cargo.toml",
 ];
