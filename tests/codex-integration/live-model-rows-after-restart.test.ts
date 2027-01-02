@@ -101,6 +101,7 @@ test.each([
   ["503 while it starts", status(503), REPORTED],
   ["429 rate limit", status(429), REPORTED],
   ["408 timeout", status(408), REPORTED],
+  ["200 with an oversized catalog", async () => new Response("{}", { headers: { "content-length": String(16 * 1024 * 1024 + 1) } }), REPORTED],
   ["200 without a model list", async () => new Response("<html>starting</html>"), REPORTED],
   ["401 refusal", status(401), {}],
   ["404 no model list there", status(404), {}],
@@ -189,4 +190,59 @@ test("a damaged file is ignored as a whole and replaced by the next answer", asy
     restart();
     expect(await listed(config(), off)).toEqual(REPORTED);
   }
+});
+
+function paddedCatalog(bytes: number, count = 796): Uint8Array {
+  const body = Buffer.from(JSON.stringify({
+    data: Array.from({ length: count }, (_, index) => ({ id: `model-${index}` })),
+  }));
+  const padded = Buffer.alloc(bytes, 0x20);
+  body.copy(padded);
+  return padded;
+}
+
+test("a custom provider discovers and remembers a 796-model catalog larger than 4 MiB", async () => {
+  const body = paddedCatalog(4_608_558);
+  const streamed = async () => new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(body.subarray(0, 4 * 1024 * 1024));
+      controller.enqueue(body.subarray(4 * 1024 * 1024));
+      controller.close();
+    },
+  }), { headers: { "content-type": "application/json" } });
+  const models = await listed(config({ adapter: "openai-responses" }), streamed);
+  expect(Object.keys(models)).toHaveLength(796);
+  expect(models).toHaveProperty("model-0");
+  expect(models).toHaveProperty("model-795");
+  expect(getProviderDiscoveryStatus(NAME)).toEqual({ status: "ok" });
+  restart();
+  expect(Object.keys(await listed(config({ adapter: "openai-responses" }), off))).toHaveLength(796);
+});
+
+test.each(["declared", "streamed"] as const)("discovery accepts exactly 16 MiB and rejects a larger %s response", async (mode) => {
+  const limit = 16 * 1024 * 1024;
+  const exact = paddedCatalog(limit, 1);
+  expect(await listed(config(), async () => new Response(exact))).toEqual({ "model-0": undefined });
+  expect(getProviderDiscoveryStatus(NAME)).toEqual({ status: "ok" });
+
+  restart();
+  let cancelled = false;
+  const oversized = async () => new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      if (mode === "streamed") {
+        controller.enqueue(exact);
+        controller.enqueue(new Uint8Array([0x20]));
+      }
+    },
+    cancel() { cancelled = true; },
+  }), { headers: mode === "declared" ? { "content-length": String(limit + 1) } : {} });
+  const cfg = config({ models: ["manual"] });
+  expect(await listed(cfg, oversized)).toEqual({ manual: undefined, "model-0": undefined });
+  expect(cancelled).toBe(true);
+  expect(getProviderDiscoveryStatus(NAME)).toEqual({ status: "failed", reason: "response_too_large" });
+  expect(await listed(cfg, off)).toEqual({ manual: undefined, "model-0": undefined });
+
+  restart();
+  expect(await listed(config(), async () => new Response("{invalid"))).toEqual({ "model-0": undefined });
+  expect(getProviderDiscoveryStatus(NAME)).toEqual({ status: "failed", reason: "invalid_response" });
 });

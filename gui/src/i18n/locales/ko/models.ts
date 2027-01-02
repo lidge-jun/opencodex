@@ -208,6 +208,7 @@ export const models: Record<keyof typeof source, string> = {
   "models.discoveryFailedHttp": "모델 검색에 실패했습니다(HTTP {status}).",
   "models.discoveryFailedBlocked": "대상 정책 때문에 모델 검색이 차단되었습니다.",
   "models.discoveryFailedInvalidResponse": "모델 검색이 잘못된 응답을 받았습니다.",
+  "models.discoveryFailedResponseTooLarge": "모델 검색 응답이 너무 큽니다.",
   "models.discoveryFailedNetwork": "네트워크 오류로 모델 검색에 실패했습니다.",
   "models.discoveryFailedProvider": "프로바이더가 모델 검색 오류를 보고했습니다.",
   "models.discoveryFailedGeneric": "모델 검색에 실패했습니다.",

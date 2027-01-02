@@ -208,6 +208,7 @@ export const models: Record<keyof typeof source, string> = {
   "models.discoveryFailedHttp": "模型发现失败（HTTP {status}）。",
   "models.discoveryFailedBlocked": "模型发现被目标策略阻止。",
   "models.discoveryFailedInvalidResponse": "模型发现返回了无效响应。",
+  "models.discoveryFailedResponseTooLarge": "模型发现响应过大。",
   "models.discoveryFailedNetwork": "由于网络错误，模型发现失败。",
   "models.discoveryFailedProvider": "提供方报告了模型发现错误。",
   "models.discoveryFailedGeneric": "模型发现失败。",

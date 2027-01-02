@@ -638,7 +638,7 @@ geçerliliğini korur. `authMode: "forward"` ayrı dalında kalır ve bu yönlen
 kullanmaz. Bu kurallar canlı keşif başarısızlığındaki geri dönüş davranışını değiştirmez.
 
 Canlı keşif,
-önbelleğe almadan önce 4 MiB'den veya 2.000 ham model satırından fazlasını
+önbelleğe almadan önce 16 MiB'den veya 2.000 ham model satırından fazlasını
 reddeder; yerleşik önayarlar daha düşük sınırlar kullanabilir ve sohbete uygun
 satırlara filtre uygulayabilir. Büyük boyutlu veya hatalı biçimlendirilmiş
 sonuçlar eski/yapılandırılmış geri dönüşü takip eder. Geçerli bir sıfır uygun

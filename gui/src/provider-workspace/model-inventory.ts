@@ -135,6 +135,7 @@ function parseDiscoverySummary(value: unknown): ProviderDiscoverySummary | undef
   if (
     obj.reason === "blocked"
     || obj.reason === "invalid_response"
+    || obj.reason === "response_too_large"
     || obj.reason === "network"
     || obj.reason === "provider"
   ) {

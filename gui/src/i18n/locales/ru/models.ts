@@ -208,6 +208,7 @@ export const models: Record<keyof typeof source, string> = {
   "models.discoveryFailedHttp": "Не удалось обнаружить модели (HTTP {status}).",
   "models.discoveryFailedBlocked": "Обнаружение моделей заблокировано политикой назначения.",
   "models.discoveryFailedInvalidResponse": "Обнаружение моделей вернуло недопустимый ответ.",
+  "models.discoveryFailedResponseTooLarge": "Ответ обнаружения моделей слишком большой.",
   "models.discoveryFailedNetwork": "Обнаружение моделей не удалось из-за сетевой ошибки.",
   "models.discoveryFailedProvider": "Провайдер сообщил об ошибке обнаружения моделей.",
   "models.discoveryFailedGeneric": "Не удалось обнаружить модели.",

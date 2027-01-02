@@ -18,6 +18,8 @@ export function discoveryFailureLabel(
       return t("models.discoveryFailedBlocked");
     case "invalid_response":
       return t("models.discoveryFailedInvalidResponse");
+    case "response_too_large":
+      return t("models.discoveryFailedResponseTooLarge");
     case "network":
       return t("models.discoveryFailedNetwork");
     case "provider":

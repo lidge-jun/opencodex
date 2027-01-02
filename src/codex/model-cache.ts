@@ -21,6 +21,7 @@ type ProviderModelDiscoveryFailureReason =
   | "http"
   | "blocked"
   | "invalid_response"
+  | "response_too_large"
   | "network"
   | "provider";
 

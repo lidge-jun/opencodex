@@ -117,7 +117,7 @@ function prepareDiscoveryRequest(
   const discoveryFallbackRows = (failure?: ProviderModelDiscoveryFailure): { models: CatalogModel[]; fallback: "stale" | "configured" } => {
     const stale = getStaleCached(name, catalogAuthority);
     if (stale) return { models: withConfiguredRetention(withVertexDefaultSeed(applyHints(stale))), fallback: "stale" };
-    const allowSaved = failure && (failure.reason === "network" || failure.reason === "invalid_response"
+    const allowSaved = failure && (failure.reason === "network" || failure.reason === "invalid_response" || failure.reason === "response_too_large"
       || failure.httpStatus === 408 || failure.httpStatus === 429 || (failure.httpStatus ?? 0) >= 500);
     const saved = allowSaved ? rememberedLiveModelRows(name, rowsDestination()) : null;
     if (!saved) return { models: withConfiguredRetention(failedDiscoveryConfigured), fallback: "configured" };
@@ -279,7 +279,7 @@ async function publishListing(
     : { ok: true as const, value: value };
   if (!listing.ok) {
     const { models, fallback, shouldLog } = failedDiscoveryFallback(listing.httpStatus === undefined
-      ? { reason: "invalid_response" }
+      ? { reason: listing.responseTooLarge ? "response_too_large" : "invalid_response" }
       : { reason: "http", httpStatus: listing.httpStatus });
     if (shouldLog) {
       console.warn(
@@ -440,7 +440,7 @@ export async function discoverHttpModels(
     const vertexFirstPage = vertexDeadline ? countDiscoveryResponseBytes(res) : undefined;
     const bounded = await readBoundedDiscoveryJson(vertexFirstPage?.response ?? res, discovery.maxResponseBytes);
     if (!bounded.ok) {
-      const { models, fallback, shouldLog } = failedDiscoveryFallback({ reason: "invalid_response" });
+      const { models, fallback, shouldLog } = failedDiscoveryFallback({ reason: bounded.reason === "response_too_large" ? "response_too_large" : "invalid_response" });
       const diagnostic = bounded.reason === "response_too_large"
         ? `exceeded the ${discovery.maxResponseBytes}-byte response limit`
         : contentType === "application/json" || contentType.endsWith("+json")

@@ -207,6 +207,7 @@ export const models: Record<keyof typeof source, string> = {
   "models.discoveryFailedHttp": "Khám phá model thất bại (HTTP {status}).",
   "models.discoveryFailedBlocked": "Khám phá model bị chặn bởi chính sách đích.",
   "models.discoveryFailedInvalidResponse": "Khám phá model trả về phản hồi không hợp lệ.",
+  "models.discoveryFailedResponseTooLarge": "Phản hồi khám phá model quá lớn.",
   "models.discoveryFailedNetwork": "Khám phá model thất bại do lỗi mạng.",
   "models.discoveryFailedProvider": "Provider báo lỗi khám phá model.",
   "models.discoveryFailedGeneric": "Khám phá model thất bại.",
