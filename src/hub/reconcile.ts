@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { canonicalHubJson } from "./store";
 import {
   HubMissingSecretRefError,
@@ -18,7 +18,7 @@ const AGENTS_MD_NAME = "agents.md";
 const AGENTS_OVERRIDE_FILENAME = "AGENTS.override.md";
 
 function normalizePosixPath(path: string): string {
-  return path.replaceAll("\\", "/");
+  return posix.normalize(path.replaceAll("\\", "/"));
 }
 
 export function findAgentsOverrideShadow(
@@ -26,11 +26,11 @@ export function findAgentsOverrideShadow(
   existingSiblingPaths?: readonly string[],
 ): string | null {
   const normalizedTarget = normalizePosixPath(targetPath);
-  if (basename(normalizedTarget).toLowerCase() !== AGENTS_MD_NAME) {
+  if (posix.basename(normalizedTarget).toLowerCase() !== AGENTS_MD_NAME) {
     return null;
   }
-  const dir = dirname(normalizedTarget);
-  const expectedOverride = dir === "." ? AGENTS_OVERRIDE_FILENAME : `${dir}/${AGENTS_OVERRIDE_FILENAME}`;
+  const dir = posix.dirname(normalizedTarget);
+  const expectedOverride = posix.normalize(posix.join(dir, AGENTS_OVERRIDE_FILENAME));
   if (existingSiblingPaths !== undefined) {
     const targetLower = expectedOverride.toLowerCase();
     for (const candidate of existingSiblingPaths) {

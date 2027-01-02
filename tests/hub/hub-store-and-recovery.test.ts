@@ -116,11 +116,17 @@ describe("hub store CRUD and delete guards", () => {
   test("blocks hub_item deletion when any target is enabled, applied, drifted, or recovering", () => {
     const handle = openOcxDb({ path: ocxDbPathForHome(home) });
 
-    const blockingCases: Array<{ label: string; desiredEnabled: boolean; state: (typeof HUB_TARGET_STATES)[number] }> = [
-      { label: "enabled-absent", desiredEnabled: true, state: "absent" },
-      { label: "disabled-applied", desiredEnabled: false, state: "applied" },
-      { label: "disabled-drifted", desiredEnabled: false, state: "drifted" },
-      { label: "disabled-recovering", desiredEnabled: false, state: "recovering" },
+    const blockingCases: Array<{
+      label: string;
+      desiredEnabled: boolean;
+      state: (typeof HUB_TARGET_STATES)[number];
+      writtenSha256: string | null;
+    }> = [
+      { label: "enabled-absent", desiredEnabled: true, state: "absent", writtenSha256: null },
+      { label: "disabled-applied", desiredEnabled: false, state: "applied", writtenSha256: "sha-1" },
+      { label: "disabled-drifted", desiredEnabled: false, state: "drifted", writtenSha256: "sha-1" },
+      { label: "disabled-recovering", desiredEnabled: false, state: "recovering", writtenSha256: "sha-1" },
+      { label: "disabled-shadowed-with-written-hash", desiredEnabled: false, state: "shadowed", writtenSha256: "sha-1" },
     ];
 
     for (const c of blockingCases) {
@@ -137,7 +143,7 @@ describe("hub store CRUD and delete guards", () => {
         targetKey: c.label,
         desiredEnabled: c.desiredEnabled,
         state: c.state,
-        writtenSha256: c.state === "absent" ? null : "sha-1",
+        writtenSha256: c.writtenSha256,
       });
       expect(() => deleteHubItem(handle, item.id), c.label).toThrow(HubItemDeleteBlockedError);
       expect(getHubItem(handle, item.id)).not.toBeNull();
@@ -277,6 +283,22 @@ describe("standalone integrations/hub-recovery.json", () => {
     );
     expect(readFileSync(recoveryPath, "utf8")).toBe(futureBody);
 
+    const minReaderBody = JSON.stringify({ version: 1, minReader: 3, updatedAtMs: 1, entries: [] });
+    writeFileSync(recoveryPath, minReaderBody);
+    expect(() => readHubRecoveryFile(home)).toThrow(StateStoreForwardFormatError);
+    expect(() => upsertHubRecoveryEntry(home, {
+      itemId: "p2",
+      clientId: "codex",
+      profileId: "default",
+      targetPath: "/tmp/b",
+      targetKey: "k2",
+      writtenSha256: "sha-2",
+      fenceMarker: null,
+      state: "applied",
+      recordedAtMs: 2,
+    })).toThrow(StateStoreForwardFormatError);
+    expect(readFileSync(recoveryPath, "utf8")).toBe(minReaderBody);
+
     const symHome = realpathSync(mkdtempSync(join(tmpdir(), "ocx-hub-rec-sym-")));
     try {
       const outside = join(symHome, "outside.json");
@@ -287,6 +309,27 @@ describe("standalone integrations/hub-recovery.json", () => {
       require("node:fs").mkdirSync(integrationsDir, { recursive: true });
       symlinkSync(outside, recPath);
       expect(() => readHubRecoveryFile(symHome)).toThrow(HubStoreValidationError);
+
+      // Symlinked integrations/ parent directory must also be refused on read and write.
+      const outsideDir = realpathSync(mkdtempSync(join(tmpdir(), "ocx-hub-rec-out-")));
+      try {
+        rmSync(integrationsDir, { recursive: true, force: true });
+        symlinkSync(outsideDir, integrationsDir);
+        expect(() => readHubRecoveryFile(symHome)).toThrow(HubStoreValidationError);
+        expect(() => upsertHubRecoveryEntry(symHome, {
+          itemId: "p3",
+          clientId: "codex",
+          profileId: "default",
+          targetPath: "/tmp/c",
+          targetKey: "k3",
+          writtenSha256: "sha-3",
+          fenceMarker: null,
+          state: "applied",
+          recordedAtMs: 3,
+        })).toThrow(HubStoreValidationError);
+      } finally {
+        removeTreeWithRetry(outsideDir);
+      }
     } finally {
       removeTreeWithRetry(symHome);
     }

@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { atomicWriteFileNoFollow, isMissingPathError } from "../config/atomic-write";
 import { getConfigDir } from "../config/paths";
 import type { OcxDbHandle } from "../state/db/connection";
-import { StateStoreForwardFormatError } from "../state/format-guard";
+import { parseJsonStore } from "../state/format-guard";
 import { listHubTargets } from "./store";
 import {
   HubStoreValidationError,
@@ -21,7 +21,25 @@ export function hubRecoveryPathForHome(homeDir = getConfigDir()): string {
   return join(homeDir, "integrations", HUB_RECOVERY_FILENAME);
 }
 
+function assertPrivateDirectoryOrMissing(dirPath: string): boolean {
+  let stat;
+  try {
+    stat = lstatSync(dirPath);
+  } catch (error) {
+    if (isMissingPathError(error)) return false;
+    throw error;
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new HubStoreValidationError("integrations directory must not be a symbolic link");
+  }
+  if (process.platform !== "win32" && stat.uid !== process.getuid!()) {
+    throw new HubStoreValidationError("integrations directory is owned by another user");
+  }
+  return true;
+}
+
 function assertPrivateRegularOrMissing(filePath: string): boolean {
+  assertPrivateDirectoryOrMissing(dirname(filePath));
   let stat;
   try {
     stat = lstatSync(filePath);
@@ -88,10 +106,8 @@ export function readHubRecoveryFile(homeDir = getConfigDir()): HubRecoveryDocume
   if (!assertPrivateRegularOrMissing(filePath)) {
     return { version: HUB_RECOVERY_FORMAT_VERSION, updatedAtMs: 0, entries: [] };
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(filePath, "utf8"));
-  } catch {
+  const parsed = parseJsonStore("hub-recovery", readFileSync(filePath, "utf8"));
+  if (parsed === undefined) {
     throw new HubStoreValidationError("hub-recovery.json contains invalid JSON");
   }
   if (!isPlainObject(parsed)) {
@@ -100,9 +116,6 @@ export function readHubRecoveryFile(homeDir = getConfigDir()): HubRecoveryDocume
   const version = parsed.version;
   if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) {
     throw new HubStoreValidationError("hub-recovery.json has an invalid version");
-  }
-  if (version > HUB_RECOVERY_FORMAT_VERSION) {
-    throw new StateStoreForwardFormatError("hub-recovery", version, HUB_RECOVERY_FORMAT_VERSION);
   }
   if (!Array.isArray(parsed.entries)) {
     throw new HubStoreValidationError("hub-recovery.json entries must be an array");
@@ -123,11 +136,12 @@ export function writeHubRecoveryFile(
   nowUnixMs = Date.now(),
 ): HubRecoveryDocument {
   const filePath = hubRecoveryPathForHome(homeDir);
-  assertPrivateRegularOrMissing(filePath);
-  const existing = readHubRecoveryFile(homeDir);
-  void existing;
+  if (assertPrivateRegularOrMissing(filePath)) {
+    parseJsonStore("hub-recovery", readFileSync(filePath, "utf8"));
+  }
   const parent = dirname(filePath);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
+  assertPrivateDirectoryOrMissing(parent);
   if (process.platform !== "win32") chmodSync(parent, 0o700);
 
   const normalized = sortEntries(entries.map(entry => normalizeEntry(entry)));

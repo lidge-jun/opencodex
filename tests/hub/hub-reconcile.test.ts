@@ -175,6 +175,9 @@ describe("hub ownership reconciler (7-state rules)", () => {
     expect(findAgentsOverrideShadow("/repo/AGENTS.md", ["/repo/AGENTS.override.md"])).toBe(
       "/repo/AGENTS.override.md",
     );
+    expect(findAgentsOverrideShadow("/AGENTS.md", ["/AGENTS.override.md"])).toBe("/AGENTS.override.md");
+    expect(findAgentsOverrideShadow("C:\\AGENTS.md", ["C:\\AGENTS.override.md"])).toBe("C:\\AGENTS.override.md");
+    expect(findAgentsOverrideShadow("./AGENTS.md", ["./AGENTS.override.md"])).toBe("./AGENTS.override.md");
     expect(findAgentsOverrideShadow("/repo/AGENTS.md", ["/repo/README.md"])).toBeNull();
 
     const shadowed = classifyHubTarget({

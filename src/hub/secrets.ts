@@ -3,9 +3,10 @@ import { chmodSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { atomicWriteFileNoFollow, isMissingPathError } from "../config/atomic-write";
 import { getConfigDir } from "../config/paths";
-import { StateStoreForwardFormatError } from "../state/format-guard";
+import { parseJsonStore } from "../state/format-guard";
 import {
   HubMissingSecretRefError,
+  HubSecretLeakError,
   HubSecretsCorruptError,
   HubStoreValidationError,
   type HubSecretEntry,
@@ -51,10 +52,8 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function parseSecretsDocument(raw: string): HubSecretsDocument {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
+  const parsed = parseJsonStore("hub-secrets", raw);
+  if (parsed === undefined) {
     throw new HubSecretsCorruptError("hub-secrets.json contains invalid JSON");
   }
   if (!isPlainObject(parsed)) {
@@ -63,9 +62,6 @@ function parseSecretsDocument(raw: string): HubSecretsDocument {
   const version = parsed.version;
   if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) {
     throw new HubSecretsCorruptError("hub-secrets.json has an invalid version field");
-  }
-  if (version > HUB_SECRETS_FORMAT_VERSION) {
-    throw new StateStoreForwardFormatError("hub-secrets", version, HUB_SECRETS_FORMAT_VERSION);
   }
   if (!isPlainObject(parsed.entries)) {
     throw new HubSecretsCorruptError("hub-secrets.json entries must be a JSON object");
@@ -243,4 +239,38 @@ export function gcOrphanHubSecrets(
     retainedCount: Object.keys(nextEntries).length,
     wroteFile: removedRefs.length > 0,
   };
+}
+
+function containsPlaintextSecret(value: unknown, secretValues: readonly string[]): boolean {
+  if (typeof value === "string") {
+    return secretValues.some(secret => value.includes(secret));
+  }
+  if (Array.isArray(value)) {
+    return value.some(item => containsPlaintextSecret(item, secretValues));
+  }
+  if (value !== null && typeof value === "object") {
+    for (const [key, prop] of Object.entries(value as Record<string, unknown>)) {
+      if (secretValues.some(secret => key.includes(secret)) || containsPlaintextSecret(prop, secretValues)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function assertNoPlaintextSecretLeak(
+  payloads: readonly unknown[],
+  secretValues: Readonly<Record<string, string>>,
+  serialize: (value: unknown) => string,
+): void {
+  const nonEmpty = Object.values(secretValues).filter(value => value.length > 0);
+  if (nonEmpty.length === 0) return;
+  for (const payload of payloads) {
+    if (containsPlaintextSecret(payload, nonEmpty)) throw new HubSecretLeakError();
+    const serialized = serialize(payload);
+    for (const secret of nonEmpty) {
+      const escaped = JSON.stringify(secret).slice(1, -1);
+      if (serialized.includes(secret) || serialized.includes(escaped)) throw new HubSecretLeakError();
+    }
+  }
 }

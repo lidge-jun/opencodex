@@ -16,6 +16,8 @@ import {
   HubMissingSecretRefError,
   HubSecretLeakError,
   HubSecretsCorruptError,
+  HubStoreValidationError,
+  createHubItem,
   createHubItemWithSecrets,
   createVerifiedOcxDbBackup,
   deleteHubItemWithSecrets,
@@ -71,6 +73,12 @@ describe("hub secret isolation", () => {
       expect(() => readHubSecretsFile(forwardHome)).toThrow(StateStoreForwardFormatError);
       expect(() => putHubSecret(forwardHome, "x")).toThrow(StateStoreForwardFormatError);
       expect(readFileSync(fwdPath, "utf8")).toBe(fwdBody);
+
+      const minReaderBody = JSON.stringify({ version: 1, minReader: 4, entries: {} });
+      writeFileSync(fwdPath, minReaderBody);
+      expect(() => readHubSecretsFile(forwardHome)).toThrow(StateStoreForwardFormatError);
+      expect(() => putHubSecret(forwardHome, "x")).toThrow(StateStoreForwardFormatError);
+      expect(readFileSync(fwdPath, "utf8")).toBe(minReaderBody);
     } finally {
       removeTreeWithRetry(forwardHome);
     }
@@ -197,7 +205,8 @@ describe("hub secret isolation", () => {
     const dbPath = ocxDbPathForHome(home);
     const handle = openOcxDb({ path: dbPath });
 
-    // Plaintext leak guardrail rejects embedding secret values in spec_json.
+    // Plaintext leak guardrail rejects escaped multiline/quoted secrets in spec and metadata fields.
+    const multilineSecret = "-----BEGIN TEST-----\nline\"with\\escapes\n-----END TEST-----";
     expect(() =>
       createHubItemWithSecrets(handle, home, {
         id: "leak-attempt",
@@ -205,6 +214,25 @@ describe("hub secret isolation", () => {
         name: "bad",
         secrets: { API_KEY: plantedSecrets[0]! },
         buildSpec: () => ({ leaked: plantedSecrets[0]! }),
+      }),
+    ).toThrow(HubSecretLeakError);
+    expect(() =>
+      createHubItemWithSecrets(handle, home, {
+        id: "leak-escaped",
+        kind: "mcp_server",
+        name: "bad-escaped",
+        secrets: { PEM: multilineSecret },
+        buildSpec: () => ({ leaked: multilineSecret }),
+      }),
+    ).toThrow(HubSecretLeakError);
+    expect(() =>
+      createHubItemWithSecrets(handle, home, {
+        id: "leak-desc",
+        kind: "mcp_server",
+        name: "bad-desc",
+        description: `contains ${plantedSecrets[0]!}`,
+        secrets: { API_KEY: plantedSecrets[0]! },
+        buildSpec: refs => ({ env: refs }),
       }),
     ).toThrow(HubSecretLeakError);
 
@@ -223,6 +251,45 @@ describe("hub secret isolation", () => {
       }),
       nowUnixMs: 1700000010000,
     });
+
+    // Updating metadata with empty secrets:{} preserves live secrets; secrets without buildSpec fails closed.
+    const metadataOnly = updateHubItemWithSecrets(handle, home, created.item.id, {
+      description: "updated description",
+      secrets: {},
+      nowUnixMs: 1700000010200,
+    });
+    expect(metadataOnly.deletedSecretRefs).toEqual([]);
+    expect(metadataOnly.item.secretRefs).toEqual(created.item.secretRefs);
+    expect(getHubSecret(home, created.mintedRefs.PRIMARY_TOKEN!)).toBe(plantedSecrets[0]!);
+
+    expect(() =>
+      updateHubItemWithSecrets(handle, home, created.item.id, {
+        secrets: { PRIMARY_TOKEN: "should-not-commit" },
+      }),
+    ).toThrow(HubStoreValidationError);
+    expect(getHubSecret(home, created.mintedRefs.PRIMARY_TOKEN!)).toBe(plantedSecrets[0]!);
+
+    // Cross-item secret_ref aliasing is rejected on create and update.
+    expect(() =>
+      createHubItem(handle, {
+        id: "aliasing-item",
+        kind: "mcp_server",
+        name: "aliased",
+        spec: { env: { TOKEN: created.mintedRefs.PRIMARY_TOKEN } },
+        secretRefs: [created.mintedRefs.PRIMARY_TOKEN!],
+      }),
+    ).toThrow(HubStoreValidationError);
+    const otherItem = createHubItem(handle, {
+      id: "other-item",
+      kind: "mcp_server",
+      name: "other",
+      spec: {},
+    });
+    expect(() =>
+      updateHubItemWithSecrets(handle, home, otherItem.id, {
+        keepSecretRefs: [created.mintedRefs.PRIMARY_TOKEN!],
+      }),
+    ).toThrow(HubStoreValidationError);
 
     updateHubItemWithSecrets(handle, home, created.item.id, {
       secrets: { PRIMARY_TOKEN: plantedSecrets[2]! },
