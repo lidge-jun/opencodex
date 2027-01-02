@@ -4,7 +4,7 @@
  * devlog/_plan/260723_win_mem_safestream/020 — no wall-clock assertions except
  * via the injectable clock/short drain windows.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import {
   adapterEofIncompleteFrame,
   createSseInspector,
@@ -203,6 +203,44 @@ describe("relaySseEagerBounded — inline payload rewrite (#864)", () => {
     expect(text).toContain("response.completed");
     expect(text).not.toContain("trailing-partial");
     expect(text.endsWith("data: [DONE]\n\n")).toBe(true);
+  });
+
+  test("fragmented rewrites avoid rescanning and re-encoding unfinished prefixes", async () => {
+    const { hooks } = makeHooks();
+    const budget = createTranslatorBudget();
+    const event = 'data: {"type":"response.output_text.delta","delta":"' + "界".repeat(4096) + '"}\r\n\r\n';
+    const input = enc.encode(event + "data: " + COMPLETED + "\n\n");
+    const up = controlledUpstream();
+    hooks.rewritePayload = payload => payload.replace("界", "x");
+    const encode = spyOn(TextEncoder.prototype, "encode");
+    const measure = spyOn(Buffer, "byteLength");
+    const originalMatch = String.prototype.match;
+    let scanned = 0;
+    const match = spyOn(String.prototype, "match").mockImplementation(function (this: string, regexp) {
+      scanned += this.length;
+      return originalMatch.call(this, regexp);
+    });
+
+    try {
+      const stream = relaySseEagerBounded(up.stream, new AbortController(), hooks, { rewriteBudget: budget });
+      const reading = readAll(stream);
+
+      for (let i = 0; i < input.length; i += 127) up.push(input.subarray(i, i + 127));
+      up.close();
+
+      expect(await reading).toBe(event.replace("界", "x") + "data: " + COMPLETED + "\n\ndata: [DONE]\n\n");
+      expect(budget.snapshot().currentBytes).toBe(0);
+      const measured = measure.mock.calls.reduce((total, [text]) => total + (typeof text === "string" ? text.length : 0), 0);
+      expect(measured).toBeLessThan(3 * input.length);
+      const encoded = encode.mock.calls.reduce((total, [text]) => total + Buffer.byteLength(text ?? ""), 0);
+      expect(scanned).toBeLessThan(3 * input.length);
+      expect(encoded).toBeLessThan(3 * input.length);
+    } finally {
+      match.mockRestore();
+      measure.mockRestore();
+      encode.mockRestore();
+      budget.dispose();
+    }
   });
 
   test("identity rewrite preserves framing byte-for-byte", async () => {

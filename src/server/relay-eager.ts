@@ -24,6 +24,7 @@
  * up to the drain window.
  */
 
+import { Buffer } from "node:buffer";
 import {
   adapterEofIncompleteFrame,
   createSseTerminalOutputBoundary,
@@ -163,6 +164,7 @@ export function relaySseEagerBounded(
   const rewriteBudget = opts?.rewriteBudget;
   let frameBuffer = "";
   let frameBufferBytes = 0;
+  let previousEnding = "";
   let rewriteFault = false;
   // A block whose delimiter ended in CR at the end of the buffer may still receive its LF in the
   // next fragment. Like the tee relay's pull stage, consume that late LF instead of treating it as
@@ -190,30 +192,34 @@ export function relaySseEagerBounded(
         lateLineFeed = pendingLineFeedVisible;
       }
     }
+
+    const continued = frameBuffer.length > 0;
+
     if (rewriteBudget) {
-      const nextBytes = frameBufferBytes + rewriteEncoder!.encode(fragment).byteLength;
-      let reservation: ReturnType<typeof rewriteBudget.reserveTransient>;
+      const nextBytes = frameBufferBytes + Buffer.byteLength(fragment);
+      let reservation: ReturnType<typeof rewriteBudget.reserveTransient> | undefined;
       try {
         reservation = rewriteBudget.reserveTransient(nextBytes, { kind: "live_transient" });
-      } catch (error) {
-        rewriteFault = true;
-        throw error;
-      }
-      try {
         frameBuffer += fragment;
         reservation.commitRetained();
         rewriteBudget.releaseRetained(frameBufferBytes, { kind: "live_transient" });
         frameBufferBytes = nextBytes;
       } catch (error) {
-        reservation.release();
+        reservation?.release();
         rewriteFault = true;
         throw error;
       }
     } else {
       frameBuffer += fragment;
-      frameBufferBytes += value.byteLength;
     }
     if (lateLineFeed && !terminalBoundary.terminalSeen()) out.push(terminalBoundary.feed(rewriteEncoder!.encode("\n")));
+    // A blank line contains CR CR, LF CR or LF LF. A lone CR LF is one line ending.
+    const scan = continued && previousEnding ? previousEnding + fragment : fragment;
+
+    if (fragment) previousEnding = fragment.endsWith("\n") ? "\n" : fragment.endsWith("\r") ? "\r" : "";
+
+    if (continued && !terminalBoundary.terminalSeen() && !/\r\r|\n[\r\n]/.test(scan)) return joinAllUint8Arrays(out);
+
     let framesThisChunk = 0;
     for (;;) {
       if (terminalBoundary.terminalSeen()) {
@@ -242,11 +248,9 @@ export function relaySseEagerBounded(
       if (rewritten.length > 0) out.push(terminalBoundary.feed(rewriteEncoder!.encode(rewritten)));
     }
     if (rewriteBudget) {
-      const remaining = rewriteEncoder!.encode(frameBuffer).byteLength;
+      const remaining = Buffer.byteLength(frameBuffer);
       rewriteBudget.releaseRetained(frameBufferBytes - remaining, { kind: "live_transient" });
       frameBufferBytes = remaining;
-    } else {
-      frameBufferBytes = rewriteEncoder!.encode(frameBuffer).byteLength;
     }
     return joinAllUint8Arrays(out);
   };
