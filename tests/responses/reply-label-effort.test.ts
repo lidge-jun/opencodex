@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
+import { chatReasoningReachedWire } from "../../src/adapters/openai-chat/reasoning-wire";
 import { replyLabel, replyLabelLocales } from "../../src/combos/reply-label";
 import { recordAdapterReasoning, recordAttemptRequestedEffort } from "../../src/server/request-log";
 import { strip } from "../../src/server/responses/reply-label-history";
@@ -82,5 +83,19 @@ describe("reply label effort", () => {
     const carried = await chat({});
     expect(carried.reasoningLog).toEqual({ effectiveEffort: "high", wireField: "reasoning_effort", wireValue: "high" });
     expect(carried).not.toHaveProperty("reasoningOmitted");
+    const mistral = { baseUrl: "https://api.mistral.ai/v1", reasoningWireFormat: "gateway-object" as const };
+    const policyDropped = await chat(mistral);
+    expect(JSON.parse(policyDropped.body as string)).not.toHaveProperty("reasoning");
+    expect(policyDropped.reasoningLog).toBeUndefined();
+    expect(policyDropped.reasoningOmitted).toBe(true);
+    const gateway = await chat({ reasoningWireFormat: "gateway-object" });
+    expect(JSON.parse(gateway.body as string).reasoning.effort).toBe("high");
+    expect(gateway.reasoningLog).toEqual({ effectiveEffort: "high", wireField: "reasoning.effort", wireValue: "high" });
+    const logged = { effectiveEffort: "high", wireField: "reasoning.effort", wireValue: "high" } as const;
+    expect(chatReasoningReachedWire(logged, { reasoning: { effort: "high" } })).toBe(true);
+    expect(chatReasoningReachedWire(logged, { reasoning: { effort: "low" } })).toBe(false);
+    expect(chatReasoningReachedWire(logged, {})).toBe(false);
+    expect(chatReasoningReachedWire({ effectiveEffort: "default" }, {})).toBe(true);
+    expect(chatReasoningReachedWire(undefined, { reasoning_effort: "high" })).toBe(false);
   });
 });
