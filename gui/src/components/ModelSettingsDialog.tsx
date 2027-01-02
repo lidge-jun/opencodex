@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { confirmAction } from "../action-dialogs";
 import { createBoundedFetch, type BoundedFetch } from "../bounded-fetch";
 import { readJsonOrThrow } from "../fetch-json";
 import { useT, type TKey } from "../i18n/translation-context";
 import { Notice, Select } from "../ui";
 import { CUSTOM_OPTION, REASONING_EFFORT_LEVELS, reasoningLevelChoices, reasoningLevelLabel, type ModelRow } from "../pages/model-options";
+import ModelPersistentSection from "./ModelPersistentSection";
 
 /** The modalities the API accepts. `video` is absent: the wire carries text and image parts. */
 const MODALITIES = ["text", "image", "audio"] as const;
@@ -32,14 +33,11 @@ function baselineOf(row: ModelRow): SettingsBaseline {
   const reasoning = row.reasoningOverridden === true;
   return {
     contextWindow: row.contextWindowDeclared !== undefined ? String(row.contextWindowDeclared) : "",
-    // The DECLARATION, never the row's own `inputModalities`. That one is the catalog value:
-    // pre-filling from it made an undeclared model look declared, and because an untouched field
-    // is not submitted, every save came back as "nothing changed" and the row never moved.
+    // The declaration, never the catalog value in `inputModalities`. Pre-filling from that made an undeclared
+    // model look declared, and every save came back as "nothing changed".
     modalities: Array.isArray(row.inputModalitiesDeclared) ? [...row.inputModalitiesDeclared] : [],
     reasoning,
-    // The ladder only counts as the operator's when the config really overrides it: OpenCodex
-    // writes the registry ladder into the config itself, so key presence would tick this box on
-    // every model that merely inherits its levels.
+    // OpenCodex writes the registry ladder into the config itself, so a stored ladder alone is no override.
     ladder: reasoning && Array.isArray(row.reasoningEfforts) ? [...row.reasoningEfforts] : [],
     defaultEffort: reasoning ? (row.defaultReasoningEffort ?? "") : "",
   };
@@ -55,6 +53,62 @@ function parseContextWindow(raw: string): number | null | undefined {
   if (!trimmed) return null;
   const value = Number(trimmed.replace(/[_,\s]/g, ""));
   return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+interface ModalityFieldProps {
+  inherited: ModelRow["inputModalities"];
+  modalities: string[];
+  onChange: Dispatch<SetStateAction<string[]>>;
+  disabled: boolean;
+}
+
+function ModalityField({ inherited, modalities, onChange, disabled }: ModalityFieldProps) {
+  const t = useT();
+  const inheritedNames = Array.isArray(inherited) ? inherited.join(", ") : "";
+  const inheritedList = Array.isArray(inherited)
+    ? inherited.filter((value): value is string => (MODALITIES as readonly string[]).includes(value))
+    : [];
+  return (
+    <div className="text-label models-field">
+      {t("models.customFieldModalities")}
+      <div className="row models-field-row">
+        {MODALITIES.map(modality => (
+          <label key={modality} className="row models-modality-option">
+            <input
+              type="checkbox"
+              checked={modalities.includes(modality)}
+              onChange={event => {
+                const checked = event.target.checked;
+                onChange(prev => {
+                  if (!checked) return prev.filter(value => value !== modality);
+                  // The first tick keeps what the row inherits, so adding image to a text model does not make it image-only.
+                  const start = prev.length > 0 ? prev : inheritedList;
+                  return [...new Set([...start, modality])];
+                });
+              }}
+              disabled={disabled}
+            />
+            <span className="text-control">{modality}</span>
+          </label>
+        ))}
+      </div>
+      {modalities.length === 0 && (
+        // Undeclared is a real state. A blank row would read as "this model accepts nothing".
+        <span className="muted text-caption">
+          {t("models.settingsModalitiesInherit", {
+            modalities: inheritedNames || t("models.settingsModalitiesUnknown"),
+          })}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** A refusal over unsaved limits goes away as soon as they are saved. */
+function SettingsError({ errorKey, stale, limitsUnsaved }: { errorKey: TKey | null; stale: boolean; limitsUnsaved: boolean }) {
+  const t = useT();
+  if (!errorKey || errorKey === "models.persistent.limitsUnsaved" && !limitsUnsaved) return null;
+  return <Notice tone={stale ? "warn" : "err"}>{t(errorKey)}</Notice>;
 }
 
 interface ModelSettingsDialogProps {
@@ -85,8 +139,11 @@ export default function ModelSettingsDialog({ row, apiBase, onRefresh, onFeedbac
   const [ladder, setLadder] = useState<string[]>(() => [...baseline.ladder]);
   const [defaultEffort, setDefaultEffort] = useState(() => baseline.defaultEffort);
   const [errorKey, setErrorKey] = useState<TKey | null>(null);
+  const [persistentSaving, setPersistentSaving] = useState(false);
+  const [limitsUnsaved, setLimitsUnsaved] = useState(false);
   const busy = phase === "saving" || phase === "restoring";
   const terminal = phase === "unknown" || phase === "saved-stale";
+  const held = busy || persistentSaving;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -132,9 +189,7 @@ export default function ModelSettingsDialog({ row, apiBase, onRefresh, onFeedbac
     if (!on && defaultEffort === level) setDefaultEffort("");
   };
 
-  const requestClose = () => {
-    if (!busy) onClose();
-  };
+  const requestClose = () => { if (!held) onClose(); };
 
   const send = async (patch: Record<string, unknown>, restoring: boolean) => {
     const bounded = createBoundedFetch(REQUEST_TIMEOUT_MS);
@@ -173,9 +228,8 @@ export default function ModelSettingsDialog({ row, apiBase, onRefresh, onFeedbac
         onClose();
         return;
       }
-      // `catalogRefresh` describes the Codex app's catalog, not this list: the dashboard reads the
-      // saved config directly. A skip the operator cannot act on (no managed catalog) is normal;
-      // only a failed or retryable refresh is worth a warning, and only after the list reloads.
+      // This is the Codex app's catalog. The dashboard reads the saved config, so only a failed or retryable
+      // refresh is worth a warning, after the list reloads.
       const refresh = result.catalogRefresh;
       const codexStale = refresh.status === "failed" || (refresh.status === "skipped" && refresh.retryable === true);
       if (!await onRefresh(bounded.signal)) throw new Error("catalog refresh failed");
@@ -205,7 +259,8 @@ export default function ModelSettingsDialog({ row, apiBase, onRefresh, onFeedbac
   };
 
   const submit = () => {
-    if (phase !== "ready") return;
+    if (phase !== "ready" || persistentSaving) return;
+    if (limitsUnsaved) { setErrorKey("models.persistent.limitsUnsaved"); return; }
     const parsedWindow = parseContextWindow(contextDraft);
     if (parsedWindow === undefined) { setErrorKey("models.contextInvalid"); return; }
     const base = baseline;
@@ -220,15 +275,13 @@ export default function ModelSettingsDialog({ row, apiBase, onRefresh, onFeedbac
     }
     const nextDefault = reasoning && ladder.includes(defaultEffort) ? defaultEffort : "";
     if (nextDefault !== base.defaultEffort) patch.defaultReasoningEffort = nextDefault || null;
-    // Only what the operator actually touched is submitted. Writing an untouched field would
-    // convert a fact the row merely inherits into a stored override, which is the failure this
-    // whole surface exists to avoid.
+    // Submitting an untouched field would turn an inherited fact into a stored override.
     if (Object.keys(patch).length === 0) { onClose(); return; }
     void send(patch, false);
   };
 
   const restore = async () => {
-    if (phase !== "ready") return;
+    if (phase !== "ready" || persistentSaving) return;
     const confirmed = await confirmAction({
       message: t("models.settingsRestoreConfirm", { model: row.namespaced }),
       confirmLabel: t("models.settingsRestore"),
@@ -240,31 +293,22 @@ export default function ModelSettingsDialog({ row, apiBase, onRefresh, onFeedbac
     void send({ contextWindow: null, inputModalities: null, reasoningEfforts: null, defaultReasoningEffort: null }, true);
   };
 
-  const inheritedModalities = Array.isArray(row.inputModalities) ? row.inputModalities.join(", ") : "";
-  const inheritedModalityList = Array.isArray(row.inputModalities)
-    ? row.inputModalities.filter((value): value is string => (MODALITIES as readonly string[]).includes(value))
-    : [];
-
   return (
     <dialog
       ref={dialogRef}
-      className="modal-overlay"
-      aria-labelledby={id + "-title"}
+      className="modal-overlay" aria-labelledby={id + "-title"}
       onCancel={event => { event.preventDefault(); requestClose(); }}
+      onKeyDown={event => { if (event.key === "Escape" && held) event.preventDefault(); }}
     >
       <button
         type="button"
         className="modal-backdrop-dismiss"
         aria-label={t("common.close")}
         tabIndex={-1}
-        disabled={busy}
+        disabled={held}
         onClick={requestClose}
       />
-      {/*
-        `model-display-name-dialog` is reused rather than a new modifier: it is the shared narrow
-        dialog shell (460px, stacked actions on a small viewport), and gui/src/styles.css is at its
-        file-size cap, so a second class with the same rules could not be added.
-      */}
+      {/* The shared narrow dialog shell: 460px, with stacked actions on a small viewport. */}
       <form
         className="modal-card model-display-name-dialog"
         role="document"
@@ -275,18 +319,21 @@ export default function ModelSettingsDialog({ row, apiBase, onRefresh, onFeedbac
       >
         <div className="modal-head">
           <h3 id={id + "-title"}>{t("models.settingsTitle", { model: row.namespaced })}</h3>
-          <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={requestClose}>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={held} onClick={requestClose}>
             {t("common.close")}
           </button>
         </div>
 
-        {errorKey && <Notice tone={phase === "saved-stale" ? "warn" : "err"}>{t(errorKey)}</Notice>}
+        <SettingsError errorKey={errorKey} stale={phase === "saved-stale"} limitsUnsaved={limitsUnsaved} />
 
         <div className="models-field-stack">
           <div className="text-label models-field">
             {t("models.customFieldModelId")}
             <code className="mono text-control">{row.namespaced}</code>
           </div>
+
+          <ModelPersistentSection row={row} apiBase={apiBase} disabled={busy || terminal}
+            onRefresh={onRefresh} onSavingChange={setPersistentSaving} onUnsavedChange={setLimitsUnsaved} />
 
           <label className="text-label models-field">
             {t("models.customFieldContext")}
@@ -334,41 +381,7 @@ export default function ModelSettingsDialog({ row, apiBase, onRefresh, onFeedbac
             )}
           </label>
 
-          <div className="text-label models-field">
-            {t("models.customFieldModalities")}
-            <div className="row models-field-row">
-              {MODALITIES.map(modality => (
-                <label key={modality} className="row models-modality-option">
-                  <input
-                    type="checkbox"
-                    checked={modalities.includes(modality)}
-                    onChange={event => {
-                      const checked = event.target.checked;
-                      setModalities(prev => {
-                        if (!checked) return prev.filter(value => value !== modality);
-                        // An empty set means "follow the upstream declaration". The first tick
-                        // starts from what the row already follows, so adding image to a text
-                        // model does not silently declare it image-only.
-                        const start = prev.length > 0 ? prev : inheritedModalityList;
-                        return [...new Set([...start, modality])];
-                      });
-                    }}
-                    disabled={busy}
-                  />
-                  <span className="text-control">{modality}</span>
-                </label>
-              ))}
-            </div>
-            {modalities.length === 0 && (
-              // No box ticked is a real state — undeclared — not an empty model. Say what is
-              // being followed instead, or the blank row reads as "this model accepts nothing".
-              <span className="muted text-caption">
-                {t("models.settingsModalitiesInherit", {
-                  modalities: inheritedModalities || t("models.settingsModalitiesUnknown"),
-                })}
-              </span>
-            )}
-          </div>
+          <ModalityField inherited={row.inputModalities} modalities={modalities} onChange={setModalities} disabled={busy} />
 
           <div className="text-label models-field">
             {t("models.customFieldReasoning")}
@@ -428,15 +441,15 @@ export default function ModelSettingsDialog({ row, apiBase, onRefresh, onFeedbac
             type="button"
             className="btn btn-ghost"
             title={t("models.settingsRestoreHint")}
-            disabled={busy || terminal}
+            disabled={held || terminal}
             onClick={() => void restore()}
           >
             {t("models.settingsRestore")}
           </button>
-          <button type="button" className="btn btn-ghost" onClick={requestClose} disabled={busy}>
+          <button type="button" className="btn btn-ghost" onClick={requestClose} disabled={held}>
             {t("common.cancel")}
           </button>
-          <button type="submit" className="btn btn-primary" disabled={busy || terminal}>
+          <button type="submit" className="btn btn-primary" disabled={held || terminal}>
             {busy ? t("models.customSaving") : t("models.customApply")}
           </button>
         </div>

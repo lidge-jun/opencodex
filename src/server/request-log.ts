@@ -19,6 +19,8 @@ export {
 import { randomBytes } from "node:crypto";
 import type { ClaudeClassifierStage } from "../claude/classifier-routing";
 import { isKnownClassifierStage } from "../usage/log-normalize";
+import { persistentVerificationField, type PersistentVerification } from "../usage/persistent-verification";
+import { requestEvidenceFields, withKnownEvidence } from "./request-log-evidence";
 import { finalizeSessionInspectorLog } from "../session-inspector/request-log-hook";
 import { clientNameField, normalizeRecordedClient, type UsageClient } from "../usage/client";
 import { daybreakProgramFields, observeDaybreakProgram, type DaybreakProgramFields } from "../usage/daybreak-program";
@@ -330,6 +332,7 @@ export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorD
   jevDecision?: PersistedJevDecisionV1;
   /** Opt-in shadow evidence, normalized again at the logging boundary. */
   claudeCompatibility?: PersistedClaudeCompatibilityLog;
+  persistentVerification?: PersistentVerification;
   sessionInspectorTurnId?: string;
 }
 
@@ -465,6 +468,7 @@ export interface RequestLogEntry extends DaybreakProgramFields, UpstreamErrorDia
   jevDecision?: PersistedJevDecisionV1;
   /** Closed Claude protocol codes; no request or header values. */
   claudeCompatibility?: PersistedClaudeCompatibilityLog;
+  persistentVerification?: PersistentVerification;
   /**
    * How far this request got and why it failed, in the shared stage and cause vocabulary
    * (#2366). Derived once at the single finalization seam and carried on the row so the
@@ -551,8 +555,6 @@ export function requestLogEntryFromPersistedUsage(entry: PersistedUsageEntry): R
   const terminalStatus = asTerminalStatus(entry.terminalStatus);
   const closeReason = asCloseReason(entry.closeReason);
   const routeDecision = normalizeRouteDecisionTraceForLog(entry.routeDecision);
-  const jevDecision = normalizePersistedJevDecision(entry.jevDecision);
-  const claudeCompatibility = normalizeClaudeCompatibilityUsageLog(entry.claudeCompatibility);
   const spend = normalizeRequestSpend(entry.spend);
   const protocolTrace = parseProtocolTraceV1(entry.protocolTrace);
   // projectErrorDetail bounds the tier fields (top-level and per attempt) itself, so this stays safe
@@ -620,8 +622,7 @@ export function requestLogEntryFromPersistedUsage(entry: PersistedUsageEntry): R
     ...(isKnownTransportPhase(entry.transportPhase) ? { transportPhase: entry.transportPhase } : {}),
     ...(isKnownTerminalSource(entry.terminalSource) ? { terminalSource: entry.terminalSource } : {}),
     ...(routeDecision ? { routeDecision } : {}),
-    ...(jevDecision ? { jevDecision } : {}),
-    ...(claudeCompatibility ? { claudeCompatibility } : {}),
+    ...requestEvidenceFields(entry),
     ...(entry.conversationStateScrub === "account-change"
       ? { conversationStateScrub: "account-change" }
       : {}),
@@ -717,9 +718,7 @@ export function addRequestLog(entry: RequestLogEntry) {
     entry = { ...entry, ...errorDetailFor(entry), client, ...(attemptNormalizationDropped ? { attemptNormalizationDropped: true } : {}) };
   }
   entry = projectErrorDetail(entry);
-  if (Object.hasOwn(entry, "classifierStage") && !isKnownClassifierStage(entry.classifierStage)) {
-    const { classifierStage: _dropped, ...rest } = entry; entry = rest;
-  }
+  entry = withKnownEvidence(entry);
   // Same rule as the disk projection below, so /api/logs cannot keep a name usage.jsonl drops.
   const clientName = clientNameField(entry.clientName).clientName;
   if (entry.clientName !== clientName) { const { clientName: _dropped, ...rest } = entry; entry = clientName ? { ...rest, clientName } : rest; }
@@ -774,9 +773,8 @@ export function addRequestLog(entry: RequestLogEntry) {
     try { observer(entry); } catch { /* test observation must never fail request logging */ }
   }
   try {
-    // Failure diagnostics survive the 200-entry ring buffer by riding the persisted
-    // usage entry (devlog/_plan/260716_claudecode_hardening/030). Success rows stay
-    // in their existing shape; the >=400 gate deliberately includes 499 client-cancels.
+    // Kept with the usage entry, so that failures outlive the 200-entry ring buffer. The >=400 gate deliberately
+    // includes 499 client cancels.
     const failureDiagnostics = entry.status >= 400 || (entry.terminalStatus && entry.terminalStatus !== "completed")
       ? {
         ...(entry.errorCode ? { errorCode: entry.errorCode } : {}),
@@ -796,9 +794,8 @@ export function addRequestLog(entry: RequestLogEntry) {
       model: entry.model,
       client: entry.client ?? "unknown", ...clientNameField(entry.clientName),
       ...(isKnownUsageSurface(entry.surface) ? { surface: entry.surface } : {}),
-      // This function REBUILDS the persisted row field by field rather than
-      // spreading it, so a field missing here reaches /api/logs and never
-      // reaches usage.jsonl — which is where the per-key rollup reads from.
+      // This rebuilds the row field by field. A field missing here reaches /api/logs and never usage.jsonl,
+      // which the per-key rollup and the failure projection read.
       ...(entry.apiKeyId ? { apiKeyId: entry.apiKeyId } : {}), ...(isKnownAdmissionKind(entry.admissionKind) ? { admissionKind: entry.admissionKind } : {}), ...routedProviderField(entry),
       ...(isKnownInboundProtocol(entry.inboundProtocol) ? { inboundProtocol: entry.inboundProtocol } : {}), ...linkLogField(entry.link), ...requestBodyField(entry.requestBody), ...clientDeliveryField(entry.clientDelivery),
       ...(isCodexUsageAccountLogLabel(entry.accountLogLabel)
@@ -850,13 +847,11 @@ export function addRequestLog(entry: RequestLogEntry) {
       ...(isKnownTransportPhase(entry.transportPhase) ? { transportPhase: entry.transportPhase } : {}),
       ...(isKnownTerminalSource(entry.terminalSource) ? { terminalSource: entry.terminalSource } : {}),
       ...failureDiagnostics,
-      // Rebuilt explicitly, like every other field here: this function does not spread the
-      // entry, so a pair omitted at this line would reach /api/logs and never reach
-      // usage.jsonl, which is the surface the derived failure projection reads.
       ...normalizeRequestFailureAttribution(entry),
       ...(entry.routeDecision ? { routeDecision: entry.routeDecision } : {}),
       ...(entry.jevDecision ? { jevDecision: entry.jevDecision } : {}),
       ...(entry.claudeCompatibility ? { claudeCompatibility: entry.claudeCompatibility } : {}),
+      ...persistentVerificationField(entry.persistentVerification),
       ...(entry.protocolTrace ? { protocolTrace: entry.protocolTrace } : {}),
       ...(entry.conversationStateScrub === "account-change"
         ? { conversationStateScrub: "account-change" }
@@ -906,7 +901,7 @@ export function recordAttemptRequestedEffort(logCtx: RequestLogContext): void {
 }
 
 const reasoningStringFields = new Set([
-  "reasoning_effort", "reasoning.effort", "thinking.type", "configuration_update", "thinkingLevel", "model", "effort",
+  "reasoning_effort", "reasoning.effort", "output_config.effort", "thinking.type", "configuration_update", "thinkingLevel", "model", "effort",
 ]);
 
 /** Copy the adapter's exact outbound reasoning parameter into the durable request log. */
@@ -1381,22 +1376,12 @@ function writeFinalRequestLog(
     ...(logCtx.cacheDiagnosticDraft ? { draft: logCtx.cacheDiagnosticDraft } : {}),
   });
   finalizeSessionInspectorLog(logCtx, { isCombo, status: effectiveStatus, durationMs, usage: loggedUsage });
-  // Provider cache affinity: this is the one seam every request passes exactly
-  // once with its terminal status, the credential that ultimately served (the
-  // entry id captured beside the account label at each stamp, rotations
-  // included), and cache usage already normalized from whichever adapter
-  // answered. A success binds or refreshes the conversation on that
-  // credential; a quota/auth terminal releases it so the next request is
-  // placed fresh instead of re-offered a credential that just refused.
+  // The one seam that sees each request once with its terminal status and the credential that served it. Success
+  // binds the conversation to that credential. A quota or auth terminal releases it.
   finalizeProviderCacheAffinity(logCtx, effectiveStatus, logCtx.usage ?? loggedUsage);
-  // Sanitize at the logging layer, not only at the one call site that populates this today.
-  // The value originates in an upstream-supplied model id, so an unsanitized newline would
-  // let a single field forge a record boundary in any line-oriented log viewer. Doing it here
-  // means a future caller cannot reintroduce the hole by forgetting to sanitize first, and
-  // the in-memory /api/logs row matches what usage.jsonl already stores.
+  // The value comes from an upstream-supplied model id. A newline in it would forge a record boundary in a
+  // line-oriented log viewer, so it is sanitized here, where no caller can forget it.
   const shadowCallRewrittenFrom = sanitizeLogMetadataString(logCtx.shadowCallRewrittenFrom);
-  const claudeCompatibility = normalizeClaudeCompatibilityUsageLog(logCtx.claudeCompatibility);
-  const jevDecision = normalizePersistedJevDecision(logCtx.jevDecision);
   // Keyed by the live attempt objects, not the detached copies above.
   const protocolTrace = protocolTraceForRequest(logCtx, logCtx.attempts);
   // Projected before any writer (an injected one too): the row keeps only proxy-owned error facts.
@@ -1470,8 +1455,7 @@ function writeFinalRequestLog(
     ...(logCtx.transportPhase ? { transportPhase: logCtx.transportPhase } : {}),
     ...(logCtx.terminalSource ? { terminalSource: logCtx.terminalSource } : {}),
     ...(logCtx.routeDecision ? { routeDecision: logCtx.routeDecision } : {}),
-    ...(jevDecision ? { jevDecision } : {}),
-    ...(claudeCompatibility ? { claudeCompatibility } : {}),
+    ...requestEvidenceFields(logCtx),
     ...(protocolTrace ? { protocolTrace } : {}),
     ...attribution,
   }));

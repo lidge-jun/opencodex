@@ -12,7 +12,19 @@ const oauthExpanded = new WeakSet<TransientSendBudget>();
 const ingressPolicies = new WeakMap<TransientSendBudget, {
   maxTotalModelSends: number;
   baseSendAllowance: number;
+  finalRecoveryAllowance: number;
 }>();
+
+/** A pinned turn forbids every recovery, so its fourth send can only be the verdict on a text revision. This
+ * reassigns the unused slot. It never raises the total or touches a caller's own, derived or used-up policy. */
+export function useRemainingReviewSlot(budget: RequestExecutionBudget | undefined): void {
+  if (!budget || budget.used !== 3 || budget.explicitSendCeiling !== undefined) return;
+  const policy = ingressPolicies.get(budget);
+  if (!policy || policy.baseSendAllowance !== 3 || policy.finalRecoveryAllowance !== 1
+    || policy.maxTotalModelSends !== 4) return;
+  policy.finalRecoveryAllowance = 0;
+  policy.baseSendAllowance = 4;
+}
 
 /**
  * The one construction of an ingress-owned send budget: the default guarded policy, no logical

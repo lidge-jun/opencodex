@@ -1,5 +1,5 @@
 import type { TranslatorBudget } from "../lib/translator-budget";
-import { anthropicProgressItems } from "../responses/anthropic-progress";
+import { anthropicProgressItems, encodeAnthropicReasoning } from "../responses/anthropic-progress";
 import { escapeMemoryCitationMentions, stripCitationMarkers } from "../responses/citation-markers";
 import { encodeCompactionSummary } from "../responses/compaction";
 import { encodeReasoningEnvelope, type ReasoningEnvelope } from "../responses/reasoning-envelope";
@@ -84,7 +84,7 @@ export class JsonOutput {
     if (this.batchRedacted.length > 0) envelope.red = this.batchRedacted;
     const hidden = this.options.hideThinkingSummary === true;
     if (hidden && summaryText && (envelope.sig || envelope.red)) envelope.txt = summaryText;
-    const encrypted = envelope.sig || envelope.red || envelope.txt ? encodeReasoningEnvelope(envelope, this.budget) : undefined;
+    const encrypted = envelope.sig || envelope.red || envelope.txt ? encodeAnthropicReasoning(envelope, this.budget, this.options.replayCacheScope, summaryText) : undefined;
     const sourceBytes = this.currentSummaryReasoning.bytes + this.batchSignatureBytes + this.batchRedactedBytes;
     this.batchSignature = undefined;
     this.batchSignatureAfter = undefined;
@@ -144,7 +144,7 @@ export class JsonOutput {
       this.rawReasoningForNextToolCall = "";
       this.flushContent();
       this.tools.flush();
-      for (const item of anthropicProgressItems(e.text, e.anthropicThinkingSignature, this.budget, this.options.escapeMemoryCitationTags !== false)) {
+      for (const item of anthropicProgressItems(e.text, e.anthropicThinkingSignature, this.budget, this.options.escapeMemoryCitationTags !== false, this.options.replayCacheScope)) {
         this.ledger.pushOutput(item as OutputItem);
       }
       return;

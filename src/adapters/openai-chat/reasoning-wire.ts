@@ -219,8 +219,7 @@ export function applyExplicitChatReasoningWirePolicy(options: {
   return applyGatewayObjectReasoning(nativeOpenAI, wireEffort, resolvedThinkingEnabled, body);
 }
 
-function thinkingBudgetForEffort(parsed: OcxParsedRequest, reasoningEffort: string, maxOutputTokens?: number): number | undefined {
-  if (parsed.options.reasoning === "minimal") return 0;
+export function thinkingBudgetForEffort(reasoningEffort: string, maxOutputTokens?: number): number | undefined {
   const maxBudget = maxOutputTokens ?? 32768;
   const fractions: Record<string, number> = { low: 0.20, medium: 0.50, high: 0.75, xhigh: 0.90, max: 1.0 };
   const fraction = Object.hasOwn(fractions, reasoningEffort)
@@ -259,7 +258,7 @@ export function applyChatReasoningToBody(options: {
   if (explicitReasoning.handled) return explicitReasoning.reasoningLog;
   if (reasoningEffort === undefined) return fallbackReasoningLogForNewLevel(requestedEffort, body);
   if (modelInList(provider.thinkingBudgetModels, parsed.modelId)) {
-    const budget = thinkingBudgetForEffort(parsed, reasoningEffort, maxTokens);
+    const budget = parsed.options.reasoning === "minimal" ? 0 : thinkingBudgetForEffort(reasoningEffort, maxTokens);
     if (budget === undefined) return fallbackReasoningLogForNewLevel(requestedEffort, body);
     body.thinking_budget = budget;
     return {

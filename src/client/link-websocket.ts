@@ -6,6 +6,7 @@ import { linkAuthNegotiation } from "./link-auth-negotiation";
 import { upgradeRequiredResponse } from "./link-ingress";
 import { relayAuthenticationFailed, forwardLinkUpgradeHeaders, type LinkAdmissionResult, type LinkTunnelGate } from "./link-relay";
 import { CODEX_WS_MAX_MESSAGE_HEADER, LINK_CHILD_WS_LIMITS, linkWebsocketChildReady, type LinkChildWebsocketLimits } from "./link-websocket-limits";
+import { needsPersistentHome } from "./link-persistent";
 import { linkWebsocketAdvertisement } from "./link-ws-advertisement";
 import { encodeClientClose, encodeClientPong, encodeClientText, isWireCloseCode, LinkWsFrameReader, LinkWsProtocolError, type LinkWsFrameEvent } from "./link-ws-framer";
 import { openLinkWebsocket, type LinkWebsocketSetupFailure } from "./link-ws-transport";
@@ -159,6 +160,7 @@ export class HomeLeg {
     private readonly onReleased: () => void,
     private readonly onPause?: (paused: boolean) => void,
     private readonly onBytes?: (direction: "fromCodex" | "toCodex", bytes: number) => void,
+    private readonly persistent = false,
   ) {
     this.reader = new LinkWsFrameReader({ maxMessageBytes: limits.homeMessageBytes, maxFragments: limits.maxFragments });
     socket.pause();
@@ -275,6 +277,10 @@ export class HomeLeg {
     if (typeof message !== "string") { this.closeBoth(1003, "binary messages are not relayed", 1003, "binary"); return; }
     const bytes = Buffer.byteLength(message);
     this.onBytes?.("fromCodex", bytes);
+    if (!this.persistent && needsPersistentHome(message)) {
+      this.closeBoth(1008, "Update Home and sync for OpenCodex Persistent", 1008, "protocol");
+      return;
+    }
     // One unflushed message at most: Bun cannot pause delivery, so a second one while the first is still
     // queued toward the Home is an overload, never a buffer that grows.
     if (this.socket.writableLength > 0) { this.closeBoth(1013, "link websocket overloaded", 1001, "overload"); return; }
@@ -536,7 +542,7 @@ export function createLinkWebsocketRelay(deps: LinkWebsocketRelayDeps = {}) {
             release();
             try { deps.onReleased?.(); } catch { /* a test seam never alters the relay */ }
           },
-          deps.onDownlinkPause, countBytes);
+          deps.onDownlinkPause, countBytes, setup.persistent);
         legs.add(leg);
         settingUp -= 1;
         openSockets += 1;

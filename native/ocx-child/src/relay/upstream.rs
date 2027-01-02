@@ -1,7 +1,7 @@
 use super::{
     AUTH_TIMEOUT, CANCELLABLE_CONNECT_TIMEOUT, CancelSlot, DeadlineStream, FETCH_DEADLINE,
     FETCH_READ_TIMEOUT, PARITY_DEADLINE, PEER_FEATURES, RelayCredentials, RequestLimits,
-    UpstreamError, capabilities, write_all_before,
+    UpstreamError, capabilities, persistent, write_all_before,
 };
 use crate::OCX_PROTOCOL_COMPAT_VERSION;
 use crate::http_wire::{
@@ -27,6 +27,15 @@ pub struct AuthenticatedUpstream {
     pub link_ws_on: bool,
     /// Locally supported mechanism eligible after the mandatory v2 proof.
     pub negotiated_auth: &'static str,
+    /// Verified for this connection only, never learned from a probe or another request.
+    pub(crate) persistent: bool,
+}
+
+/// What the data request is for, which decides the features its preflight asks for.
+pub(super) enum DataRoute {
+    Other,
+    Catalog,
+    Responses { watch: bool },
 }
 
 fn url_encode_component(s: &str) -> String {
@@ -56,6 +65,7 @@ pub fn open_authenticated_upstream(
             deadline: None,
             cancel: None,
         },
+        DataRoute::Other,
     )
 }
 
@@ -66,14 +76,16 @@ pub(crate) fn open_link_ws_upstream(
     creds: &RelayCredentials,
     limits: RequestLimits<'_>,
 ) -> Result<AuthenticatedUpstream, UpstreamError> {
-    open_authenticated_upstream_with(tunnel_port, creds, false, limits)
+    let route = DataRoute::Responses { watch: false };
+    open_authenticated_upstream_with(tunnel_port, creds, false, limits, route)
 }
 
-fn open_authenticated_upstream_with(
+pub(super) fn open_authenticated_upstream_with(
     tunnel_port: u16,
     creds: &RelayCredentials,
     probe_only: bool,
     limits: RequestLimits<'_>,
+    route: DataRoute,
 ) -> Result<AuthenticatedUpstream, UpstreamError> {
     let attempt = capabilities::Attempt::new(&creds.link_id);
     let addr = SocketAddr::from(([127, 0, 0, 1], tunnel_port));
@@ -113,6 +125,15 @@ fn open_authenticated_upstream_with(
     );
     if probe_only {
         preflight.push_str(&format!("{LINK_RELAY_PROBE_HEADER}: 1\r\n"));
+    }
+    if !matches!(route, DataRoute::Other) {
+        preflight.push_str("x-opencodex-link-persistent: 1\r\n");
+    }
+    if matches!(
+        route,
+        DataRoute::Catalog | DataRoute::Responses { watch: true }
+    ) {
+        preflight.push_str("x-opencodex-link-response-cancel: 1\r\n");
     }
     crate::acp_quota::append_preflight(&mut preflight, creds, &challenge.nonce);
     preflight.push_str("\r\n");
@@ -162,6 +183,8 @@ fn open_authenticated_upstream_with(
     Ok(AuthenticatedUpstream {
         reader,
         writer,
+        persistent: !matches!(route, DataRoute::Other)
+            && persistent::confirmed(&resp.headers, creds, &challenge.nonce),
         nonce: challenge.nonce,
         connection_generation: verified_gen,
         link_ws_on,
@@ -253,7 +276,13 @@ fn fetch_home_inner(
     max_bytes: u64,
     limits: RequestLimits<'_>,
 ) -> Result<(HttpResponseHead, Vec<u8>, Option<String>), UpstreamError> {
-    let mut upstream = open_authenticated_upstream_with(tunnel_port, creds, false, limits)?;
+    let catalog = target == "/v1/catalog";
+    let route = if catalog {
+        DataRoute::Catalog
+    } else {
+        DataRoute::Other
+    };
+    let mut upstream = open_authenticated_upstream_with(tunnel_port, creds, false, limits, route)?;
     upstream.reader.get_mut().per_read = FETCH_READ_TIMEOUT;
     let _ = upstream
         .writer
@@ -304,6 +333,12 @@ fn fetch_home_inner(
             UpstreamError::BadUpstreamResponse(format!("body read failed: {e}"))
         }
     })?;
+    // Only this bounded lifecycle download is projected. The streaming relay stays byte-transparent.
+    let resp_body = if catalog && resp_head.status == 200 && !upstream.persistent {
+        persistent::without_proxy_offers(resp_body)?
+    } else {
+        resp_body
+    };
     Ok((resp_head, resp_body, upstream.connection_generation))
 }
 

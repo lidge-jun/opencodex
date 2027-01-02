@@ -801,6 +801,32 @@ can still fail when a recorded session has no surviving rollout file.
 | `GET, PUT /api/selected-models` | Read provider allowlists and availability, or replace one allowlist. An empty `models` array clears it | 400 missing provider/body, or `models` is not an array of model ids; 404 unknown provider; PUT 409 `initial_model_selection_pending` |
 | `GET, PUT /api/model-presets` | Read preset summaries or choose preset/all/custom mode | 400 invalid mode or unsupported preset; 404 unknown provider; PUT 409 `initial_model_selection_pending` |
 | `PUT /api/model-settings` | Edit one routed model's capability axes in place | 400 missing provider/modelId, unknown or native/combo provider, malformed field, unknown field, non-exact model id, or an invalid default effort for the resulting ladder; 500 when the config could not be saved (live config left unchanged) |
+| `GET, PUT /api/provider-persistent` | Read or change [OpenCodex Persistent](/guides/codex-app-models/#opencodex-persistent) for one model | 400 `invalid_request`, or `unavailable` with a `reason`; 403 `runtime_role_client`; 404 `unknown_model`; 409 `changed` or `config_not_loaded` |
+
+`GET /api/provider-persistent?provider=...&model=...` returns the state, the efforts with any reason
+that makes one unavailable, the destination the mode would be allowed for, and an opaque `revision`.
+`limits` holds `maxContinuations`, `budgetSeconds` and `maxRequests`, each as
+`{ value, default, min, max }`.
+`destination.headers` says whether the provider has custom headers, without their names or values.
+`custom: true` appears when `config.json` holds other limits for this model. A changed setting keeps them
+and turning the mode off deletes them. `review: false` appears when a setting written by hand leaves
+out `completionReview`. Turning the mode off and on again adds it. The effort `default` sends no
+effort and is the only choice for a model without known levels. `declareLevels: true` means that
+declaring `reasoningEfforts` with `PUT /api/model-settings` would add choices. `auth: "none"` is a
+server without a key.
+
+A model whose connection or id does not support the mode answers 404. If its `GET /api/models` row
+has `persistentMode.ineligible`, that field says why, either `connection` or `model`. A supported model that a setting
+rules out answers 200 with `blocked`, for example `"no_tools"` when its `toolCalling` capability is `false`.
+A cap or a pin alone never sets `blocked`. Each effort it excludes carries the reason in `unavailable`.
+
+`PUT` takes `{ provider, model, enabled, effort, limits, revision }`, with `effort` and the optional `limits`
+only when enabling. A limit that is left out stays as it is, and `null` returns it to its default. A value
+outside its range answers 400. Turning the mode off resets all of them. The server stores the provider's current address, including a custom request path, authentication and
+headers as the allowed destination.
+If they or the stored setting changed after the read, it answers 409 `changed` and saves nothing.
+`config_not_loaded` means `config.json` was edited and the running proxy has not loaded the edit.
+A saved change includes `catalogRefresh`.
 
 `PUT /api/model-settings` takes `{ provider, modelId }` plus any of `contextWindow`,
 `inputModalities`, `responsesCustomTools`, `reasoningEfforts`, and `defaultReasoningEffort`. It writes the

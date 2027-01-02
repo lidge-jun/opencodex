@@ -5,6 +5,9 @@ Anthropic history rejected as bound to another conversation. The exact backtick-
 signature-validation phrase and the conversation-binding phrase must both be present.
 The request must contain a signature that the real Anthropic adapter would replay, or a
 nonempty redacted-thinking block. The adapter's existing signature predicate is shared.
+[Proxy-managed Persistent](../catalog-effort-clamp.md#proxy-managed-persistent-turns) and
+fixed turns retaining ordered Persistent history propagate a binding refusal without a
+signature-stripping retry. This applies to both HTTP and the initial stream error.
 
 `src/server/responses/adapter-dispatch.ts` checks a complete, bounded, display-safe HTTP 400
 error body; non-replayable responses remain terminal. `src/server/responses/adapter-delivery.ts`
@@ -36,8 +39,31 @@ keyless callers have a separate namespace. Anthropic records a successful recove
 TTL and a 256-payload digest cap. A merged set that cannot fit uses the existing blanket policy.
 The shared cache keeps [xAI veto evidence](../providers/xai-grok.md#reasoning-ciphertext-refusal) selective.
 `src/server/responses/core-replay.ts`
-binds a memo only for the current serving scope; a serving-identity change retains its independent
-blanket strip. No prefix hashes or local prefix validator participate in replay admission.
+binds a memo only for the current serving scope. Legacy unproven history retains the independent
+blanket strip on a serving-identity change. Rejection recovery does not infer permission from prefix hashes.
+
+## Messages block ownership
+
+A thread may include several Messages routes, even before [proxy-managed Persistent](../catalog-effort-clamp.md#proxy-managed-persistent-turns)
+is selected. The JSON and SSE bridges use `src/responses/anthropic-progress.ts` to put a proxy
+authentication tag inside each scoped `ocxr1:` carrier containing a signature or redaction.
+The tag covers the signed text, ordered opaque data, adjacent-item references, optional historical
+verification receipts, thread, caller namespace and the serving provider, destination,
+adapter, model and credential identity. Messages binds the effective API key transport
+and all resolved static header overrides to that identity. A gateway can select a workspace
+through a header even if the destination URL stays the same. Only private digests participate
+in replay. The send and tool-release guards recheck the transport during a Persistent stream.
+The tag uses the existing replay salt and durable route identity where available. A process-local
+identity cannot restore access after a restart. No owner identifiers travel in the tag.
+The original provider signature and redacted blocks remain unchanged.
+
+`src/responses/parser.ts` retains each proof until `src/server/responses/core-replay.ts` checks
+the final serving scope on every binding. An unverified carrier is omitted from signed replay.
+A return to a previously selected model can retain its own verified blocks from the first send.
+Visible assistant text, tool calls and results remain in order. Legacy untagged Messages ingress
+continues to work outside the proxy-managed history path. A live Persistent turn additionally
+requires its original owner and the exact admitted request prefix. Any loss of a current
+signed block stops that turn before another send. This check never authorizes recovery or retry.
 
 tests/responses/responses-anthropic-thinking-signature-recovery.test.ts exercises the actual
 Anthropic adapter with synthetic HTTP/SSE; tests/responses/responses-anthropic-thinking-recovery.test.ts

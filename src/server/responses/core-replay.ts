@@ -1,6 +1,7 @@
 import { bindAnthropicRejectionPolicy } from "../../adapters/anthropic-rejection-memo";
 import { decodeCompactionSummary, isCompactionItemType } from "../../responses/compaction";
 import { decodeReasoningEnvelope, isReasoningDisplayCopy, OCX_REASONING_PREFIX } from "../../responses/reasoning-envelope";
+import { bindAnthropicReplayHeaders } from "../../responses/anthropic-replay-binding";
 import {
   getReasoningReplayOpaqueBlobRejection,
   reasoningCiphertextFingerprint,
@@ -43,6 +44,8 @@ import { thoughtSignatureReplaySalt } from "../../responses/thought-signature-re
 import { randomUUID } from "node:crypto";
 import { requiresPlaintextReasoningReplay } from "../../adapters/openai-responses/passthrough";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
+import { bindAnthropicReplay, ownsWholeReplay } from "./anthropic-replay-ownership";
+import { stripNativeReasoningBlobs } from "./native-reasoning-strip";
 
 /**
  * Adapters whose continuation state must survive Codex's store:false requests.
@@ -165,6 +168,7 @@ export function bindRouteReasoningReplayScope(args: {
     parsed._reasoningReplayScope,
     replayIdentity,
   );
+  const accepted = bindAnthropicReplay(parsed, adapterName, provider);
   // Keep this sticky for the whole outbound request: a later auth/key rebind may compare equal
   // after the first mismatch, but it cannot make history minted by the prior route decodable.
   const identityChange = reasoningReplayServingIdentityChange(parsed._reasoningReplayScope);
@@ -178,8 +182,8 @@ export function bindRouteReasoningReplayScope(args: {
       && !identityChange.adapterChanged
       && (!identityChange.modelChanged || retention?.modelSwitch === true)
       && (!identityChange.credentialChanged || retention?.accountSwitch === true);
-    if (!mayRetainReasoning) parsed._stripReasoningEncryptedContent = true;
-    else if (parsed._stripReasoningEncryptedContent !== true) parsed._nativeReasoningRetainedAcrossRoute = true;
+    if (!mayRetainReasoning && !ownsWholeReplay(parsed, adapterName, accepted)) parsed._stripReasoningEncryptedContent = true;
+    if (mayRetainReasoning && parsed._stripReasoningEncryptedContent !== true) parsed._nativeReasoningRetainedAcrossRoute = true;
     // Only a different destination or credential makes the replayed item ids unresolvable; a
     // model change on the same store keeps them.
     if (reasoningReplayItemStoreChanged(parsed._reasoningReplayScope)) {
@@ -361,43 +365,6 @@ export function applyNativeCompactReasoningReplay(args: {
   return { body: parsed._rawBody as Record<string, unknown>, parsed, rejectionMemoApplied };
 }
 
-function stripNativeReasoningBlobs(parsed: OcxParsedRequest, rejected: (blob: string) => boolean): void {
-  const input = (parsed._rawBody as { input?: unknown } | undefined)?.input;
-  if (Array.isArray(input)) {
-    for (let i = 0; i < input.length; i++) {
-      const item = input[i];
-      if (item && typeof item === "object" && item.type === "reasoning" && typeof item.encrypted_content === "string"
-        && rejected(item.encrypted_content)) {
-        // Expansion owns the array but shares prefix items with resident response history.
-        // Filter this send without changing what a later continuation can replay.
-        const copy = { ...item };
-        if (isReasoningDisplayCopy(item, decodeReasoningEnvelope(item.encrypted_content))) {
-          rememberReasoningDisplayCopyForSend(copy);
-        }
-        delete copy.encrypted_content;
-        delete copy.id;
-        input[i] = copy;
-      }
-    }
-  }
-  for (const message of parsed.context.messages) {
-    if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
-    for (const part of message.content) {
-      if (part.type !== "thinking" || typeof part.signature !== "string") continue;
-      try {
-        const item: unknown = JSON.parse(part.signature);
-        if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-        const reasoning = item as Record<string, unknown>;
-        if (reasoning.type !== "reasoning" || typeof reasoning.encrypted_content !== "string"
-          || !rejected(reasoning.encrypted_content)) continue;
-        delete reasoning.encrypted_content;
-        delete reasoning.id;
-        part.signature = JSON.stringify(reasoning);
-        delete part.itemId;
-      } catch { /* A provider signature is not the parser's JSON carrier. */ }
-    }
-  }
-}
 
 export function nativeReasoningOwnerForRoute(args: {
   provider: OcxProviderConfig;
@@ -500,26 +467,22 @@ function routeReasoningReplayIdentity(args: {
     );
   }
   const providerDestinationIdentity = reasoningReplayDestinationIdentity(provider.baseUrl);
-  return credentialIdentity && providerDestinationIdentity
-    ? {
-        providerName,
-        providerDestinationIdentity,
-        providerDestinationDurableIdentity: durableReplayDestinationIdentity(provider.baseUrl),
-        adapterName,
-        modelId,
-        credentialIdentity,
-        ...(credentialDurableIdentity ? { credentialDurableIdentity } : {}),
-      }
-    : undefined;
+  if (!credentialIdentity || !providerDestinationIdentity) return;
+  const identity = {
+    providerName,
+    providerDestinationIdentity,
+    providerDestinationDurableIdentity: durableReplayDestinationIdentity(provider.baseUrl),
+    adapterName,
+    modelId,
+    credentialIdentity,
+    ...(credentialDurableIdentity ? { credentialDurableIdentity } : {}),
+  };
+  return adapterName === "anthropic" && provider.authMode !== "forward"
+    ? bindAnthropicReplayHeaders(identity, provider, durableSalt) : identity;
 }
 
 
-/**
- * Whether this exact route cannot satisfy its documented plaintext reasoning replay contract.
- *
- * A generic plaintext-preserving gateway is not made ineligible. Unknown serving provenance also
- * stays eligible; only a proven route mismatch may suppress a combo candidate.
- */
+/** Only a proven route mismatch may suppress a combo candidate. Unknown provenance stays eligible. */
 export function mandatoryResponsesReasoningReplayUnavailable(args: {
   body: unknown;
   clientThreadId: string | undefined;

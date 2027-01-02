@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import {
   DEFAULT_VISION_TIMEOUT_MS,
   MAX_VISION_TIMEOUT_MS,
@@ -149,6 +149,8 @@ export interface SyncResult {
   added: number;
   catalogPath: string | null;
   catalogExists: boolean;
+  refreshOutcome?: "committed" | "refused";
+  catalogRefreshPending?: boolean;
   cacheSynced: boolean;
   message: string;
   warning?: string;
@@ -156,6 +158,48 @@ export interface SyncResult {
   staleAppServerHint?: string;
   projectConfigWarnings?: ProjectCodexConfigWarning[];
 }
+
+const capSaves = new Map<string, symbol>();
+const pendingCaps = new Map<string, symbol>();
+const capListeners = new Set<() => void>();
+
+function subscribeCaps(listener: () => void) {
+  capListeners.add(listener);
+  return () => { capListeners.delete(listener); };
+}
+
+export function useCapWarning(apiBase: string, targetKey?: string) {
+  const key = JSON.stringify([apiBase, targetKey]);
+  const read = () => pendingCaps.get(key);
+  const current = useSyncExternalStore(subscribeCaps, read, read);
+  function update(change: symbol | undefined | ((previous: symbol | undefined) => symbol | undefined)) {
+    const previous = read();
+    const next = typeof change === "function" ? change(previous) : change;
+    if (previous === next) return;
+    if (next) pendingCaps.set(key, next);
+    else pendingCaps.delete(key);
+    for (const notify of capListeners) notify();
+  }
+  // A save can outlive its page. Only the newest save for this target can settle its warning.
+  function beginSave() {
+    const token = Symbol();
+    capSaves.set(key, token);
+    return (pending?: boolean) => {
+      if (capSaves.get(key) !== token) return false;
+      capSaves.delete(key);
+      if (pending !== undefined) update(pending ? token : undefined);
+      return true;
+    };
+  }
+  return [current, update, beginSave] as const;
+}
+
+export function afterOfferSync(current: symbol | undefined, started: symbol | undefined,
+  result: Pick<SyncResult, "refreshOutcome" | "catalogRefreshPending">) {
+  return current === started && result.refreshOutcome === "committed" && result.catalogRefreshPending === false
+    ? undefined : current;
+}
+
 interface ProjectCodexConfigWarning {
   path: string;
   code: string;

@@ -252,6 +252,18 @@ pub(super) fn pump<R: Read>(shared: &Arc<SocketShared>, from: Leg, mut source: R
                 FrameEvent::Text(text) => {
                     #[cfg(test)]
                     tests::maybe_panic(from);
+                    // The text is a whole message, so no part of a refused turn reaches the Home.
+                    if from == Leg::Codex
+                        && !shared.persistent
+                        && crate::relay::persistent::reject_ws(&text)
+                    {
+                        terminate(
+                            shared,
+                            CloseAction::Frame(1008, "provider_persistent_stopped".into()),
+                            CloseAction::Frame(1008, String::new()),
+                        );
+                        return;
+                    }
                     if write_frame(shared, to, 1, text.into_bytes(), Kind::Data).is_err() {
                         terminate(
                             shared,

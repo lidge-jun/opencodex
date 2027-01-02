@@ -1,7 +1,7 @@
 import { markProxyError } from "../lib/client-error-body";
 import type { AdapterEvent, OcxMessagePhase, OcxUsage } from "../types";
 import type { TranslatorBudget } from "../lib/translator-budget";
-import { decodeServerSentEvents } from "../lib/sse-decoder";
+import { responsesPayloads } from "./zed-responses-payloads";
 import { transferCompactionCiphertextLease } from "../responses/compaction";
 import { truncationReasonFor } from "../responses/truncated-stop-reason";
 import { unnamedToolCallEvent } from "./openai-chat/response-events";
@@ -91,6 +91,7 @@ function incompleteReason(payload: Record<string, unknown>): string {
 export async function* translateZedOpenAiStream(
   body: ReadableStream<Uint8Array> | null,
   budget: TranslatorBudget,
+  read: (body: ReadableStream<Uint8Array>, budget: TranslatorBudget) => AsyncIterable<Record<string, unknown>> = responsesPayloads,
 ): AsyncGenerator<AdapterEvent> {
   if (!body) {
     yield { type: "error", message: "Zed OpenAI response had no body" };
@@ -665,10 +666,7 @@ export async function* translateZedOpenAiStream(
   }
 
   try {
-    for await (const event of decodeServerSentEvents(body, { translatorBudget: budget })) {
-      let payload: unknown;
-      try { payload = JSON.parse(event.data); } catch { continue; }
-      if (!isRecord(payload)) continue;
+    for await (const payload of read(body, budget)) {
       yield* onPayload(payload);
       if (terminal) return;
     }

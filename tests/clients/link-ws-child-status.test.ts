@@ -94,6 +94,13 @@ describe("the Child's link WebSocket counters", () => {
       open: 0, settingUp: 0, upgrades: 1, fallbacks: { origin: 1 }, closes: { client: 1 }, fromCodexBytes: 5, toCodexBytes: 3,
     });
     expect(await status()).toEqual(plain);
+    const persistent = JSON.stringify({ type: "response.create", model: "lab/claude-opus-5-6", reasoning: { effort: "persistent" },
+      input: [{ role: "developer", content: [{ type: "input_text", text: "<persistent_mode>\nOpenCodex Persistent\n</persistent_mode>" }] }] });
+    const stopped = await CodexSocket.open(port);
+    stopped.ws.send(persistent);
+    expect((await stopped.closed()).code).toBe(1008);
+    expect(home.sockets.at(-1)!.frames.filter(frame => frame.type === "text")).toEqual([]);
+    expect((await status("?transport=1")).websocket).toMatchObject({ upgrades: 2, fromCodexBytes: 5 + persistent.length, toCodexBytes: 3 });
   });
 });
 

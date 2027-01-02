@@ -1,5 +1,13 @@
 # Anthropic progress updates
 
+For [proxy-managed Persistent](../catalog-effort-clamp.md#proxy-managed-persistent-turns),
+`src/adapters/anthropic-persistent.ts` validates the Messages request and holds tool events until a clear end.
+`src/adapters/anthropic-persistent-stream.ts` validates the streamed block sequence.
+The parser retains ordered progress text, signatures, redactions and tool batches through replay.
+A missing signature or incomplete batch stops the turn before any partial tool can run.
+The commentary carrier shares the [per-block ownership check](../transports/anthropic-thinking-recovery.md#messages-block-ownership)
+with ordinary signed thinking. The tag stays inside the client envelope.
+
 `src/adapters/anthropic.ts` selects `thinking: {type: "adaptive", display: "updates"}` with
 `thinking-display-updates-2026-08-18` by default only for Opus 5.5 and later on `api.anthropic.com`, for key and OAuth sends.
 An explicit request `reasoning.summary` of `concise` or `detailed` selects

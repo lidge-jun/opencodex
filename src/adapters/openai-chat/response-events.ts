@@ -4,20 +4,40 @@ import type { AdapterEvent, OcxProviderConfig, OcxUsage } from "../../types";
 import { createInlineThinkContentSplitter } from "../inline-think-tags";
 import { isTruncatedStopReason } from "../../responses/truncated-stop-reason";
 
-export function nextChatFinish(previous: string | undefined, next: string, summary: boolean): string {
-  return summary && previous && isTruncatedStopReason(previous) ? previous : next;
-}
+export const TRUNCATED_FINISH: ReadonlySet<string> = new Set(["length", "max_tokens", "model_length"]);
 
-export function chatToolAttempt(finishReason: unknown, message?: Record<string, unknown>): boolean {
-  return message?.function_call != null || finishReason === "tool_calls" || finishReason === "function_call";
-}
+export class ChatFinish {
+  private reason?: string;
+  private attemptedTool = false;
 
-export function stopReasonFor(finishReason: unknown, summary: boolean, attemptedTool: boolean) {
-  if (finishReason === "length") return "max_tokens";
-  if (finishReason === "content_filter") return "content_filter";
-  if (summary && typeof finishReason === "string" && isTruncatedStopReason(finishReason)) return finishReason;
-  if (summary && attemptedTool) return "tool_use";
-  return undefined;
+  constructor(private readonly summary: boolean, private readonly managed = false) {}
+
+  get confirmed(): boolean { return this.reason !== undefined; }
+
+  observe(next: unknown, delta?: Record<string, unknown>): void {
+    if (this.summary) {
+      this.attemptedTool ||= delta?.function_call != null || next === "tool_calls" || next === "function_call";
+      if (isTruncatedStopReason(this.reason)) return;
+    }
+    if (this.managed && this.reason && (TRUNCATED_FINISH.has(this.reason) || this.reason === "content_filter")) return;
+    if (typeof next === "string" && next) this.reason = next;
+    else if (this.managed && delta && (Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0
+      || (typeof delta.content === "string" ? delta.content.trim().length > 0 : Array.isArray(delta.content) && delta.content.length > 0))) {
+      this.reason = undefined;
+    }
+  }
+
+  private stopReason(): string | undefined {
+    if (this.summary && isTruncatedStopReason(this.reason)) return this.reason === "length" ? "max_tokens" : this.reason;
+    if (this.attemptedTool) return "tool_use";
+    if (this.managed || this.reason === "content_filter") return this.reason;
+    return this.reason === "length" ? "max_tokens" : undefined;
+  }
+
+  done(usage: OcxUsage | undefined): AdapterEvent {
+    const stopReason = this.stopReason();
+    return { type: "done", usage, ...(stopReason ? { stopReason } : {}) };
+  }
 }
 
 export function reasoningTextFrom(record: Record<string, unknown>): string | undefined {

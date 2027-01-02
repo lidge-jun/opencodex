@@ -1,4 +1,4 @@
-import { modelCapabilitySourceResolver, type ModelCapabilitySourceFields } from "./model-capability-sources";
+import { modelCapabilitySourceResolver, storedInputModalities, type ModelCapabilitySourceFields } from "./model-capability-sources";
 import type { CatalogModel } from "../../codex/catalog";
 import { antigravityFamilyDisabled } from "../../providers/antigravity-effort-families";
 import { expireModelCache, getProviderDiscoveryStatus, observeModelCacheRevision } from "../../codex/model-cache";
@@ -58,6 +58,7 @@ import { preservesPhysicalComboProvider } from "../../combos/identifiers";
 import { knownModelIdsForProvider, routeConcreteModel, routedCatalogAuthority } from "../../router";
 import { isKimiCodingCatalogProvider } from "../../providers/kimi-catalog-authority";
 import { modelRowPrice, type ModelRowPrice } from "./model-row-price";
+import { persistentModeSummaries, type PersistentModeField } from "./provider-persistent-state";
 
 /** Admit one manual discovery without joining work started by any caller. */
 export async function refreshProviderDiscovery(config: OcxConfig, name: string) {
@@ -99,7 +100,7 @@ export async function refreshProviderDiscovery(config: OcxConfig, name: string) 
   });
 }
 
-export type ManagementModelRow = Partial<CatalogModel> & {
+export type ManagementModelRow = Partial<CatalogModel> & PersistentModeField & {
   provider: string;
   id: string;
   namespaced: string;
@@ -297,11 +298,8 @@ export function inheritedModelDefaultReasoningEffort(config: OcxConfig, provider
   );
 }
 
-/**
- * The exact row list `/api/models` returns. Extracted so `/api/client-config` exports the
- * models the GUI's Models tab shows — including this function's `disabled` computation,
- * which the export core (src/clients/config-export.ts) deliberately does not perform.
- */
+/** The exact rows `/api/models` returns, so that `/api/client-config` exports what the Models tab shows. The export
+ * core (src/clients/config-export.ts) deliberately leaves the `disabled` computation to this function. */
 export async function listManagementModelRows(
   config: OcxConfig,
   options: {
@@ -366,10 +364,8 @@ export async function listManagementModelRows(
       ...(row.autoCompactTokenLimit !== undefined
         ? { autoCompactTokenLimit: row.autoCompactTokenLimit }
         : {}),
-      // The pinned default above IS the declared default for a native row — no heuristic
-      // touches it — so the authoritative projection carries it verbatim and exists even
-      // when empty, which is what tells an export consumer "absence means no default"
-      // rather than "fall back to the row".
+      // The pinned default IS the declared default of a native row. The object exists even when empty, so that an
+      // absent default means none and never "fall back to the row".
       exportMetadata: {
         ...(defaultReasoningEffort !== undefined ? { defaultReasoningEffort } : {}),
       },
@@ -391,18 +387,13 @@ export async function listManagementModelRows(
       // set (including an explicit empty "no reasoning" ladder), not what the provider row
       // happens to advertise today.
       ...(Array.isArray(cm.reasoningEfforts) ? { reasoningEfforts: [...cm.reasoningEfforts] } : {}),
-      // The stored default rides along so a client reloading /api/models can restore the
-      // full edit state; the GUI has no default-effort control today, but dropping it here
-      // would make any future PUT-based edit lose it silently.
+      // Rides along so that a client reloading /api/models does not lose it on its next full edit.
       ...(cm.defaultReasoningEffort ? { defaultReasoningEffort: cm.defaultReasoningEffort } : {}),
     };
   });
   const publicModels = uniqueCatalogModelsForPublicList(models);
-  // Custom rows below are REBUILT from config.customModels rather than spread from a
-  // CatalogModel, so every field gather computed for the same slug has to be carried across by
-  // hand. Without this a custom model whose provider is out of credit would be the one row on
-  // the page that never shows as inactive (#1711), because the gather-derived row it replaces
-  // is dropped by the slug dedup below.
+  // Custom rows are rebuilt from config, so every field gather computed for the slug is carried over by hand.
+  // Without it an out-of-credit custom model would never show as inactive (#1711).
   const quotaInactiveByNamespaced = new Map(
     publicModels
       .filter(model => model.quotaInactiveReason !== undefined)
@@ -422,19 +413,13 @@ export async function listManagementModelRows(
   const customNamespaced = new Set(visibleCustomModels.map(c => c.namespaced));
   const routedSlugs = publicModels.filter(m => m.provider !== "combo").map(m => routedSlug(m.provider, m.id));
   const catalogLadders = catalogModelEfforts([...new Set(routedSlugs)]);
-  // The gathered roster, keyed once by Codex-facing slug. A custom row looks itself up here —
-  // the gather materializes custom rows with the provider/native inheritance the catalog
-  // publishes, so this is the canonical resolved metadata the export must preserve, and no
-  // per-model fetch ever happens to obtain it.
+  // Keyed by Codex-facing slug. Gather already resolved the inheritance that a custom row's export must keep.
   const rosterByNamespaced = new Map(publicModels.map(model => [catalogModelSlug(model), model] as const));
   const customRowsWithExportMetadata = visibleCustomModels.map(model => {
     const catalogRow = rosterByNamespaced.get(model.namespaced);
-    // The gathered materialization's ladder is authoritative when it has one: it already
-    // folded the explicit override in and then applied the canonical bounds (the native
-    // clamp for a capability-backed id, learned refusals), so re-declaring the raw override
-    // here would undo a bound. Two raw values still win: the explicit empty ladder — "no
-    // rungs" is an operator statement no normalization may fill in, even against a stale
-    // gathered row — and any override with no gathered ladder behind it.
+    // The gathered ladder already holds the explicit override and the canonical bounds, so declaring the raw one
+    // again would undo a bound. Two raw values still win: an explicit empty ladder, which nothing may fill in,
+    // and an override without a gathered ladder behind it.
     const declaredEfforts = Array.isArray(model.reasoningEfforts) && model.reasoningEfforts.length === 0
       ? model.reasoningEfforts
       : catalogRow?.reasoningEfforts !== undefined
@@ -451,6 +436,7 @@ export async function listManagementModelRows(
     };
   });
   const capabilitySources = modelCapabilitySourceResolver(config);
+  const persistentModes = persistentModeSummaries(config);
   const dedupedRouted = publicModels.map((m): ManagementModelRow | null => {
     // Codex-facing slug (one "/", slug-codec); disabledModels compares tolerate both forms.
     const namespaced = catalogModelSlug(m);
@@ -468,16 +454,9 @@ export async function listManagementModelRows(
       ? effectiveModelDefaultReasoningEffort(config, m.provider, m.id, m.defaultReasoningEffort, reasoningEfforts)
       : undefined;
     const inputModalitiesDeclared = routed ? declaredModelInputModalities(config, m.provider, m.id) : undefined;
-    const savedProvider = routed ? config.providers[m.provider] : undefined;
-    const savedInputModalities = savedProvider
-      ? (savedProvider.modelCapabilities?.[m.id]?.inputModalities
-        ?? modelRecordValue(savedProvider.modelInputModalities, m.id))
-      : undefined;
-    const inputModalitiesManual = Array.isArray(savedInputModalities) && savedInputModalities.length > 0
-      ? savedInputModalities
-      : undefined;
     const contextWindowDeclared = routed ? config.providers[m.provider]?.modelContextWindows?.[m.id] : undefined;
     const reasoningOverridden = routed ? reasoningOverrideFor(config, m.provider, m.id, catalogLadders) : undefined;
+    const persistentMode = routed ? persistentModes(m.provider, m.id, reasoningEfforts) : undefined;
     return {
       ...m,
       ...displayName,
@@ -486,21 +465,17 @@ export async function listManagementModelRows(
         (!nativeAlias && stored === namespaced) || slugEquals(stored, m.provider, m.id)
       )),
       ...(contextCap !== undefined ? { contextCap, contextCapped: m.contextCapped === true } : {}),
-      // A routed row inherits nothing about reasoning or modalities from the row spread above:
-      // the catalog only carries what discovery reported, so the effective answers are resolved
-      // here, where the config and the registry are both in hand.
+      // The catalog carries only what discovery reported, so the effective answers are resolved here.
       ...(reasoningEfforts !== undefined ? { reasoningEfforts } : {}),
       ...(defaultReasoningEffort !== undefined ? { defaultReasoningEffort } : {}),
       ...(routed ? { reasoningOverridden } : {}),
-      ...(routed ? capabilitySources(m, { contextWindowDeclared, inputModalitiesDeclared: inputModalitiesManual, reasoningOverridden, reasoningEfforts }) : {}),
+      ...(persistentMode ? { persistentMode } : {}),
+      ...(routed ? capabilitySources(m, { contextWindowDeclared, inputModalitiesDeclared: storedInputModalities(config.providers[m.provider], m.id), reasoningOverridden, reasoningEfforts }) : {}),
       ...(inputModalitiesDeclared !== undefined ? { inputModalitiesDeclared } : {}),
       ...(contextWindowDeclared !== undefined ? { contextWindowDeclared } : {}),
-      // The authoritative export default is the GATHERED row's own declared default — never
-      // the picker value above, whose medium → low → first fallback invents a default no
-      // source declared. The object exists even when empty: its presence is what tells
-      // `toExportModel` and the CLI that an absent default means "no default", not "fall
-      // back to the row". A default outside the effective ladder is dropped for the same
-      // reason the settings route rejects one: the proxy would never send it.
+      // The GATHERED row's declared default, never the picker value above, whose fallback invents one. The object
+      // exists even when empty: an absent default means none. One outside the effective ladder is dropped,
+      // because the proxy would never send it.
       exportMetadata: {
         ...(m.defaultReasoningEffort !== undefined
           && (reasoningEfforts === undefined || reasoningEfforts.includes(m.defaultReasoningEffort))
@@ -550,10 +525,8 @@ export async function listManagementModelRows(
     const pending = initialModelSelectionPending(config.providers[row.provider]);
     const modelCosts = Object.hasOwn(config.providers, row.provider)
       ? config.providers[row.provider]?.modelCosts : undefined;
-    // Derived once here so the wire row carries the same booleans the export projection
-    // serializes; the CLI reads /api/models and cannot re-derive them without duplicating
-    // this policy. Custom rows read their effective view from `exportMetadata`; routed and
-    // native rows read their own evidence.
+    // Derived once: the CLI reads /api/models and cannot repeat this policy. Custom rows are read through
+    // `exportMetadata`, routed and native rows through their own evidence.
     const supportsTools = row.exportMetadata?.supportsTools
       ?? row.supportsTools
       ?? knownToolsSupport(row);

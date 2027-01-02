@@ -103,7 +103,9 @@ export class SseTerminal {
   }
 
   private error(event: Extract<AdapterEvent, { type: "error" }>) {
-    this.events.finish();
+    // A revoked grant keeps delivered items and must not flush held text or signatures.
+    if (event.discardPendingOutput) this.events.cancel();
+    else this.events.finish();
     const failure = adapterFailureFromEvent(event, this.state.options.proxyErrorContext);
     if (event.usage) this.state.options.onUsage?.(event.usage);
     return () => {

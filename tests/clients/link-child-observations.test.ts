@@ -65,7 +65,7 @@ describe("tolerant reader", () => {
     const full = observation({ pendingUpdateRecovery: { target: "2.100.0", since: "2026-11-11T00:00:00.000Z", until: "2026-11-11T01:00:00.000Z", desktopRequestId: "req-1" } });
     const stripped = withoutCarriedFields(full);
     expect(Object.keys(stripped).sort()).toEqual(Object.keys(full).filter(key => !(CARRIED_OBSERVATION_FIELDS as readonly string[]).includes(key)).sort());
-    expect([...CARRIED_OBSERVATION_FIELDS].sort()).toEqual(["autoUpdateAttempts", "catalogPulledAt", "catalogPulledEtag", "catalogSyncedEtag", "lastOperation", "pendingUpdateRecovery", "suppressedTarget"]);
+    expect([...CARRIED_OBSERVATION_FIELDS].sort()).toEqual(["autoUpdateAttempts", "catalogPulledAt", "catalogPulledEtag", "catalogPulledSourceEtag", "catalogSyncedEtag", "lastOperation", "pendingUpdateRecovery", "suppressedTarget"]);
     expect(parseChildObservations(file({ [A]: full })).children[A]).toEqual(full);
   });
 

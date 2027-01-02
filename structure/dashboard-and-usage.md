@@ -501,6 +501,9 @@ Cline journal Undo eligibility reads both native configuration files through the
 
 The existing dashboard file-client maps include Cline CLI and reuse its committed color mark. The export panel labels its download as a settings/catalog bundle; all locales explain that Undo restores both original files.
 
+For [proxy-managed Persistent](catalog-effort-clamp.md#proxy-managed-persistent-turns), log `requestedEffort: persistent`, the fixed `effectiveEffort` and the counters of every send, including withheld tools and private reviews. [Request accounting](transports/responses-spend.md) settles each send separately. Only the final worker's context reading reaches the client.
+`src/usage/persistent-verification.ts` projects `persistentVerification` into list, detail and disk rows with state, deterministic steps, calls, continuations and optional `reviews`. A `reviewed` judgment requires a review and no missing local checks. Never log tools, permissions or review text here.
+
 Native Chat applies qualifying effort ceilings independently of model pins; pin selection precedes the cap and only pins or cap rewrites enter wire mapping. The [catalog effort contract](catalog.md#ultra-reasoning-level) records the V1/compaction exemptions and caller-preservation boundary.
 Pool quota producers and account commands follow the [bounded raw-observation contract](providers/openai-accounts.md#bounded-pool-quota-observations), separate from the latest display snapshot and capacity estimates. The account history response can include a [low-confidence effective capacity estimate](providers/openai-accounts.md#observed-effective-token-capacity); usage normalization retains local-answer provenance so local responses cannot supply samples. Account quota surfaces use [safe probe diagnostics](transports/inventory.md#account-quota-failure-diagnostics) separately from quota validity, credential health and routing authority.
 

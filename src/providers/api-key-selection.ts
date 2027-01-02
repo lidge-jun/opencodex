@@ -5,6 +5,7 @@ import { publishAccountSelection } from "../lib/account-selection-events";
 import { rebaseAdoptedProvider } from "../config/live-reconcile";
 import { keepUnsavedEdits } from "../config/live-undo";
 import { clearModelCache } from "../codex/model-cache";
+import { persistentDestinationKey } from "../config/provider-persistent";
 import type { OcxConfig, OcxProviderConfig } from "../types";
 import type { ProviderApiKeySelection } from "../types/provider";
 import { routedProviderConfig } from "./routed-config";
@@ -176,7 +177,9 @@ export function commitProviderApiKeySelection<T>(
       return { changed: false, value: { status: "superseded", provider: structuredClone(provider) } };
     }
     const before = provider.apiKey;
+    const destination = provider.modelPersistent && persistentDestinationKey(provider);
     const result = mutation(provider);
+    if (provider.modelPersistent && persistentDestinationKey(provider) !== destination) delete provider.modelPersistent;
     const notify = result.selectionChanged === true || before !== provider.apiKey;
     if (notify) provider.apiKeySelectionRevision = randomUUID();
     delete provider._apiKeyAttempt;

@@ -106,7 +106,7 @@ export function prepareCandidateCatalog(
       clampCatalogModelsToObservedCodexSupport(
         mergedModels,
         sources.supported,
-        source.runtimeSupport.kind === "available" ? source.runtimeSupport.version : null,
+        source.runtimeSupport.version,
       );
     },
   });

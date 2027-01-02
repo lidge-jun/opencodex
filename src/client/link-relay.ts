@@ -10,7 +10,7 @@ import {
 } from "./hub-relay";
 import type { LinkDiagnosticRecord, LinkDiagnosticSink } from "../link/diagnostics";
 import { linkRouteAllowed, UPSTREAM_ACCOUNT_PATH } from "../link/routes";
-import { LINK_RELAY_AUTH_FAILED_CODE } from "../link/relay-auth";
+import { LINK_RELAY_AUTH_FAILED_CODE, LINK_RELAY_RESPONSE_CANCEL_HEADER, LINK_RELAY_PERSISTENT_HEADER, LINK_RELAY_PERSISTENT_PROOF_HEADER } from "../link/relay-auth";
 import { isLinkPort } from "../link/ports";
 import { resolveInboundBodyLimitBytes } from "../server/request-decompress";
 import type { LinkTrafficBook } from "../link/traffic";
@@ -144,7 +144,7 @@ const defaultClock: LinkRelayClock = {
   setTimeout: globalThis.setTimeout,
   clearTimeout: globalThis.clearTimeout,
 };
-const REQUEST_OMITTED_HEADERS = new Set(["content-length", "host"]);
+const REQUEST_OMITTED_HEADERS = new Set(["content-length", "host", LINK_RELAY_RESPONSE_CANCEL_HEADER, LINK_RELAY_PERSISTENT_HEADER, LINK_RELAY_PERSISTENT_PROOF_HEADER]);
 const RESPONSE_OMITTED_HEADERS = new Set(["content-encoding", "content-length"]);
 /**
  * Caller credentials never cross the tunnel. The Child's own ChatGPT or Anthropic credential

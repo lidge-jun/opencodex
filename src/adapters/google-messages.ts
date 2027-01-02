@@ -118,7 +118,7 @@ function geminiMediaProcessing(processing: string | undefined): string | undefin
 
 const GEMINI_EMPTY_PLACEHOLDER = "(empty)";
 const GEMINI_EMPTY_TOOL_OUTPUT_PLACEHOLDER = "(empty tool output)";
-const GEMINI_MISSING_TOOL_RESULT = "[missing tool_result for this tool_use in history]";
+export const GEMINI_MISSING_TOOL_RESULT = "[missing tool_result for this tool_use in history]";
 
 /** A Gemini text part, or undefined when the value cannot form a valid non-empty text block. */
 function geminiTextPart(text: unknown): { text: string } | undefined {

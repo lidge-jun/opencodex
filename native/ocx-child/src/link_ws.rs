@@ -363,6 +363,8 @@ enum Kind {
 pub(crate) struct SocketShared {
     codex: TcpStream,
     home: TcpStream,
+    /// Whether this socket's own preflight confirmed Persistent.
+    persistent: bool,
     closing: AtomicBool,
     /// Set under Codex's write lock once the local 101 is written: no frame reaches Codex before it.
     upgraded: AtomicBool,
@@ -505,6 +507,7 @@ fn open(
         let shared = Arc::new(SocketShared {
             codex: codex_clone,
             home: home_clone,
+            persistent: upstream.persistent,
             closing: AtomicBool::new(false),
             upgraded: AtomicBool::new(false),
             codex_write: Mutex::default(),

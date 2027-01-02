@@ -7,6 +7,7 @@ import { markReasoningConfigWrite } from "../providers/user-reasoning-ladders";
 import { deleteConfigTopLevelKey, getConfigPath, loadConfig, mutatePersistedConfig, readConfigDiagnostics, sanitizeModelCostsForDisplay, saveConfig, validateConfigCandidate, withConfigMutationLockSync } from "../config";
 import { sanitizeModelPriceReferencesForDisplay } from "../config/schema/leaf-validators";
 import { MALFORMED_CODEX_AUTH_METHOD_WARNING } from "../config/load-degrade";
+import { samePersistentDestination } from "../config/provider-persistent";
 import { resolveMultiAgentModeByModel } from "../config/multi-agent-surface";
 import { readClientConnectionState } from "../client/state";
 import { ConfigNewerVersionError } from "../config/newer-version";
@@ -318,6 +319,22 @@ function readReadableConfigDiagnostics(options: { passive?: boolean } = {}): Ret
   return diagnostics;
 }
 
+/** A field edit inherits the rest of the row. A whole-row replacement supplies its own policy. */
+function withdrawMovedPersistentGrants(candidate: OcxConfig, fresh: OcxConfig, segments: string[]): void {
+  const [block, name, field] = segments;
+  if (block !== "providers" || field === undefined || field === "modelPersistent") return;
+  const row = candidate.providers[name!];
+  if (row?.modelPersistent && !samePersistentDestination(row, fresh.providers[name!])) delete row.modelPersistent;
+}
+
+/** `Object.assign` alone cannot remove a key that `unset` deleted, so unset would silently change nothing. */
+function replaceConfig(target: OcxConfig, source: OcxConfig): void {
+  for (const key of Object.keys(target)) {
+    if (!(key in source)) delete (target as unknown as Record<string, unknown>)[key];
+  }
+  Object.assign(target, source);
+}
+
 export async function handleConfigCommand(argv: string[]): Promise<number> {
   let outcome = 0;
   const status = await runCliAction(async () => {
@@ -394,10 +411,8 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
         && !(action === "unset" && pathSegments(path).length === 1 && isUnreadableConfigBlock(loadConfig(), "agyDelegation"))) {
         throw new CliUsageError("agyDelegation cannot be modified via ocx config; use `ocx agy-task enable`, `ocx agy-task disable`, or `ocx agy-task config`", USAGE);
       }
-      // #1835/#1838: the read used to happen OUTSIDE the mutation lock, so a concurrent
-      // edit landing between it and the save was reverted by this whole-snapshot write.
-      // `mutatePersistedConfig` reruns this callback against the latest validated disk
-      // state, so the operation is applied to what is actually there at commit time.
+      // `mutatePersistedConfig` reruns this callback against the latest validated disk state. Reading outside the
+      // lock would let this whole-snapshot write revert a concurrent edit (#1835, #1838).
       let savedValue: unknown = null;
       const { salvaged } = readReadableConfigDiagnostics({ passive: true });
       // An unreadable combo beside it makes the file invalid for a mutation, but not for this removal.
@@ -421,8 +436,9 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
           return { changed: true, value: undefined };
         }
         if (action === "unset") assertRemovable(fresh, path);
-        const candidate = structuredClone(fresh) as unknown as Record<string, unknown>;
+        const candidate = structuredClone(fresh) as OcxConfig & Record<string, unknown>;
         setPath(candidate, path, raw === undefined ? undefined : parseValue(raw), action === "unset");
+        withdrawMovedPersistentGrants(candidate, fresh, pathSegments(path));
         markReasoningConfigWrite(candidate, pathSegments(path), action === "unset", fresh.providers, name => {
           const preset = getProviderRegistryEntry(name);
           return preset && providerConfigSeed(preset).modelReasoningEfforts;
@@ -430,22 +446,10 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
         const config = validate(candidate);
         requireDedicatedPlaintextTransition(fresh, config);
         savedValue = action === "unset" ? null : getPath(config, path);
-        // Setting the order here is the operator restating it, exactly as through
-        // `ocx account priority` or the management route, so it releases the manual pin
-        // for the same reason those do: a pin made before any order existed would
-        // otherwise outrank every order set afterwards, capping the pool at the pinned
-        // account's tier with nothing on any surface explaining why. `import` is
-        // deliberately not covered — that file supplies its own pin, so there is no
-        // stale one to release.
+        // Restating the order releases the manual pin, as the other priority writers do. A pin made before any order
+        // would otherwise outrank it and cap the pool at the pinned tier. `import` supplies its own pin.
         if (pathSegments(path)[0] === "codexAccountPriorities") clearCodexAccountPin(config);
-        // REPLACE rather than merge: `Object.assign` alone cannot remove a key that
-        // `unset` deleted, which would make unset silently succeed while changing nothing.
-        for (const key of Object.keys(fresh)) {
-          if (!(key in (config as unknown as Record<string, unknown>))) {
-            delete (fresh as unknown as Record<string, unknown>)[key];
-          }
-        }
-        Object.assign(fresh, config);
+        replaceConfig(fresh, config);
         if (block === "engine" && action === "unset") deleteConfigTopLevelKey(fresh, "engine");
         // A malformed value reads as unset, so the reading alone does not show that it goes away.
         return { changed: JSON.stringify(fresh) !== before || (action === "unset" && storedInFile(path)), value: undefined };

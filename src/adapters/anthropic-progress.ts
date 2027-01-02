@@ -1,4 +1,5 @@
 import type { ProviderAdapter } from "./base";
+import { confirmedPersistentTools } from "./anthropic-persistent";
 import type { AdapterEvent } from "../types";
 import { releaseTranslatedEvent, retainTranslatedEvent, type TranslatorBudget } from "../lib/translator-budget";
 
@@ -55,10 +56,11 @@ async function* progressEvents(source: AsyncIterable<AdapterEvent>, budget: Tran
 export function withAnthropicProgressUpdates(adapter: ProviderAdapter, enabled: () => boolean): ProviderAdapter {
   return {
     ...adapter,
-    async *parseStream(response, budget, tier) {
-      const source = adapter.parseStream(response, budget, tier);
-      if (enabled()) yield* progressEvents(source, budget);
-      else yield* source;
+    async *parseStream(response, budget, tier, context) {
+      const source = adapter.parseStream(response, budget, tier, context);
+      const events = enabled() ? progressEvents(source, budget) : source;
+      if (context?.providerPersistent) yield* confirmedPersistentTools(events, budget, context.providerPersistent.toolFailure);
+      else yield* events;
     },
     async parseResponse(response, budget, tier) {
       const events = await adapter.parseResponse!(response, budget, tier);

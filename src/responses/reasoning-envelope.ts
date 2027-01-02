@@ -17,6 +17,7 @@ import { jsonUtf8Bytes } from "../lib/json-byte-size";
 import type { OcxMessage } from "../types";
 
 export const OCX_REASONING_PREFIX = "ocxr1:";
+export const MAX_CHECKPOINT_RECEIPTS = 4096;
 
 /**
  * Whether a value is a reasoning envelope written by a newer build (`ocxr2:` and later).
@@ -34,6 +35,9 @@ export function isFutureReasoningEnvelope(value: string): boolean {
 export interface ReasoningEnvelope {
   /** Anthropic thinking-block signature (signature_delta), if captured. */
   sig?: string;
+  /** OpenCodex route proof for this exact Messages envelope. Never forwarded as a signature. */
+  ant?: string;
+  checks?: string[];
   /** Immediately preceding output item owned by this late turn signature. */
   aft?: string;
   /** ID of the immediately following commentary copy of this signed thinking block. */
@@ -176,6 +180,16 @@ export function decodeReasoningEnvelope(encryptedContent: string, budget?: Trans
       const obj = parsed as { sig?: unknown; red?: unknown };
       const envelope: ReasoningEnvelope = {};
       if (typeof obj.sig === "string") envelope.sig = obj.sig;
+      if (Object.hasOwn(parsed, "ant")) {
+        const tag = (parsed as { ant?: unknown }).ant;
+        envelope.ant = typeof tag === "string" && /^[a-f0-9]{64}$/.test(tag) ? tag : "";
+        const checks = (parsed as { checks?: unknown }).checks;
+        if (checks !== undefined) {
+          if (Array.isArray(checks) && checks.length > 0 && checks.length <= MAX_CHECKPOINT_RECEIPTS
+            && checks.every(v => typeof v === "string" && /^[a-zA-Z0-9_-]{43}$/.test(v))) envelope.checks = checks;
+          else envelope.ant = "";
+        }
+      }
       const aft = (parsed as { aft?: unknown }).aft;
       if (typeof aft === "string" && aft.length > 0) envelope.aft = aft;
       const upd = (parsed as { upd?: unknown }).upd;

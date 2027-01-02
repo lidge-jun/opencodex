@@ -401,6 +401,7 @@ Providers can expose a built-in shorthand, such as `agy` for `google-antigravity
 | `refreshPolicy?` | `"proactive" \| "lazy-only" \| "disabled"` | Override this OAuth provider's Token Guardian policy. |
 | `reasoningEfforts?` | `string[]` | Provider-wide Codex reasoning labels to advertise and send. For `google`-adapter providers, a configured ladder also asserts `thinkingLevel` capability: direct and Vertex non-image requests send the selected effort as `generationConfig.thinkingConfig.thinkingLevel`, while Cloud Code Assist uses its envelope-specific path. |
 | `modelReasoningEfforts?` | `Record<string, string[]>` | Per-model labels. An empty list hides effort control. A level that is new to OpenCodex can be listed too and is then sent to the provider as written. A new level that a model does not list is left out of its requests. New levels that a provider reports are added to the lists that ship with OpenCodex, and never to a list you wrote. A list saved before ownership was recorded that matches a list OpenCodex shipped counts as shipped. Set `modelReasoningEffortsAuthoritative` to keep it as written. Dashboard saves and `ocx config set` now record your choice per model. On startup, an unchanged older built-in combination can be updated for an API-key provider at its original address. As with `reasoningEfforts`, each configured `google`-adapter ladder asserts `thinkingLevel` capability; direct and Vertex non-image requests use the flat Gemini path, while Cloud Code Assist sends it under its request envelope. An adapter that ships its own per-model table (currently `command-code`) lets that table win at the wire for models it knows, so set `modelReasoningEffortsAuthoritative` as well to widen such a row. |
+| `modelPersistent?` | `Record<string, ProviderPersistentConfig>` | Off by default. [OpenCodex Persistent](/guides/codex-app-models/#opencodex-persistent) selects a fixed effort and bounded execution policy for each exact model. Set `completionReview: "independent"` once per model for separately billed, tool-free reviews of ordinary tasks. Omit it to keep existing behavior. |
 | `modelReasoningEffortsAuthoritative?` | `boolean` | Treat this provider's `modelReasoningEfforts` as authoritative at the wire, not only in the catalog. Without it, an adapter that ships its own per-model effort table (currently `command-code`) advertises your widened ladder in the picker and then strips the extra rung on the way out. It is opt-in because presets are seeded with the shipped table, so a stored row alone cannot prove you wrote it rather than an older release. With it set, a rung the upstream refuses is returned as that error instead of being silently retried without the effort — you asked for it, so you see the answer. |
 | `userReasoningEffortModels?` | `string[]` | Model IDs whose reasoning lists you chose. The dashboard manages this field when you save or restore a list. |
 | `modelSuppressSyntheticMax?` | `Record<string, boolean>` | Catalog-only per-model switch. `true` prevents OpenCodex from adding a missing synthetic `max` rung while retaining a provider-declared `max` and continuing to add `ultra` to reasoning-capable ladders. A preserved row that already contains `max` keeps it until healthy discovery rebuilds that row, because the catalog does not persist whether an older `max` was synthetic. If a configured default names a suppressed missing `max`, the catalog falls back to the highest real rung below it. Codex uses the same ladder membership for the picker and explicit `spawn_agent` effort validation, so an explicit `max` spawn can fail client-side before proxy clamping; `ultra` remains the supported harness path. |
@@ -655,11 +656,10 @@ proxy, and pins another provider to a direct connection:
 
 ### Operator-pinned reasoning effort
 
-Set `pinnedReasoningEffort` on an existing provider to override incoming effort choices, or
-use `modelPinnedReasoningEfforts` for individual upstream model IDs. Per-model provider pins
-win over the provider-wide pin; the root `modelPinnedEfforts` map is the fallback. These are
-operator settings, not provider-registry defaults. They do not change model discovery or the
-advertised effort ladder.
+Set `pinnedReasoningEffort` to override incoming effort choices for a provider or
+`modelPinnedReasoningEfforts` for individual upstream model IDs. Per-model pins take precedence
+over the provider pin, followed by the root `modelPinnedEfforts` map. These operator settings
+leave provider defaults, discovery and ordinary reasoning levels unchanged. A pin that conflicts with the configured OpenCodex Persistent effort hides that option from the catalog.
 
 ```json
 {

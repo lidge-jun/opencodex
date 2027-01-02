@@ -176,9 +176,200 @@ El backend de ChatGPT acepta niveles desde `none` hasta `max`, así que una soli
 
 La publicidad del catálogo de los dos niveles superiores es incondicional: `ocx sync` ya no elimina `max` o `ultra` cuando el binario Codex instalado es demasiado viejo para ofrecerlos: las versiones Codex sin esos peldaños están fuera de soporte, y ocultarlos de los clientes actuales cuesta más de lo que compra. Otros peldaños todavía se intersectan con la escalera de entorno de ejecución observada, y un diagnóstico de pinza registrado por un binario anterior deja de aplicarse una vez que el binario en esa ruta informa una versión diferente (el caso de actualización en el lugar), por lo que `ocx status` y `ocx doctor` dejan de advertir sobre una pinza que el entorno de ejecución actualizado ya no necesita. La visibilidad del catálogo no es un derecho: la publicidad `max` / `ultra` no garantiza que la cuenta ascendente o el proveedor acepte el nivel, y para los modelos nativos más antiguos cuya escalera real se detenga en `xhigh`, la limitación aplicada al protocolo descrita antes aún mapea la selección en el momento de la solicitud.
 
-<a id="auto-speed"></a>
-
 Un modelo GPT recién publicado puede funcionar antes de que OpenCodex incluya sus datos. Cuando la lista de modelos de su cuenta ya lo contiene, OpenCodex usa los niveles de razonamiento de esa lista. Hasta entonces envía `max` sin cambios en GPT-5.6 y posteriores, y lo reduce a `xhigh` en modelos anteriores. OpenAI puede rechazar `max` si el modelo nuevo no lo admite. OpenCodex también lee el formato de `models_cache.json` que escriben las versiones actuales de Codex.
+
+## OpenCodex Persistent
+
+**Desactivado por defecto.** Actívalo para un modelo de terceros y elige **Persistent** en Codex. El modelo usa el esfuerzo que le hayas fijado, con independencia del control deslizante de Codex. El proxy de OpenCodex gestiona la ejecución, aplica un límite de tiempo y cuenta todas las llamadas al modelo. Codex sigue ejecutando las herramientas y solicitando las aprobaciones. La [API nativa de Persistent de OpenAI](https://developers.openai.com/api/docs/guides/persistent-reasoning) tiene sus propias reglas sobre plazos y esfuerzo. La ruta nativa de Astra y el sufijo `--persistent` de Claude Code conservan su comportamiento habitual.
+
+### Qué modelos pueden usarlo
+
+Depende del tipo de conexión del proveedor. Es el valor `adapter` de su entrada en `config.json`.
+
+| Conexión | Modelos |
+| --- | --- |
+| Chat Completions (`openai-chat`) | Cualquier modelo que pueda llamar a herramientas, de un ajuste preestablecido, una pasarela propia o un servidor local. También los que solo aparecen en la lista en línea. |
+| Responses (`openai-responses`) | Cualquier modelo que pueda llamar a herramientas, salvo en Azure y Meta. Los modelos de OpenAI con sesión de ChatGPT y los que tienen Persistent nativo conservan el modo nativo. |
+| Gemini (`google`) | Los modelos de Google AI Studio con clave y de Google Antigravity, incluidos sus modelos Claude. Se excluyen los modelos de imagen y Vertex AI. |
+| Messages (`anthropic`) | Los modelos Claude incluidos en OpenCodex, con su ID exacto. |
+
+No está disponible para modelos a los que se accede mediante un agente local o una sesión del navegador, como Cursor, Devin, Claude Code, Kiro, Microsoft 365 Copilot y todos los agentes ACP. Ejecutan su propio ciclo de herramientas o reenvían solicitudes por su cuenta, así que OpenCodex no puede comprobar cada llamada antes de enviarla ni contarla. Tampoco está disponible para MiMo Free, la entrada `auto` de GitHub Copilot, otros modelos con conexión Messages, combinaciones, alias ni modelos personalizados. El diálogo del modelo en el panel lo indica.
+
+Un modelo sin niveles de esfuerzo conocidos funciona con su propio valor predeterminado. Codex sigue mostrando sus niveles habituales junto a **Persistent**, porque tampoco conoce los del modelo. Un modelo declarado sin niveles muestra uno solo. Si el modelo sí admite niveles, decláralos antes en la opción del mismo diálogo que reemplaza el esfuerzo de razonamiento.
+
+**Configúralo una sola vez por modelo.** Actívalo en el panel como se indica abajo. OpenCodex revisa entonces cada respuesta frente a tu tarea antes de terminar el turno. Con **Persistent** seleccionado en Codex, escribe tu tarea en un solo mensaje de texto, por ejemplo «Explica en una frase por qué flota el hielo». En cada turno puedes usar lenguaje natural sin añadir marcadores ni listas de comprobación. Una política escrita a mano solo incluye esta revisión con `"completionReview": "independent"`. Para desactivar solo la revisión, elimina ese campo, vuelve a cargar la configuración y sincroniza el catálogo.
+
+Antes de volver a una versión anterior, elige un esfuerzo fijo, revoca los permisos en el servidor nuevo y actualiza todos los catálogos. Un proxy antiguo puede interpretar la selección como Max y usar el límite máximo de salida del modelo. Comprueba el destino antes de volver a autorizarlo.
+
+Si usas la API Responses directamente, ni `reasoning.experimental.persistent` ni `reasoning_effort: "persistent"` en el nivel superior activan este modo. Un modelo que lo tiene activado responde con HTTP 400 (`provider_persistent_stopped`). Los demás modelos los tratan como hasta ahora.
+
+1. Parte de un proveedor configurado y habilitado cuyo modelo ya complete una tarea normal con herramientas. El proveedor debe transmitir sus respuestas en streaming. Para Claude con conexión Messages, el ajuste preestablecido `anthropic` exige que indiques explícitamente `authMode: "oauth"` y el de `anthropic-apikey` usa la dirección oficial fija. Una pasarela de Messages propia necesita su propio nombre de proveedor y autenticación con clave, y debe admitir el modelo exacto, el formato de razonamiento de ese modelo, las llamadas a herramientas en streaming y la [conservación del razonamiento](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks). La mayoría de los modelos usan [razonamiento adaptativo y nivel de esfuerzo](https://platform.claude.com/docs/en/build-with-claude/effort). Opus 4.6, Sonnet 4.6 y Haiku 4.5 usan un presupuesto de razonamiento.
+2. En el panel, abre **Modelos** y pulsa **Editar** en la fila del modelo. Elige **Esfuerzo que usa** y activa **Modo Persistent**. El cambio se guarda al momento, sin pulsar **Aplicar**, y la fila muestra **Persistent activo** con el nivel. Los niveles por encima del `effortCap` global aparecen como no disponibles. El diálogo indica la dirección y el inicio de sesión que permite. Si después cambias esa dirección, la autenticación o las cabeceras estáticas del proveedor, el modo se desactiva hasta que vuelvas a activarlo. En un dispositivo que usa los modelos de otro OpenCodex, cambia el ajuste allí. En **Límites por tarea** puedes cambiar **Continuaciones automáticas**, **Límite de tiempo (minutos)** y **Llamadas al modelo**, y pulsar **Guardar límites**. **Usar predeterminados** recupera los [valores predeterminados](#limits-and-cost). La tarea en curso conserva sus límites. Las tareas nuevas usan los guardados, y un límite más alto se aplica cuando vuelves a abrir Codex. Al cambiar el esfuerzo se conservan todos los límites. Al desactivar el modo se restablecen. Continúa con el paso 3.
+
+   Si prefieres fijar tú los límites de entrada o de salida, o prescindir de la revisión, incorpora este fragmento a la entrada del proveedor en `config.json`. Incluye solo los identificadores de los modelos que uses. Conserva las credenciales y el resto de la configuración. No añadas `persistent` a la lista de niveles de razonamiento de estos modelos.
+
+```json
+{
+  "modelPersistent": {
+    "your-model-id": {
+      "target": { "adapter": "openai-chat", "baseUrl": "https://api.example.com/v1", "auth": "bearer" },
+      "effort": "high",
+      "completionReview": "independent",
+      "budgetSeconds": 86400,
+      "maxRequests": 300,
+      "maxInputBytes": 629145600,
+      "maxOutputTokens": 8192,
+      "maxContinuations": 10
+    }
+  }
+}
+```
+
+   Para Claude con conexión Messages, no incluyas `adapter` en el destino.
+
+```json
+{
+  "modelPersistent": {
+    "claude-opus-5-6": {
+      "target": { "baseUrl": "https://api.anthropic.com", "auth": "x-api-key" },
+      "effort": "medium",
+      "completionReview": "independent"
+    }
+  }
+}
+```
+
+   Cada modelo necesita un `target`. Copia el valor de `baseUrl` del proveedor, incluidos el puerto y la ruta. Indica también el `adapter` con el que se sirve el modelo, salvo si es `anthropic`. Algunos proveedores sirven ciertos modelos con otro protocolo. El panel rellena el correcto. Usa `auth: "bearer"` para una clave de API, `"x-goog-api-key"` para una clave de Google AI Studio, `"oauth"` para una cuenta con sesión iniciada y `"none"` para un servidor local sin clave. Una conexión Messages usa `"x-api-key"` para las claves normales. Si hay cabeceras personalizadas no confidenciales, repite su configuración en `target.headers` sin sustituir las referencias a variables de entorno. Si el proveedor tiene su propio `chatCompletionsPath` o `responsesPath`, añade en `target.path` el que corresponda a `target.adapter`. Si lo cambias, la autorización se retira. Omite `path` cuando el valor viene del ajuste preestablecido. No copies credenciales ni valores secretos. Un modelo cuyo `target` no coincide con el proveedor pierde su autorización al cargar la configuración, incluso si un editor anterior cambió el destino.
+
+3. Comprueba la integración y la versión de Codex con `ocx status`. Usa Codex 0.177.0 o posterior. Tras editar el archivo, deja que terminen las tareas activas y carga la configuración en el proxy que atiende las solicitudes siguiendo el procedimiento de tu instalación. Después ejecuta `ocx sync --local-only` en el Home. El comando escribe el catálogo local sin distribuirlo a los Child. Esto no recarga el proxy que atiende las solicitudes. En un Child conectado, la sincronización sigue contactando con el Home y puede reiniciar el relé local. Si usas Link, actualiza tanto el Home como el Child, configura el Home y sincroniza el catálogo del Child correspondiente. El relé HTTP debe transmitir la cancelación incluso antes de recibir el primer byte de la respuesta. Un relé HTTP antiguo pierde la opción del proxy al sincronizar y no puede usar una selección guardada. Una conexión WebSocket verificada de Link gestiona la cancelación directamente. Mantén el reloj del cliente sincronizado con el del proxy. Usa un Link vinculado y una clave de datos persistente. Los relés antiguos sin prueba de vinculación y las claves válidas solo durante una concesión pueden usar niveles de esfuerzo fijos. Los permisos del modelo se comprueban al enviar la solicitud. Tras cambiar la versión del Child, sincroniza aunque el Home indique que la última descarga está al día.
+4. En Codex, elige la ruta directa del proveedor y el modelo y selecciona **Persistent**. En el terminal, usa `/model`. En este ejemplo, la opción de Opus aparece como **OpenCodex Persistent (medium effort, independent review)**. Los menús compactos pueden mostrar solo el nombre del nivel. En Codex Desktop, abre el menú del modelo y pulsa el botón **∞** junto al control deslizante. Los modelos sin esta autorización no muestran ese botón. También puedes configurar `model_reasoning_effort = "persistent"` para ese modelo de la ruta directa. Si Codex conserva el catálogo anterior, guarda tu trabajo, vuelve a abrir Codex e inicia una tarea nueva. Una política de Desktop puede ocultar modelos enrutados. En ese caso elige la ruta directa con `/model` en el terminal. Los alias y los combos no heredan la autorización.
+5. Para salir del modo, elige un nivel de esfuerzo normal o vuelve a usar `/persistent` si tu terminal admite ese comando. Después de enviar un mensaje, el terminal puede aplicar el cambio solo a la sesión actual. Para guardar un nivel normal como predeterminado, elígelo en una sesión nueva antes de enviar el primer mensaje y compruébalo al volver a abrir el terminal. Para revocar la autorización, desactiva **Modo Persistent** en el mismo diálogo del panel. En `config.json`, elimina solo `providers[name].modelPersistent[modelId]`, conserva el modelo y las credenciales, vuelve a cargar la configuración del servidor y sincroniza de nuevo. Cambiar el destino, la autenticación, el transporte de la clave o los encabezados estáticos puede revocar una autorización heredada. Revoca la autorización antes de cambiar a mano el destino de un proveedor. Editar el archivo por sí solo no cambia la política del servidor en ejecución.
+
+Si subes el límite de esfuerzo y el panel sigue avisando de una actualización pendiente del catálogo después de sincronizar, revisa la conexión con el proveedor y vuelve a sincronizar. Codex puede conservar el modelo en el selector sin ofrecer todavía el modo Persistent.
+
+**Si el Home vuelve a una versión anterior**, vuelve a sincronizar el Child. Un Child actualizado quita la opción del proxy del catálogo que instala si el Home no confirma la compatibilidad. La opción puede seguir visible en un cliente abierto o en una caché sin conexión. El Child bloquea un turno en este modo antes de enviarlo a ese Home. Los hilos que nunca usaron el modo no se ven afectados. El Child no puede leer un resumen comprimido y lo deja pasar. El Home antiguo puede ejecutar ese resumen una vez con el nivel de esfuerzo más alto del modelo. Actualiza ambos extremos, sincroniza y vuelve a abrir Codex cuando termine el trabajo en curso. Mientras tanto, puedes elegir un nivel de esfuerzo fijo en un hilo nuevo.
+
+Si falta la opción, comprueba el ID exacto. Con `liveModels: false`, debe figurar en `models`, `retainModels` o `defaultModel`. Si `selectedModels` no está vacío, también debe incluirlo. Un valor incorrecto en una política escrita a mano solo retira la autorización de ese modelo al cargar la configuración. Las demás autorizaciones del proveedor se mantienen. Un campo que esta versión no conoce desactiva `modelPersistent` para todo el proveedor. En ambos casos OpenCodex avisa y no modifica el archivo.
+
+<a id="limits-and-cost"></a>
+
+### Límites y coste
+
+| Ajuste | Valor predeterminado | Valores permitidos y alcance |
+| --- | --- | --- |
+| `effort` | Obligatorio | `low`, `medium`, `high`, `xhigh` o `max`. La configuración efectiva del modelo también debe admitir el nivel elegido. Un modelo sin niveles conocidos solo admite `default`, que no envía ningún esfuerzo. Si el [`effortCap`](/es/reference/configuration/agents/) global es inferior, la opción se retira en todos los turnos. OpenCodex no reduce el nivel configurado para ajustarlo al límite. |
+| `budgetSeconds` | 86400 | 30–86400 segundos desde el inicio del turno original. El panel muestra minutos. Las 24 horas predeterminadas son también el plazo del Persistent nativo. Incluye la ejecución de herramientas y el tiempo de espera de una decisión. No se amplía automáticamente. |
+| `maxRequests` | 300 | 1–2000 llamadas al proveedor, incluidas las de resumen y verificación. Es el ajuste que limita el coste. |
+| `maxInputBytes` | 2 MiB por cada llamada permitida | 8192–4294967296 bytes acumulados en UTF-8 de los cuerpos de las solicitudes, una vez serializados y antes de comprimirlos. El historial cuenta cada vez que se envía. Si no se fija, depende de `maxRequests`, de modo que 300 llamadas permiten 629145600 bytes. |
+| `maxOutputTokens` | 8192 | 256–128000 por llamada, sujeto a los límites del modelo y del cliente. Los tokens de razonamiento cuentan para este límite. Una respuesta truncada detiene el turno. Para los modelos Claude que usan un presupuesto de razonamiento, el valor predeterminado es mayor para que quede sitio para la respuesta. Son Opus 4.6, Sonnet 4.6 y Haiku 4.5. Si fijas a mano un valor menor, los niveles que no caben dejan de estar disponibles. Si el cliente pide un límite demasiado bajo para el nivel, la petición se rechaza. |
+| `maxContinuations` | 10 | De 0 a 100 reanudaciones por turno, como máximo una por solicitud del cliente. Para usar solo el ciclo de herramientas del cliente, omite `completionReview` y elige 0. |
+| `completionReview` | Desactivado si se omite | `"independent"` requiere al menos 2 en `maxRequests` y un valor positivo en `maxContinuations`. Se permiten hasta `maxContinuations + 1` revisiones por turno, más una por cada mensaje que envíes durante el turno. Cada revisión admite hasta 8192 tokens de salida, o 4096 con conexión Messages, y nunca más que `maxOutputTokens`. Si el proveedor exige un `minMaxOutputTokens` superior, se oculta esta opción. |
+
+Sin revisión independiente, el modelo puede responder directamente en la última llamada. Con revisión, reserva al menos dos llamadas para la respuesta y su revisión. OpenCodex impide usar una herramienta si no queda presupuesto para procesar el resultado y realizar la revisión necesaria. Una sola llamada no basta para completar un ciclo de herramientas.
+
+Cada revisión y cada reanudación es una llamada facturable al modelo. Todas comparten los límites originales de tiempo, solicitudes, bytes de entrada, gasto, frecuencia y autorización. Al reanudar, se vuelve a enviar el historial. Una respuesta, su revisión, una corrección del texto y la revisión final consumen cuatro llamadas. Con `maxOutputTokens` en 8192 y conexión Messages, esas llamadas permiten un máximo de 24576 tokens de salida en total (8192 + 4096 + 8192 + 4096). Los precios y el coste de la caché varían según el servicio.
+
+Si hay un límite de tokens en `spend`, cada llamada de Persistent reserva la entrada estimada para el cuerpo completo de la solicitud y el máximo de salida. Antes de la siguiente llamada, OpenCodex liquida el consumo si la medición está completa. Si faltan datos, conserva la reserva. Con algunos servidores locales y pasarelas ocurre en todas las llamadas. Una revisión incompleta detiene el turno. El consumo real puede superar la estimación. El presupuesto de solicitudes de una clave de API cuenta una sola vez cada solicitud del cliente que termina con éxito, aunque haya requerido cuatro llamadas al modelo. Un rechazo posterior no anula los cargos anteriores.
+
+El plazo impide que el modelo siga trabajando. Un comando que ya se ejecuta en Codex puede terminar después. Una solicitud de aprobación puede seguir abierta hasta que la cierres. Usa el botón para detener el turno si quieres interrumpirlo.
+
+Estos límites se aplican al turno principal seleccionado. Codex puede enviar solicitudes independientes, por ejemplo para generar el título de un hilo con un nivel de esfuerzo fijo. Esas solicitudes se contabilizan por separado. Algunos clientes copian Persistent a la solicitud del título. OpenCodex rechaza esa solicitud, así que el hilo puede quedar sin título automático. La tarea principal continúa. Las herramientas del cliente también pueden tener costes propios.
+
+<a id="verify-a-run"></a>
+
+### Comprobar una ejecución
+
+Busca en el registro de solicitudes `requestedEffort: persistent`, el valor configurado de `effectiveEffort` y el esfuerzo correspondiente en la solicitud al proveedor, que puede darle otro nombre. El registro de consumo incluye todas las llamadas al modelo. Si el turno termina con éxito, Codex recibe la medición de contexto de la respuesta final.
+
+**Comprueba quién responde.** Con conexión Messages, OpenCodex se detiene si responde otro modelo. En las demás conexiones solo comprueba el modelo que solicita, porque muchas pasarelas devuelven otros nombres. Si un proveedor cambia el modelo detrás de un nombre, OpenCodex no puede detectarlo.
+
+**Cómo funciona la revisión independiente.** Tras un `end_turn` normal, OpenCodex puede enviar la tarea original, la respuesta propuesta y los resultados disponibles de las herramientas al mismo proveedor, con la misma cuenta, modelo y nivel de esfuerzo. El modelo que revisa la respuesta trabaja en un contexto aparte, sin herramientas ni autoridad para aprobar acciones. Su salida se limita a 8192 tokens, o a 4096 en una conexión Messages, y nunca supera `maxOutputTokens`. Por eso, los modelos Claude de Messages con presupuesto de razonamiento razonan menos en la revisión que en la tarea. Codex no recibe el texto de la revisión. Si queda trabajo, la conversación original puede continuar con los mismos permisos o limitarse a corregir el texto. Una evaluación errónea puede detener el turno antes de tiempo o provocar trabajo innecesario. El turno también puede detenerse si faltan pruebas o se agota algún límite. Comprueba los resultados reales.
+
+**Pide una comprobación.** Envía uno de estos ejemplos como único mensaje al iniciar un turno. Elige comprobaciones breves, sin condiciones, que puedas repetir sin riesgo. Si la operación no debe repetirse, depende de una condición o quieres que te consulten primero, usa un turno normal y controla cada paso. Codex sigue aplicando las restricciones del entorno y las aprobaciones.
+
+OpenCodex puede reconocer pasos en algunas instrucciones en inglés y chino y comprobarlos localmente antes de revisar la respuesta. Si prefieres aplicar solo las reglas locales de verificación, declara los pasos con `OCX-CHECKS`. Así se omite la revisión independiente. Las llamadas al modelo necesarias para la tarea siguen contando.
+
+Puedes indicar qué archivos locales leer o cuántas referencias seguir. Conserva el texto en inglés de estos ejemplos.
+
+```text
+Read x.md and y.md, then compare them.
+```
+
+```text
+Start at index.txt and follow the two local pointers. Check the final marker. Report mismatch or verified, then stop.
+```
+
+Dos referencias implican tres lecturas. Cada archivo intermedio debe contener únicamente el nombre del siguiente, por ejemplo `part.txt`, con un salto de línea final opcional. Usa nombres sencillos con extensión en el mismo directorio. Una ruta, un nombre repetido o instrucciones adicionales en un archivo intermedio detienen la verificación.
+
+Para ejecutar un comando literal o comprobar un cambio, conserva los acentos graves que delimitan el comando.
+
+```text
+Run `bun test`.
+```
+
+```text
+Fix the parser. Verify with `bun test`.
+```
+
+**Indica los pasos exactos.** Para hacer solo las comprobaciones, envía `OCX-CHECKS` y un array JSON en una sola línea. Si quieres realizar una tarea y después comprobarla, usa `task` y `checks`. No añadas más texto. OpenCodex rechaza las declaraciones mal formadas.
+
+```text
+OCX-CHECKS [{"cmd":"bun test"}]
+```
+
+```text
+OCX-CHECKS {"task":"Fix the parser.","checks":[{"cmd":"bun test"}]}
+```
+
+Incluye de 1 a 16 pasos distintos en orden. Cada lectura cuenta como un paso. Usa `cmd` o `read`. Con `read`, `follow` indica cuántos archivos adicionales hay que leer. Ambos formatos admiten `sha256` con 64 dígitos hexadecimales en minúsculas. Calcula el hash sobre el texto exacto en UTF-8 que devuelve Codex tras la cabecera `Output:`, incluidos los saltos de línea finales. En este ejemplo, el último archivo debe contener `ok` y un único salto de línea LF.
+
+```text
+OCX-CHECKS [{"read":"index.txt","follow":2,"sha256":"dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22"}]
+```
+
+Usa un cliente con `exec_command` y el formato de salida estándar del intérprete de Codex. Cada comprobación requiere una llamada independiente con solo el valor exacto de `cmd` y `login: false`. Para leer archivos se usa `/bin/cat ./NAME` o `/bin/cat NAME`. Elige comprobaciones que terminen en una llamada con código de salida cero y texto completo y breve. Si la sesión sigue en curso, la salida está truncada, el código es distinto de cero o el hash no coincide, la comprobación falla. Para las instrucciones sencillas de lectura o ejecución, el seguimiento automático puede desactivarse si Codex usa otra herramienta u otros argumentos.
+
+**Si el modelo termina antes de tiempo.** Si queda una comprobación pendiente tras un `end_turn` normal, OpenCodex puede mostrar la respuesta como avance y pedir al mismo modelo el siguiente paso en ese turno, incluso si la respuesta dice «Listo». En esta llamada adicional el modelo solo puede solicitar la siguiente comprobación prevista. OpenCodex puede hacerlo una vez antes de usar la primera herramienta. Las verificaciones posteriores requieren nuevos avances.
+
+Con la revisión independiente desactivada, una respuesta normal cierra el turno si no se reconoce ninguna comprobación. Tras obtener un nuevo resultado de una herramienta, el modelo también puede enviar el mensaje exacto `OpenCodex: verification pending.` para pedir una verificación. Las reanudaciones comparten `maxContinuations` y pueden generar costes. La compactación conserva los pasos pendientes y los límites. Si el límite es cero o se ha agotado, una comprobación pendiente puede hacer que el turno termine con un error.
+
+**Consulta el resultado.** El campo opcional `persistentVerification` en `/api/logs` y `usage.jsonl` indica el estado `state`, los pasos completados (`completed`) de los previstos (`total`) y todas las llamadas al modelo (`calls`) hasta ese momento, incluidas las reanudaciones (`continuations`) y, cuando corresponda, las revisiones (`reviews`). No contiene comandos ni resultados de herramientas. Los registros antiguos pueden carecer de este campo.
+
+- `unchecked` indica que no se sigue ninguna comprobación. `pending` indica que quedan comprobaciones o una revisión pendientes.
+- `reviewed` indica que el modelo consideró completa la respuesta. Su evaluación puede variar y no demuestra lo ocurrido fuera de la conversación.
+- `satisfied` indica que se cumplieron las comprobaciones observables. Aún debes revisar la corrección o la comparación. Sin un hash, el éxito de la última lectura solo acredita que Codex devolvió texto con contenido.
+- `paused` indica que hay un impedimento o falta información. Revisa la respuesta antes de iniciar otro turno. `failed` indica un fallo de verificación o una interrupción anómala del turno.
+
+**Cuándo se detiene.** Si el modelo se detiene para preguntar si debe seguir con un trabajo que ya pediste, OpenCodex puede dejar que continúe. El turno vuelve a ti si la pregunta requiere tu aprobación, una elección o tu criterio, si trata de una acción que tu tarea no mencionaba, como editar, borrar, reiniciar, enviar o pagar, o si hay un problema de permisos. Si tu tarea limita el trabajo, por ejemplo a un archivo, una pregunta sobre un cambio vuelve a ti salvo que nombre un archivo que pediste cambiar. Estas comprobaciones se basan en el texto. Pueden pasar por alto alguna frase, y una pregunta poco habitual puede devolverte el turno aunque ya hayas pedido ese trabajo. Codex sigue aplicando su sandbox y sus aprobaciones. OpenCodex nunca responde en tu nombre. Si quieres que te consulte antes de cada paso, indícalo en la tarea. Puedes escribir la tarea en cualquier idioma, y si el modelo termina antes de tiempo sin preguntar nada, la revisión funciona en todos. Seguir adelante tras una pregunta innecesaria solo funciona en inglés y chino. En los demás idiomas, una pregunta final te devuelve el turno. Mencionar un error en el informe no impide la revisión. Los turnos de Persistent usan solo las herramientas del cliente. El Advisor y la búsqueda web del proxy quedan desactivados en ellos. La falta de progreso, un límite agotado, el rechazo de una herramienta, un cambio de identidad o un error del proveedor pueden detenerla. Para interrumpir una solicitud en curso, usa el control de parada de Codex. Una desconexión pone fin a esa solicitud. No queda ninguna tarea en segundo plano y el proxy no puede deshacer lo que ya ejecutó una herramienta del cliente.
+
+Comprueba si el resultado cumple el objetivo. Un turno completado o un código de salida cero pueden acompañar una respuesta incompleta. Tras tres lotes consecutivos de llamadas y resultados idénticos, OpenCodex detiene la siguiente solicitud al modelo. El cliente ya ha ejecutado esas herramientas. Para continuar tras una parada, inicia otro turno.
+
+Puedes escribir al modelo mientras trabaja. Un mensaje como «Lee también c.txt» o «Usa nombres en inglés» pasa a formar parte de la tarea, y el mismo turno continúa con sus herramientas, permisos, plazo y presupuesto de llamadas. La revisión evalúa la petición original junto con tus mensajes posteriores y, si se contradicen, prevalece el más reciente. Cada mensaje permite una revisión más dentro de `maxRequests`. Si pides detener el trabajo, por ejemplo con «Stop», recibes una única respuesta de texto y el trabajo termina. Se reconoce en todos los idiomas del panel. También se responde solo con texto si el mensaje incluye una imagen, si el turno declara `OCX-CHECKS`, si queda una sola llamada o si Codex no indica que el mensaje es tuyo. Esto último ocurre con una entrada independiente `[model_providers.opencodex]`. El proveedor integrado `openai` con `openai_base_url` sí envía esa indicación. Con HTTP, la opción predeterminada, Codex interrumpe la solicitud en curso en cuanto envías el mensaje. Una respuesta o llamada a herramienta que aún no había aceptado se descarta sin ejecutarse. Con `websockets` activado, Codex deja terminar antes la respuesta o la llamada en curso. Si el mensaje coincide con la respuesta final, tiene cinco segundos para continuar el mismo turno. Si el modelo te pregunta algo en un cuadro de diálogo, conserva sus herramientas después de tu respuesta, pero OpenCodex no reanuda el trabajo por su cuenta hasta que vuelvas a escribir. Para cancelar, detén el turno y escribe de nuevo la petición. **Resume** no envía ningún mensaje con el que comprobar el resultado, así que este modo lo rechaza, igual que las automatizaciones y los turnos que Codex inicia tras reiniciarse o actualizarse.
+
+A medianoche, Codex puede actualizar la fecha. OpenCodex comprueba el cambio con el entorno original y su propio reloj. Si la fecha o los ajustes no coinciden, las herramientas pueden detenerse. Para continuar, inicia otro turno. Si el cliente omite las etiquetas de los mensajes, una copia exacta del aviso puede parecer una actualización automática. Para interrumpir el trabajo, usa el botón de parada.
+
+Fuera de las comprobaciones que sigue el proxy, el modelo puede leer los datos de diagnóstico de un comando fallido. Si la cabecera del intérprete de Codex indica un código de salida distinto de cero, ese resultado no permite una verificación adicional.
+
+<a id="compatibility-and-recovery"></a>
+
+### Compatibilidad y recuperación
+
+- Usa un turno principal de Codex con la API Responses y el historial completo. El modelo debe figurar en [la tabla anterior](#qué-modelos-pueden-usarlo). Elige la ruta directa del modelo sin el sufijo `--fast`. OpenCodex rechaza las solicitudes con un valor no vacío en `service_tier`. Si el menú muestra Fast o Auto, comprueba si el cliente envía ese campo. La autorización de Persistent en el proxy no cubre Combo/JEV, alias, turnos secundarios, el esfuerzo por mensaje ni las herramientas del proveedor. Tampoco se puede usar este modo si hay un ajuste fijo incompatible, una reasignación o un modelo no admitido.
+- Si usas un grupo de claves de API, selecciona la clave activa antes de empezar. Una preferencia anterior de la caché no puede sustituirla. OpenCodex oculta este modo si el control de frecuencia distribuye las solicitudes entre varias claves (`requestPacing.enabled` con `keySelection: "round-robin"`).
+- Trabaja en un solo hilo. OpenCodex rechaza las llamadas directas que inician o reactivan otra tarea de Codex y las solicitudes de tareas descendientes que identifican este turno de Persistent como raíz, incluso con un esfuerzo fijo. Para trabajar con varios agentes, usa otro turno normal. El proxy no puede controlar clientes ajenos al turno, herramientas externas ni solicitudes enviadas directamente a otro servicio.
+- Un hilo que bifurcas tú puede usar Persistent como cualquier otro. Tiene su propio presupuesto y no incluye el razonamiento firmado del original.
+- Los subagentes de otros turnos nunca usan este modo. Un rol que solo indica el modelo hereda **Persistent** de su agente principal, y el subagente trabaja entonces con el esfuerzo normal más alto de ese modelo. Indica `model_reasoning_effort` en el archivo del rol para elegir otro.
+- Se omiten las declaraciones opcionales de herramientas alojadas de búsqueda web e imágenes. Si la búsqueda de herramientas del cliente cambia la lista firmada de herramientas, inicia una tarea nueva con esas herramientas disponibles desde el principio.
+- Cuando eliges Persistent, los resúmenes automáticos se mantienen en el proveedor elegido y cuentan para el presupuesto del turno, incluso si preceden al nuevo mensaje del usuario. Si cambias a un esfuerzo fijo, el resumen del turno anterior usa el nivel nuevo. Las solicitudes posteriores siguen las reglas habituales de enrutamiento y contabilización. El comando manual `/compact` usa una sola llamada independiente. Los resúmenes desactivan las herramientas. En este modo se desactivan la compactación entre modelos y los reintentos automáticos. El proxy acepta los resúmenes mediante Responses en streaming. Si el cliente usa la ruta antigua `/v1/responses/compact`, elige un nivel de esfuerzo normal.
+- El resumen previo al turno contiene el historial anterior sin las nuevas instrucciones del catálogo. Si la autorización sigue vigente, el resumen puede consumir una llamada aunque una plantilla obsoleta impida generar la respuesta. Revocar la autorización también bloquea el resumen de Persistent. Sincroniza el catálogo después de cada cambio de política.
+- El cliente puede solicitar un resumen local o usar la compactación remota v2 del proveedor integrado. OpenCodex guarda el resumen que devuelve el modelo en su formato legible `ocx1:`. Para conservar el historial firmado, en esta ruta omite la reescritura y el archivado opcionales de `reasoningRetention`.
+- Para compactar una respuesta anterior, OpenCodex necesita el historial, los permisos y la lista de herramientas originales del cliente. Guarda un registro limitado en memoria durante una hora como máximo. Un reinicio, la expulsión del registro, un mensaje recortado o un cambio de permisos pueden impedir la verificación del resumen. El resumen previo al turno consume el registro una sola vez, incluso si lo cancelas mientras se genera. Si no se puede verificar el historial, inicia otro hilo con un resumen legible. Pasar a un esfuerzo fijo no recupera el registro.
+- Cambia de modelo, proveedor o cuenta solo entre turnos. OpenCodex conserva el historial legible de las herramientas y solo reutiliza el razonamiento firmado para la ruta y el cliente de origen. Un nuevo turno del usuario puede usar las instrucciones de reemplazo de Codex para el perfil elegido. Con conexión Messages, un hilo que se reanudó por sí solo guarda una instrucción privada en su historial firmado. Mientras el proxy siga en marcha, los permisos, las herramientas y el perfil deben coincidir. Si cambian, hasta un turno con esfuerzo fijo puede requerir una bifurcación o un hilo nuevo. Tras reiniciar el proxy, el hilo continúa sin esa instrucción ni el razonamiento firmado anterior. Las demás conexiones no tienen este límite. Las llamadas en curso conservan los límites originales.
+- Para continuar con un historial verificado, cambia a un nivel de esfuerzo normal mientras siga disponible la misma política. Revocarla o modificarla puede impedir que se recupere una instrucción de verificación anterior. Si un servicio de Messages rechaza el historial firmado, OpenCodex comunica el error sin quitar las firmas ni reenviar el turno. En ese caso, inicia un hilo nuevo.
+
+Si falta una opción, abre **Modelos → Editar** en ese modelo. El diálogo indica el motivo si Codex no muestra el modo. También puedes comprobar el identificador del modelo, que el proveedor esté habilitado, la lista efectiva de niveles de esfuerzo, los ajustes fijos, `effortCap` y la versión detectada de la CLI. Si reduces `effortCap` y Codex aún muestra la opción anterior, esa selección se rechaza y un turno en curso se detiene antes de la siguiente llamada. Al cambiar el límite en el panel o con `ocx effort set` en un proxy en ejecución, se actualiza el catálogo local. Si editas el archivo, vuelve a cargar la configuración y sincroniza. Si falta el presupuesto del turno o está desactualizado, es posible que el cliente necesite actualizar el catálogo. Se rechazan las solicitudes cuya marca de tiempo del cliente se adelanta al reloj del proxy. Después de reiniciar el proxy, inicia un turno nuevo. No se puede reanudar un turno interrumpido reenviando su solicitud.
+
+<a id="auto-speed"></a>
 
 ## Velocidad automática
 

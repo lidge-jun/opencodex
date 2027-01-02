@@ -47,13 +47,28 @@ export function isPersistentReasoningEffort(effort: unknown): effort is "persist
   return effort === PERSISTENT_REASONING_EFFORT || effort === PERSISTENT_WIRE_EFFORT;
 }
 
+const SESSION_ADAPTERS = new Set([
+  "agy-acp", "cursor-acp", "vibe-acp", "grok-acp", "codex-app-server", "claude-cli",
+  "codebuddy", "qoder", "step-cli", "cursor", "devin", "m365-copilot",
+]);
+
+export function ownsAgentSession(adapter: string): boolean {
+  return SESSION_ADAPTERS.has(adapter);
+}
+
+export function carriesPersistentEffort(adapter: string): boolean {
+  return adapter === "openai-chat" || adapter === "openai-responses" || adapter === "azure"
+    || adapter === "azure-openai" || adapter === "workbuddy-ai" || adapter === "mimo-free";
+}
+
 /**
  * True when the operator lists Persistent in this routed model's own ladder
- * (`modelReasoningEfforts[modelId]`). This is the only routed opt-in: a provider-wide ladder or a
- * model name never implies Persistent support (#9689).
+ * (`modelReasoningEfforts[modelId]`). This opt-in preserves native wire behavior (#9689).
+ * Proxy-managed turns use a separate per-model policy and reach this layer with a fixed effort.
  */
 export function configuredPersistentReasoning(provider: OcxProviderConfig, modelId: string): boolean {
-  if (modelInList(provider.noReasoningModels, modelId)) return false;
+  if (modelInList(provider.noReasoningModels, modelId) || ownsAgentSession(provider.adapter)
+    || !carriesPersistentEffort(modelRecordValue(provider.modelAdapters, modelId) ?? provider.adapter)) return false;
   const ladder = modelRecordValue(provider.modelReasoningEfforts, modelId);
   return Array.isArray(ladder) && ladder.includes(PERSISTENT_REASONING_EFFORT);
 }

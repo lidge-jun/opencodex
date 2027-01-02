@@ -1,12 +1,12 @@
-import {
-  hasNoRetryDirective,
-  replayRefusalProviderErrorVerdict,
-  UPSTREAM_RESPONSE_REFUSED_CODE,
-} from "../lib/upstream-retry";
 import { captureAnthropicRejectionPayloads } from "./anthropic-rejection-memo";
 import { createAnthropicReplayCapture } from "./anthropic-replay";
 import { withAnthropicProgressUpdates } from "./anthropic-progress";
-import type { AdapterRequest, IncomingMeta, ProviderAdapter } from "./base";
+import { persistentProtocolError } from "./anthropic-persistent";
+import { mergePersistentAnthropicUsage, PersistentAnthropicStream } from "./anthropic-persistent-stream";
+import { anthropicErrorEvent, anthropicFailedStop, anthropicStreamOverflow } from "./anthropic-terminal-events";
+import { applyThinkingBudget } from "./anthropic-thinking-budget";
+import { StreamedToolInput } from "./anthropic-tool-input";
+import type { AdapterRequest, AdapterStreamContext, IncomingMeta, ProviderAdapter } from "./base";
 import { createAdapterTierMetadata, type AdapterTierMetadata } from "../providers/fastwire";
 import { anthropicProviderClass } from "../protocols/opaque-state";
 import { THINKING_BINDING_BETA } from "./anthropic/beta-body-pairs";
@@ -27,13 +27,11 @@ import { enforceAnthropicImageLimits } from "./anthropic-image-guard";
 import { normalizeAnthropicImages } from "./anthropic-image-normalize";
 import { normalizeAnthropicOutputSchema } from "./anthropic-output-schema";
 import { decodeServerSentEvents } from "../lib/sse-decoder";
-import { appendedUtf8Bytes } from "../chat/outbound";
 import {
-  isTranslatorBudgetExceededError,
   retainTranslatedEventBatch,
   type TranslatorBudget,
 } from "../lib/translator-budget";
-import { isNewReasoningLevel, modelRecordValue } from "../reasoning-effort";
+import { modelRecordValue } from "../reasoning-effort";
 import { resolveThinkingEnabled } from "../clients/reasoning-controls";
 import { resolveReasoningCapabilities } from "../providers/reasoning-capabilities";
 import {
@@ -45,16 +43,16 @@ import {
   isAgentRouterEndpoint,
 } from "./agentrouter";
 import {
-  advisorServerExchange,
-  advisorServerToolDestination,
   hostedAdvisorCredentials,
   planAnthropicServerTools,
 } from "./anthropic/advisor-tool";
+import { serverToolExchange, type ServerToolCall } from "./anthropic/server-tool-exchange";
 import { applyAnthropicPerMessageEffort } from "./anthropic/per-message-effort";
 import {
   claudeFamilyVersion,
   defaultsToProgressUpdates,
   mapsReasoningNoneToLowEffort,
+  reasoningBudget,
   rejectsCombinedSampling,
   rejectsForcedToolChoice,
   rejectsSamplingParameters,
@@ -68,10 +66,7 @@ import {
   ADAPTIVE_THINKING_CEILING,
   DEFAULT_MAX_TOKENS,
   MAX_CACHE_BREAKPOINTS,
-  MIN_THINKING_BUDGET,
-  OUTPUT_FLOOR,
   OUTPUT_HEADROOM,
-  REASONING_MAX_TOKENS_CEILING,
   resolveCacheControl,
   prependTextToFirstUserMessage,
   applyPromptCaching,
@@ -79,8 +74,6 @@ import {
   observeAnthropicSpeed,
   enforceCacheControlLimit,
   normalizeTtlOrdering,
-  isAnthropicContentFilterStopReason,
-  anthropicContentFilterIncomplete,
   isAnthropicRecord,
   anthropicStructuralValueType,
   invalidAnthropicShapeEvent,
@@ -88,8 +81,6 @@ import {
   usableToolUseId,
   toolUseArguments,
   streamedToolArgumentsParse,
-  serverToolInput,
-  reasoningBudget,
   adaptiveEffort,
   defaultReasoningEffort,
   usageFromAnthropic,
@@ -116,6 +107,16 @@ export {
   applyAnthropicOAuthAuth,
   resolveAnthropicMessagesUrl,
 } from "./anthropic-wire";
+
+function streamFrame(payload: string): Record<string, unknown> | undefined {
+  try {
+    const frame: unknown = JSON.parse(payload);
+    return isAnthropicRecord(frame) ? frame : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetention?: "none" | "short" | "long"): ProviderAdapter {
   const isOAuth = provider.authMode === "oauth";
   const toolNames = buildToolNameTransforms(provider);
@@ -248,6 +249,9 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
             : { type: "adaptive", display: "summarized" };
           const effort = adaptiveEffort(effectiveReasoning);
           body.output_config = { effort };
+          if (parsed._providerPersistent) {
+            reasoningLog = { effectiveEffort: effort, wireField: "output_config.effort", wireValue: effort };
+          }
           const explicitMaxOut = parsed.options.maxOutputTokens;
           const wantBudget = reasoningBudget(effort);
           const floor = wantBudget + OUTPUT_HEADROOM;
@@ -257,23 +261,8 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
             ? explicitMaxOut
             : Math.max(omittedMaxTokens, Math.min(ADAPTIVE_THINKING_CEILING, Math.max(DEFAULT_MAX_TOKENS, floor)));
         } else {
-          // Anthropic requires max_tokens > thinking.budget_tokens (max_tokens caps thinking + visible
-          // output) and budget_tokens >= 1024. Codex sends the SAME value for both, which 400s
-          // ("max_tokens must be greater than thinking.budget_tokens").
-          const maxOut = parsed.options.maxOutputTokens ?? omittedMaxTokens;
-          const wantBudget = reasoningBudget(effectiveReasoning);
-          // Clamp to what the TARGET can emit, not to a flat 32k.
-          const statedCeiling = typeof configuredMaxOut === "number" && configuredMaxOut > 0
-            ? Math.max(configuredMaxOut, REASONING_MAX_TOKENS_CEILING)
-            : REASONING_MAX_TOKENS_CEILING;
-          const maxTokens = Math.min(statedCeiling, Math.max(maxOut, wantBudget + OUTPUT_HEADROOM));
-          const budget = Math.max(MIN_THINKING_BUDGET, Math.min(wantBudget, maxTokens - OUTPUT_FLOOR));
-          body.max_tokens = maxTokens;
-          body.thinking = { type: "enabled", budget_tokens: budget };
-          // A token budget cannot express a new level, so it gets the medium one. The log says so.
-          if (isNewReasoningLevel(effectiveReasoning)) {
-            reasoningLog = { effectiveEffort: "medium", wireField: "thinking_budget", wireValue: budget };
-          }
+          reasoningLog = applyThinkingBudget(body, parsed, effectiveReasoning,
+            parsed.options.maxOutputTokens ?? omittedMaxTokens, configuredMaxOut);
         }
         // Extended thinking disallows temperature != 1 and top_p — drop both or the API 400s.
         delete body.temperature;
@@ -403,7 +392,7 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       enforceCacheControlLimit(body, explicitLimit);
       normalizeTtlOrdering(body);
       // Experimental, default off: pin the top-level effort and carry changes as effort messages.
-      applyAnthropicPerMessageEffort({ provider, parsed, incoming, body, headers, url, isOAuth, chatLineage: resolveTranslatedAnthropicSessionKey(parsed, incoming) });
+      if (!parsed._providerPersistent) applyAnthropicPerMessageEffort({ provider, parsed, incoming, body, headers, url, isOAuth, chatLineage: resolveTranslatedAnthropicSessionKey(parsed, incoming) });
 
       const request = {
         url,
@@ -432,50 +421,37 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       response: Response,
       budget: TranslatorBudget,
       tierMetadata?: AdapterTierMetadata,
+      context?: AdapterStreamContext,
     ): AsyncGenerator<AdapterEvent> {
+      const strict = context?.providerPersistent ? new PersistentAnthropicStream(context.providerPersistent, response, budget) : undefined;
       if (!response.body) {
-        yield { type: "error", message: "No response body" };
+        yield strict ? persistentProtocolError("No response body") : { type: "error", message: "No response body" };
         return;
       }
 
       const replayCapture = createAnthropicReplayCapture(response, budget);
       let currentBlockType = "";
-      let currentToolCallId = "";
-      let currentToolCallName = "";
-      let currentToolCallJson = "";
-      let currentToolCallJsonBytes = 0;
-      // Last code unit of the last non-empty fragment. Reading the end of the growing string itself would flatten it on every delta.
-      let currentToolCallJsonTail = "";
+      const toolInput = new StreamedToolInput(budget);
+      const mergeUsage = strict ? mergePersistentAnthropicUsage : mergeAnthropicUsage;
       let pendingUsage: PendingAnthropicUsage;
+      const terminalUsage = (reading = pendingUsage) => strict ? strict.terminalUsage(reading) : usageFromAnthropic(reading);
       let pendingStopReason: string | undefined;
       let emittedDone = false;
       let sawVisibleText = false;
-      /** The open server-side web_search / web_fetch / advisor call, until its result block. */
-      let serverSearch: { id: string; name: string; json: string; streaming: boolean } | undefined;
+      let serverSearch: ServerToolCall | undefined;
 
       const emitDone = function* (): Generator<AdapterEvent> {
         if (emittedDone) return;
         emittedDone = true;
-        // An `error` stop reason is a failed generation, not a stop. Forwarding it as `done`
-        // lets the turn report success and install replacement history on a compaction turn.
-        if (pendingStopReason === "error") {
-          yield {
-            type: "error",
-            message: "upstream ended the turn with stop_reason \"error\"",
-            status: 502,
-            errorType: "upstream_error",
-            usage: usageFromAnthropic(pendingUsage),
-          };
-          return;
-        }
-        // Refusal / content_filter must not look like a dropped stream.
-        if (isAnthropicContentFilterStopReason(pendingStopReason)) {
-          yield anthropicContentFilterIncomplete(pendingStopReason, usageFromAnthropic(pendingUsage));
+        const usage = terminalUsage();
+        const failed = strict ? strict.failedStop(pendingStopReason, usage) : anthropicFailedStop(pendingStopReason, usage);
+        if (failed) {
+          yield failed;
           return;
         }
         const done: AdapterEvent = {
           type: "done",
-          usage: usageFromAnthropic(pendingUsage),
+          usage,
           ...(pendingStopReason ? { stopReason: pendingStopReason } : {}),
         };
         replayCapture?.finish(done);
@@ -483,33 +459,28 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       };
 
       try {
-      for await (const record of decodeServerSentEvents(response.body, { includeComments: true, translatorBudget: budget })) {
+      for await (const record of decodeServerSentEvents(response.body, { includeComments: true, strictFrames: !!strict, translatorBudget: budget })) {
         // Anthropic's streaming API sends `event: ping` / `{"type":"ping"}` records alongside SSE
         // comments ("Event streams may also include any number of ping events").
-        if (record.kind === "comment" || record.event === "ping") {
+        if (record.kind === "comment" || record.event === "ping" && !strict) {
           yield { type: "heartbeat" };
           continue;
         }
         const payload = record.data.trim();
-        if (!payload) continue;
+        if (!payload && (!strict || record.event === "ping")) continue;
 
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(payload);
-        } catch {
+        const data = streamFrame(payload);
+        if (!data) {
           replayCapture?.invalidate();
+          if (strict) { yield strict.invalid("Malformed Anthropic stream frame", pendingUsage); return; }
           debugDroppedFrame("anthropic", payload);
           continue;
         }
-        // `JSON.parse("null")` returns null instead of throwing, so the catch above cannot cover
-        // it and the `data.type` read below crashed the stream. Drop a non-record frame the same
-        // way an unparseable one is dropped, so the message_stop check still governs the outcome.
-        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-          replayCapture?.invalidate();
-          debugDroppedFrame("anthropic", payload);
-          continue;
+        const invalidFrame = strict?.invalidFrame(record.event || undefined, data, pendingUsage);
+        if (invalidFrame) {
+          yield invalidFrame;
+          return;
         }
-        const data = parsed as Record<string, unknown>;
         replayCapture?.accept({ ...data, type: record.event || data.type });
 
         switch (record.event || data.type) {
@@ -517,31 +488,29 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
                 const message = data.message as { usage?: unknown; model?: unknown } | undefined;
                 // The upstream's own model, for the request log. The log filters echoes and unknown ids.
                 reportResponseServedModel(response, message?.model);
-                pendingUsage = mergeAnthropicUsage(pendingUsage, message?.usage);
+                strict?.observeStart(message?.usage);
+                pendingUsage = mergeUsage(pendingUsage, message?.usage);
                 // Fast mode reports the speed actually served here (`usage.speed`).
                 observeAnthropicSpeed(message?.usage, tierMetadata);
                 break;
               }
               case "content_block_start": {
-                const block = data.content_block as { type: string; id?: string; name?: unknown; data?: string; thinking?: string; tool_use_id?: unknown; content?: unknown } | undefined;
+                const block = data.content_block as { type: string; id?: string; name?: unknown; data?: string; thinking?: string; signature?: string; text?: string; tool_use_id?: unknown; content?: unknown } | undefined;
                 if (!block) break;
                 // Even an unmodeled server tool or empty block is semantic progress.
                 // Fence replays before a later refusal; unknown blocks must not look like pings.
                 yield { type: "heartbeat", replayUnsafe: true };
                 currentBlockType = block.type;
+                if (strict) yield* strict.openBlock(block);
                 if (block.type === "thinking") {
                   // Preserve even a display:omitted block boundary. The bridge can then
                   // distinguish consecutive empty signed blocks from signature updates.
                   yield { type: "thinking_delta", thinking: typeof block.thinking === "string" ? block.thinking : "" };
+                  if (block.signature) strict?.replaceSignature(block.signature);
                 }
                 if (block.type === "tool_use") {
-                  currentToolCallId = usableToolUseId(block.id);
-                  currentToolCallName = toolNames.fromWire(typeof block.name === "string" ? block.name : "");
-                  currentToolCallJson = "";
-                  currentToolCallJsonBytes = 0;
-                  currentToolCallJsonTail = "";
-                  budget.openCall(currentToolCallId);
-                  yield { type: "tool_call_start", id: currentToolCallId, name: currentToolCallName };
+                  toolInput.open(usableToolUseId(block.id));
+                  yield { type: "tool_call_start", id: toolInput.id, name: toolNames.fromWire(typeof block.name === "string" ? block.name : "") };
                 }
                 if (block.type === "server_tool_use" && (block.name === "web_search" || block.name === "web_fetch" || block.name === "advisor") && typeof block.id === "string") {
                   // Only the input (query / url) is collected here (input_json_delta below). The cell
@@ -549,40 +518,9 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
                   // no result in this response and must not surface as a completed search.
                   serverSearch = { id: block.id, name: block.name, json: "", streaming: true };
                 }
-                if (block.type === "advisor_tool_result") {
-                  // The Advisor rides the same lane: both blocks verbatim, keyed by the upstream srvtoolu_ id.
-                  // Only a destination that receives the Advisor may surface one, so a gateway never sent
-                  // it cannot plant an exchange that a later first-party turn would replay.
-                  const exchange = advisorServerToolDestination(provider)
-                    ? advisorServerExchange(serverSearch, block as Record<string, unknown>) : undefined;
-                  if (!exchange) break;
-                  yield { type: "web_search_call_begin", id: exchange.blocks.use.id as string };
-                  yield { type: "web_search_call_end", id: exchange.blocks.use.id as string, queries: [],
-                    status: exchange.completed ? "completed" : "failed", anthropic: exchange.blocks };
-                  serverSearch = undefined;
-                }
-                if ((block.type === "web_search_tool_result" || block.type === "web_fetch_tool_result") && typeof block.tool_use_id === "string") {
-                  // The begin/end pair the sidecar emits, plus both blocks verbatim so the Claude client holds a
-                  // replayable copy. Without this response's matching call and complete input, drop the
-                  // exchange instead of inventing a call that could poison the client's next request.
-                  const fetch = block.type === "web_fetch_tool_result";
-                  const input = serverSearch?.id === block.tool_use_id ? serverToolInput(serverSearch.json) : undefined;
-                  if (!input) break;
-                  const hits = Array.isArray(block.content) ? block.content as Array<{ url?: unknown; title?: unknown }> : undefined;
-                  yield { type: "web_search_call_begin", id: block.tool_use_id };
-                  yield {
-                    type: "web_search_call_end",
-                    id: block.tool_use_id,
-                    queries: typeof input.query === "string" && input.query.length > 0 ? [input.query] : [],
-                    // A failed call carries one error object instead of the hit list / fetched page.
-                    status: (fetch ? (block.content as { type?: unknown } | undefined)?.type === "web_fetch_result" : hits) ? "completed" : "failed",
-                    sources: (hits ?? []).flatMap(h => typeof h.url === "string"
-                      ? [{ url: h.url, ...(typeof h.title === "string" ? { title: h.title } : {}) }] : []),
-                    anthropic: {
-                      use: { type: "server_tool_use", id: block.tool_use_id, name: fetch ? "web_fetch" : "web_search", input },
-                      result: block as Record<string, unknown>,
-                    },
-                  };
+                const exchange = serverToolExchange(block, serverSearch, provider);
+                if (exchange) {
+                  yield* exchange;
                   serverSearch = undefined;
                 }
                 if (block.type === "redacted_thinking" && typeof block.data === "string") {
@@ -601,6 +539,7 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
                   if (delta.text.length > 0) sawVisibleText = true;
                   yield { type: "text_delta", text: delta.text };
                 } else if (delta.type === "thinking_delta" && typeof delta.thinking === "string") {
+                  if (strict && currentBlockType === "redacted_thinking") { yield { type: "heartbeat" }; break; }
                   yield { type: "thinking_delta", thinking: delta.thinking };
                 } else if (delta.type === "reasoning_delta" && typeof delta.reasoning === "string") {
                   // Some Anthropic-compatible reasoning models use `reasoning` names for the
@@ -608,26 +547,13 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
                   // later text blocks independent.
                   yield { type: "thinking_delta", thinking: delta.reasoning };
                 } else if (delta.type === "signature_delta" && typeof delta.signature === "string" && (currentBlockType === "thinking" || currentBlockType === "reasoning")) {
-                  // Anthropic SDKs replace the signature with this value. Forward updates
-                  // within the block; the bridge closes on the next semantic boundary.
-                  yield { type: "thinking_signature", signature: delta.signature };
+                  if (strict) strict.replaceSignature(delta.signature);
+                  else yield { type: "thinking_signature", signature: delta.signature };
                 } else if (delta.type === "input_json_delta" && typeof delta.partial_json === "string" && currentBlockType === "tool_use") {
                   // Forwarded immediately: the bridge maps each delta to a client-visible
                   // response.function_call_arguments.delta frame, so withholding fragments until block
                   // close would leave a started call showing empty arguments.
-                  const previousBytes = currentToolCallJsonBytes;
-                  const nextBytes = appendedUtf8Bytes(currentToolCallJsonTail, previousBytes, delta.partial_json);
-                  const reservation = budget.reserveTransient(nextBytes, { kind: "tool_args", callId: currentToolCallId });
-                  try {
-                    currentToolCallJson += delta.partial_json;
-                    reservation.commitRetained();
-                    budget.releaseRetained(previousBytes, { kind: "tool_args", callId: currentToolCallId });
-                    currentToolCallJsonBytes = nextBytes;
-                    if (delta.partial_json) currentToolCallJsonTail = delta.partial_json.charAt(delta.partial_json.length - 1);
-                  } catch (error) {
-                    reservation.release();
-                    throw error;
-                  }
+                  toolInput.append(delta.partial_json);
                   yield { type: "tool_call_delta", arguments: delta.partial_json };
                 } else if (delta.type === "input_json_delta" && typeof delta.partial_json === "string" && serverSearch?.streaming
                     && serverSearch.json.length < 4096) {
@@ -638,33 +564,34 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
               }
               case "content_block_stop": {
                 if (serverSearch) serverSearch.streaming = false;
+                if (strict) yield* strict.closeBlock();
                 if (currentBlockType === "tool_use") {
                   // The non-stream path repairs an unparseable payload in toolUseArguments(); the stream
                   // cannot, because the fragments are already downstream.
-                  if (!streamedToolArgumentsParse(currentToolCallJson)) {
+                  const accepted = strict ? strict.acceptsToolInput(toolInput.json) : streamedToolArgumentsParse(toolInput.json);
+                  if (!accepted && !strict) {
                     yield {
                       type: "error",
                       message: "Anthropic stream sent malformed tool_use arguments (invalid JSON)",
                     };
                     return;
                   }
-                  yield { type: "tool_call_end" };
-                  budget.closeCall(currentToolCallId);
-                  currentToolCallId = "";
-                  currentToolCallJson = "";
-                  currentToolCallJsonTail = "";
-                  currentToolCallJsonBytes = 0;
+                  if (accepted) yield { type: "tool_call_end" };
+                  toolInput.close();
                 }
                 currentBlockType = "";
                 break;
               }
               case "message_delta": {
                 const usage = data.usage;
-                pendingUsage = mergeAnthropicUsage(pendingUsage, usage);
+                pendingUsage = mergeUsage(pendingUsage, usage);
                 // Later frames win: a speed here (not seen live, but usage is cumulative) supersedes message_start.
                 observeAnthropicSpeed(usage, tierMetadata);
                 const delta = data.delta as { stop_reason?: unknown } | undefined;
-                if (typeof delta?.stop_reason === "string") pendingStopReason = delta.stop_reason;
+                if (typeof delta?.stop_reason === "string") {
+                  pendingStopReason = delta.stop_reason;
+                  strict?.observeStop(usage);
+                }
                 break;
               }
               case "message_stop": {
@@ -678,74 +605,33 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
                 break;
               }
               case "error": {
-                const err = (data.error ?? data.last_error) as { message?: unknown; type?: unknown; code?: unknown; status?: unknown } | undefined;
-                const { refusalCode, explicitVeto } = replayRefusalProviderErrorVerdict(data);
-                const veto = explicitVeto || hasNoRetryDirective(response) || refusalCode === UPSTREAM_RESPONSE_REFUSED_CODE;
-                yield { type: "error", message: typeof err?.message === "string" ? err.message : "Anthropic error",
-                  ...(typeof err?.type === "string" ? { errorType: err.type } : {}),
-                  ...(typeof err?.code === "string" ? { code: err.code } : {}),
-                  ...(typeof err?.status === "number" && Number.isInteger(err.status) && err.status >= 400 && err.status <= 599
-                    ? { status: err.status } : {}),
-                  ...(refusalCode === undefined ? {} : { code: refusalCode }),
-                  ...(veto ? { retryable: false } : {}),
-                  ...(veto || refusalCode !== undefined
-                    ? { usage: usageFromAnthropic(mergeAnthropicUsage(pendingUsage, data.usage)) } : {}),
-                };
+                yield anthropicErrorEvent(response, data, !!strict, () => terminalUsage(mergeUsage(pendingUsage, data.usage)));
                 return;
               }
         }
       }
       } catch (error) {
-        if (!isTranslatorBudgetExceededError(error)) throw error;
-        yield {
-          type: "error",
-          status: 502,
-          errorType: "upstream_error",
-          code: "translation_buffer_limit",
-          message: "upstream translation buffer exceeded the safe limit",
-        };
+        yield strict ? strict.failure(error, pendingUsage) : anthropicStreamOverflow(error);
         // The budget error IS the terminal event for this stream. Falling through to the
         // EOF handling below could append tool_call_end/done after it, violating the
         // one-terminal-event contract for consumers that keep draining the generator.
         return;
       } finally {
         replayCapture?.discard();
-        if (currentToolCallId) budget.closeCall(currentToolCallId);
+        strict?.release();
+        toolInput.abandon();
       }
       if (!emittedDone) {
+        if (strict) { yield strict.invalid("Anthropic stream ended before message_stop", pendingUsage); return; }
         // Fail closed on transport EOF. Compatible providers may omit message_stop after message_delta.stop_reason.
         if (pendingStopReason !== undefined) {
-          // Same rule as emitDone: an `error` stop reason is a failed generation, not a stop.
-          if (pendingStopReason === "error") {
-            emittedDone = true;
-            yield {
-              type: "error",
-              message: "upstream ended the turn with stop_reason \"error\"",
-              status: 502,
-              errorType: "upstream_error",
-              usage: usageFromAnthropic(pendingUsage),
-            };
-            return;
-          }
-          // Same rule as emitDone: refusal / content_filter is a permanent decision, not a disconnect.
-          if (isAnthropicContentFilterStopReason(pendingStopReason)) {
-            emittedDone = true;
-            yield anthropicContentFilterIncomplete(pendingStopReason, usageFromAnthropic(pendingUsage));
-            return;
-          }
-          emittedDone = true;
-          yield {
-            type: "done",
-            usage: usageFromAnthropic(pendingUsage),
-            ...(pendingStopReason ? { stopReason: pendingStopReason } : {}),
-          };
+          yield* emitDone();
         } else if (provider.anthropicEofTolerance === true) {
           // AgentRouter-style compatibility profile: the upstream can close the stream after valid
           // content without terminal frames.
-          if (currentToolCallId) {
-            if (streamedToolArgumentsParse(currentToolCallJson)) {
-              budget.closeCall(currentToolCallId);
-              currentToolCallId = "";
+          if (toolInput.id) {
+            if (streamedToolArgumentsParse(toolInput.json)) {
+              toolInput.close();
               yield { type: "tool_call_end" };
               yield* emitDone();
             } else {
@@ -791,24 +677,10 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
         return batch;
       };
       if (json.type === "error" || json.error != null || json.last_error != null) {
-        const { refusalCode, explicitVeto } = replayRefusalProviderErrorVerdict(json);
-        const veto = explicitVeto || hasNoRetryDirective(response) || refusalCode === UPSTREAM_RESPONSE_REFUSED_CODE;
         // Any 2xx error envelope is still an error: falling through would find no `content` and
         // report an empty success. Mirror the streaming `error` frame for both ordinary and
         // veto/refusal envelopes.
-        const err = json.error ?? json.last_error;
-        const errRecord = isAnthropicRecord(err) ? err : undefined;
-        return finishWithEvents([{
-          type: "error",
-          message: typeof errRecord?.message === "string" ? errRecord.message : "Anthropic error",
-          ...(typeof errRecord?.type === "string" ? { errorType: errRecord.type } : {}),
-          ...(typeof errRecord?.code === "string" ? { code: errRecord.code } : {}),
-          ...(typeof errRecord?.status === "number" && Number.isInteger(errRecord.status)
-            && errRecord.status >= 400 && errRecord.status <= 599 ? { status: errRecord.status } : {}),
-          ...(refusalCode === undefined ? {} : { code: refusalCode }),
-          ...(veto ? { retryable: false } : {}),
-          ...(veto || refusalCode !== undefined ? { usage: usageFromAnthropic(json.usage) } : {}),
-        }]);
+        return finishWithEvents([anthropicErrorEvent(response, json, false, () => usageFromAnthropic(json.usage))]);
       }
       const rawContent: unknown = json.content;
       // `content` is claimed model output inside a well-formed response, so it is governed by the #1332
@@ -855,21 +727,9 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       const usage = json.usage as Record<string, number> | undefined;
       observeAnthropicSpeed(json.usage, tierMetadata);
       const stopReason = typeof json.stop_reason === "string" ? json.stop_reason : undefined;
-      // An Anthropic-compatible upstream can forward an `error` stop reason verbatim.
-      if (stopReason === "error") {
-        events.push({
-          type: "error",
-          message: "upstream ended the turn with stop_reason \"error\"",
-          status: 502,
-          errorType: "upstream_error",
-          usage: usageFromAnthropic(usage),
-        });
-        retainTranslatedEventBatch(events, budget);
-        return events;
-      }
-      // Same rule as the streaming terminals: a refusal is explicit and non-retryable.
-      if (isAnthropicContentFilterStopReason(stopReason)) {
-        events.push(anthropicContentFilterIncomplete(stopReason, usageFromAnthropic(usage)));
+      const failed = anthropicFailedStop(stopReason, usageFromAnthropic(usage));
+      if (failed) {
+        events.push(failed);
         retainTranslatedEventBatch(events, budget);
         return events;
       }

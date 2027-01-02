@@ -45,6 +45,9 @@ import { computeCodexPreviewOwnership, enforcePostRecoveryEncryptedAndContinuati
 import { refreshConversationProvider } from "./shadow-follow-conversation";
 import { disabledRouteResponse } from "./vibe-acp-preflight";
 
+const parseResponsesBody = (body: unknown, options: HandleResponsesOptions): OcxParsedRequest => options.providerPersistent || options.preserveAssistantOrder
+  ? parseRequest(body, { providerPersistent: !!options.providerPersistent, preserveAssistantOrder: true }) : parseRequest(body);
+
 function applySyntheticRowOverrides(parsed: OcxParsedRequest, config: OcxConfig): void {
   const { fastRow, effortRow } = parseSyntheticRowId(parsed.modelId, config);
   if (fastRow) { parsed.modelId = fastRow.baseId; parsed.options.serviceTier = "priority"; Object.assign(parsed._rawBody as Record<string, unknown>, { model: fastRow.baseId, service_tier: "priority" }); }
@@ -68,7 +71,7 @@ function parseAndAnnotateResponsesRequest(args: {
   let toolBridgeMaps: ReturnType<typeof buildToolBridgeMaps>;
   let clientToolCatalogRestriction: ClientToolCatalogRestriction | undefined;
   try {
-    parsed = parseRequest(body);
+    parsed = parseResponsesBody(body, options);
     if (options.directRequest) parsed = options.directRequest.decode(parsed);
     parsed._nativeReasoningRetention = resolveNativeReasoningRetention(config);
     parsed._admissionPrincipalId = replayPrincipal;
@@ -327,7 +330,7 @@ async function maybeRecoverEncryptedTaskAndFallback(args: {
   const { requestContext, body, inboundWire, inboundSelector, threadSpawn, hasUnexpandedPreviousResponse, resolvedConversationId, policyScope, agentTaskRecovery, shadowConversation, resolver } = args;
   const { options, config, req, logCtx } = requestContext;
   let { route, unreadableEncryptedAgentTask, credentialDomainWasRewritten, subagentFallbackSelected, subagentQuotaFailureModel } = args;
-  if (inboundWire !== "responses" || !agentTaskRecovery || isCanonicalOpenAiForwardProvider(route.provider)
+  if (inboundWire !== "responses" || !agentTaskRecovery || options.providerPersistent || isCanonicalOpenAiForwardProvider(route.provider)
     || options.comboAttempt || canPassThroughEncryptedV2AgentTask(route, inboundWire)) {
     return { route, unreadableEncryptedAgentTask, credentialDomainWasRewritten, subagentFallbackSelected, subagentQuotaFailureModel };
   }

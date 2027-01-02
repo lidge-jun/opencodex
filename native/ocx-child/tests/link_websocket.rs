@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use common::{Scratch, run_bin};
+use common::{PersistentProof, Scratch, run_bin};
 use ocx_child::daemon::send_attested_shutdown;
 use ocx_child::http_wire::{
     read_bounded_body, read_request_head, read_response_head, validate_and_sanitize_request_headers,
@@ -40,6 +40,8 @@ struct HomeLog {
 /// What the mock Home does, switchable mid-test.
 #[derive(Default)]
 struct HomeFlags {
+    proof: Mutex<PersistentProof>,
+    messages: AtomicUsize,
     /// Answer relay-auth with the verified WebSocket state pair.
     advertise: AtomicBool,
     /// Answer relay-auth with 404 (a failed preflight).
@@ -143,6 +145,15 @@ fn home_connection(stream: TcpStream, flags: &HomeFlags, log: HomeLog) {
             "0".repeat(64)
         ));
     }
+    if pre.header("x-opencodex-link-persistent") == Some("1") {
+        answer.push_str(
+            &flags
+                .proof
+                .lock()
+                .unwrap()
+                .answer(&fp, KEY_ID, LINK_ID, &nonce),
+        );
+    }
     if flags.advertise.load(Ordering::SeqCst) {
         answer.push_str(&format!(
             "x-opencodex-link-ws-state: on\r\nx-opencodex-link-ws-proof: {}\r\n",
@@ -194,6 +205,7 @@ fn home_connection(stream: TcpStream, flags: &HomeFlags, log: HomeLog) {
             for event in events {
                 match event {
                     FrameEvent::Text(text) => {
+                        flags.messages.fetch_add(1, Ordering::SeqCst);
                         let body = format!("echo:{text}");
                         let _ = writer.write_all(
                             &[frame_header(1, body.len(), None), body.into_bytes()].concat(),
@@ -641,4 +653,92 @@ fn a_newer_refusal_stops_delayed_http_and_websocket_dispatch() {
     }
     assert_eq!(results, [503, 503]);
     assert!(home.upgrades.try_recv().is_err());
+}
+
+#[test]
+fn a_stale_persistent_selection_never_crosses_an_older_websocket() {
+    let scratch = Scratch::new("link-ws-persistent");
+    let home = home(true, false);
+    let relay = relay(&scratch, home.port, &home.parity, true);
+    relayed_http(relay.port);
+    let mode = |text: &str| {
+        serde_json::json!({"role":"developer","content":[{"type":"input_text",
+            "text":format!("<persistent_mode>\n{text}\n</persistent_mode>")}]})
+    };
+    let ours = mode("OpenCodex Persistent (proxy-managed, high effort)");
+    let theirs = mode("Keep working until the task is complete.");
+    let frame = |kind: &str,
+                 model: &str,
+                 selected: &str,
+                 wire: &str,
+                 input: &[&serde_json::Value]| {
+        let mut meta = serde_json::json!({"request_kind":kind});
+        if kind == "turn" {
+            meta["model"] = model.into();
+            meta["reasoning_effort"] = selected.into();
+        }
+        serde_json::json!({"type":"response.create","model":model,"reasoning":{"effort":wire},"input":input,
+            "client_metadata":{"x-codex-turn-metadata":meta.to_string()}})
+        .to_string()
+    };
+    let slug = "lab/claude-sonnet-5-6";
+    let persistent = frame("turn", slug, "persistent", "disabled", &[&ours]);
+    let mut sent = 0;
+    // Capabilities are per upgrade, not a cached property of the link.
+    for proof in [
+        PersistentProof::Current,
+        PersistentProof::Absent,
+        PersistentProof::WrongNonce,
+        PersistentProof::Duplicate,
+    ] {
+        *home.flags.proof.lock().unwrap() = proof;
+        let (status, _, _, mut codex, mut leftover) = upgrade(relay.port, "");
+        assert_eq!(status, 101);
+        for allowed in [
+            frame("turn", slug, "medium", "medium", &[&ours]),
+            persistent.replace("response.create", "response.cancel"),
+            frame("compaction", slug, "", "medium", &[&ours]),
+            // The effort and the metadata alone stop nothing.
+            frame("turn", slug, "persistent", "disabled", &[]),
+            frame("compaction", slug, "", "disabled", &[&theirs]),
+            frame(
+                "turn",
+                "other/gpt-6.3-astra",
+                "persistent",
+                "disabled",
+                &[&ours, &theirs],
+            ),
+        ] {
+            assert_eq!(
+                echo_round_trip(&mut codex, &leftover, &allowed),
+                vec![FrameEvent::Text(format!("echo:{allowed}"))]
+            );
+            leftover.clear();
+            sent += 1;
+        }
+        let events = echo_round_trip(&mut codex, &[], &persistent);
+        if matches!(proof, PersistentProof::Current) {
+            assert_eq!(events, vec![FrameEvent::Text(format!("echo:{persistent}"))]);
+            sent += 1;
+        } else {
+            assert!(
+                matches!(&events[..], [FrameEvent::Close(Some(1008), _)]),
+                "{proof:?}: {events:?}"
+            );
+        }
+        assert_eq!(home.flags.messages.load(Ordering::SeqCst), sent);
+    }
+    *home.flags.proof.lock().unwrap() = PersistentProof::Absent;
+    for blocked in [
+        frame("compaction", slug, "", "disabled", &[&ours]),
+        frame("turn", "kimi/kimi-k2.7", "persistent", "medium", &[&ours, &theirs]),
+        frame("turn", "gpt-6.3-astra", "persistent", "disabled", &[&theirs, &ours]),
+        serde_json::json!({"type":"response.create","model":slug,"reasoning_effort":"persistent","input":[ours]}).to_string(),
+    ] {
+        let (status, _, _, mut codex, leftover) = upgrade(relay.port, "");
+        assert_eq!(status, 101);
+        let events = echo_round_trip(&mut codex, &leftover, &blocked);
+        assert!(matches!(&events[..], [FrameEvent::Close(Some(1008), _)]), "{events:?}");
+        assert_eq!(home.flags.messages.load(Ordering::SeqCst), sent);
+    }
 }

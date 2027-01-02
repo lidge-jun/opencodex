@@ -1,6 +1,8 @@
 import { observeAccountAutoPauseRevisions, snapshotAutoPauseFingerprints } from "./account-auto-pause-revisions";
 import type { OcxConfig, OcxProviderConfig, ProviderCostOverlay } from "../types";
 import { configReasoningPinsConfigError } from "./provider-validation";
+import { deepEqual } from "./config-equality";
+import { observeBaselineGrant, reconcileWithGrants, replaceBaselineProvider } from "./persistent-grant-rebase";
 import { carryPersistedTelemetry } from "./telemetry-carry";
 import { adoptPersistedConfigMigrations, projectPersistedConfigMigrations } from "./persisted-projections";
 import { RESERVE_CAPABILITY_KEYS } from "./reserve-capability";
@@ -43,6 +45,11 @@ import { captureLiveTopologyBaseline, LIVE_TOPOLOGY_KEYS, projectLiveTopology, w
  */
 const claudeCodeBaseline = new WeakMap<OcxConfig, unknown>();
 const liveConfigBaseline = new WeakMap<OcxConfig, OcxConfig>();
+
+export function observePersistedProviderGrant(config: OcxConfig, name: string, provider?: OcxProviderConfig): void {
+  const baseline = liveConfigBaseline.get(config);
+  if (baseline) observeBaselineGrant(baseline, name, provider);
+}
 
 // The legacy submission opt-in and the read-only key are alternatives. Treat them as
 // one value so disjoint edits cannot create a policy neither writer requested.
@@ -388,7 +395,7 @@ export function adoptPersistedProviderIntoLiveConfig(
   config.providers[name] = structuredClone(provider);
   observeAccountAutoPauseRevisions(config, persistedConfig ?? readRawConfigJson() ?? { accountAutoPausePolicyRevisions: null }, pauseBefore);
   const baseline = liveConfigBaseline.get(config);
-  if (baseline) baseline.providers[name] = structuredClone(provider);
+  if (baseline) replaceBaselineProvider(baseline, name, provider);
   if (persistedConfig) refreshPreservedProviderOwner(config, persistedConfig);
 }
 
@@ -430,28 +437,6 @@ export function adoptPersistedClaudeCode(
   if (claudeCodeBaseline.has(config)) {
     claudeCodeBaseline.set(config, structuredClone(persistedClaudeCode));
   }
-}
-
-/**
- * Structural compare of parsed subtrees. NOT `JSON.stringify`: key order must not
- * decide whether a user's hand edit survives.
- */
-function deepEqual(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
-  if (Array.isArray(a) && Array.isArray(b)) {
-    return a.length === b.length && a.every((item, index) => deepEqual(item, b[index]));
-  }
-  const left = a as Record<string, unknown>;
-  const right = b as Record<string, unknown>;
-  // `undefined` values and absent keys are the same thing after a JSON round-trip.
-  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
-  for (const key of keys) {
-    if (left[key] === undefined && right[key] === undefined) continue;
-    if (!deepEqual(left[key], right[key])) return false;
-  }
-  return true;
 }
 
 const MISSING_CONFIG_VALUE = Symbol("missing-config-value");
@@ -688,12 +673,8 @@ export function reconcileLiveConfigFromDisk(config: OcxConfig, persistedBaseline
   });
 
   const childDeletions = prepareConfigObjectChildDeletionRebase(config);
-  reconcileConfigRecord(
-    config as unknown as Record<string, unknown>,
-    persistedBaseline as unknown as Record<string, unknown>,
-    persisted as unknown as Record<string, unknown>,
-    new Set([...LIVE_TOPOLOGY_KEYS, ...BATCH_ACCESS_KEYS, ...(claudeGuardArmed ? ["claudeCode"] : [])]),
-  );
+  const skipped = new Set([...LIVE_TOPOLOGY_KEYS, ...BATCH_ACCESS_KEYS, ...(claudeGuardArmed ? ["claudeCode"] : [])]);
+  reconcileWithGrants(config, persistedBaseline, persisted, skipped, reconcileConfigRecord, liveConfigBaseline.get(config));
   // OAuth reads an already committed policy. Advance its baseline with the live value.
   const armed = liveConfigBaseline.get(config);
   if (!hasPendingBatchPolicy(config, armed ?? persistedBaseline)) {
@@ -802,8 +783,7 @@ export function rebaseAdoptedProvider(config: OcxConfig, name: string, field?: k
     if (!row || !live) return;
     if (live[field] === undefined) delete row[field];
     else row[field] = structuredClone(live[field]);
-  } else if (config.providers[name]) baseline.providers[name] = structuredClone(config.providers[name]);
-  else delete baseline.providers[name];
+  } else replaceBaselineProvider(baseline, name, config.providers[name]);
 }
 
 // The save entry point for every writer holding a LIVE server config, and for a detached snapshot
@@ -897,12 +877,7 @@ export function saveConfigPreservingClaudeCode(
             if (!rebaseableKeys.has(key)) skipped.add(key);
           }
         }
-        reconcileConfigRecord(
-          config as unknown as Record<string, unknown>,
-          baseline as unknown as Record<string, unknown>,
-          persistedDiagnostics.config as unknown as Record<string, unknown>,
-          skipped,
-        );
+        reconcileWithGrants(config, baseline, persistedDiagnostics.config, skipped, reconcileConfigRecord);
         for (const key of deletedKeys) {
           if (batchFromDisk && (key === "openaiBatch" || key === "openaiBatchAccess")) continue;
           if (!detached && LIVE_TOPOLOGY_KEYS.has(key)) continue;

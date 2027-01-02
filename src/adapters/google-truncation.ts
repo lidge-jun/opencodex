@@ -81,3 +81,23 @@ export function vertexTruncationErrorEvent(
     ...(toolCallsStarted === 0 && finishReason !== "MAX_TOKENS" ? { replaySafeBeforeOutput: true } : {}),
   } as const, { finishReason });
 }
+
+/** A turn cut off mid tool call, or without visible output, is an error and never a silent done. */
+export function googleStreamEnd(turn: {
+  finishReason: string | undefined;
+  toolCallsStarted: number;
+  sawVisibleOutput: boolean;
+  sawTerminalSignal: boolean;
+  usage: OcxUsage | undefined;
+  label: string;
+}): AdapterEvent {
+  const { finishReason, toolCallsStarted, usage } = turn;
+  if (isGoogleTruncatedTurn(finishReason, toolCallsStarted, turn.sawVisibleOutput)) {
+    return vertexTruncationErrorEvent(finishReason, toolCallsStarted, usage, turn.label);
+  }
+  if (!turn.sawTerminalSignal) {
+    return { type: "error", message: "upstream stream ended without a terminal signal — possible truncation" };
+  }
+  const stopReason = googleStopReason(finishReason);
+  return { type: "done", usage, ...(stopReason ? { stopReason } : {}) };
+}

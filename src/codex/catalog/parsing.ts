@@ -27,7 +27,6 @@ import { applyProviderContextCap, providerContextCap } from "../../providers/con
 import { encodeRoutedModelId, routedSlug, slugEquals, slugsEquivalent } from "../../providers/slug-codec";
 import { CODEX_GPT5_IDENTITY_LINE } from "../../adapters/identity";
 import { filterCursorConfiguredModelsByLiveDiscovery } from "../../adapters/cursor/discovery";
-import { fetchCursorUsableModels } from "../../adapters/cursor/live-models";
 import { isCanonicalOpenAiForwardProvider, OPENAI_API_PROVIDER_ID, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
 import {
   comboModelId,
@@ -108,6 +107,8 @@ export interface CatalogModel {
   agyThoughtLevels?: import("../../adapters/agy-acp/options").AgyThoughtLevels;
   reasoningEfforts?: string[];
   configuredPersistentReasoning?: boolean;
+  /** Bound to the exact routed slug so aliases and copied rows cannot inherit this grant. */
+  providerPersistent?: { slug: string; policy: import("../../config/provider-persistent").ProviderPersistentPolicy };
   supportsReasoning?: boolean;
   supportsThinkingToggle?: boolean;
   supportsReasoningEffort?: boolean;

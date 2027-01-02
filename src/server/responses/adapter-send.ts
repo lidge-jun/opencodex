@@ -60,8 +60,8 @@ export interface AdapterSendContext {
   billingPoolRequest: boolean; reserveCompactRetrySpend: () => boolean; genericRefetchCountsSends: () => boolean;
 }
 
-function shouldDeferGenericSend(request: AdapterRequest, route: PreparedResponsesRequest["route"], billingPoolRequest: boolean): boolean {
-  return billingPoolRequest || (route.providerName === "github-copilot" && route.provider.authMode !== "forward") || hostedAdvisorCredentials.has(request);
+function shouldDeferGenericSend(request: AdapterRequest, route: PreparedResponsesRequest["route"], billingPoolRequest: boolean, managed: boolean): boolean {
+  return managed || billingPoolRequest || (route.providerName === "github-copilot" && route.provider.authMode !== "forward") || hostedAdvisorCredentials.has(request);
 }
 
 export async function buildInitialAdapterRequest(
@@ -171,6 +171,7 @@ export async function dispatchAdapterFetchResponse(
       transportState.activeAdapter.fetchResponse!(args.request, {
         kiroPreferAccountFailover: route.providerName === "kiro" && isGenericOAuthFailoverEnabled(config, "kiro"),
         abortSignal: upstream.signal, timeoutMs: ctx.sendConnectMs(), sendBudget: sendBudgetState.adapterDispatchBudget,
+        ...(options.providerPersistent ? { maxAttempts: 1 } : {}),
         onPhysicalSend: send => {
           ctx.antigravityDenial.beforeSend();
           if (transportState.activeAdapter.reportsPhysicalSends) publish();
@@ -218,9 +219,9 @@ export async function dispatchInitialGenericAdapter(
       : transportState.anthropicInstance && !options.comboAttempt && !compactPrepaid && !autoPauseEnabled ? RESET_RETRY_MAX_ATTEMPTS : 1;
     const fetchWithRetryPolicy = (route.provider.adapter === "google" || transientPolicy) ? fetchWithTransientRetry : fetchWithResetRetry;
     const initialReporter = sendBudgetState.transientSendReporter(compactPrepaid ?? options.comboDispatchPermit);
-    const deferredInitial = !receiptMode && shouldDeferGenericSend(builtInitialRequest, route, ctx.billingPoolRequest)
+    const deferredInitial = !receiptMode && shouldDeferGenericSend(builtInitialRequest, route, ctx.billingPoolRequest, !!options.providerPersistent)
       ? deferPhysicalSendReporter(initialReporter) : undefined;
-    const trackSends = Boolean(sendBudgetState.workflowRootId || sendBudgetState.adapterSendBudget?.spendEnforced || options.comboDispatchPermit
+    const trackSends = Boolean(options.providerPersistent || sendBudgetState.workflowRootId || sendBudgetState.adapterSendBudget?.spendEnforced || options.comboDispatchPermit
       || transientPolicy || resetPolicy || compactPrepaid || options.comboAttempt || transportState.anthropicInstance
       || ctx.billingPoolRequest || autoPauseEnabled || imageRecovery);
     const applyAttempts = Boolean(transientPolicy || resetPolicy || compactPrepaid || options.comboAttempt || transportState.anthropicInstance || autoPauseEnabled);
@@ -275,9 +276,10 @@ export async function dispatchInitialGenericAdapter(
           abortSignal: upstream.signal,
           label: safeHostLabel(builtInitialRequest.url), destination: errorDestinationLabel(builtInitialRequest.url),
           claimAmbiguousResend: ctx.claimPreHeaderResend, reserveRetrySpend: ctx.reserveCompactRetrySpend,
-          offlineWait: options.comboAttempt ? undefined : createProviderOfflineResendWait(route.providerName, route.provider, builtInitialRequest.url, config.offlineResendWaitSec),
+          ...(options.providerPersistent ? { attempts: 1 } : {}),
+          offlineWait: options.providerPersistent || options.comboAttempt ? undefined : createProviderOfflineResendWait(route.providerName, route.provider, builtInitialRequest.url, config.offlineResendWaitSec),
           ...(trackSends ? {
-            ...(applyAttempts ? { attempts: Math.min(initialSendCap, sendBudgetState.initialSendAllowance(initialSendCap) + (compactPrepaid ? 1 : 0)) } : {}),
+            ...(applyAttempts ? { attempts: Math.min(options.providerPersistent ? 1 : Infinity, initialSendCap, sendBudgetState.initialSendAllowance(initialSendCap) + (compactPrepaid ? 1 : 0)) } : {}),
             ...(receiptMode ? {} : { onSendsConsumed: deferredInitial?.report ?? initialReporter }),
           } : {}),
         },
@@ -324,7 +326,7 @@ export async function dispatchRetryGenericAdapter(
   let refetchPermitUsed = false;
   let dispatchConfirmed = false;
   const refetchReporter = refetchAllowance ? sendBudgetState.transientSendReporter(refetchAllowance.permit) : undefined;
-  const deferredRefetch = refetchReporter && (queuedScopeRefusal || shouldDeferGenericSend(retryRequest, route, ctx.billingPoolRequest) || options.comboAttempt)
+  const deferredRefetch = refetchReporter && (queuedScopeRefusal || shouldDeferGenericSend(retryRequest, route, ctx.billingPoolRequest, !!options.providerPersistent) || options.comboAttempt)
     ? deferPhysicalSendReporter(refetchReporter) : undefined;
   try {
     const response = await refetchWithPolicy(
@@ -396,7 +398,7 @@ export function createAdapterSendSetup(
   const directRequest = options.directRequest;
   const requestIsSelfContained = (): boolean =>
     selfContainedJudgment ??= selfContainedResponsesBody(directRequest ? { ...(parsed._rawBody as Record<string, unknown>), ...directRequest.bridgeConversation() } : parsed._rawBody);
-  const claimPreHeaderResend = (): boolean => authorizeResendForRecovery(
+  const claimPreHeaderResend = (): boolean => !options.providerPersistent && authorizeResendForRecovery(
     "pre-header", "connection-reset", ambiguousResendAllowanceFor(route.provider, requestIsSelfContained, sendBudgetState.claimAmbiguousResend),
   ).allowed;
   const upstream = new AbortController();

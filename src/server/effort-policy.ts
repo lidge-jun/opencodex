@@ -32,6 +32,14 @@ export function effortCapFor(config: OcxConfig, subagent: boolean): string | und
   return caps.reduce((low, cap) => (codexEffortRank(cap) < codexEffortRank(low) ? cap : low));
 }
 
+/** A lower cap withdraws a Persistent grant and never picks a substitute, because the grant promises one effort. */
+export function effortCapAllows(config: Pick<OcxConfig, "effortCap"> | undefined, effort: string): boolean {
+  const cap = config?.effortCap;
+  // "default" sends no effort at all.
+  if (!cap || !isCodexReasoningEffort(cap) || effort === "default") return true;
+  return isCodexReasoningEffort(effort) && codexEffortRank(effort) <= codexEffortRank(cap);
+}
+
 /** - a v1-surface MAIN turn (no child markers) never qualifies. */
 export function effortCapAppliesTo(
   surface: "v1" | "v2" | null,

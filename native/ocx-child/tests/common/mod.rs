@@ -21,11 +21,51 @@ use ocx_child::relay_auth::{
     compute_connection_proof, compute_relay_proof, relay_proof_matches, token_fingerprint_hex,
 };
 
+/// Independently construct the Home's opt-in proof using the protocol bytes.
+#[derive(Clone, Copy, Debug, Default)]
+pub enum PersistentProof {
+    #[default]
+    Current,
+    Absent,
+    Duplicate,
+    WrongNonce,
+}
+
+impl PersistentProof {
+    pub fn answer(self, fp: &str, key: &str, link: &str, nonce: &str) -> String {
+        use hmac::{Hmac, Mac};
+        use ocx_child::platform::{hex_decode_lower, hex_encode};
+        use sha2::Sha256;
+
+        if matches!(self, Self::Absent) {
+            return String::new();
+        }
+        let invalid = "0".repeat(64);
+        let nonce = if matches!(self, Self::WrongNonce) {
+            &invalid
+        } else {
+            nonce
+        };
+        let mut mac = Hmac::<Sha256>::new_from_slice(&hex_decode_lower(fp).unwrap()).unwrap();
+        mac.update(format!("opencodex-link-persistent-v1\0{key}\0{link}\0{nonce}").as_bytes());
+        let proof = hex_encode(&mac.finalize().into_bytes());
+        let header = format!("X-OpenCodex-Link-Persistent-Proof: {proof}\r\n");
+        if matches!(self, Self::Duplicate) {
+            header.repeat(2)
+        } else {
+            header
+        }
+    }
+}
+
 type ProbeGate = std::sync::mpsc::Sender<std::sync::mpsc::Sender<()>>;
 
 pub struct MockHomeState {
     /// Let a test order probe responses independently of the background parity loop.
     pub probe_gate: Mutex<Option<ProbeGate>>,
+    pub persistent_proof: Mutex<PersistentProof>,
+    pub catalog_body: Mutex<Option<String>>,
+    pub responses_heads: AtomicUsize,
     pub spoof_listener_proof: AtomicBool,
     pub require_future: AtomicBool,
     pub fast_mode: Mutex<Option<bool>>,
@@ -33,6 +73,8 @@ pub struct MockHomeState {
     pub catalog_status: AtomicU16,
     pub routing_mode: AtomicU8,
     pub responses_headers: Mutex<Vec<(String, String)>>,
+    /// Tests can own a Responses socket after the fixture has accepted the complete request.
+    pub responses_peer: Mutex<Option<std::sync::mpsc::Sender<TcpStream>>>,
     pub settings_status: AtomicU16,
     pub used_nonces: Mutex<HashSet<String>>,
     pub parity_reports: Mutex<Vec<LinkChildParityReport>>,
@@ -88,6 +130,9 @@ impl MockHomeServer {
         let link_id = link_id.to_owned();
         let state = Arc::new(MockHomeState {
             probe_gate: Mutex::new(None),
+            persistent_proof: Mutex::default(),
+            catalog_body: Mutex::default(),
+            responses_heads: AtomicUsize::new(0),
             spoof_listener_proof: AtomicBool::new(false),
             require_future: AtomicBool::new(false),
             fast_mode: Mutex::new(None),
@@ -95,6 +140,7 @@ impl MockHomeServer {
             catalog_status: AtomicU16::new(200),
             routing_mode: AtomicU8::new(0),
             responses_headers: Mutex::default(),
+            responses_peer: Mutex::default(),
             settings_status: AtomicU16::new(200),
             used_nonces: Mutex::new(HashSet::new()),
             parity_reports: Mutex::new(Vec::new()),
@@ -234,8 +280,16 @@ fn handle_mock_home_socket(
     } else {
         String::new()
     };
+    let offer = if pre.header("x-opencodex-link-persistent") == Some("1") {
+        st.persistent_proof
+            .lock()
+            .unwrap()
+            .answer(fp, key_id, link_id, &nonce)
+    } else {
+        String::new()
+    };
     let pre_resp = format!(
-        "HTTP/1.1 204 No Content\r\nx-opencodex-link-proof: {listener_proof}\r\nx-opencodex-link-connection: {generation}\r\nx-opencodex-link-connection-proof: {conn_proof}\r\ncache-control: no-store\r\n{caps}\r\n"
+        "HTTP/1.1 204 No Content\r\nx-opencodex-link-proof: {listener_proof}\r\nx-opencodex-link-connection: {generation}\r\nx-opencodex-link-connection-proof: {conn_proof}\r\ncache-control: no-store\r\n{caps}{offer}\r\n"
     );
     if writer.write_all(pre_resp.as_bytes()).is_err() || writer.flush().is_err() || is_probe {
         return;
@@ -250,6 +304,9 @@ fn handle_mock_home_socket(
         data_req.header("x-opencodex-link-session"),
         Some(nonce.as_str())
     );
+    if data_req.path == "/v1/responses" {
+        st.responses_heads.fetch_add(1, Ordering::SeqCst);
+    }
     st.observed_data_headers
         .lock()
         .unwrap()
@@ -312,7 +369,12 @@ fn handle_mock_home_socket(
                 return;
             }
             let slug = st.catalog_slug.lock().unwrap().clone();
-            let b = format!("{{\"models\":[{{\"slug\":\"{slug}\"}}]}}\n");
+            let b = st
+                .catalog_body
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| format!("{{\"models\":[{{\"slug\":\"{slug}\"}}]}}\n"));
             let _ = write!(
                 writer,
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",
@@ -382,6 +444,10 @@ fn handle_mock_home_socket(
         }
         ("POST", "/v1/responses") => {
             *st.responses_headers.lock().unwrap() = data_req.headers.clone();
+            if let Some(tx) = st.responses_peer.lock().unwrap().as_ref() {
+                let _ = tx.send(writer);
+                return;
+            }
             let _ = writer.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
             let ev1 = b"event: response.created\ndata: {\"id\":\"resp_1\"}\n\n";
             let ev2 = b"event: response.completed\ndata: {\"ok\":true}\n\n";

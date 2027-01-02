@@ -1,5 +1,8 @@
 # Opt-in Responses text completion
 
+[Proxy-managed Persistent](../catalog-effort-clamp.md#proxy-managed-persistent-turns) excludes this
+conversion. A truncated Messages answer cannot satisfy a checkpoint or report completion.
+
 `completeOnMaxOutputTokens` is an optional boolean in `src/config/schema/config-schema.ts`
 and `src/types/config.ts`. Absence, false and malformed values leave it off.
 `src/server/responses/adapter-delivery.ts` and `src/server/responses/run-turn-execution.ts`

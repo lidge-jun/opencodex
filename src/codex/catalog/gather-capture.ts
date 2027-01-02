@@ -11,7 +11,9 @@ import {
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { copyCapabilityOrigins } from "../../providers/reasoning-capabilities";
 import { enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
-import { applyRegistryCapabilitySeedFill, captureCatalogModelPolicy, captureUserReasoningLists } from "./model-hints";
+import { applyRegistryCapabilitySeedFill, captureUserReasoningLists } from "./model-hints";
+import { captureCatalogModelPolicy } from "./captured-model-policy";
+import { dropUnusableGrants } from "./provider-persistent-grants";
 import { captureFastPolicyAuthority } from "../../providers/service-tier";
 import type { FastPolicyAuthority } from "../../providers/fastwire";
 import {
@@ -206,10 +208,11 @@ export function captureProviderGather(
   configured: OcxProviderConfig,
   authResolver: ModelsAuthResolver,
   retainConfiguredModelIds?: ReadonlySet<string>,
-  config?: Pick<OcxConfig, "providers">,
+  config?: OcxConfig,
 ): CapturedProviderGather {
   const metadataConfigDir = getConfigDir();
   const enriched = detachedClone(withCanonicalOpenAiForwardAuthDefault(name, configured));
+  dropUnusableGrants(enriched, name, configured, config);
   copyCapabilityOrigins(configured.modelCapabilities, enriched.modelCapabilities);
   // Bound seed windows while the clone still distinguishes operator settings from defaults.
   applyRegistryCapabilitySeedFill(name, enriched);

@@ -3,7 +3,7 @@ import type { Socket } from "node:net";
 import { createHash, randomBytes } from "node:crypto";
 import { clearableDeadline } from "../lib/abort";
 import { linkAuthNegotiation } from "./link-auth-negotiation";
-import { LINK_RELAY_SESSION_HEADER } from "../link/relay-auth";
+import { LINK_RELAY_PERSISTENT_HEADER, LINK_RELAY_SESSION_HEADER } from "../link/relay-auth";
 import {
   LinkRelayAuthenticationError, noteHomeConnection, relayChallenge, requestOnConnection, SingleConnectionAgent, type BoundLinkRelayTarget,
 } from "./link-relay-transport";
@@ -28,7 +28,7 @@ import { LINK_CHILD_WS_LIMITS, linkWebsocketChildReady } from "./link-websocket-
 export type LinkWebsocketSetupFailure = "unsupported_required" | "disabled" | "credential" | "preflight" | "not_advertised" | "home_refused" | "handshake" | "timeout" | "aborted";
 
 export type LinkWebsocketSetup =
-  | { ok: true; socket: Socket; head: Buffer }
+  | { ok: true; socket: Socket; head: Buffer; persistent?: boolean }
   | { ok: false; reason: LinkWebsocketSetupFailure; status?: number };
 
 const WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -125,12 +125,12 @@ export async function openLinkWebsocket(
   try {
     let answer: IncomingMessage;
     try {
-      answer = await requestOnConnection(challenge.probe, { method: "GET", signal: deadline.signal, headers: challenge.headers }, agent);
+      answer = await requestOnConnection(challenge.probe, { method: "GET", signal: deadline.signal, headers: { ...challenge.headers, [LINK_RELAY_PERSISTENT_HEADER]: "1" } }, agent);
     } catch {
       return { ok: false, reason: signal.aborted ? "aborted" : "preflight" };
     }
-    let websocket;
-    try { websocket = noteHomeConnection(target, challenge, answer).websocket; }
+    let home;
+    try { home = noteHomeConnection(target, challenge, answer); }
     catch (error) {
       if (error instanceof LinkRelayAuthenticationError && error.unsupportedRequired) return { ok: false, reason: "unsupported_required" };
       return { ok: false, reason: "preflight", status: answer.statusCode };
@@ -142,7 +142,7 @@ export async function openLinkWebsocket(
     }
     deadline.clear();
     if (linkAuthNegotiation.refused(target.linkId, target.apiKeyId)) return { ok: false, reason: "unsupported_required" };
-    if (websocket !== "on") return { ok: false, reason: "not_advertised" };
+    if (home.websocket !== "on") return { ok: false, reason: "not_advertised" };
     if (signal.aborted) return { ok: false, reason: "aborted" };
     const socket = agent.socket;
     if (!socket || socket.destroyed) return { ok: false, reason: "preflight" };
@@ -165,6 +165,7 @@ export async function openLinkWebsocket(
     } finally { timers.clearTimeout(timer); }
     if (!result.ok && result.reason === "aborted" && !signal.aborted && upgradeDeadline.signal.aborted) result = { ok: false, reason: "timeout" };
     if (result.ok) {
+      result.persistent = home.persistent;
       handedOff = true;
       // Node drops its own error listener on upgrade: until the caller adds one, an error is recorded, never unhandled.
       const upgraded = result.socket as Socket & { linkError?: unknown };

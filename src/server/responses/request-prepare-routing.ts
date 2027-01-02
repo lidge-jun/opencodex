@@ -35,6 +35,7 @@ import type { HandleResponsesOptions, ResponsesRequestContext } from "./core-opt
 import { captureSessionProvenance, recordSessionSelection, requestTurnMetadata } from "./hard-lock-session-provenance";
 import { hardLockSideRerouteForResponses } from "./hard-lock-side-reroute";
 import { applyMainHardLockFallbackOverride } from "./main-hard-lock-routing";
+import { admitProviderPersistent } from "./provider-persistent";
 import { configuredMemoryModel, detectMemoryModelPhase, MEMORY_MODEL_TARGET_UNAVAILABLE_CODE, memoryModelRouteReason, memoryModelTargetUnavailableResponse } from "./memory-models";
 import { capturePolicyRequestRoute, policyCandidateRefusalResponse, type PolicyRequestScope } from "./policy-request-scope";
 import { leaveDirectLaneIfRerouted, routeEvidence } from "./request-prepare-direct-lane";
@@ -109,9 +110,11 @@ async function readIngressBodyAndProvenance(
     ? (options.promotedPromptCacheSessionId ?? promotePromptCacheKeySession(req.headers, body, options.admission)) : undefined;
   const hardLockProvenance = !concreteSelection && !options.internalDecisionCall && inboundWire === "responses"
     ? captureSessionProvenance(req, config, options, body) : undefined;
+  const persistentRefusal = admitProviderPersistent(requestContext, body, hardLockProvenance);
+  if (persistentRefusal) return persistentRefusal;
   rememberSessionInspectorIngress(logCtx, req.headers, () => hardLockProvenance?.metadata ?? requestTurnMetadata(body, req.headers, options.inboundTransport), promotedSessionId);
   recordSessionSelection(hardLockProvenance, config, (body as { model?: unknown } | null)?.model);
-  if (!concreteSelection && !options.compactionRoutingOverride && inboundWire === "responses") {
+  if (!concreteSelection && !options.providerPersistent && !options.compactionRoutingOverride && inboundWire === "responses") {
     options.compactionRoutingOverride = applyCompactionRoutingOverride(body, req.headers, config, { endpoint: "responses", transport: options.inboundTransport });
   }
   return { body, originalSelector, inboundSelector, promotedSessionId, hardLockProvenance };
@@ -132,7 +135,7 @@ export async function decodeAndApplyIngressOverrides(
         ? detectMemoryModelPhase(body, req.headers, { transport: options.inboundTransport }) ?? undefined : undefined);
     const memoryModelTarget = memoryModelPhase ? configuredMemoryModel(config, memoryModelPhase) : undefined;
     const memoryModelApplies = memoryModelTarget !== undefined && !concreteSelection;
-    options.onRequestBodyParsed?.(body);
+    if (!options.providerPersistent) options.onRequestBodyParsed?.(body);
     const bodyObj = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : undefined;
     const comboRows = !concreteSelection && bodyObj ? applySyntheticSelectorToRawBody(bodyObj, config) : { fastRow: null, effortRow: null };
     const isCompactionTrigger = bodyObj !== undefined && Array.isArray(bodyObj.input)
@@ -178,7 +181,7 @@ export async function decodeAndApplyIngressOverrides(
         }
       }
     }
-    if (!concreteSelection && !options.compactionRoutingOverride && !options.mainHardLockFallbackOverride && !isCompactionTrigger
+    if (!concreteSelection && !options.providerPersistent && !options.compactionRoutingOverride && !options.mainHardLockFallbackOverride && !isCompactionTrigger
       && !options.internalDecisionCall && !shadowCallIntercepted && !shadowCallMatches && !memoryModelApplies && !threadSpawn && inboundWire === "responses") {
       try {
         options.mainHardLockFallbackOverride = await applyMainHardLockFallbackOverride(body, config, undefined, mainHardLockFallbackCallerCheck(req, config, options), options.admission);
@@ -195,6 +198,7 @@ export async function decodeAndApplyIngressOverrides(
   const shadow = await applyShadowAndHardLock();
   if (shadow instanceof Response) return shadow;
   const comboId = !concreteSelection ? comboIdFromRawBody(body, config) : null;
+  if (options.providerPersistent && comboId) return markProxyError(formatErrorResponse(400, "invalid_request_error", "OpenCodex Persistent needs a direct provider model"));
   if (options.internalDecisionCall && comboId && config.combos?.[comboId]?.strategy === "jev") {
     return markProxyError(formatErrorResponse(400, "invalid_request_error", "A JEV decision model cannot be a JEV combo"));
   }

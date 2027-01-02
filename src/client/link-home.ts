@@ -196,7 +196,7 @@ export function linkHomePhrase(
 }
 
 /**
- * A `fetch` for the existing data-plane reads (`/v1/hub-state`, `/v1/usage`) that sends each
+ * A `fetch` for the existing data-plane reads (`/v1/catalog`, `/v1/hub-state`, `/v1/usage`) that sends each
  * request through the connection-bound link relay, so the link key reaches only the Home.
  */
 export function linkBoundFetch(connection: LinkHomeConnection, admissionKey: string): typeof fetch {
@@ -211,6 +211,10 @@ export function linkBoundFetch(connection: LinkHomeConnection, admissionKey: str
       redirect: "manual",
     });
   }) as typeof fetch;
+}
+
+export function clientCatalogFetch(connection: LinkHomeConnection | undefined, admissionKey: string, override?: typeof fetch): typeof fetch {
+  return override ?? (connection?.transport === "link" ? linkBoundFetch(connection, admissionKey) : fetch);
 }
 
 /**

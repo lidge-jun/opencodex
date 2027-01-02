@@ -13,7 +13,8 @@ import { localCatalogEfforts } from "./desktop-efforts";
 import { generatedModelMetadata, readCatalog, readCodexCatalogPath } from "./parsing";
 import type { CatalogModel, RawEntry } from "./parsing";
 import { UPSTREAM_NATIVE_ENTRIES } from "./metadata";
-import { nativeModelSupportsPersistent, repairPersistentLevel } from "./persistent-reasoning";
+import { entryReasoningEfforts, nativeModelSupportsPersistent, ownReasoningLevels, repairPersistentLevel } from "./persistent-reasoning";
+import { lacksPersistentClock, persistentClockCompatibility, withdrawUnprovenPersistentLevel } from "./persistent-turn-clock";
 import { applyConfiguredUltraFast, clearComboServiceTiers } from "./configured-tiers";
 import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_RESERVE_MODEL } from "./native-models";
 import { isReserveCatalogProjection } from "./reserve";
@@ -102,10 +103,7 @@ export function catalogModelLadders(slugs: readonly string[]): Map<string, Catal
     // Codex-facing encoded catalog slug (`provider/vendor-model`).
     const callerSlug = slugs.find(s => slugsEquivalent(s, entry.slug as string));
     if (callerSlug === undefined) continue;
-    const levels = Array.isArray(entry.supported_reasoning_levels)
-      ? entry.supported_reasoning_levels as Array<{ effort?: string }>
-      : [];
-    const efforts = levels.flatMap(l => typeof l.effort === "string" ? [l.effort] : []);
+    const efforts = ownReasoningLevels(entry).flatMap(l => typeof l.effort === "string" ? [l.effort] : []);
     if (efforts.length === 0) continue;
     const defaultEffort = typeof entry.default_reasoning_level === "string" && efforts.includes(entry.default_reasoning_level)
       ? entry.default_reasoning_level
@@ -420,6 +418,7 @@ export function clampEntryToCodexSupportedEfforts(
   supported: ReadonlySet<string> | null,
   version: string | null = null,
 ): void {
+  const proxy = withdrawUnprovenPersistentLevel(entry, supported, version);
   if (!supported) return;
   // Codex's own reviewer row keeps the known levels it came with. A new one, left over from a newer
   // Codex, would stop an older one from loading the whole file (#10031).
@@ -432,11 +431,8 @@ export function clampEntryToCodexSupportedEfforts(
     ? entry.supported_reasoning_levels as Array<{ effort?: string }>
     : null;
   if (levels && levels.length > 0) {
-    // A rung survives when the observed runtime offers it OR when it is one of the rungs the
-    // clamp no longer removes (max/ultra, per the unconditional-emission ruling): CLI versions
-    // that genuinely lack them are out of support, and hiding them from current clients costs
-    // more than it buys. Hub admission is a different question and stays fail-closed in
-    // `catalogEffortCompatibility` below.
+    // max and ultra stay even when this runtime does not list them: versions without them are out of support.
+    // Hub admission stays fail-closed in `catalogEffortCompatibility` below.
     const kept = levels.filter(level => typeof level?.effort === "string"
       && (usable(level.effort) || UNCLAMPABLE_REASONING_EFFORTS.has(level.effort)));
     repairPersistentLevel(entry, supported, kept);
@@ -461,14 +457,12 @@ export function clampEntryToCodexSupportedEfforts(
         .map(level => ({ ...level }));
   }
   const currentDefault = entry.default_reasoning_level;
-  const surviving = (Array.isArray(entry.supported_reasoning_levels) ? entry.supported_reasoning_levels : [])
-    .flatMap(level => typeof (level as { effort?: string })?.effort === "string"
-      ? [(level as { effort: string }).effort]
-      : []);
+  // Proxy Persistent is an explicit action. Losing a fixed default cannot opt the user in.
+  const surviving = entryReasoningEfforts(entry).filter(effort => !proxy || effort !== "persistent");
   // An exempt default survives only when the surviving ladder actually advertises it;
   // otherwise the row would name a default the client cannot select (review: PR #4257).
   if (typeof currentDefault === "string"
-    && !usable(currentDefault)) {
+    && (!usable(currentDefault) || (proxy && currentDefault === "persistent"))) {
     const exemptAndAdvertised = UNCLAMPABLE_REASONING_EFFORTS.has(currentDefault)
       && surviving.includes(currentDefault);
     if (!exemptAndAdvertised) {
@@ -498,13 +492,15 @@ export function catalogEffortCompatibility(
   supported: ReadonlySet<string> | null,
   version: string | null = null,
 ): CatalogEffortCompatibility {
-  if (!supported) return { compatible: true, unsupportedEfforts: [], affectedModels: [] };
+  if (!supported) return persistentClockCompatibility(models, version);
   const unsupported = new Set<string>();
   const affected: string[] = [];
   for (const entry of models) {
     // "persistent" is in the observed ladder whenever this runtime can use it. Older versions only
     // read it as a name, so the custom-level rule does not cover it.
-    const accepts = (effort: string): boolean => effort.length > 0 && (supported.has(effort)
+    const clockless = lacksPersistentClock(entry, version);
+    const accepts = (effort: string): boolean => effort.length > 0
+      && !(clockless && effort === "persistent") && (supported.has(effort)
       || CODEX_PARSER_SENTINEL_EFFORTS.has(effort)
       || (effort !== "persistent" && codexVersionSupportsCustomEfforts(version)));
     // Codex cannot read a level without a name either, so it counts as an empty one.
@@ -543,31 +539,22 @@ export function clampCatalogModelsToObservedCodexSupport(
   if (deps) supported = localCatalogEfforts(supported, version, deps);
   // Without an observation only new names are in question: a Codex older than 0.138.0 cannot load a
   // catalog that has one, so an unknown version gets none (#10031). Everything else stays as it is.
-  if (!supported && (codexVersionSupportsCustomEfforts(version) || !models.some(namesNewLevel))) return { removedEfforts: [], affectedModels: [] };
+  if (!supported && !models.some(entry => lacksPersistentClock(entry, version))
+    && (codexVersionSupportsCustomEfforts(version) || !models.some(namesNewLevel))) return { removedEfforts: [], affectedModels: [] };
 
   const removed = new Set<string>();
   const affected: string[] = [];
   let omittedRow = false;
   for (let index = 0; index < models.length;) {
     const entry = models[index]!;
-    if (!supported && !namesNewLevel(entry)) { index += 1; continue; }
+    if (!supported && !namesNewLevel(entry) && !lacksPersistentClock(entry, version)) { index += 1; continue; }
     const hadLadder = Array.isArray(entry.supported_reasoning_levels) && entry.supported_reasoning_levels.length > 0;
-    const before = new Set(
-      (Array.isArray(entry.supported_reasoning_levels) ? entry.supported_reasoning_levels : [])
-        .flatMap(level => typeof (level as { effort?: string })?.effort === "string"
-          ? [(level as { effort: string }).effort]
-          : []),
-    );
+    const before = new Set(entryReasoningEfforts(entry));
     const beforeDefault = typeof entry.default_reasoning_level === "string"
       ? entry.default_reasoning_level
       : null;
     clampEntryToCodexSupportedEfforts(entry, supported ?? EVERY_KNOWN_EFFORT, version);
-    const after = new Set(
-      (Array.isArray(entry.supported_reasoning_levels) ? entry.supported_reasoning_levels : [])
-        .flatMap(level => typeof (level as { effort?: string })?.effort === "string"
-          ? [(level as { effort: string }).effort]
-          : []),
-    );
+    const after = new Set(entryReasoningEfforts(entry));
     const afterDefault = typeof entry.default_reasoning_level === "string"
       ? entry.default_reasoning_level
       : null;

@@ -1,6 +1,7 @@
 import type { CatalogModel } from "../../codex/catalog";
 import { createModelCapabilityInference, type InferredModelCapabilities } from "../../providers/model-capability-inference";
-import type { OcxConfig } from "../../types";
+import { modelRecordValue } from "../../reasoning-effort";
+import type { OcxConfig, OcxProviderConfig } from "../../types";
 
 type CapabilitySource = "manual" | "probed" | "reported" | "inferred" | "unknown";
 
@@ -21,6 +22,11 @@ interface RowFacts {
   inputModalitiesDeclared?: string[];
   reasoningOverridden?: boolean;
   reasoningEfforts?: string[];
+}
+
+export function storedInputModalities(provider: OcxProviderConfig | undefined, modelId: string): string[] | undefined {
+  const saved = provider?.modelCapabilities?.[modelId]?.inputModalities ?? modelRecordValue(provider?.modelInputModalities, modelId);
+  return Array.isArray(saved) && saved.length > 0 ? saved : undefined;
 }
 
 export function modelCapabilitySourceResolver(config: OcxConfig) {

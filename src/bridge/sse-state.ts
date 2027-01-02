@@ -47,6 +47,7 @@ export type SseOptions = MaxOutputCompletionOptions & {
   compactionRetention?: { encode(summary: string): string; commit(): void };
   /** One-shot: first non-empty text/thinking/raw-reasoning/tool-input delta observed. */
   onFirstOutput?: () => void;
+  onDeliveredItem?: (item: unknown) => void;
   onTerminal?: (status: ResponsesTerminalStatus) => void;
   onCompletedResponse?: (response: Record<string, unknown>, providerState?: OcxProviderContinuationState) => void;
   /** Report original usage so synthetic zero defaults on the wire never count as measured usage. */
@@ -231,6 +232,7 @@ export class SseState {
     this.wireActivity = true;
     try {
       this.enqueue(sseEvent(name, { type: name, sequence_number: this.seq++, ...data }));
+      if (name === "response.output_item.done") this.options.onDeliveredItem?.(data.item);
       this.delivery?.noteRelayedEvent(classifyRelayedResponseEvent(name, data));
     } catch (error) {
       if (isTranslatorBudgetExceededError(error)) return this.terminateForTranslatorOverflow(error);

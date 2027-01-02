@@ -46,6 +46,7 @@ export function resolveFreshApiKeyTransport(args: {
   triedKeyPoolKeys?: Set<string>;
   promptCacheKey?: string;
   allowDistributed?: boolean;
+  keepSelection?: boolean;
   validateCandidate?: (candidate: OcxProviderConfig) => boolean;
   unavailableMessage: string;
 }): OcxProviderConfig {
@@ -59,7 +60,7 @@ export function resolveFreshApiKeyTransport(args: {
     : resolveCurrentProviderApiKeyTransport(config, providerName, provider);
   const pacingRotates = provider.requestPacing?.enabled
     && (provider.requestPacing.keys || provider.requestPacing.keySelection === "round-robin");
-  if (!local && !current && ((args.allowDistributed && provider._apiKeyAttempt?.distributed) || pacingRotates)) {
+  if (!args.keepSelection && !local && !current && ((args.allowDistributed && provider._apiKeyAttempt?.distributed) || pacingRotates)) {
     const fresh = resolveCurrentProviderApiKeyTransport(config, providerName, { ...provider, _apiKeyAttempt: undefined });
     if (fresh) current = selectProactiveApiKeyTransport(config, providerName, fresh) ?? fresh;
   }

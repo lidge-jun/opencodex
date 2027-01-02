@@ -36,7 +36,7 @@ function boundedAlias(tool: ToolIdentity, wireName: string): string {
 }
 
 /** Catalog declarations plus structured calls retained in replay history. */
-function openAIChatToolNameIdentities(parsed: OcxParsedRequest): ToolIdentity[] {
+export function openAIChatToolNameIdentities(parsed: OcxParsedRequest): ToolIdentity[] {
   const identities: ToolIdentity[] = [...(parsed.context.tools ?? [])];
   for (const message of parsed.context.messages) {
     if (message.role !== "assistant" || !Array.isArray(message.content)) continue;

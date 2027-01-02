@@ -15,7 +15,7 @@ import {
 } from "../../config";
 import { applyAgyAcpPatchFields } from "./provider-agy-acp-fields";
 import { applyProviderPinFields } from "./provider-pin-fields";
-import { applyProviderCompatPatchFields, providerOverwriteKeepsDestination, sampleProviderOverwrite } from "./provider-overwrite-carry";
+import { applyProviderCompatPatchFields, dropDestinationBoundFields, PERSISTENT_PATCH_REFUSAL } from "./provider-overwrite-carry";
 import { providerMatchesRegistryTransport } from "../../providers/registry";
 import { CODEX_FORWARD_BASE_URL, isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import { modelAutoCompactTokenLimitsConfigError } from "../../providers/auto-compact-budget";
@@ -87,6 +87,7 @@ export function applyProviderPatchFields(
   keys: string[],
   config: OcxConfig,
 ): ProviderPatchApplication {
+  if (Object.hasOwn(rawBody, "modelPersistent")) return { error: PERSISTENT_PATCH_REFUSAL };
   const next: OcxProviderConfig = { ...provider };
   let touched = false;
   let headersTouched = false;
@@ -590,8 +591,6 @@ export function applyProviderPatchFields(
     // was ignored for the DNS probe so it cannot linger on the live row.
     delete next.allowPrivateNetwork;
   }
-  if (next.modelCapabilityProbes && !providerOverwriteKeepsDestination(next, provider, sampleProviderOverwrite(rawBody))) {
-    delete next.modelCapabilityProbes;
-  }
+  dropDestinationBoundFields(next, provider, rawBody);
   return { next, touched, editorTouched, enablingOpenAi, headersTouched };
 }

@@ -41,6 +41,28 @@ function meetsFamilyMinimum(
   return minimum !== undefined && atLeast(parsed, minimum);
 }
 
+/** Anthropic's documented minimum `thinking.budget_tokens`. */
+export const MIN_THINKING_BUDGET = 1024;
+/** Minimum visible-output room kept below `max_tokens` (so `max_tokens > budget_tokens` always holds). */
+export const OUTPUT_FLOOR = 4096;
+
+/** Map a Responses reasoning effort to an Anthropic extended-thinking budget (tokens, >= 1024). */
+export function reasoningBudget(effort: string): number {
+  switch (effort) {
+    case "minimal": return 1024;
+    case "low": return 4096;
+    case "high": return 16384;
+    case "xhigh": return 24576;
+    case "max": return 32000;
+    case "medium":
+    default: return 8192;
+  }
+}
+
+export function persistentThinkingBudget(effort: string, maxTokens: number): number {
+  return Math.max(MIN_THINKING_BUDGET, Math.min(reasoningBudget(effort), maxTokens - OUTPUT_FLOOR));
+}
+
 export function usesAdaptiveThinking(modelId: string): boolean {
   return meetsFamilyMinimum(modelId, ADAPTIVE_THINKING_FAMILY_MINIMUMS);
 }

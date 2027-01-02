@@ -2,7 +2,7 @@ import type { OcxConfig, OcxProviderConfig } from "../types";
 import { modelInList } from "../types";
 import { UPSTREAM_NATIVE_ENTRIES } from "../codex/catalog/metadata";
 import { persistentModeTexts, persistentNativePin } from "../codex/catalog/persistent-reasoning";
-import { configuredPersistentReasoning } from "../reasoning-effort";
+import { configuredPersistentReasoning, ownsAgentSession } from "../reasoning-effort";
 import { isCanonicalOpenAiForwardProvider } from "../providers/openai-forward-destination";
 import { previewRouteModel } from "../router";
 import { resolveWireProtocolOverride } from "../server/adapter-resolve";
@@ -33,6 +33,7 @@ export function namesKnownModel(route: string, config: OcxConfig): boolean {
 function previewDestination(route: string, config: OcxConfig): { provider: OcxProviderConfig; modelId: string } | undefined {
   try {
     const preview = previewRouteModel(config, route);
+    if (ownsAgentSession(preview.provider.adapter)) return undefined;
     // The Messages send path applies the same wire override before it dispatches.
     const provider = resolveWireProtocolOverride(preview.providerName, preview.modelId, preview.provider, "anthropic", preview.staticPolicy);
     return { provider, modelId: preview.modelId };

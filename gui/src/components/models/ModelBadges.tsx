@@ -1,6 +1,7 @@
 import type { TFn } from "../../i18n/translation-context";
 import { fmtK, reasoningLevelLabel, type ModelRow } from "../../pages/model-options";
 import PriceSourceChip from "../PriceSourceChip";
+import { persistentBlockText, persistentLevelLabel } from "../model-persistent-state";
 
 interface ModelBadgesProps {
   model: ModelRow;
@@ -63,6 +64,15 @@ export function ModelBadges({
           })}
         </span>
       )}
+      {model.persistentMode?.effort && (model.persistentMode.withheld ? (
+        <span className="badge badge-amber" title={persistentBlockText(model.persistentMode.withheld, t)}>
+          {t("models.persistent.badgeWithheld")}
+        </span>
+      ) : (
+        <span className="models-chip muted text-caption" title={t("models.persistent.effortHint")}>
+          {t("models.persistent.badge", { level: persistentLevelLabel(model.persistentMode.effort, t) })}
+        </span>
+      ))}
     </>
   );
 }

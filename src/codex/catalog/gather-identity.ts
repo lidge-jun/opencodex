@@ -3,6 +3,7 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import { DEFAULT_MODEL_CACHE_TTL_MS } from "../model-cache";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { providerCapabilityError } from "../../providers/registry";
+import { catalogPersistentGrants } from "./provider-persistent-grants";
 import type {
   CatalogAdmissionSnapshot,
   CatalogGatherAuthorityIdentity,
@@ -124,6 +125,7 @@ function providerCatalogFingerprint(name: string, prov: OcxProviderConfig, confi
     inModAll: prov.inputModalities ?? null,
     capabilities: prov.modelCapabilities ?? null,
     re: prov.modelReasoningEfforts ?? null,
+    persistent: catalogPersistentGrants(name, prov, config) ?? null,
     suppressMax: prov.modelSuppressSyntheticMax ?? null,
     defRe: prov.modelDefaultReasoningEfforts ?? null,
     rsSum: prov.modelSupportsReasoningSummaries ?? null,

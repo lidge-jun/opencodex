@@ -109,7 +109,7 @@ export function ModelsCatalogModals({
       {st.settingsModel && (
         <ModelSettingsDialog
           key={`${apiBase}/${st.settingsModel.namespaced}`}
-          row={st.settingsModel}
+          row={catalogData.models.find(row => row.namespaced === st.settingsModel!.namespaced) ?? st.settingsModel}
           apiBase={apiBase}
           onRefresh={signal => catalogData.load(true, signal)}
           onFeedback={onFeedback}

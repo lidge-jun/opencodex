@@ -18,6 +18,7 @@ export { DEPRECATED_OAUTH_PROVIDER_ALIASES };
 import type { KiroOAuthMetadata, OAuthController, OAuthCredentials } from "./types";
 import { mapFill } from "../providers/resolved-model-policy-merge";
 import { initializeProviderModelSelection } from "../providers/initial-model-selection";
+import { samePersistentDestination } from "../config/provider-persistent";
 import type { OcxConfig, OcxProviderConfig, RefreshPolicy } from "../types";
 import { assertPersistedConfigNotNewer } from "../config/persisted-mutation";
 import { getDefaultConfig, initializePersistedConfigIfMissing, loadConfig, mutatePersistedConfig, observeInitialConfigState, oneTimeConfigMigrationsAllowed, saveConfig } from "../config";
@@ -63,8 +64,7 @@ import { DshProfileUnavailableError, publicDshLoginErrorMessage } from "./dsh";
 import { ANTIGRAVITY_DISCOVERY_UA } from "../adapters/google-antigravity-wire";
 import { isOAuthCredentialSiblingOf, oauthCredentialSlot } from "./credential-siblings";
 import { observeOAuthRefresh } from "./refresh-outcomes";
-import { apiKeyPoolEntryId, sanitizeApiKeyValue } from "../providers/api-keys";
-import { preservableApiKeyPool } from "./api-key-pool-preserve";
+import { retainStoredApiKey } from "./api-key-pool-preserve";
 import { assertProviderAvailable, unavailableProviders, effectiveGoogleMode, getProviderRegistryEntry, mergeRegistryStaticHeaders, providerMatchesRegistryTransport, withoutRegistryStaticHeaderCopies } from "../providers/registry";
 import { resolveProviderHeaders } from "../providers/provider-header-resolve";
 import { providerModelsUrl, resolveProviderModelDiscoveryUrl } from "../providers/model-discovery";
@@ -997,29 +997,8 @@ export function upsertOAuthProvider(config: OcxConfig, provider: string, row = p
   delete next.apiKey;
   delete next.apiKeyPool;
   delete (next as unknown as Record<string, unknown>).azureCredential;
-  if (existing && getProviderRegistryEntry(row)?.allowKeyAuthOverride === true) {
-    // Retain stored key billing intent without resolving env references in the login process.
-    // An explicit OAuth choice stays OAuth even when usable key material is retained.
-    // Shared sanitizeApiKeyValue trim / no-CRLF checks from api-key pool writes.
-    let storedApiKey = sanitizeApiKeyValue(existing.apiKey);
-    const storedApiKeyPool = preservableApiKeyPool(existing.apiKeyPool);
-    // Retain all-paused pools without activating any paused credential during login.
-    if (storedApiKeyPool?.some(entry => entry.key === storedApiKey && entry.disabled)) storedApiKey = undefined;
-    if (storedApiKey === undefined) storedApiKey = storedApiKeyPool?.find(entry => !entry.disabled)?.key;
-    if (storedApiKeyPool) next.apiKeyPool = storedApiKeyPool;
-    if (storedApiKey !== undefined) {
-      const pool = storedApiKeyPool ? [...storedApiKeyPool] : [];
-      // Keep routing and listProviderApiKeys in sync: never leave a hidden active key that
-      // is absent from the pool (listing would fall back to pool[0] as "active").
-      if (!pool.some(entry => entry.key === storedApiKey)) {
-        pool.push({ id: apiKeyPoolEntryId(storedApiKey), key: storedApiKey });
-      }
-      next.apiKey = storedApiKey;
-      next.apiKeyPool = pool;
-      const previousModeAllowsKey = existing.authMode === "key" || existing.authMode === undefined;
-      if (previousModeAllowsKey) next.authMode = "key";
-    }
-  }
+  if (existing && getProviderRegistryEntry(row)?.allowKeyAuthOverride === true) retainStoredApiKey(next, existing);
+  if (next.modelPersistent && !samePersistentDestination(next, existing)) delete next.modelPersistent;
   initializeProviderModelSelection(row, next, existing, config);
   config.providers[row] = next;
 }

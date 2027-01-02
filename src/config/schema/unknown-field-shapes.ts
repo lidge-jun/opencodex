@@ -8,6 +8,7 @@ import { VERCEL_GATEWAY_ROUTING_KEYS } from "../../providers/vercel-gateway-rout
 import { COST4_RATE_KEYS, PROMPT_LENGTH_PRICING_KEYS } from "../../usage/user-cost-validation";
 import { clientModelVisibilitySchema } from "../client-model-visibility";
 import { DASHBOARD_TRUSTED_PROXY_KEYS } from "../dashboard-trusted-proxy";
+import { PROVIDER_PERSISTENT_POLICY_KEYS, PROVIDER_PERSISTENT_TARGET_KEYS } from "../provider-persistent";
 import { MODEL_CAPABILITY_AXES, MODEL_CAPABILITY_PROBE_KEYS, MODEL_CAPABILITY_VIDEO_KEYS } from "../provider-validation";
 import { closedShape, shapeOfSchema, unreadableUnder, withContained, withServerState, type FieldShape, type ObjectShape } from "../unknown-fields";
 import { configSchema } from "./config-schema";
@@ -88,6 +89,10 @@ function buildConfigFieldShape(): ObjectShape {
       modelOpenRouterRouting: record(openRouterRouting),
       vercelGatewayRouting: vercelRouting,
       modelVercelGatewayRouting: record(vercelRouting),
+      // An unknown condition disables the entire grant map and stays on disk.
+      modelPersistent: contained(record(closedShape(PROVIDER_PERSISTENT_POLICY_KEYS, {
+        target: closedShape(PROVIDER_PERSISTENT_TARGET_KEYS),
+      }))),
       // The load sanitizers drop what they cannot read in these, row by row, and say so.
       retryOn429: contained(provider.fields.get("retryOn429")!),
       modelCosts: contained(record(closedShape([...COST4_RATE_KEYS, "promptLengthPricing"], {

@@ -34,6 +34,7 @@ import {
   routedMaxOutputTokens,
   withVisionSidecarInput,
 } from "./model-hints";
+import { catalogPersistentOffer, offerCheck } from "./provider-persistent-grants";
 import { comboMemberSpeed } from "./combo-member";
 import { hasConcreteRouteResolver, loadConcreteRouteResolver } from "./concrete-route";
 import { ultraFastTierEnabled } from "../../config/feature-flags";
@@ -344,8 +345,10 @@ async function gatherRoutedModelsUncached(
         : [];
     });
   }));
+  const mayOffer = offerCheck(config);
   return {
-    models: models.map(model => {
+    models: models.map(row => {
+      const model = row.providerPersistent && !mayOffer(row) ? copyReasoningHintSource(row, { ...row, providerPersistent: undefined }) : row;
       const displayName = aliasDisplayNames.get(`${model.provider}/${model.id}`);
       // #1711: one stamping point for every row this gather produces — routed, combo, and custom
       // alike — because it is the only place that has both the finished list and the config the
@@ -450,6 +453,7 @@ function augmentRoutedModelsWithCapturedOpenAiApiRows(
       ...(policy.modelInputModalities?.[id] ? { inputModalities: [...policy.modelInputModalities[id]!] } : {}),
       ...(reasoningEfforts ? { reasoningEfforts: [...reasoningEfforts] } : {}),
       ...(configuredPersistentReasoning(configured, id) ? { configuredPersistentReasoning: true } : {}),
+      providerPersistent: catalogPersistentOffer(OPENAI_API_PROVIDER_ID, configured, { provider: OPENAI_API_PROVIDER_ID, id }, existingById.get(id) ?? {}, reasoningEfforts, config),
     };
   });
 

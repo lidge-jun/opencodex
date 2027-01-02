@@ -1,3 +1,4 @@
+import { normalizedDestinationUrl, providerPersistentConfigError, samePersistentDestination } from "../../config/provider-persistent";
 import { changedModelCapabilityProbeAxes, modelCapabilityProbesConfigError, nonBlankStringArrayConfigError, normalizeNonBlankStringArray, pruneModelCapabilityProbes, userReasoningEffortModelsConfigError } from "../../config/provider-validation";
 import {
   retryOn429PolicyConfigError,
@@ -108,7 +109,7 @@ export const PROVIDER_REASONING_WIRE_FORMATS: readonly NonNullable<OcxProviderCo
 
 interface ProviderOverwriteSample {
   readonly submitted: ReadonlySet<
-    ProviderCompatCarryField | ProviderDisplayCarryField | ProviderDiscoveryCarryField | ProviderRoutingCarryField
+    ProviderCompatCarryField | ProviderDisplayCarryField | ProviderDiscoveryCarryField | ProviderRoutingCarryField | "modelPersistent"
   >;
   readonly namesAuthMode: boolean;
 }
@@ -120,20 +121,10 @@ export function sampleProviderOverwrite(provider: object): ProviderOverwriteSamp
       ...PROVIDER_DISPLAY_CARRY_FIELDS,
       ...PROVIDER_DISCOVERY_CARRY_FIELDS,
       ...PROVIDER_ROUTING_CARRY_FIELDS,
+      "modelPersistent" as const,
     ].filter(field => Object.hasOwn(provider, field))),
     namesAuthMode: Object.hasOwn(provider, "authMode"),
   };
-}
-
-function normalizedDestinationUrl(value: unknown): string {
-  if (typeof value !== "string") return "";
-  const trimmed = value.trim();
-  try {
-    const url = new URL(trimmed);
-    return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, "")}${url.search}`;
-  } catch {
-    return trimmed.replace(/\/+$/, "");
-  }
 }
 
 /**
@@ -174,6 +165,10 @@ export function carryProviderCompatFields(
     if (stored !== undefined) target[field] = stored !== null && typeof stored === "object" ? structuredClone(stored) : stored;
   }
   if (!providerOverwriteKeepsDestination(candidate, live, sample)) return;
+  // This grants additional spend, so the sign-in has to match even when the form omitted it.
+  if (live.modelPersistent && !sample.submitted.has("modelPersistent") && samePersistentDestination(candidate, live)) {
+    candidate.modelPersistent = structuredClone(live.modelPersistent);
+  }
   for (const field of [...PROVIDER_COMPAT_CARRY_FIELDS, ...PROVIDER_DISCOVERY_CARRY_FIELDS, ...PROVIDER_ROUTING_CARRY_FIELDS]) {
     if (sample.submitted.has(field)) continue;
     const stored = live[field];
@@ -199,6 +194,9 @@ export function carryProviderCompatFields(
  * whose declaration the edit changed is dropped while the others stay.
  */
 export function dropStaleEditorProbeProvenance(merged: OcxProviderConfig, persisted: OcxProviderConfig | undefined): void {
+  if (merged.modelPersistent && !samePersistentDestination(merged, persisted)) {
+    delete merged.modelPersistent;
+  }
   const probes = persisted?.modelCapabilityProbes;
   if (!merged.modelCapabilityProbes || !persisted || !probes) return;
   if (!providerOverwriteKeepsDestination(merged, persisted, { submitted: new Set(), namesAuthMode: true })) {
@@ -208,9 +206,21 @@ export function dropStaleEditorProbeProvenance(merged: OcxProviderConfig, persis
   pruneModelCapabilityProbes(merged, changedModelCapabilityProbeAxes(probes, persisted, merged));
 }
 
+/** This editor has no grant field. Never acknowledge a revocation by saving just its sibling fields. */
+export const PERSISTENT_PATCH_REFUSAL = "modelPersistent cannot be patched here. Use the model's Persistent mode setting on the Models page, or edit the provider policy in config.json.";
+
+export function dropDestinationBoundFields(next: OcxProviderConfig, provider: OcxProviderConfig, patch: object): void {
+  if (next.modelPersistent && !samePersistentDestination(next, provider)) delete next.modelPersistent;
+  if (next.modelCapabilityProbes && !providerOverwriteKeepsDestination(next, provider, sampleProviderOverwrite(patch))) {
+    delete next.modelCapabilityProbes;
+  }
+}
+
 const REASONING_LIST_FIELDS = ["preserveReasoningContentModels", "requiresReasoningPlaceholderModels"] as const;
 
 export function providerCompatFieldConfigError(provider: Record<string, unknown>): string | null {
+  const policyError = providerPersistentConfigError(provider);
+  if (policyError) return policyError;
   for (const field of REASONING_LIST_FIELDS) {
     const error = nonBlankStringArrayConfigError(provider[field], field);
     if (error) return error;

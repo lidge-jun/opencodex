@@ -273,8 +273,22 @@ async function runAdapterRecoveryLoop(args: {
   let upstreamResponse = args.initialResponse;
   const update = (res: Response) => { upstreamResponse = res; env.setUpstreamResponse(res); };
 
+  async function withheldFailure(response: Response) {
+    try {
+      const safe = await sanitizeNonReplayableUpstreamError(response, upstream.signal, {
+        grokOAuthLogCtx: isXaiGrokOAuth(route.providerName, route.provider) ? logCtx : undefined,
+      });
+      return { response: safe, returned: true };
+    } finally { env.cleanupUpstreamAbort(); }
+  }
+
   recovery: for (;;) {
     await observeResponsesRecoveryResponse(upstreamResponse, upstream.signal);
+    if (options.providerPersistent) {
+      options.providerPersistent.noteFailure(upstreamResponse);
+      if (isNonReplayableResponse(upstreamResponse)) return withheldFailure(upstreamResponse);
+      break recovery;
+    }
     await rejectAnthropicPerMessageEffort(parsed, upstreamResponse, upstream.signal);
     const modelRotation = isAutomaticReplayBlocked(upstreamResponse) ? undefined : await antigravityDenial.recover(upstreamResponse,
       transportState.replayOAuthCredentialSnapshot ?? transportState.sentOAuthSnapshot, {
@@ -295,11 +309,7 @@ async function runAdapterRecoveryLoop(args: {
     if (upstreamResponse.status === 400 && isAutomaticReplayBlocked(upstreamResponse)) {
       await rememberVetoedReasoningCiphertextRejection({ response: upstreamResponse, outboundBody: transportState.sameTargetRequest?.body, parsed, signal: upstream.signal });
     }
-    if (isNonReplayableResponse(upstreamResponse)) {
-      try {
-        return { response: await sanitizeNonReplayableUpstreamError(upstreamResponse, upstream.signal, { grokOAuthLogCtx: isXaiGrokOAuth(route.providerName, route.provider) ? logCtx : undefined }), returned: true };
-      } finally { env.cleanupUpstreamAbort(); }
-    }
+    if (isNonReplayableResponse(upstreamResponse)) return withheldFailure(upstreamResponse);
     if (isAutomaticReplayBlocked(upstreamResponse)) {
       try { await quarantineAntigravityRefusal(upstreamResponse, route.providerName, route.provider,
         transportState.genericFailoverAccountId, transportState.sentOAuthSnapshot, antigravityQuarantineTrust, upstream.signal); }

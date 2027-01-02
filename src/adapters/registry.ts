@@ -22,6 +22,7 @@ import { createKiroAdapter } from "./kiro/adapter";
 import { createMimoFreeAdapter } from "./mimo-free";
 import { createM365CopilotAdapter } from "./m365-copilot";
 import { createOpenAIChatAdapter } from "./openai-chat";
+import { withPersistentChat } from "./openai-chat/persistent";
 import { createOllamaNativeAdapter } from "./ollama-native";
 import { createResponsesPassthroughAdapter } from "./openai-responses/passthrough";
 import { createZedAdapter } from "./zed";
@@ -110,7 +111,7 @@ export const ADAPTER_REGISTRY = {
     wire: "openai-chat",
     mutation: "codex-owned",
     create: (provider: OcxProviderConfig, _context: AdapterFactoryContext) =>
-      withUniqueToolCallIds(withClinePassDeepSeekV4ToolReplayCompatibility(createOpenAIChatAdapter(provider))),
+      withPersistentChat(withUniqueToolCallIds(withClinePassDeepSeekV4ToolReplayCompatibility(createOpenAIChatAdapter(provider)))),
   },
   "ollama-native": {
     wire: "ollama-native",
@@ -132,7 +133,7 @@ export const ADAPTER_REGISTRY = {
   google: {
     wire: "google",
     mutation: "codex-owned",
-    create: (provider: OcxProviderConfig, _context: AdapterFactoryContext) => createGoogleAdapter(provider),
+    create: (provider: OcxProviderConfig, _context: AdapterFactoryContext) => withPersistentChat(createGoogleAdapter(provider)),
   },
   kiro: {
     wire: "kiro",

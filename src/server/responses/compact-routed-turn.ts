@@ -29,6 +29,7 @@ import type { CompactionRoutingOverride } from "./compaction-routing";
 import { upstreamErrorCode } from "./context-overflow";
 import { handleResponses } from "./core";
 import { disabledProviderPreflightResponse, localAcpPreflightResponse } from "./vibe-acp-preflight";
+import { inheritLinkCompact } from "../link-turn";
 
 async function decodeCompactTurnJson(response: Response, signal: AbortSignal): Promise<{
   json?: { output?: unknown[]; status?: unknown; error?: unknown };
@@ -107,6 +108,7 @@ function buildRoutedCompactionRequest(
     input: [...inputItems, { type: "compaction_trigger" }],
   }));
   linkRequestSessionLane(req, internalReq);
+  inheritLinkCompact(req, internalReq);
   return internalReq;
 }
 

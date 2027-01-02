@@ -39,6 +39,9 @@ export interface ModelRowPrice {
   apiEquivalent?: true;
 }
 
+export type PersistentBlock =
+  | "provider_off" | "model_hidden" | "custom_model" | "destination" | "no_tools" | "levels" | "cap" | "pin" | "unsupported";
+
 export interface ModelRow {
   provider: string;
   id: string;
@@ -67,6 +70,7 @@ export interface ModelRow {
   inputModalitiesDeclared?: string[];
   /** True when the config really changes this model's reasoning, decided by value, not by key. */
   reasoningOverridden?: boolean;
+  persistentMode?: { enabled: boolean; effort?: string; withheld?: PersistentBlock; ineligible?: "connection" | "model" };
 }
 
 /** The pricing shape both Free-only consumers read; keeps the helpers usable from either page. */

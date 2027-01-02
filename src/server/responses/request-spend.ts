@@ -5,7 +5,8 @@ import { sharedSpendLedger, sharedSpendPolicy, type SpendReservationLedger, type
 import { SpendLedgerOwnerError } from "../../lib/spend-ledger-owner";
 import { markLocalRequestLogRefusal, type RequestLogContext } from "../request-log";
 import { chargeWorkflowSends, recordWorkflowRefusalEvent, reserveWorkflowSend, workflowDenialSummary, type WorkflowDenial, type WorkflowSpendDenialDetail } from "../../lib/workflow-budget";
-import { currentWorkflowBudgetPolicy } from "../../lib/workflow-budget-config";
+import { currentWorkflowBudgetPolicy } from "../../lib/workflow-budget-config";import { sameSpendTarget, settleNewestSend } from "./spend-send-settlement";
+
 
 /** The terminal usage a request reported, in the only two fields the ledger books. */
 export interface TerminalSpendUsage {
@@ -34,6 +35,7 @@ export interface RequestSpendSettlement {
   settle(usage: TerminalSpendUsage | undefined): void;
   /** Legs run in sequence, so that send is the one that produced the response. */
   captureRoutedSendUsage?(): ((usage: TerminalSpendUsage | null, cover?: RoutedSendReadingCover) => void) | undefined;
+  settleBeforeVerification?(): boolean;
 }
 
 export interface SpendTargetIdentity extends SpendScopes {
@@ -384,8 +386,7 @@ export function createRequestSpendTracker(
       return {
         start(seed, ordinal) {
           if (closed || !seedState(seed) || physical.has(ordinal)) throw new Error("Invalid spend reporter start");
-          const state = seedState(seed)!;
-          state.started = true;
+          seedState(seed)!.started = true;
           starts.push({ seed, ordinal });
           physical.set(ordinal, { seed });
 
@@ -395,10 +396,7 @@ export function createRequestSpendTracker(
           const owned = starts.find(start => start.ordinal === ordinal);
           if (closed || !entry || !owned || entry.sendId) throw new Error("Invalid spend reporter rebind");
           const old = seedState(entry.seed)!;
-          if (old.retryScopes) {
-            const next = selectedScopes(target);
-            if (old.retryScopes.identityId === next.identityId && old.retryScopes.poolId === next.poolId) return true;
-          }
+          if (old.retryScopes && sameSpendTarget(old.retryScopes, selectedScopes(target))) return true;
           // A helper start is provisional until selection reaches the executor. If this is
           // the first start on its seed, abandon/rebind at NORMAL capacity before the wire.
           physical.delete(ordinal);
@@ -463,6 +461,8 @@ export function createRequestSpendTracker(
       if (!finalRequested) { finalRequested = true; finalUsage = usage; }
       finalizeSeeds();
     },
+    settleBeforeVerification: () => !seededAccounting ? !tracker.enforced : !resolved && !finalRequested && reporters === 0
+      && settleNewestSend([...physical.values()].filter(entry => !seedState(entry.seed)?.auxiliary), resolvedSendIds, (sendId, usage) => ledger().settle(sendId, usage)),
     captureRoutedSendUsage() {
       if (resolved) return undefined;
       if (seededAccounting) {

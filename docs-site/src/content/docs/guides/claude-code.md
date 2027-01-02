@@ -1186,9 +1186,12 @@ Managed native Messages log enabled thinking budgets as `budget:<tokens>` when n
 
 ### Codex Persistent
 
+This section describes requests from Claude Code to native-capable routes. For Codex as the client and Claude as the model, see [OpenCodex Persistent](/guides/codex-app-models/#opencodex-persistent).
+
 Claude Code has no Persistent level, so OpenCodex offers two ways to request Codex Persistent on a
-route that supports it: native `gpt-6.3-astra`, or a routed model whose `modelReasoningEfforts`
-entry lists `persistent`.
+supported route. Use native `gpt-6.3-astra` or an OpenAI-compatible Chat or Responses route
+that accepts Codex’s Persistent effort and lists `persistent` in the model’s `modelReasoningEfforts`.
+Adding that label to a CLI session, an ACP agent or a Messages route cannot enable this mode.
 
 - **Main session:** pick the `· Persistent` row in `/model`, or type the base id with a
   `--persistent` suffix, such as `ocx-claude-native--gpt-6.3-astra--persistent`. The row is listed for

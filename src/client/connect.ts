@@ -1,4 +1,5 @@
 import { FOREIGN_JOURNAL_WARNING } from "./disconnect";
+import { cancellableFetch } from "./cancellable-fetch";
 import {
   assertDisconnectExpectation,
   catalogAfterState,
@@ -124,6 +125,7 @@ import {
   clearHomeCodexSettingsRecord,
   fetchHomeCodexSettings,
   homeCodexSettingsReceipt,
+  clientCatalogFetch,
   readHomeCodexSettingsRecord,
   resolveHomeCodexSettings,
   recordHomeCodexSettings,
@@ -628,13 +630,7 @@ async function connectClientUnlocked(
   deps: ClientConnectDeps = {},
 ): Promise<OcxClientConnectionConfig> {
   deps.signal?.throwIfAborted();
-  const rawFetch = deps.fetchImpl ?? fetch;
-  const fetchImpl: typeof fetch = deps.signal ? Object.assign(async (...[input, init = {}]: Parameters<typeof fetch>) => {
-    deps.signal!.throwIfAborted();
-    const signals = [deps.signal, init.signal, input instanceof Request ? input.signal : undefined]
-      .filter((signal): signal is AbortSignal => signal != null);
-    return rawFetch(input, { ...init, signal: AbortSignal.any(signals), redirect: "manual" });
-  }, { preconnect: rawFetch.preconnect }) : rawFetch;
+  const fetchImpl = cancellableFetch(deps.fetchImpl ?? fetch, deps.signal);
   // Absent throughout is a fresh Child, seeded at the final commit. A config this attempt saw at any
   // step, and that is gone now, was lost: defaults must not take its place.
   let configSeen = !clientConfigAbsent();
@@ -772,22 +768,20 @@ async function connectClientUnlocked(
     const admissionToken = linkMode ? linkAdmissionToken : issued?.key;
     if (!admissionToken) throw new Error("client admission credential unavailable");
     const apiKeyId = linkMode ? (options.credential as LinkClientCredential).apiKeyId : issued!.id;
+    const linkConnection = linkMode && linkMetadata ? { transport: "link" as const, link: linkMetadata, apiKeyId } : undefined;
     const catalog = await downloadClientCatalog(serverUrl, admissionToken, {
-      fetchImpl,
+      fetchImpl: cancellableFetch(clientCatalogFetch(linkConnection, admissionToken, deps.fetchImpl), deps.signal),
       timeoutMs: options.catalogTimeoutMs,
     });
-    // Fail closed BEFORE the write (#4207). The hub being reachable and the credential working
-    // does not mean the selected local Codex runtime can consume what arrived: an older CLI
-    // exits on an unknown reasoning level before making a single request, while connect
-    // reports success. Refusing here leaves the previous catalog in place untouched, rather
-    // than writing one and restoring it afterwards. Reasoning levels it cannot use are removed from
-    // the bytes written here, and the user is told (#10018).
+    // Fail closed BEFORE the write (#4207): an older local Codex exits on a reasoning level it does not know,
+    // while connect would report success. The previous catalog stays untouched. Levels this Codex cannot use
+    // are removed from the bytes written here, and the user is told (#10018).
     let adjustment: CatalogAdjustment | undefined;
     restoreSelection = assertClientCatalogCompatible(catalog.body, deps.catalogCompatibility,
       (body, change) => { catalog.body = body; adjustment = change; });
     const config = earlyConfig ?? loadConfig();
-    const routeIntent = initialConnectRouteIntent(linkMode && linkMetadata
-      ? await prepareConnectedRouteIntent({ transport: "link", link: linkMetadata, apiKeyId }, admissionToken, deps.linkHome,
+    const routeIntent = initialConnectRouteIntent(linkConnection
+      ? await prepareConnectedRouteIntent(linkConnection, admissionToken, deps.linkHome,
         () => assertActiveConnectingState(persisted.fingerprint)) : undefined,
       options.selectedClients, options.selectedClientsExplicit);
     const selectedClients = connectedRouteSelectedClients(routeIntent, options.selectedClients);
@@ -795,8 +789,8 @@ async function connectClientUnlocked(
     // A link Child writes the Home's OpenCodex-owned Codex settings, not its own (#6957). A read
     // that fails here keeps the local values; the next `ocx sync` applies the Home's.
     // Read only: the record is written after the connection commits, so a rollback leaves none.
-    const homeSettings = linkMode && linkMetadata && selectedClients.includes("codex")
-      ? await fetchHomeCodexSettings({ transport: "link", link: linkMetadata, apiKeyId }, admissionToken, deps.linkHome)
+    const homeSettings = linkConnection && selectedClients.includes("codex")
+      ? await fetchHomeCodexSettings(linkConnection, admissionToken, deps.linkHome)
       : undefined;
     const injectConfig = {
       ...(homeSettings?.kind === "fresh" ? overlayHomeCodexSettings(config, homeSettings.document.settings) : config),
@@ -1137,16 +1131,14 @@ async function syncConnectedClientUnlocked(
   let downloaded: Awaited<ReturnType<typeof downloadClientCatalog>> | undefined;
   let stale = false;
   try {
-    downloaded = await downloadClientCatalog(initial.connection.serverUrl, initial.token.token, { fetchImpl: deps.fetchImpl });
+    downloaded = await downloadClientCatalog(initial.connection.serverUrl, initial.token.token, { fetchImpl: clientCatalogFetch(initial.connection, initial.token.token, deps.fetchImpl) });
   } catch (error) {
     const transient = error instanceof HubClientError
       && (error.code === "unreachable" || (error.status !== undefined && error.status >= 500));
     if (!transient) throw error;
     stale = true;
   }
-  // Same gate as connect (#4207): a sync must never replace a catalog the local CLI can parse
-  // with one it cannot. Refusing leaves the connection and the existing catalog exactly as
-  // they were, which is the known-good state.
+  // Same gate as connect (#4207). A refusal leaves the connection and the existing catalog as they were.
   let adjustment: CatalogAdjustment | undefined;
   let restoreSelection = downloaded && assertClientCatalogCompatible(downloaded.body, deps.catalogCompatibility,
     (body, change) => { downloaded!.body = body; adjustment = change; });

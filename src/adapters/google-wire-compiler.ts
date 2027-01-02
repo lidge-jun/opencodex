@@ -38,7 +38,7 @@ function isObject(value: unknown): value is JsonObject {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-function toolNameCodec(names: readonly string[]): {
+export function googleToolNameCodec(names: readonly string[]): {
   toWire: (name: string) => string;
   fromWire: (name: string) => string;
 } {
@@ -243,7 +243,7 @@ export function compileGoogleWireBody(
   toolSchemaLossReport: GoogleToolSchemaLossReport;
 } {
   const source = isObject(input) ? input : {};
-  const names = toolNameCodec(collectToolNames(source));
+  const names = googleToolNameCodec(collectToolNames(source));
   const body: JsonObject = {};
   const toolSchemaLossReport = createGoogleToolSchemaLossReport(profile);
   const contents = compileContents(source.contents, names.toWire);

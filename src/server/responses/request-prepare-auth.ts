@@ -68,6 +68,7 @@ export async function normalizeAndValidatePreparedRoute(args: {
     parsed, route, config, req, logCtx, inboundWire, inboundTransport: options.inboundTransport,
     claudeGoAffinity: options.claudeGoAffinity, droidDefaultEffort: options.droidDefaultEffort,
     comboSpeedTiers: options.comboSpeedTiers, jevQuotaPacing: options.jevQuotaPacing,
+    providerPersistent: !!options.providerPersistent,
   });
   try {
     assertPolicyNormalizedRoute(policyScope, admittedPolicyRoute, route);
@@ -141,7 +142,9 @@ function buildLiveComboSendAdmissionGuard(args: Pick<PreparedAuthCommon, "config
     const liveConfig = advisorPlanRootConfig(config);
     const liveScope = intersectAdmissionModelScopes(admissionScope, resolveAdmissionModelScope(liveConfig, admission));
     if ((keyListedAtAdmission && !admittedKeyListed(liveConfig)) || !routeAllowedByScope(liveScope, scopedDestination)) {
-      return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, scopedDestination, liveScope), logCtx));
+      const denial = new AdmissionModelDeniedError(inboundSelector, scopedDestination, liveScope);
+      if (options.providerPersistent && logCtx.activeAttempt?.sendCount) throw denial;
+      return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(denial, logCtx));
     }
     if (daybreakDestination && !routeAllowedByScope(liveScope, daybreakDestination)) {
       return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, daybreakDestination, liveScope), logCtx));
@@ -233,7 +236,7 @@ async function finalizeCodexAuthAndSendAdmission(args: PreparedAuthCommon & {
   const collapsedCombo = route.combo && config.combos?.[route.combo.comboId];
   const admittedPick = comboRouteAdmissions.get(route);
   const admittedQuotaOnly = admittedPick?.quotaOnly ?? collapsedCombo?.quotaOnlyFallback === true;
-  if (options.comboAttempt || route.combo || daybreakDestination) {
+  if (options.providerPersistent || options.comboAttempt || route.combo || daybreakDestination) {
     const sendRefusal = buildLiveComboSendAdmissionGuard({
       config, route, logCtx, options, inboundSelector, admissionScope, scopedDestination, daybreakDestination,
       keyListedAtAdmission, admittedKeyListed, admittedPick, admittedQuotaOnly, toolLoopPinnedRoutes,
@@ -274,7 +277,7 @@ export function annotateParsedRequestConversationAndLog(
   assignNativeLogConversationId(logCtx, resolvedConversationId ?? nativeLogConversationIdFromHeaders(req.headers));
   fillHermesLogConversationFallback(logCtx, req.headers);
   logCtx.requestedModel = options.compactionRoutingOverride?.sourceModel ?? options.mainHardLockFallbackOverride?.sourceModel ?? parsed.modelId;
-  logCtx.requestedEffort = parsed.options.reasoning;
+  logCtx.requestedEffort = options.providerPersistent?.requestedEffort ?? parsed.options.reasoning;
   if (typeof parsed.options.maxOutputTokens === "number" && parsed.options.maxOutputTokens > 0) logCtx.spendOutputCeilingTokens = Math.trunc(parsed.options.maxOutputTokens);
   logCtx.callerServiceTier = sanitizeLogMetadataString(parsed.options.serviceTier);
   logCtx.requestedServiceTier = parsed.options.serviceTier;

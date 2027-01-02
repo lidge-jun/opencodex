@@ -97,12 +97,15 @@
     "path": "catalog-effort-clamp.md",
     "tier": 2,
     "title": "Effort-clamp observations",
-    "scope": "Persisted effort-clamp observation identity and idempotent sync notices; Claude Code Persistent selection and instruction texts.",
+    "scope": "Effort-clamp observations and sync notices, Claude Code Persistent selection, and opt-in proxy-managed Codex turns.",
     "documents": [
       "src/codex/",
       "src/codex/catalog/",
       "src/claude/",
-      "src/adapters/openai-responses/"
+      "src/adapters/openai-responses/",
+      "src/config/",
+      "src/server/responses/",
+      "src/adapters/"
     ]
   },
   {

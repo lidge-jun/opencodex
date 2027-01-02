@@ -362,6 +362,46 @@ fn account_pool_selection_failover_and_exhaustion_gating() {
 }
 
 #[test]
+fn persistent_responses_never_reach_local_account_selection() {
+    let scratch = common::Scratch::new("persistent-acp");
+    let mut cfg = AcpFallbackConfig::disabled(scratch.0.join("home"));
+    cfg.enabled = true;
+    // Even the positive control can only reach an empty pool.
+    cfg.accounts.clear();
+    let router = AcpFallbackRouter::new(cfg);
+    let tag = "x-codex-turn-metadata";
+    let selected = r#"{"reasoning_effort":"persistent"}"#;
+    let handle = |headers: &[(&str, &str)], mut body: Value| {
+        body["model"] = json!("antigravity-acp/gemini-3.8-flash");
+        body["input"] = json!("hello");
+        let req = make_request_head("POST", "/v1/responses", headers);
+        router.try_execute_http_turn(&req, &serde_json::to_vec(&body).unwrap())
+    };
+    let unsupported = |decision| {
+        assert!(matches!(
+            decision,
+            FallbackDecision::Declined(FallbackDeclineReason::Ineligible(
+                EligibilityError::UnsupportedOption
+            ))
+        ));
+    };
+    unsupported(handle(&[(tag, selected)], json!({})));
+    for body in [
+        json!({"reasoning_effort":"persistent"}),
+        json!({"reasoning":{"effort":"persistent"}}),
+        json!({"reasoning":{"effort":"disabled"}}),
+        json!({"reasoning":{"experimental":{"persistent":{"deadline":"24h"}}}}),
+        json!({"client_metadata":{(tag):selected}}),
+    ] {
+        unsupported(handle(&[], body));
+    }
+    assert!(matches!(
+        handle(&[], json!({"reasoning":{"effort":"medium"}})),
+        FallbackDecision::Declined(FallbackDeclineReason::NoUsableAccount { .. })
+    ));
+}
+
+#[test]
 fn fallback_disabled_and_policy_refusal_short_circuit_without_spawning() {
     let root = unique_temp_dir("policy");
     let body = serde_json::to_vec(&json!({
@@ -644,12 +684,12 @@ fn live_ocx_child_serve_falls_back_on_home_unreachable_but_never_on_relay_auth_f
         "ocx-child serve did not become ready"
     );
 
-    let send_post = |body: Value| -> String {
+    let with_header = |body: Value, header: &str| -> String {
         let payload = serde_json::to_vec(&body).unwrap();
         let mut s = TcpStream::connect(SocketAddr::from(([127, 0, 0, 1], listen_port))).unwrap();
         let _ = s.set_read_timeout(Some(Duration::from_secs(15)));
         let req = format!(
-            "POST /v1/responses HTTP/1.1\r\nHost: 127.0.0.1:{listen_port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "POST /v1/responses HTTP/1.1\r\nHost: 127.0.0.1:{listen_port}\r\n{header}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             payload.len()
         );
         s.write_all(req.as_bytes()).unwrap();
@@ -659,6 +699,8 @@ fn live_ocx_child_serve_falls_back_on_home_unreachable_but_never_on_relay_auth_f
         let _ = s.read_to_string(&mut out);
         out
     };
+
+    let send_post = |body| with_header(body, "");
 
     // 1. Spoof listener proof -> MUST return 503 link_relay_auth_failed (NO local fallback!).
     home.state
@@ -760,6 +802,16 @@ fn live_ocx_child_serve_falls_back_on_home_unreachable_but_never_on_relay_auth_f
     assert!(tool_turn.starts_with("HTTP/1.1 503"), "{tool_turn}");
     assert!(tool_turn.contains("home_unreachable"), "{tool_turn}");
 
+    // Disconnect monitoring also covers ordinary summaries. It cannot take
+    // away the local fallback a plain, otherwise eligible manual summary had.
+    let manual = r#"x-codex-turn-metadata: {"request_kind":"compaction","compaction":{"implementation":"responses","trigger":"manual"}}"#;
+    let summary = with_header(
+        json!({
+            "model": "antigravity-acp/gemini-3.8-flash", "input": "summarize"
+        }),
+        &format!("{manual}\r\n"),
+    );
+
     // Cleanly stop the detached relay via authenticated detach.
     let mut detach_cmd = common::child_command(&ocx_home, &codex_home, listen_port, &["detach"]);
     let _ = common::output_child(&mut detach_cmd);
@@ -783,4 +835,6 @@ fn live_ocx_child_serve_falls_back_on_home_unreachable_but_never_on_relay_auth_f
     );
     assert!(!ran_locally);
     assert!(recovered.starts_with("HTTP/1.1 200"));
+    assert!(summary.starts_with("HTTP/1.1 200 OK"), "{summary}");
+    assert!(summary.contains(ACP_FALLBACK_HEADER), "{summary}");
 }

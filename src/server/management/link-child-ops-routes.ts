@@ -1,5 +1,5 @@
 import { loadConfig } from "../../config";
-import { catalogProjectionKey, projectHubDiscoveries } from "../catalog-download";
+import { catalogProjectionKey, projectHubDiscoveries, projectPersistentOffers } from "../catalog-download";
 import { DEFAULT_IDLE_AFTER_MS, isLinkIdle } from "../../link/child-activity";
 import { childUpdateMode, readChildPolicy, updateChildPolicy, validPolicyPatch } from "../../link/child-policy";
 import { createCatalogRevisionMonitor, type CatalogRevisionMonitor } from "../../link/child-catalog-freshness";
@@ -32,7 +32,7 @@ export function catalogRevisionForRoutes(): CatalogRevisionMonitor {
     read: path => {
       const config = loadConfig();
       const persisted = readCatalog(path);
-      const catalog = config.runtimeRole === "hub" ? projectHubDiscoveries(persisted, config) : persisted;
+      const catalog = config.runtimeRole === "hub" ? projectHubDiscoveries(persisted, config) : projectPersistentOffers(persisted, config);
       return catalog ? JSON.stringify(catalog) : null;
     },
     load: () => readChildObservations().homeCatalog,

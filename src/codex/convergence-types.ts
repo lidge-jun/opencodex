@@ -338,7 +338,8 @@ export interface CatalogHomeSelectionObservation {
 
 type CatalogProcessLocalObservation =
   | { readonly state: "unused" }
-  | { readonly state: "used"; readonly epoch: number; readonly valueIdentity: string };
+  | { readonly state: "used"; readonly epoch: number; readonly valueIdentity: string }
+  | { readonly state: "lent"; readonly command: string; readonly version: string | null };
 
 /** Candidate-bound evidence for mutable process-local authority, never file evidence. */
 export interface CatalogProcessLocalEvidence {

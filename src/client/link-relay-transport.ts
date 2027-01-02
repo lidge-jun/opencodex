@@ -12,7 +12,7 @@ import { buildPeerFeatures } from "../remote/features";
 import {
   LINK_RELAY_AUTH_PATH, LINK_RELAY_AUTH_TIMEOUT_MS, LINK_RELAY_AUTH_VERSION, LINK_RELAY_CONNECTION_HEADER,
   LINK_RELAY_CONNECTION_PROOF_HEADER, LINK_RELAY_PROBE_HEADER, LINK_RELAY_SESSION_HEADER, linkConnectionProof,
-  linkRelayChallenge, linkRelayProofMatches,
+  LINK_RELAY_PERSISTENT_PROOF_HEADER, linkPersistentProof, linkRelayChallenge, linkRelayProofMatches,
 } from "../link/relay-auth";
 import { forgetVerifiedHomeConnection, recordVerifiedHomeConnection } from "./link-connection";
 import { linkChildReportFeatures } from "../link/compatibility";
@@ -20,6 +20,8 @@ import { childLinkTraffic, type LinkTrafficBook, type LinkTrafficFlow } from "..
 import { LINK_HOME_FEATURES_HEADER } from "../link/request-compression";
 import { recordLinkHomeFeatures } from "./link-home-features";
 import { applyLinkWebsocketAnswer, linkWebsocketAnswer, nextLinkPreflightSequence } from "./link-ws-advertisement";
+import { legacyHomeUpload, missingPersistentHome, persistentChallengeHeaders, persistentRelayRoute } from "./link-persistent";
+import { markOlderLinkCatalog } from "./older-link-catalog";
 
 export interface BoundLinkRelayTarget {
   tunnelPort: number;
@@ -29,7 +31,7 @@ export interface BoundLinkRelayTarget {
 }
 
 export class LinkRelayAuthenticationError extends Error {
-  constructor(readonly unrecognized = false, readonly unsupportedRequired = false) {
+  constructor(readonly unrecognized = false, readonly unsupportedRequired = false, readonly answeredStatus?: number) {
     super(unrecognized ? "link relay authentication unavailable; upgrade the Home and Child or re-link"
       : unsupportedRequired ? "unsupported required link capability" : "link relay authentication failed");
     this.name = "LinkRelayAuthenticationError";
@@ -278,7 +280,7 @@ export function noteHomeConnection(
   const { headers, rawHeaders } = response;
   if (response.statusCode !== 204
     || !linkRelayProofMatches(singleLinkHeader(rawHeaders, "x-opencodex-link-proof"), request.challenge.expected)) {
-    throw new LinkRelayAuthenticationError(response.statusCode === 404);
+    throw new LinkRelayAuthenticationError(response.statusCode === 404, false, response.statusCode);
   }
   const fingerprint = serviceApiTokenFingerprint(target.admissionKey);
   const identity = { fingerprint, keyId, linkId, nonce };
@@ -300,7 +302,10 @@ export function noteHomeConnection(
   if (features === UNSUPPORTED_REQUIRED || linkAuthNegotiation.refused(linkId, keyId)) {
     throw new LinkRelayAuthenticationError(false, true);
   }
-  return { features, websocket, auth };
+  // The proof belongs to this socket only, never to cached hints or the next preflight.
+  const supplied = singleLinkHeader(rawHeaders, LINK_RELAY_PERSISTENT_PROOF_HEADER);
+  const persistent = supplied !== null && linkRelayProofMatches(supplied, linkPersistentProof(fingerprint, keyId, linkId, nonce));
+  return { features, websocket, auth, persistent };
 }
 
 /**
@@ -346,15 +351,49 @@ export async function probeLinkRelayPreflight(
   }
 }
 
+const startsInference = (route: ReturnType<typeof persistentRelayRoute>, method: string | undefined): boolean =>
+  method === "POST" && (route === "turn" || route === "summary");
+
+const SESSION_REUSE_MS = LINK_RELAY_AUTH_TIMEOUT_MS - 3_000;
+
+async function proveHome(
+  target: BoundLinkRelayTarget, url: URL, agent: SingleConnectionAgent, headers: Record<string, string>, signal: AbortSignal, reused?: Socket,
+) {
+  const request = relayChallenge(target, url);
+  const response = await requestOnConnection(request.probe, { method: "GET", signal, headers: { ...request.headers, ...headers } }, agent, reused);
+  const socket = agent.socket;
+  const { features, persistent } = noteHomeConnection(target, request, response);
+  // Drain the credential-free response before the Agent can reuse its socket.
+  for await (const chunk of response) {
+    if (chunk.length) throw new LinkRelayAuthenticationError();
+  }
+  signal.throwIfAborted();
+  if (!socket || socket.destroyed || socket !== agent.socket) throw new LinkRelayAuthenticationError();
+  return { nonce: request.challenge.nonce, features, persistent, socket };
+}
+
+/** The body is already read, so no failure here may look like a preflight that can start over. */
+async function renewSession(timeoutMs: number, caller: AbortSignal | null | undefined, prove: (signal: AbortSignal) => ReturnType<typeof proveHome>) {
+  const deadline = clearableDeadline(timeoutMs, caller ?? undefined);
+  try {
+    return await prove(deadline.signal);
+  } catch (error) {
+    caller?.throwIfAborted();
+    throw error instanceof LinkRelayAuthenticationError ? error : new LinkRelayAuthenticationError();
+  } finally { deadline.clear(); }
+}
+
+async function closeUnsent(agent: SingleConnectionAgent, body: RequestInit["body"], onBodySettled?: () => void): Promise<void> {
+  if (body instanceof ReadableStream) void body.cancel().catch(() => {});
+  onBodySettled?.();
+  await agent.close();
+}
+
 /**
- * Authenticate and stream one request on the SAME socket; never fall back to an ordinary fetch.
- * LinkRelayAuthTimeoutError certifies that only the credential-free preflight expired before
- * data-request construction. Caller aborts and failures after that boundary keep their own errors.
- *
- * Every link body is counted here (#3023), so the relay and the Child's own reads of the Home
- * count alike: a request from the moment its data request starts on the authenticated socket,
- * each request-body chunk once the socket took it, and each response-body chunk as it arrives,
- * before any decoding. A failed challenge or a refused connection sent no data and counts nothing.
+ * Authenticate and stream one request on the SAME socket, never through an ordinary fetch. LinkRelayAuthTimeoutError
+ * certifies that no data request was built. Caller aborts and later failures keep their own errors. Every link body
+ * is counted here (#3023), before decoding: a request once its data request starts, an upload chunk once the socket
+ * took it, a response chunk as it arrives. A failed challenge or a refused connection counts nothing.
  */
 export async function fetchBoundLinkRelay(
   target: BoundLinkRelayTarget, destination: string, init: RequestInit,
@@ -377,29 +416,39 @@ export async function fetchBoundLinkRelay(
   if (!target.linkId || !target.apiKeyId) throw new LinkRelayAuthenticationError();
   const url = new URL(destination);
   if (url.origin !== `http://127.0.0.1:${target.tunnelPort}`) throw new LinkRelayAuthenticationError();
-  const request = relayChallenge(target, url);
-  const { challenge, probe, headers: preflightHeaders } = request;
   const agent = new SingleConnectionAgent({ keepAlive: true, maxSockets: 1, maxFreeSockets: 1 });
   const deadline = clearableDeadline(authTimeoutMs, init.signal ?? undefined);
   let dataRequestStarted = false;
   let flow: ReturnType<typeof untilBothSettled> | undefined;
+  let releaseBody: (() => void) | undefined;
+  const release = () => { releaseBody?.(); releaseBody = undefined; };
   try {
-    const response = await requestOnConnection(probe, { method: "GET", signal: deadline.signal, headers: preflightHeaders }, agent);
-    const socket = agent.socket;
-    const homeFeatures = noteHomeConnection(target, request, response).features;
-    // Drain the credential-free response before the Agent can reuse its socket.
-    for await (const chunk of response) {
-      if (chunk.length) throw new LinkRelayAuthenticationError();
-    }
-    deadline.signal.throwIfAborted();
+    const route = persistentRelayRoute(url.pathname);
+    const offer = persistentChallengeHeaders(route, Boolean(init.signal));
+    let home = await proveHome(target, url, agent, offer, deadline.signal);
     deadline.clear();
-    init.signal?.throwIfAborted();
-    if (!socket || socket.destroyed || socket !== agent.socket) throw new LinkRelayAuthenticationError();
+    const { socket } = home;
     const headers = new Headers(init.headers);
-    headers.set(LINK_RELAY_SESSION_HEADER, challenge.nonce);
     let body = init.body;
+    if (!home.persistent && startsInference(route, init.method)) {
+      const provedAt = performance.now();
+      const upload = await legacyHomeUpload(headers, body, init.signal, route === "summary");
+      if (!upload) {
+        await closeUnsent(agent, body, options.onBodySettled);
+        if (linkAuthNegotiation.refused(target.linkId, target.apiKeyId)) throw new LinkRelayAuthenticationError(false, true);
+        return missingPersistentHome();
+      }
+      body = upload.body;
+      releaseBody = upload.release;
+      init.signal?.throwIfAborted();
+      if (socket.destroyed || socket !== agent.socket) throw new LinkRelayAuthenticationError();
+      if (performance.now() - provedAt > SESSION_REUSE_MS) {
+        home = await renewSession(authTimeoutMs, init.signal, signal => proveHome(target, url, agent, offer, signal, socket));
+      }
+    }
+    headers.set(LINK_RELAY_SESSION_HEADER, home.nonce);
     if (options.selectBody) {
-      const chosen = options.selectBody(homeFeatures);
+      const chosen = options.selectBody(home.features);
       body = chosen.body;
       for (const [name, value] of Object.entries(chosen.headers)) headers.set(name, value);
     }
@@ -409,14 +458,17 @@ export async function fetchBoundLinkRelay(
     options.onDataRequestStarted?.();
     flow = target.linkId ? untilBothSettled((options.traffic ?? childLinkTraffic).begin(target.linkId)) : undefined;
     const incoming = await requestOnConnection(url, { ...init, headers, body }, agent, socket, bytes => flow?.flow.toHome(bytes),
-      finished => flow?.uploaded(finished), options.onBodySettled);
-    return await responseOnConnection(incoming, agent, init.method ?? "GET", flow?.flow);
+      finished => flow?.uploaded(finished), () => { release(); options.onBodySettled?.(); });
+    const answer = await responseOnConnection(incoming, agent, init.method ?? "GET", flow?.flow);
+    if (route === "catalog" && !home.persistent) markOlderLinkCatalog(answer);
+    return answer;
   } catch (error) {
     flow?.flow.end(false);
     const authDeadlineExpired = !dataRequestStarted && deadline.didExpire()
       && !(error instanceof LinkRelayAuthenticationError);
     await agent.close();
     // The connection is gone, so an upload that has not settled yet never will.
+    release();
     flow?.uploaded(false);
     if (authDeadlineExpired && !init.signal?.aborted) throw new LinkRelayAuthTimeoutError();
     throw error;
