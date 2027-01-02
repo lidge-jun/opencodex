@@ -6,6 +6,9 @@ rust-version = "1.90"
 license = "MIT"
 publish = false
 
+[package.metadata.ocx]
+layer = 4
+
 [lib]
 name = "ocx_host"
 path = "src/lib.rs"
@@ -36,8 +39,5 @@ webpki-roots = "1"
 [dev-dependencies]
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 
-[lints.rust]
-unsafe_code = "forbid"
-
-[lints.clippy]
-disallowed_methods = "deny"
+[lints]
+workspace = true
