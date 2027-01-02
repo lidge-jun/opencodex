@@ -3,8 +3,7 @@ import { getModelMetadata, resolveMetadataProvider } from "../../generated/model
 import { SCHEMA_REQUIRED_OUTPUT_BUDGET } from "./constants";
 import { expandFastExportModels } from "./fast-models";
 import { sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
-import type { OpencodeCatalogModel, ExportModel, ExportClientId, ManagedContribution } from "./contracts";
-import type { OcxConfig } from "../../types";
+import type { ExportContext, OpencodeCatalogModel, ExportModel, ExportClientId, ManagedContribution } from "./contracts";
 import { shouldInjectApiAuthHeader } from "../../codex/inject";
 
 
@@ -39,6 +38,14 @@ export function knownOutputBudget(context: number, model: OpencodeCatalogModel):
 export function inputBudgetFor(context: number, model: OpencodeCatalogModel): number | undefined {
   const limit = authoritativeContextWindow(model.maxInputTokens);
   return limit === undefined ? undefined : Math.min(limit, context);
+}
+
+export function copilotTokenLimits(model: ExportModel, context: number | undefined) {
+  const output = authoritativeContextWindow(model.maxTokens);
+  const input = authoritativeContextWindow(model.maxInputTokens);
+  const remaining = context !== undefined && output !== undefined && context > output ? context - output : undefined;
+  const prompt = input === undefined ? remaining : Math.min(input, remaining ?? context ?? input);
+  return { prompt, output };
 }
 
 export function opencodeModelLimit(model: OpencodeCatalogModel, context: number | undefined) {
@@ -134,8 +141,9 @@ export function exportModelList<T>(models: readonly ExportModel[], project: Mode
 }
 
 /** Extra headers a non-loopback bind needs, or nothing on loopback. */
-export function proxyAdmissionHeaders(config: OcxConfig | undefined, envRef: string): Record<string, string> | undefined {
-  return shouldInjectApiAuthHeader(config) ? { "x-opencodex-api-key": envRef } : undefined;
+export function proxyAdmissionHeaders({ config, keylessInference }: Pick<ExportContext, "config" | "keylessInference">, envRef: string): Record<string, string> | undefined {
+  const required = keylessInference === undefined ? shouldInjectApiAuthHeader(config) : !keylessInference;
+  return required ? { "x-opencodex-api-key": envRef } : undefined;
 }
 
 /** One fragment at `path`, built from this client's own document. */

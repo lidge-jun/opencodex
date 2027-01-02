@@ -12,6 +12,7 @@ import {
 } from "../../src/server/management/model-rows";
 import { CODEX_CUSTOM_MODEL_CATALOG_KIND, type CatalogModel } from "../../src/codex/catalog/parsing";
 import { exportModelsFromProxyRows } from "../../src/cli/export-command";
+import { buildClientConfig } from "../../src/clients/config-export";
 import { opencodeCatalogFromProxyRows } from "../../src/cli/opencode";
 import { knownReasoningSupport, type EffectiveModelExportMetadata } from "../../src/clients/config-export/contracts";
 import type { OcxConfig } from "../../src/types";
@@ -95,6 +96,12 @@ describe("custom rows carry an effective export projection beside the raw overri
       supportsReasoning: true,
       supportsReasoningSummaries: true,
     } satisfies EffectiveModelExportMetadata);
+    const ctx = { baseUrl: "http://127.0.0.1:10101/v1", config: cfg, models: [toExportModel(row!)], keylessInference: true };
+    expect(buildClientConfig("openclaw", ctx)).toMatchObject({ models: { providers: { opencodex: {
+      apiKey: "opencodex-loopback", models: [{ reasoning: true, thinkingLevelMap: { low: "low", high: "high", medium: null }, maxTokens: 64000 }],
+    } } } });
+    expect(buildClientConfig("hermes", ctx)).toMatchObject({ providers: { opencodex: { api_key: "opencodex-loopback" } } });
+    expect(buildClientConfig("kilo", ctx)).toMatchObject({ provider: { opencodex: { options: { apiKey: "opencodex-loopback" } } } });
     // Raw editor semantics: nothing above leaked back into the stored-override fields.
     expect(row?.contextWindow).toBeUndefined();
     expect(row?.inputModalities).toBeUndefined();
