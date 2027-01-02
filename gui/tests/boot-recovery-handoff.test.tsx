@@ -91,7 +91,10 @@ function extractBodyHtml(html: string): string {
 function mountIndexWatchdog(options: {
   url?: string;
   storage?: Record<string, string>;
+  localStorage?: Record<string, string>;
+  language?: string;
   build?: FakeBuild | null;
+  fetchImpl?: typeof fetch;
   slowMs?: number;
   reloadGraceMs?: number;
   checkTimeoutMs?: number;
@@ -101,6 +104,14 @@ function mountIndexWatchdog(options: {
   const win = new Window({ url: options.url ?? "http://127.0.0.1:10100/" });
   const clock = createFakeClock();
   if (options.hostHidden) win.document.documentElement.setAttribute("data-host-hidden", "");
+  if (options.localStorage) {
+    for (const [key, value] of Object.entries(options.localStorage)) {
+      win.localStorage.setItem(key, value);
+    }
+  }
+  if (options.language) {
+    Object.defineProperty(win.navigator, "language", { configurable: true, value: options.language });
+  }
   if (options.storage) {
     for (const [key, value] of Object.entries(options.storage)) {
       win.sessionStorage.setItem(key, value);
@@ -130,11 +141,11 @@ function mountIndexWatchdog(options: {
   win.location.assign = ((url: string) => { navigationCalls.push("assign:" + url); }) as typeof win.location.assign;
   win.location.replace = ((url: string) => { navigationCalls.push("replace:" + url); }) as typeof win.location.replace;
 
-  let fetchImpl: typeof fetch = (async (input: RequestInfo | URL) => {
+  let fetchImpl: typeof fetch = options.fetchImpl ?? ((async (input: RequestInfo | URL) => {
     if (!currentBuild) throw new TypeError("Failed to fetch");
     const pathname = new URL(String(input), "http://127.0.0.1:10100").pathname;
     return answerVersionCheck(currentBuild, pathname) ?? Response.json({}, { status: 404 });
-  }) as typeof fetch;
+  }) as typeof fetch);
 
   (win as unknown as { fetch: typeof fetch }).fetch = (input, init) => fetchImpl(input, init);
   (win as unknown as { __OCX_BOOT_CONFIG__?: Record<string, unknown> }).__OCX_BOOT_CONFIG__ = {
@@ -383,6 +394,98 @@ describe("gui/index.html boot failure handoff (P12-12)", () => {
     harness.window.dispatchEvent(new CustomEventCtor("opencodex:tray-visibility", { detail: true }));
     await harness.clock.advance(8000);
     expect(harness.window.document.querySelector('[role="status"]')).toBe(status);
+  });
+
+  test("localizes pre-React slow notice and boot-failure copy across all 12 supported locales", async () => {
+    const locales = ["en", "ko", "de", "fr", "zh", "zh-TW", "ru", "ja", "tr", "vi", "pt", "es"] as const;
+    const key = `ocx.chunk-refresh:${N}+${SHA_A}`;
+    const enSlow = track(mountIndexWatchdog({ localStorage: { "ocx-lang": "en" }, slowMs: 8000 }));
+    await enSlow.clock.advance(8000);
+    const enSlowText = enSlow.window.document.querySelector('[role="status"]')?.textContent ?? "";
+
+    const enFail = track(mountIndexWatchdog({ localStorage: { "ocx-lang": "en" }, storage: { [key]: "1" } }));
+    dispatchResourceError(enFail.window, enFail.window.document.querySelector('script[type="module"]')!);
+    await flushMicrotasks();
+    const enAlertText = enFail.window.document.querySelector('[role="alert"]')?.textContent ?? "";
+
+    for (const locale of locales) {
+      if (locale === "en") continue;
+      const slowHarness = track(mountIndexWatchdog({ localStorage: { "ocx-lang": locale }, slowMs: 8000 }));
+      await slowHarness.clock.advance(8000);
+      const status = slowHarness.window.document.querySelector('[role="status"]');
+      expect(status).not.toBeNull();
+      expect(status!.textContent).not.toBe(enSlowText);
+      expect(status!.querySelector('a[href="/recovery"]')?.textContent).not.toBe("Open recovery");
+
+      const failHarness = track(mountIndexWatchdog({ localStorage: { "ocx-lang": locale }, storage: { [key]: "1" } }));
+      dispatchResourceError(failHarness.window, failHarness.window.document.querySelector('script[type="module"]')!);
+      await flushMicrotasks();
+      const alert = failHarness.window.document.querySelector('[role="alert"]');
+      expect(alert).not.toBeNull();
+      expect(alert!.textContent).not.toBe(enAlertText);
+      expect(alert!.querySelector("h2")?.textContent).not.toBe("Dashboard failed to start");
+      expect(alert!.querySelector("button")?.textContent).not.toBe("Refresh page");
+      expect(alert!.querySelector('a[href="/recovery"]')?.textContent).not.toBe("Open recovery");
+    }
+
+    const navFallback = track(mountIndexWatchdog({ language: "ja-JP", storage: { [key]: "1" } }));
+    dispatchResourceError(navFallback.window, navFallback.window.document.querySelector('script[type="module"]')!);
+    await flushMicrotasks();
+    expect(navFallback.window.document.querySelector('[role="alert"] a[href="/recovery"]')?.textContent).toBe("リカバリを開く");
+  });
+
+  test("preserves confirmed /assets/*.css stylesheet failure across handOffToReact and markReady", async () => {
+    let resolveHealth!: (res: Response) => void;
+    const delayedFetch = (() => new Promise<Response>(resolve => { resolveHealth = resolve; })) as typeof fetch;
+
+    const first = track(mountIndexWatchdog({ fetchImpl: delayedFetch }));
+    const cssLink = first.window.document.createElement("link");
+    cssLink.rel = "stylesheet";
+    cssLink.href = "/assets/index-STYLE123.css";
+    first.window.document.head.appendChild(cssLink);
+
+    // Stylesheet fails before React hands off; JS boots and calls handOffToReact + markReady while /healthz is pending.
+    dispatchResourceError(first.window, cssLink);
+    first.handOffToReact();
+    first.markReady();
+
+    resolveHealth(answerVersionCheck({ version: N, buildSha: SHA_A }, "/healthz")!);
+    await flushMicrotasks();
+    expect(first.reloads()).toBe(1);
+    const key = `ocx.chunk-refresh:${N}+${SHA_A}`;
+    expect(first.window.sessionStorage.getItem(key)).toBe("1");
+
+    // On repeat load for the same build, confirmed stylesheet failure surfaces the recovery banner and markReady never hides it.
+    let resolveHealth2!: (res: Response) => void;
+    const delayedFetch2 = (() => new Promise<Response>(resolve => { resolveHealth2 = resolve; })) as typeof fetch;
+    const second = track(mountIndexWatchdog({ storage: { [key]: "1" }, fetchImpl: delayedFetch2 }));
+    const cssLink2 = second.window.document.createElement("link");
+    cssLink2.rel = "stylesheet";
+    cssLink2.href = "/assets/index-STYLE123.css";
+    second.window.document.head.appendChild(cssLink2);
+
+    dispatchResourceError(second.window, cssLink2);
+    second.handOffToReact();
+    second.markReady();
+    resolveHealth2(answerVersionCheck({ version: N, buildSha: SHA_A }, "/healthz")!);
+    await flushMicrotasks();
+    expect(second.reloads()).toBe(0);
+    expect(second.window.document.querySelector('[role="alert"] a[href="/recovery"]')).not.toBeNull();
+    second.markReady();
+    expect(second.window.document.querySelector('[role="alert"] a[href="/recovery"]')).not.toBeNull();
+
+    // Late stylesheet 404 arriving after handOffToReact/markReady is still caught and handled.
+    const late = track(mountIndexWatchdog({ storage: { [key]: "1" } }));
+    late.handOffToReact();
+    late.markReady();
+    const cssLink3 = late.window.document.createElement("link");
+    cssLink3.rel = "stylesheet";
+    cssLink3.href = "/assets/index-LATE4567.css";
+    late.window.document.head.appendChild(cssLink3);
+    dispatchResourceError(late.window, cssLink3);
+    await flushMicrotasks();
+    expect(late.reloads()).toBe(0);
+    expect(late.window.document.querySelector('[role="alert"] a[href="/recovery"]')).not.toBeNull();
   });
 });
 

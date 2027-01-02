@@ -15,7 +15,7 @@
       @media (prefers-color-scheme: dark) {
         :root:not([data-theme="light"]) #ocx-boot-fallback { color: #f4f4f5; }
       }
-      .ocx-boot-card { max-width: 34rem; margin: 4rem auto; padding: 1.5rem; border-radius: 12px; border: 1px solid rgba(128, 128, 128, 0.28); background: rgba(128, 128, 128, 0.08); }
+      .ocx-boot-card { position: relative; z-index: 9999; max-width: 34rem; margin: 4rem auto; padding: 1.5rem; border-radius: 12px; border: 1px solid rgba(128, 128, 128, 0.28); background: canvas; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); }
       .ocx-boot-card h2 { margin: 0 0 0.5rem; font-size: 1.125rem; }
       .ocx-boot-card p { margin: 0 0 0.75rem; font-size: 0.9rem; line-height: 1.5; overflow-wrap: anywhere; }
       .ocx-boot-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: 1rem; }
@@ -54,6 +54,7 @@
           }
         }
         document.documentElement.lang = langMap[locale];
+        window.__OCX_BOOT_LOCALE__ = locale;
         // Clear the dashboard edition preference from older releases. The modern dashboard is
         // the only dashboard now, and the legacy route is handled by the server.
         try {
@@ -66,6 +67,26 @@
         var MARK_PREFIX = "ocx.chunk-refresh:";
         var CHUNK_RE = /dynamically imported module|importing a module script failed|unable to preload css/i;
         var SHA_RE = /^[0-9a-f]{40}$/;
+        var BOOT_COPY = {
+          en: ["Still loading dashboard…", "Open recovery", "Dashboard failed to start", "Refresh the page or open the standalone recovery page to inspect and recover opencodex.", "Refresh page", "A required dashboard bundle could not be loaded.", "A required dashboard stylesheet could not be loaded.", "A dashboard module failed to preload.", "Unexpected dashboard boot error.", "Unhandled startup rejection."],
+          ko: ["대시보드를 불러오는 중이에요…", "복구 페이지 열기", "대시보드를 시작하지 못했어요", "페이지를 새로 고치거나 독립 복구 페이지를 열어 opencodex를 점검하고 복구하세요.", "페이지 새로 고침", "필수 대시보드 번들을 불러오지 못했어요.", "필수 대시보드 스타일시트를 불러오지 못했어요.", "대시보드 모듈을 미리 불러오지 못했어요.", "예기치 않은 대시보드 시작 오류가 발생했어요.", "처리되지 않은 시작 오류가 발생했어요."],
+          de: ["Dashboard wird noch geladen…", "Wiederherstellung öffnen", "Dashboard konnte nicht gestartet werden", "Lade die Seite neu oder öffne die eigenständige Wiederherstellungsseite, um opencodex zu prüfen und wiederherzustellen.", "Seite neu laden", "Ein erforderliches Dashboard-Paket konnte nicht geladen werden.", "Ein erforderliches Dashboard-Stylesheet konnte nicht geladen werden.", "Ein Dashboard-Modul konnte nicht vorab geladen werden.", "Unerwarteter Fehler beim Starten des Dashboards.", "Unbehandelte Ablehnung beim Start."],
+          fr: ["Chargement du tableau de bord…", "Ouvrir la récupération", "Impossible de démarrer le tableau de bord", "Actualisez la page ou ouvrez la page de récupération autonome pour inspecter et réparer opencodex.", "Actualiser la page", "Un bundle requis du tableau de bord n’a pas pu être chargé.", "Une feuille de style requise du tableau de bord n’a pas pu être chargée.", "Un module du tableau de bord n’a pas pu être préchargé.", "Erreur inattendue au démarrage du tableau de bord.", "Rejet non géré au démarrage."],
+          zh: ["正在加载控制台…", "打开恢复页面", "控制台启动失败", "请刷新页面，或打开独立恢复页面以检查并恢复 opencodex。", "刷新页面", "无法加载必需的控制台文件。", "无法加载必需的控制台样式表。", "控制台模块预加载失败。", "控制台启动时发生意外错误。", "启动时发生未处理的异常。"],
+          "zh-TW": ["正在載入儀表板…", "開啟復原頁面", "儀表板啟動失敗", "請重新整理頁面，或開啟獨立復原頁面以檢查並復原 opencodex。", "重新整理頁面", "無法載入必要的儀表板檔案。", "無法載入必要的儀表板樣式表。", "儀表板模組預載失敗。", "儀表板啟動時發生未預期的錯誤。", "啟動時發生未處理的例外。"],
+          ru: ["Загрузка панели…", "Открыть восстановление", "Не удалось запустить панель", "Обновите страницу или откройте автономную страницу восстановления, чтобы проверить и восстановить opencodex.", "Обновить страницу", "Не удалось загрузить обязательный пакет панели.", "Не удалось загрузить обязательную таблицу стилей панели.", "Не удалось предзагрузить модуль панели.", "Непредвиденная ошибка запуска панели.", "Необработанный сбой при запуске."],
+          ja: ["ダッシュボードを読み込み中…", "リカバリを開く", "ダッシュボードを起動できませんでした", "ページを更新するか、独立したリカバリページを開いて opencodex を確認・復旧してください。", "ページを更新", "必要なダッシュボードバンドルを読み込めませんでした。", "必要なダッシュボードスタイルシートを読み込めませんでした。", "ダッシュボードモジュールの事前読み込みに失敗しました。", "ダッシュボードの起動中に予期しないエラーが発生しました。", "起動時に未処理の拒否が発生しました。"],
+          tr: ["Pano hâlâ yükleniyor…", "Kurtarmayı aç", "Pano başlatılamadı", "Sayfayı yenileyin veya opencodex’i inceleyip kurtarmak için bağımsız kurtarma sayfasını açın.", "Sayfayı yenile", "Gerekli pano paketi yüklenemedi.", "Gerekli pano stil dosyası yüklenemedi.", "Bir pano modülü önceden yüklenemedi.", "Pano başlatılırken beklenmeyen bir hata oluştu.", "Başlatma sırasında işlenmeyen bir hata oluştu."],
+          vi: ["Đang tải bảng điều khiển…", "Mở trang khôi phục", "Không thể khởi động bảng điều khiển", "Hãy tải lại trang hoặc mở trang khôi phục độc lập để kiểm tra và khôi phục opencodex.", "Tải lại trang", "Không thể tải gói bảng điều khiển bắt buộc.", "Không thể tải tệp kiểu bảng điều khiển bắt buộc.", "Không thể tải trước mô-đun bảng điều khiển.", "Lỗi khởi động bảng điều khiển không mong muốn.", "Lỗi khởi động chưa được xử lý."],
+          pt: ["Ainda carregando o painel…", "Abrir recuperação", "Falha ao iniciar o painel", "Atualize a página ou abra a página de recuperação independente para inspecionar e recuperar o opencodex.", "Atualizar página", "Não foi possível carregar um pacote obrigatório do painel.", "Não foi possível carregar uma folha de estilos obrigatória do painel.", "Falha ao pré-carregar um módulo do painel.", "Erro inesperado ao iniciar o painel.", "Rejeição não tratada na inicialização."],
+          es: ["Cargando el panel…", "Abrir recuperación", "No se pudo iniciar el panel", "Actualiza la página o abre la página de recuperación independiente para inspeccionar y recuperar opencodex.", "Actualizar página", "No se pudo cargar un paquete obligatorio del panel.", "No se pudo cargar una hoja de estilos obligatoria del panel.", "No se pudo precargar un módulo del panel.", "Error inesperado al iniciar el panel.", "Rechazo no controlado al iniciar."]
+        };
+        var localeKey = window.__OCX_BOOT_LOCALE__;
+        if (!localeKey || !Object.prototype.hasOwnProperty.call(BOOT_COPY, localeKey)) {
+          var docLang = document.documentElement.lang || "en";
+          localeKey = docLang === "zh-CN" ? "zh" : docLang === "pt-BR" ? "pt" : (Object.prototype.hasOwnProperty.call(BOOT_COPY, docLang) ? docLang : "en");
+        }
+        var copy = BOOT_COPY[localeKey] || BOOT_COPY.en;
         var cfg = window.__OCX_BOOT_CONFIG__ || {};
         var slowMs = typeof cfg.slowMs === "number" && cfg.slowMs > 0 ? cfg.slowMs : 8000;
         var checkTimeoutMs = typeof cfg.checkTimeoutMs === "number" && cfg.checkTimeoutMs > 0 ? cfg.checkTimeoutMs : 5000;
@@ -76,6 +97,9 @@
         var graceTimer = null;
         var slowShown = false;
         var reloadInFlight = false;
+        var stylesheetFailed = false;
+        var stylesheetAlertShown = false;
+        var pendingStylesheetDetail = null;
 
         function isTrayRoute() {
           var hash = (window.location && window.location.hash) || "";
@@ -90,9 +114,9 @@
           }
           return document.documentElement.hasAttribute("data-host-hidden");
         }
-        function clearTimers() {
+        function clearBootTimers() {
           if (slowTimer !== null) { clearTimeout(slowTimer); slowTimer = null; }
-          if (graceTimer !== null) { clearTimeout(graceTimer); graceTimer = null; }
+          if (!stylesheetFailed && graceTimer !== null) { clearTimeout(graceTimer); graceTimer = null; }
         }
         function fallbackHost() {
           var host = document.getElementById("ocx-boot-fallback");
@@ -113,7 +137,7 @@
           var link = document.createElement("a");
           link.className = "ocx-boot-link";
           link.href = "/recovery";
-          link.textContent = "Open recovery";
+          link.textContent = copy[1];
           if (isTrayRoute()) {
             link.target = "_blank";
             link.rel = "noreferrer";
@@ -125,9 +149,9 @@
           document.addEventListener("DOMContentLoaded", renderFn, { once: true });
         }
         function showSlowNotice() {
-          if ((phase !== "html" && phase !== "react") || isHostHidden() || slowShown) return;
+          if ((phase !== "html" && phase !== "react") || isHostHidden() || slowShown || stylesheetAlertShown) return;
           mountWhenReady(function () {
-            if ((phase !== "html" && phase !== "react") || isHostHidden() || slowShown) return;
+            if ((phase !== "html" && phase !== "react") || isHostHidden() || slowShown || stylesheetAlertShown) return;
             var host = fallbackHost();
             if (!host) return;
             var bar = document.createElement("div");
@@ -135,7 +159,7 @@
             bar.setAttribute("role", "status");
             bar.setAttribute("aria-live", "polite");
             var text = document.createElement("span");
-            text.textContent = "Still loading dashboard…";
+            text.textContent = copy[0];
             bar.appendChild(text);
             bar.appendChild(createRecoveryLink());
             host.replaceChildren(bar);
@@ -143,21 +167,26 @@
             slowShown = true;
           });
         }
-        function showBootError(detail) {
-          if (phase === "ready") return;
-          clearTimers();
-          phase = "failed";
+        function showBootError(detail, isStylesheet) {
+          if (!isStylesheet && phase === "ready") return;
+          if (slowTimer !== null) { clearTimeout(slowTimer); slowTimer = null; }
+          if (graceTimer !== null) { clearTimeout(graceTimer); graceTimer = null; }
+          if (isStylesheet) {
+            stylesheetAlertShown = true;
+          } else {
+            phase = "failed";
+          }
           mountWhenReady(function () {
-            if (phase !== "failed") return;
+            if (!isStylesheet && phase !== "failed") return;
             var host = fallbackHost();
             if (!host) return;
             var card = document.createElement("section");
             card.className = "ocx-boot-card";
             card.setAttribute("role", "alert");
             var heading = document.createElement("h2");
-            heading.textContent = "Dashboard failed to start";
+            heading.textContent = copy[2];
             var summary = document.createElement("p");
-            summary.textContent = "Refresh the page or open the standalone recovery page to inspect and recover opencodex.";
+            summary.textContent = copy[3];
             card.appendChild(heading);
             card.appendChild(summary);
             if (detail) {
@@ -170,7 +199,7 @@
             var refreshBtn = document.createElement("button");
             refreshBtn.type = "button";
             refreshBtn.className = "ocx-boot-btn";
-            refreshBtn.textContent = "Refresh page";
+            refreshBtn.textContent = copy[4];
             refreshBtn.addEventListener("click", function () { doReload(); });
             actions.appendChild(refreshBtn);
             actions.appendChild(createRecoveryLink());
@@ -197,6 +226,12 @@
             return false;
           }
         }
+        function isStylesheetElement(el) {
+          if (!el || el.nodeType !== 1) return false;
+          if (String(el.tagName || "").toUpperCase() !== "LINK") return false;
+          return String(el.getAttribute("rel") || "").toLowerCase() === "stylesheet"
+            && isSameOriginAsset(el.getAttribute("href"));
+        }
         function isBundleElement(el) {
           if (!el || el.nodeType !== 1) return false;
           var tag = String(el.tagName || "").toUpperCase();
@@ -210,7 +245,6 @@
             var href = el.getAttribute("href");
             if (!href) return false;
             if (rel === "modulepreload") return isSameOriginUrl(href);
-            if (rel === "stylesheet") return isSameOriginAsset(href);
           }
           return false;
         }
@@ -228,66 +262,83 @@
             .catch(function () { return null; })
             .finally(function () { if (timer !== null) clearTimeout(timer); });
         }
-        function attemptSingleBuildReload(detail) {
-          if (phase !== "html" || reloadInFlight) return;
+        function attemptSingleBuildReload(detail, isStylesheet) {
+          if (isStylesheet) {
+            stylesheetFailed = true;
+            pendingStylesheetDetail = detail;
+          }
+          if ((!isStylesheet && phase !== "html") || reloadInFlight) return;
           reloadInFlight = true;
           readHealthBuild().then(function (buildKey) {
-            if (phase !== "html") return;
-            if (!buildKey) { showBootError(detail); return; }
+            var confirmedStyle = stylesheetFailed;
+            if (!confirmedStyle && phase !== "html") {
+              reloadInFlight = false;
+              return;
+            }
+            var activeDetail = confirmedStyle ? (pendingStylesheetDetail || detail) : detail;
+            if (!buildKey) { showBootError(activeDetail, confirmedStyle); return; }
             var mark = MARK_PREFIX + buildKey;
             try {
-              if (sessionStorage.getItem(mark) !== null) { showBootError(detail); return; }
+              if (sessionStorage.getItem(mark) !== null) { showBootError(activeDetail, confirmedStyle); return; }
               sessionStorage.setItem(mark, "1");
-              if (sessionStorage.getItem(mark) !== "1") { showBootError(detail); return; }
+              if (sessionStorage.getItem(mark) !== "1") { showBootError(activeDetail, confirmedStyle); return; }
             } catch {
-              showBootError(detail);
+              showBootError(activeDetail, confirmedStyle);
               return;
             }
             doReload();
             graceTimer = setTimeout(function () {
               graceTimer = null;
-              if (phase === "html") showBootError(detail);
+              if (stylesheetFailed || phase === "html") {
+                showBootError(stylesheetFailed ? (pendingStylesheetDetail || activeDetail) : activeDetail, stylesheetFailed);
+              }
             }, reloadGraceMs);
           });
         }
         function isChunkFailure(err, msg) {
           return Boolean((err && err.name === "ChunkLoadError") || CHUNK_RE.test(msg));
         }
+        function onStylesheetError(event) {
+          var target = event && event.target;
+          if (!target || target === window || !isStylesheetElement(target)) return;
+          attemptSingleBuildReload(copy[6], true);
+        }
         function onError(event) {
           if (phase === "ready" || phase === "failed") return;
           var target = event && event.target;
           if (target && target !== window && target.nodeType === 1) {
+            if (isStylesheetElement(target)) return;
             if (phase === "html" && isBundleElement(target)) {
-              attemptSingleBuildReload("A required dashboard bundle could not be loaded.");
+              attemptSingleBuildReload(copy[5], false);
             }
             return;
           }
           var filename = event && event.filename;
           if (filename && !isSameOriginUrl(filename)) return;
           var err = event && event.error;
-          var msg = (err && err.message) || (event && event.message) || "Unexpected dashboard boot error.";
+          var msg = (err && err.message) || (event && event.message) || copy[8];
           if (phase === "react" && isChunkFailure(err, msg)) return;
           if (phase === "html" && isChunkFailure(err, msg)) {
-            attemptSingleBuildReload(msg);
+            attemptSingleBuildReload(msg, false);
             return;
           }
-          showBootError(msg);
+          showBootError(msg, false);
         }
         function onRejection(event) {
           if (phase === "ready" || phase === "failed") return;
           var reason = event && event.reason;
-          var msg = reason instanceof Error ? reason.message : String(reason || "Unhandled startup rejection.");
+          var msg = reason instanceof Error ? reason.message : String(reason || copy[9]);
           if (phase === "react" && isChunkFailure(reason, msg)) return;
           if (phase === "html" && isChunkFailure(reason, msg)) {
-            attemptSingleBuildReload(msg);
+            attemptSingleBuildReload(msg, false);
             return;
           }
-          showBootError(msg);
+          showBootError(msg, false);
         }
         function onPreloadError(event) {
           if (phase !== "html") return;
           if (event && typeof event.preventDefault === "function") event.preventDefault();
-          attemptSingleBuildReload("A dashboard module failed to preload.");
+          attemptSingleBuildReload(copy[7], false);
         }
         function syncSlowTimer() {
           if (phase !== "html" && phase !== "react") {
@@ -298,7 +349,7 @@
             if (slowTimer !== null) { clearTimeout(slowTimer); slowTimer = null; }
             return;
           }
-          if (slowShown) return;
+          if (slowShown || stylesheetAlertShown) return;
           if (slowTimer === null) {
             slowTimer = setTimeout(function () {
               slowTimer = null;
@@ -318,8 +369,8 @@
           }
           syncSlowTimer();
         }
-        function cleanupListeners() {
-          clearTimers();
+        function cleanupBootListeners() {
+          clearBootTimers();
           window.removeEventListener("error", onError, true);
           window.removeEventListener("unhandledrejection", onRejection);
           window.removeEventListener("vite:preloadError", onPreloadError);
@@ -334,15 +385,16 @@
           markFailed: function () {
             if (phase === "ready") return;
             phase = "failed";
-            cleanupListeners();
-            hideFallback();
+            cleanupBootListeners();
+            if (!stylesheetAlertShown) hideFallback();
           },
           markReady: function () {
             phase = "ready";
-            cleanupListeners();
-            hideFallback();
+            cleanupBootListeners();
+            if (!stylesheetAlertShown) hideFallback();
           },
         };
+        window.addEventListener("error", onStylesheetError, true);
         window.addEventListener("error", onError, true);
         window.addEventListener("unhandledrejection", onRejection);
         window.addEventListener("vite:preloadError", onPreloadError);
