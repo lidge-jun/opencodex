@@ -38,6 +38,31 @@ const PREVIEWS: readonly CapabilityRoute[] = [
 ];
 const SCOPE = "This Home's own decision, like the dashboard switch. On a Remote Link Child it is refused with the Home command.";
 
+const HUB_ITEM_ROUTES: readonly CapabilityRoute[] = [
+  { method: "GET", path: "/api/hub/items" },
+  { method: "POST", path: "/api/hub/import" },
+  { method: "POST", path: "/api/hub/plan" },
+  { method: "POST", path: "/api/hub/apply" },
+  { method: "DELETE", path: "/api/hub/items/{id}" },
+];
+const HUB_ITEM_FLAGS: readonly CapabilityFlag[] = [
+  { name: "--client", value: "string", summary: "Target client ID for plan/apply toggles." },
+  PROFILE_FLAG,
+  { name: "--from-client", value: "string", summary: "Import existing items read-only from a client without modifying client files." },
+  { name: "--dry-run", value: "boolean", summary: "Preview add or import collisions without writing." },
+  { name: "--overwrite", value: "boolean", summary: "Replace an existing Hub item on name collision." },
+  JSON_FLAG,
+];
+const HUB_LINK_ROUTES: readonly CapabilityRoute[] = [
+  { method: "POST", path: "/api/hub/link/preview" },
+  { method: "POST", path: "/api/hub/link/confirm" },
+  { method: "DELETE", path: "/api/hub/link/draft" },
+];
+const HUB_SHARE_ROUTES: readonly CapabilityRoute[] = [
+  { method: "GET", path: "/api/hub/items" },
+  { method: "GET", path: "/api/hub/items/{id}/share" },
+];
+
 /**
  * The verbs of ocx client that the older spelling did not have. Like ocx connections, the rows are filed under
  * integration, and usage names the top-level spelling. client-help.ts describes what each spelling accepts.
@@ -119,5 +144,63 @@ export const CLIENT_CAPABILITIES: readonly Capability[] = [
     flags: [JSON_FLAG],
     mutates: false,
     json: "payload",
+  },
+  {
+    command: ["integration", "client", "mcp"],
+    usage: "ocx client mcp <list|show|add|on|off|remove> [options] [--json]",
+    summary: "Manage Hub MCP servers with redacted secrets and fingerprinted plan/apply.",
+    routes: HUB_ITEM_ROUTES,
+    flags: HUB_ITEM_FLAGS,
+    mutates: true,
+    json: "payload",
+    details: ["Reads return secret env and header key names only; plaintext secret values stay isolated in hub-secrets.json.", "on and off compute a plan fingerprint and apply only against that exact fingerprint."],
+  },
+  {
+    command: ["integration", "client", "skill"],
+    usage: "ocx client skill <list|show|add|on|off|remove> [options] [--json]",
+    summary: "Manage Hub skills with non-mutating client import and fingerprinted plan/apply.",
+    routes: HUB_ITEM_ROUTES,
+    flags: HUB_ITEM_FLAGS,
+    mutates: true,
+    json: "payload",
+    details: ["Importing from existing client directories makes zero modifications to client files.", "remove is blocked while any target remains enabled, applied, drifted, or recovering."],
+  },
+  {
+    command: ["integration", "client", "prompt"],
+    usage: "ocx client prompt <list|show|add|on|off|remove> [options] [--json]",
+    summary: "Manage Hub prompts with non-mutating client import and fingerprinted plan/apply.",
+    routes: HUB_ITEM_ROUTES,
+    flags: HUB_ITEM_FLAGS,
+    mutates: true,
+    json: "payload",
+    details: ["Importing from existing client files makes zero modifications to client files.", "remove is blocked while any target remains enabled, applied, drifted, or recovering."],
+  },
+  {
+    command: ["integration", "client", "import"],
+    usage: "ocx client import <link> [--dry-run] [--discard-draft] [--json]",
+    summary: "Preview or confirm a secret-free ocx://v1/import deep-link into the Hub.",
+    routes: HUB_LINK_ROUTES,
+    flags: [
+      { name: "--dry-run", value: "boolean", summary: "Validate and preview the link without persisting items." },
+      { name: "--discard-draft", value: "boolean", summary: "Discard the active in-memory single-slot import draft." },
+      { name: "--on-collision", value: "string", summary: "Collision handling on confirm: skip, overwrite, or error." },
+      JSON_FLAG,
+    ],
+    mutates: true,
+    json: "payload",
+    details: ["Preview validates schema=1, 16 KiB and 8-item caps, and rejects enabled keys, variable expansion, secret values, UNC/relative cwd, and non-http(s) or userinfo URLs.", "Confirmed items default to desired=off across all clients."],
+  },
+  {
+    command: ["integration", "client", "share"],
+    usage: "ocx client share <item> [--kind <mcp|skill|prompt>] [--json]",
+    summary: "Export a Hub item as a secret-free ocx://v1/import deep-link.",
+    routes: HUB_SHARE_ROUTES,
+    flags: [
+      { name: "--kind", value: "string", summary: "Disambiguate item name by kind (mcp, skill, or prompt)." },
+      JSON_FLAG,
+    ],
+    mutates: false,
+    json: "payload",
+    details: ["Strips all secret values and hubsec_ references, retaining env and header key names only."],
   },
 ];

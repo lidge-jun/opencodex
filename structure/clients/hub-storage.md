@@ -47,7 +47,41 @@ and its LF-normalized SHA-256 checksum in `native/ocx-store/migrations/ocx/manif
   an item reconciles old-location cleanup separately without claiming an independent entry at the new
   location, removes or updates only on hash match (`drifted` preserved), detects `AGENTS.override.md`
   shadowing (`shadowed`), and requires an exact SHA-256 plan fingerprint before applying mutations.
+- `src/hub/plan-service.ts` derives reconcile inputs from `hub_item`, `hub_target`, and
+  `hub-secrets.json` key presence, and applies fingerprinted target state transitions.
+
+## Non-mutating client import, deep-link drafts, and secret-free export
+
+- `src/hub/client-discovery.ts` and `src/hub/import.ts` read existing client MCP, skill, and prompt
+  files strictly read-only (0-byte client diff), redact secret values to key names only for UI/CLI
+  display (`envKeys`/`headerKeys`), and surface name collisions with field-level redacted diff
+  previews (`skip`, `overwrite`, or `error`).
+- `src/hub/link-parser.ts` enforces strict `ocx://v1/import?data=<base64url>` validation (`schema=1`,
+  `<= 16 KiB` link/decoded payload, `1..8` items, no `enabled` keys, no `${NAME}`/`$NAME`/`%NAME%`
+  expansion, no values in `env`/`headers`, no UNC or relative `cwd`, and only `http(s)` URLs without
+  userinfo).
+- `src/hub/link-draft.ts` holds at most one in-memory draft (never persisted to disk, 10-minute TTL):
+  incoming links are rejected while a draft is active without overwriting it, preview performs zero
+  file/DB/network writes, confirm requires the exact `previewFingerprint`, and all imported items
+  default to `desired=off` across all clients.
+- `src/hub/link-export.ts` encodes Hub items into `ocx://v1/import?data=<base64url>` links while
+  stripping all secret values and `hubsec_*` references, retaining env/header key names only.
+
+## Management API and CLI surface
+
+- `src/server/management/hub-routes.ts` (lazy-dispatched via `src/server/management/dispatch.ts`,
+  registered in `src/server/management/route-registry.ts` and `contracts/management-routes.json` with
+  `engine: "ts"`) serves `GET /api/hub/items`, `POST /api/hub/plan`, `POST /api/hub/apply`,
+  `POST /api/hub/import`, `DELETE /api/hub/items/{id}`, `POST /api/hub/link/preview`,
+  `POST /api/hub/link/confirm`, `DELETE /api/hub/link/draft`, and `GET /api/hub/items/{id}/share`
+  under standard management auth (dashboard session + CSRF / admin token) with zero mutating or
+  deep-link-accepting `GET` routes.
+- `src/cli/client-hub.ts`, `src/cli/client-command.ts`, and `src/cli/capabilities-client.ts` expose
+  `ocx client mcp|skill|prompt list|show|add|on|off|remove`, `ocx client import <link>`, and
+  `ocx client share <item>`.
 
 Covered by `tests/hub/hub-secrets-isolation.test.ts`, `tests/hub/hub-store-and-recovery.test.ts`,
-`tests/hub/hub-reconcile.test.ts`, `tests/state/ocx-db-foundation.test.ts`, and
-`native/ocx-store/tests/hub_migration.rs`.
+`tests/hub/hub-reconcile.test.ts`, `tests/hub/hub-client-import.test.ts`,
+`tests/hub/hub-link-draft-export.test.ts`, `tests/hub/hub-routes-and-cli.test.ts`,
+`tests/state/ocx-db-foundation.test.ts`, `tests/server/management-route-registry.test.ts`,
+`tests/ci-workflows/skill-ocx.test.ts`, and `native/ocx-store/tests/hub_migration.rs`.

@@ -158,6 +158,8 @@ export interface ManagementApiDeps {
   resolveChildBinarySource?: typeof import("../../link/child-binary-source").resolveChildBinarySource;
   /** Home, platform and state dir for the Antigravity gateway connectors; route tests point it at temp homes. */
   gatewayClientContext?: () => import("../../integrations/gateway-clients").GatewayClientContext;
+  /** Hub storage, draft store, and clock seams; route tests keep Hub state inside temp homes. */
+  hub?: import("./hub-routes").HubRoutesDeps;
   /** Bound public inference port, not the ingress receiving this management request. */
   liveListenPort?: () => number | undefined;
   now?: () => number;

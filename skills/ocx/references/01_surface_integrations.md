@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 56.
+Declared capabilities: 61.
 
 ### `ocx claude intercept start`
 
@@ -1176,3 +1176,131 @@ State-changing: no. JSON mode: `payload`.
 | Flag | Value | Meaning |
 |---|---|---|
 | `--json` | boolean | Emit the result as JSON. |
+
+### `ocx integration client mcp`
+
+Usage: `ocx client mcp <list|show|add|on|off|remove> [options] [--json]`
+
+Manage Hub MCP servers with redacted secrets and fingerprinted plan/apply.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/hub/items` |
+| POST | `/api/hub/import` |
+| POST | `/api/hub/plan` |
+| POST | `/api/hub/apply` |
+| DELETE | `/api/hub/items/{id}` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--client` | string | Target client ID for plan/apply toggles. |
+| `--profile` | string | Aside account ID or Hermes profile name; no other client has profiles. |
+| `--from-client` | string | Import existing items read-only from a client without modifying client files. |
+| `--dry-run` | boolean | Preview add or import collisions without writing. |
+| `--overwrite` | boolean | Replace an existing Hub item on name collision. |
+| `--json` | boolean | Emit the result as JSON. |
+
+- Reads return secret env and header key names only; plaintext secret values stay isolated in hub-secrets.json.
+- on and off compute a plan fingerprint and apply only against that exact fingerprint.
+
+### `ocx integration client skill`
+
+Usage: `ocx client skill <list|show|add|on|off|remove> [options] [--json]`
+
+Manage Hub skills with non-mutating client import and fingerprinted plan/apply.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/hub/items` |
+| POST | `/api/hub/import` |
+| POST | `/api/hub/plan` |
+| POST | `/api/hub/apply` |
+| DELETE | `/api/hub/items/{id}` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--client` | string | Target client ID for plan/apply toggles. |
+| `--profile` | string | Aside account ID or Hermes profile name; no other client has profiles. |
+| `--from-client` | string | Import existing items read-only from a client without modifying client files. |
+| `--dry-run` | boolean | Preview add or import collisions without writing. |
+| `--overwrite` | boolean | Replace an existing Hub item on name collision. |
+| `--json` | boolean | Emit the result as JSON. |
+
+- Importing from existing client directories makes zero modifications to client files.
+- remove is blocked while any target remains enabled, applied, drifted, or recovering.
+
+### `ocx integration client prompt`
+
+Usage: `ocx client prompt <list|show|add|on|off|remove> [options] [--json]`
+
+Manage Hub prompts with non-mutating client import and fingerprinted plan/apply.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/hub/items` |
+| POST | `/api/hub/import` |
+| POST | `/api/hub/plan` |
+| POST | `/api/hub/apply` |
+| DELETE | `/api/hub/items/{id}` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--client` | string | Target client ID for plan/apply toggles. |
+| `--profile` | string | Aside account ID or Hermes profile name; no other client has profiles. |
+| `--from-client` | string | Import existing items read-only from a client without modifying client files. |
+| `--dry-run` | boolean | Preview add or import collisions without writing. |
+| `--overwrite` | boolean | Replace an existing Hub item on name collision. |
+| `--json` | boolean | Emit the result as JSON. |
+
+- Importing from existing client files makes zero modifications to client files.
+- remove is blocked while any target remains enabled, applied, drifted, or recovering.
+
+### `ocx integration client import`
+
+Usage: `ocx client import <link> [--dry-run] [--discard-draft] [--json]`
+
+Preview or confirm a secret-free ocx://v1/import deep-link into the Hub.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| POST | `/api/hub/link/preview` |
+| POST | `/api/hub/link/confirm` |
+| DELETE | `/api/hub/link/draft` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--dry-run` | boolean | Validate and preview the link without persisting items. |
+| `--discard-draft` | boolean | Discard the active in-memory single-slot import draft. |
+| `--on-collision` | string | Collision handling on confirm: skip, overwrite, or error. |
+| `--json` | boolean | Emit the result as JSON. |
+
+- Preview validates schema=1, 16 KiB and 8-item caps, and rejects enabled keys, variable expansion, secret values, UNC/relative cwd, and non-http(s) or userinfo URLs.
+- Confirmed items default to desired=off across all clients.
+
+### `ocx integration client share`
+
+Usage: `ocx client share <item> [--kind <mcp|skill|prompt>] [--json]`
+
+Export a Hub item as a secret-free ocx://v1/import deep-link.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/hub/items` |
+| GET | `/api/hub/items/{id}/share` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--kind` | string | Disambiguate item name by kind (mcp, skill, or prompt). |
+| `--json` | boolean | Emit the result as JSON. |
+
+- Strips all secret values and hubsec_ references, retaining env and header key names only.

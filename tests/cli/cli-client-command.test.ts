@@ -573,7 +573,7 @@ describe("help describes the spelling that was asked for", () => {
       const verb = /^ocx client (?:\[list\]|(history remove|\w+))/.exec(usage)?.[1] ?? "list";
       expect(helpOf("client", ...verb.split(" "))).toStartWith(`Usage: ${usage}\n`);
     }
-    expect(usages).toHaveLength(12);
+    expect(usages).toHaveLength(17);
     expect(helpOf("client")).not.toContain("ocx help integration client");
     for (const [alias, verb] of [["show", "status"], ["enable", "on"], ["disable", "off"], ["journal", "history"]] as const) {
       expect(helpOf("client", alias)).toBe(helpOf("client", verb));

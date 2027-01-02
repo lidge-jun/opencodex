@@ -237,6 +237,13 @@ async function handleClaudeRemoteRoutesOnDemand(ctx: ManagementContext): Promise
   return handleClaudeRemoteRoutes(ctx);
 }
 
+/** Lazy: Hub items, plan/apply reconciliation, import, deep-link drafts, and secret-free share. */
+async function handleHubRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/hub")) return null;
+  const { handleHubRoutes } = await import("./hub-routes");
+  return handleHubRoutes(ctx);
+}
+
 export async function dispatchManagementRequest(ctx: ManagementContext) {
   return await handleClaudeInterceptRoutes(ctx)
     ?? (await handleClaudeRemoteRoutesOnDemand(ctx))
@@ -270,6 +277,7 @@ export async function dispatchManagementRequest(ctx: ManagementContext) {
     ?? (await handleGrokLegacyOAuthRoutesOnDemand(ctx))
     ?? (await handleClaudeCliAccountRoutesOnDemand(ctx))
     ?? (await handleVibeAcpRoutesOnDemand(ctx))
+    ?? (await handleHubRoutesOnDemand(ctx))
     ?? dispatchProviderAndSystemRoutes(ctx);
 }
 

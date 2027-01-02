@@ -31,13 +31,18 @@ export const CLIENT_COMMAND_USAGE = `Usage:
   ocx client restore --op <opId> [--client <aside|hermes> --profile <id>] [--confirm-drift] [--preview | --plan-fingerprint <token>] [--json]
   ocx client preview <client> --operation <apply|overwrite|disable> [--profile <id>] [--json]
   ocx client sync aside [--json]
+  ocx client mcp <list|show|add|on|off|remove> [options] [--json]
+  ocx client skill <list|show|add|on|off|remove> [options] [--json]
+  ocx client prompt <list|show|add|on|off|remove> [options] [--json]
+  ocx client import <link> [--dry-run] [--discard-draft] [--json]
+  ocx client share <item> [--kind <mcp|skill|prompt>] [--json]
   on and off add or remove only what OpenCodex wrote; everything else in the client's files stays.
   on also accepts --model-names (Hermes, Command Code), --reasoning-default and --clear-reasoning-defaults (Droid), --model (Antigravity).
   --profile is an Aside account ID or a Hermes profile name. A preview or a bound change of Aside needs it.
   Exit codes: 0 done or nothing to fix, 1 needs attention or failed, 2 usage, 4 not found, 5 refused.`;
 
 /** Verbs that `ocx integration client` gained with this command. Its older verbs keep their own output. */
-const NEW_VERBS: ReadonlySet<string> = new Set(["on", "off", "recover", "profiles", "doctor"]);
+const NEW_VERBS: ReadonlySet<string> = new Set(["on", "off", "recover", "profiles", "doctor", "mcp", "skill", "prompt", "import", "share"]);
 export const isClientCommandVerb = (verb: string | undefined): boolean => verb !== undefined && NEW_VERBS.has(verb);
 
 const READ = { readTimeoutMs: 10_000 };
@@ -520,6 +525,12 @@ export async function handleClientCommand(argv: string[], deps: RouteToDeps = {}
       case "recover": return recover(args, shared);
       case "profiles": return profiles(args, shared);
       case "sync": return sync(args, shared);
+      case "mcp": case "skill": case "prompt":
+        return (await import("./client-hub")).handleClientHubKindCommand(verb, args, shared);
+      case "import":
+        return (await import("./client-hub")).handleClientImportCommand(args, shared);
+      case "share":
+        return (await import("./client-hub")).handleClientShareCommand(args, shared);
       case "history": case "journal": case "restore": case "preview": return forward([verb, ...args], shared);
       default: throw usageError(`Unknown client command ${verb}`);
     }
