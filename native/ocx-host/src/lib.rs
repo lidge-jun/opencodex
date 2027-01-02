@@ -12,6 +12,7 @@ pub mod health;
 pub mod http;
 pub mod listener;
 pub mod management;
+pub mod mgmt_routes_b3;
 pub mod peer_scope;
 pub mod preflight;
 pub mod relay;
@@ -26,6 +27,7 @@ pub mod turn;
 pub mod turn_guard;
 pub mod upstream_http;
 pub mod usage_store;
+pub mod worker_client;
 
 pub use config::{CliArgs, ComboConfig, ComboTarget, HostConfig, ProviderConfig};
 pub use errors::HostError;
