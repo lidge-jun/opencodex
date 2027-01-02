@@ -370,10 +370,28 @@ pub fn max_attempts_for_target(target: &ResolvedTarget) -> u32 {
     }
 }
 
-pub fn rewrite_model_field(payload: &Value, target_model: &str) -> Bytes {
-    let mut cloned = payload.clone();
-    if let Some(obj) = cloned.as_object_mut() {
-        obj.insert("model".to_owned(), Value::String(target_model.to_owned()));
+pub(crate) fn rewrite_model_field(
+    payload: &mut Value,
+    target_model: &str,
+    dest: impl std::io::Write,
+) -> serde_json::Result<()> {
+    let original = std::mem::replace(
+        &mut payload["model"],
+        Value::String(target_model.to_owned()),
+    );
+    let result = serde_json::to_writer(dest, &*payload);
+    payload["model"] = original;
+    result
+}
+
+#[cfg(test)]
+mod payload_tests {
+    #[test]
+    fn failed_payload_write_is_reported() {
+        let mut short = [0u8; 1];
+        let mut payload = serde_json::json!({"model":"m"});
+        let error = super::rewrite_model_field(&mut payload, "target", &mut short[..]).unwrap_err();
+        assert!(error.is_io());
+        assert_eq!(payload["model"], "m");
     }
-    Bytes::from(serde_json::to_vec(&cloned).unwrap_or_default())
 }

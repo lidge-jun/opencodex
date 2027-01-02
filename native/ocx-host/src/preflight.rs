@@ -11,10 +11,10 @@ use tokio_util::sync::CancellationToken;
 
 use crate::relay_settle::{json_is_replay_unsafe, observe_relayed_frame, parse_json_lenient};
 use crate::sse_helpers::{
-    BareErrorEvidence, classify_pre_output_sse_error, extract_bare_error_evidence,
-    extract_error_code_from_json, extract_error_status_from_json, extract_error_type_from_json,
-    extract_incomplete_reason_from_json, extract_usage_from_json, frame_to_bytes,
-    is_bare_error_event,
+    BareErrorEvidence, PreOutputSseError, classify_pre_output_sse_error,
+    extract_bare_error_evidence, extract_error_code_from_json, extract_error_status_from_json,
+    extract_error_type_from_json, extract_incomplete_reason_from_json, extract_usage_from_json,
+    frame_to_bytes, is_bare_error_event,
 };
 use crate::state::UsageTotals;
 use crate::upstream_http::UpstreamResponse;
@@ -38,16 +38,23 @@ pub struct PreflightReady {
 // One outcome per attempt, moved straight into the relay; boxing buys nothing.
 #[allow(clippy::large_enum_variant)]
 pub enum PreflightOutcome {
-    RetryableFail {
-        status: u16,
-        code: Option<String>,
-        stream_aborted: bool,
-    },
+    RetryableFail(PreOutputSseError),
     Committed(PreflightReady),
     Cancelled,
 }
 
+impl PreflightReady {
+    pub(crate) fn direct(upstream: UpstreamResponse) -> Self {
+        PreflightAcc::new().into_ready(upstream, None, None, false)
+    }
+}
+
+// A final bare error can still be followed by output. Bound that wait even with keepalives.
+const FINAL_ERROR_GRACE: Duration = Duration::from_millis(100);
+
 struct PreflightAcc {
+    final_attempt: bool,
+    pending_error: Option<PreOutputSseError>,
     boundary: TerminalBoundary,
     decoder: SseDecoder,
     held_frames: Vec<Bytes>,
@@ -64,6 +71,8 @@ struct PreflightAcc {
 impl PreflightAcc {
     fn new() -> Self {
         Self {
+            final_attempt: false,
+            pending_error: None,
             boundary: TerminalBoundary::new(),
             decoder: SseDecoder::new(),
             held_frames: Vec::new(),
@@ -127,7 +136,7 @@ impl PreflightAcc {
         &mut self,
         frames: Vec<SseFrame>,
         coord: &mut TurnCoordinatorState,
-    ) -> Result<bool, (u16, Option<String>)> {
+    ) -> Result<bool, PreOutputSseError> {
         let max_bytes = DEFAULT_MAX_SSE_FRAME_BYTES;
         let max_chunks = max_sse_frames_per_feed(DEFAULT_MAX_SSE_FRAME_BYTES);
         let mut committed_now = false;
@@ -185,7 +194,8 @@ impl PreflightAcc {
                 continue;
             }
 
-            let Ok(records) = self.decoder.feed(&raw) else {
+            let Some(records) = crate::relay_settle::decode_frame(&mut self.decoder, coord, &raw)
+            else {
                 committed_now = true;
                 self.held_frames.push(raw);
                 continue;
@@ -218,7 +228,13 @@ impl PreflightAcc {
                             classify_pre_output_sse_error(ev.event.as_deref(), &ev.data)
                         && pre_err.retryable
                     {
-                        return Err((pre_err.status, pre_err.code));
+                        if !self.final_attempt {
+                            return Err(pre_err);
+                        }
+                        self.pending_error = Some(pre_err);
+                        self.bare_error =
+                            extract_bare_error_evidence(ev.event.as_deref(), &ev.data);
+                        continue;
                     }
                     // Non-retryable or vetoed bare error: observe & commit without failover.
                     let _ = coord.observe_sse_event(ev.event.as_deref(), &ev.data, raw.len());
@@ -240,7 +256,7 @@ impl PreflightAcc {
                         classify_pre_output_sse_error(ev.event.as_deref(), &ev.data)
                     && pre_err.retryable
                 {
-                    return Err((pre_err.status, pre_err.code));
+                    return Err(pre_err);
                 }
 
                 if let Some(ref val) = parsed {
@@ -283,8 +299,10 @@ pub async fn preflight_sse_stream(
     coord: &mut TurnCoordinatorState,
     cancel: &CancellationToken,
     idle_timeout: Duration,
+    final_attempt: bool,
 ) -> PreflightOutcome {
     let mut acc = PreflightAcc::new();
+    acc.final_attempt = final_attempt;
     let mut deadline = tokio::time::Instant::now() + idle_timeout;
 
     loop {
@@ -295,6 +313,9 @@ pub async fn preflight_sse_stream(
                 return PreflightOutcome::Cancelled;
             }
             _ = tokio::time::sleep_until(deadline) => {
+                if let Some(error) = acc.pending_error.take() {
+                    return PreflightOutcome::RetryableFail(error);
+                }
                 // CR#7: Bound stalled preflight SSE stream; seal non-replayable (M1 forbids retryOnReset).
                 coord.seal_non_replayable();
                 upstream._conn_guard.abort_now();
@@ -313,15 +334,11 @@ pub async fn preflight_sse_stream(
         match next {
             None => match acc.boundary.finish_eof() {
                 Ok((tail_frames, close)) => match acc.process_batch(tail_frames, coord) {
-                    Err((status, code)) => {
-                        upstream._conn_guard.abort_now();
-                        return PreflightOutcome::RetryableFail {
-                            status,
-                            code,
-                            stream_aborted: false,
-                        };
-                    }
-                    Ok(_) => {
+                    Err(error) => return PreflightOutcome::RetryableFail(error),
+                    Ok(committed) => {
+                        if !committed && let Some(error) = acc.pending_error {
+                            return PreflightOutcome::RetryableFail(error);
+                        }
                         // P1-H5: Clean post-200 EOF without explicit retryable error must
                         // NOT replay to p2 when retryOnReset is disabled — seal & settle.
                         coord.seal_non_replayable();
@@ -365,7 +382,9 @@ pub async fn preflight_sse_stream(
                 if data.is_empty() {
                     continue;
                 }
-                deadline = tokio::time::Instant::now() + idle_timeout;
+                if acc.pending_error.is_none() {
+                    deadline = tokio::time::Instant::now() + idle_timeout;
+                }
                 let frames = match acc.boundary.feed(data) {
                     Ok(frames) => frames,
                     Err(err) => {
@@ -382,18 +401,19 @@ pub async fn preflight_sse_stream(
                 };
 
                 match acc.process_batch(frames, coord) {
-                    Err((status, code)) => {
-                        upstream._conn_guard.abort_now();
-                        return PreflightOutcome::RetryableFail {
-                            status,
-                            code,
-                            stream_aborted: false,
-                        };
-                    }
+                    Err(error) => return PreflightOutcome::RetryableFail(error),
                     Ok(true) => {
                         return PreflightOutcome::Committed(
                             acc.into_ready(upstream, None, None, false),
                         );
+                    }
+                    Ok(false) if acc.pending_error.is_some() => {
+                        if acc.boundary.done_seen()
+                            && let Some(error) = acc.pending_error.take()
+                        {
+                            return PreflightOutcome::RetryableFail(error);
+                        }
+                        deadline = deadline.min(tokio::time::Instant::now() + FINAL_ERROR_GRACE);
                     }
                     Ok(false) => {}
                 }
@@ -424,5 +444,21 @@ mod named_frame_tests {
         let frames = acc.boundary.feed(b": ping\n\n").unwrap();
         assert!(!acc.process_batch(frames, &mut coord).unwrap());
         assert!(coord.can_replay());
+    }
+    #[test]
+    fn preflight_cap_commits_instead_of_replaying_pending_error() {
+        let mut acc = PreflightAcc::new();
+        acc.final_attempt = true;
+        let mut coord = TurnCoordinatorState::new();
+        let frames = acc
+            .boundary
+            .feed(b"event: error\ndata: {\"type\":\"error\",\"status\":503}\n\n")
+            .unwrap();
+        assert!(!acc.process_batch(frames, &mut coord).unwrap());
+        assert!(acc.pending_error.is_some());
+        acc.held_bytes = DEFAULT_MAX_SSE_FRAME_BYTES;
+        let frames = acc.boundary.feed(b": ping\n\n").unwrap();
+        assert!(acc.process_batch(frames, &mut coord).unwrap());
+        assert!(!coord.can_replay());
     }
 }

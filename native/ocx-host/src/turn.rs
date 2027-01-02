@@ -4,11 +4,12 @@ use std::time::Instant;
 use bytes::Bytes;
 use hyper::header::{HeaderValue, RETRY_AFTER};
 use hyper::{Response, StatusCode};
-use ocx_protocol::{DispatchIntent, SendClass, SseDecoder, TerminalBoundary};
+use ocx_protocol::{DispatchIntent, SendClass};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::combo_cooldown::{cool_failed_target, refuse_cooling_combo};
+use crate::config::RoutePlan;
 use crate::management::RespBody;
 use crate::preflight::{PreflightOutcome, PreflightReady, preflight_sse_stream};
 use crate::relay::start_sse_response;
@@ -72,11 +73,6 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         return refuse_cooling_combo(&state, &plan, &refusal, &request_id);
     }
 
-    let expect_stream = payload_val
-        .get("stream")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-
     // Admission and the drain check must be atomic.
     let Some(turn_guard) = state.try_enter_turn() else {
         return error_with_request_id(
@@ -87,7 +83,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         );
     };
     let cancel = CancellationToken::new();
-    let mut guard = PreResponseGuard::new(
+    let guard = PreResponseGuard::new(
         Arc::clone(&state),
         turn_guard,
         cancel.clone(),
@@ -97,6 +93,31 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         plan.log_model.clone(),
     );
 
+    dispatch(
+        state,
+        request_id,
+        plan,
+        payload_val,
+        raw_body,
+        guard,
+        cancel,
+    )
+    .await
+}
+
+async fn dispatch(
+    state: Arc<HostState>,
+    request_id: String,
+    plan: RoutePlan,
+    mut payload_val: Value,
+    raw_body: Bytes,
+    mut guard: PreResponseGuard,
+    cancel: CancellationToken,
+) -> Response<RespBody> {
+    let expect_stream = payload_val
+        .get("stream")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let mut coord = build_coordinator(&plan);
     let mut ordinal = 0usize;
     let mut last_error_response: Option<Failure> = None;
@@ -120,6 +141,18 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
             configured_attempts
         };
 
+        let upstream_body = if payload_val["model"].as_str() == Some(&target.model) {
+            raw_body.clone()
+        } else {
+            let mut bytes = Vec::new();
+            if let Err(error) = rewrite_model_field(&mut payload_val, &target.model, &mut bytes) {
+                crate::diagnostics::emit(format!("Request serialization failed: {error}"));
+                last_error_response = Some(Failure::serialization());
+                break;
+            }
+            Bytes::from(bytes)
+        };
+        let target_key = format!("{}/{}", target.provider_id, target.model);
         let mut attempted = false;
         // Retry-After of this target's latest failed attempt; feeds only the cooldown and is
         // never forwarded on a fallback response.
@@ -133,7 +166,6 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
             } else {
                 SendClass::ComboFailover
             };
-            let target_key = format!("{}/{}", target.provider_id, target.model);
             let permit = match coord.reserve_dispatch(&DispatchIntent::new(send_class, &target_key))
             {
                 Ok(p) => p,
@@ -153,7 +185,6 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                 started_at: attempt_start,
             });
 
-            let upstream_body = rewrite_model_field(&payload_val, &target.model);
             let allow_private = target
                 .provider
                 .allow_private_network
@@ -162,7 +193,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                 &target.provider.base_url,
                 target.provider.api_key.as_deref(),
                 allow_private,
-                upstream_body,
+                upstream_body.clone(),
                 expect_stream,
                 &cancel,
             )
@@ -210,38 +241,30 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                 }
             };
 
-            let ready = if has_more_targets && coord.can_replay() {
+            let ready = if plan.is_combo && coord.can_replay() {
                 // Preflight consumes `upstream`; keep its Retry-After for a cooldown.
                 let sse_retry_after = upstream.headers.get(RETRY_AFTER).cloned();
-                match preflight_sse_stream(upstream, &mut coord, &cancel, state.sse_idle_timeout())
-                    .await
+                match preflight_sse_stream(
+                    upstream,
+                    &mut coord,
+                    &cancel,
+                    state.sse_idle_timeout(),
+                    !has_more_targets && !has_more_local_retries,
+                )
+                .await
                 {
-                    PreflightOutcome::RetryableFail {
-                        status,
-                        code,
-                        stream_aborted,
-                    } => {
+                    PreflightOutcome::RetryableFail(error) => {
                         guard.in_flight = None;
                         cooldown_retry_after = sse_retry_after;
                         guard.attempts.push(failed_attempt(
                             ordinal,
                             target,
-                            status,
+                            error.status,
                             attempt_start,
-                            stream_aborted,
-                            code.clone(),
+                            false,
+                            error.code.clone(),
                         ));
-                        last_error_response = Some(Failure {
-                            status: StatusCode::from_u16(status)
-                                .unwrap_or(StatusCode::SERVICE_UNAVAILABLE),
-                            content_type: "application/json".to_owned(),
-                            headers: None,
-                            body: Bytes::from(
-                                json!({ "error": { "type": "upstream_error", "code": code.as_deref().unwrap_or("server_is_overloaded"), "message": "Upstream overloaded" } })
-                                    .to_string(),
-                            ),
-                            code,
-                        });
+                        last_error_response = Some(Failure::preflight(error));
                         // Discard uncommitted output before the next attempt.
                         let _ = coord.reset_attempt_commit_gate();
                         if coord.can_replay() && has_more_local_retries {
@@ -253,22 +276,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                     PreflightOutcome::Committed(ready) => ready,
                 }
             } else {
-                // The last target streams immediately without preflight buffering.
-                PreflightReady {
-                    upstream,
-                    boundary: TerminalBoundary::new(),
-                    decoder: SseDecoder::new(),
-                    held_frames: Vec::new(),
-                    observed_usage: None,
-                    bare_error: None,
-                    terminal_error_type: None,
-                    terminal_error_code: None,
-                    terminal_error_status: None,
-                    incomplete_reason: None,
-                    eof_close: None,
-                    reset_detail: None,
-                    stall_timeout: false,
-                }
+                PreflightReady::direct(upstream)
             };
             let target_owned = target.clone();
             let (turn_guard, prior_attempts) = guard.disarm();
@@ -305,6 +313,16 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         }
     }
 
+    finish_failed_turn(&state, &request_id, &plan, guard, last_error_response)
+}
+
+fn finish_failed_turn(
+    state: &HostState,
+    request_id: &str,
+    plan: &RoutePlan,
+    mut guard: PreResponseGuard,
+    last_error_response: Option<Failure>,
+) -> Response<RespBody> {
     let Failure {
         status,
         content_type,
@@ -323,9 +341,9 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
     });
     let (_turn_guard, attempts) = guard.disarm();
     record_non_stream_final(
-        &state,
-        &request_id,
-        &plan,
+        state,
+        request_id,
+        plan,
         status.as_u16(),
         None,
         None,
@@ -333,5 +351,5 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         None,
         attempts,
     );
-    build_passthrough_response(status, &content_type, &request_id, headers.as_ref(), body)
+    build_passthrough_response(status, &content_type, request_id, headers.as_ref(), body)
 }

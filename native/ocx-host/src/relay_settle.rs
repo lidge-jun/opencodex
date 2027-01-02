@@ -155,6 +155,22 @@ fn is_json_number_grammar(token: &str) -> bool {
     i == b.len()
 }
 
+pub(crate) fn decode_frame(
+    decoder: &mut SseDecoder,
+    coord: &mut TurnCoordinatorState,
+    raw: &[u8],
+) -> Option<Vec<SseRecord>> {
+    match decoder.feed(raw) {
+        Ok(records) => Some(records),
+        Err(error) => {
+            crate::diagnostics::emit(format!("SSE observation failed: {error}"));
+            coord.seal_non_replayable();
+            *decoder = SseDecoder::with_options(decoder.options());
+            None
+        }
+    }
+}
+
 /// Observe one relayed SSE frame. `retryable_pre_output` becomes true on the evidence
 /// preflight fails over on (a retryable error before any committed output, with replay
 /// still allowed) and false again once semantic output follows it.
@@ -171,7 +187,8 @@ pub fn observe_relayed_frame(
     retryable_pre_output: &mut bool,
     raw_frame: &[u8],
 ) {
-    let Ok(records) = decoder.feed(raw_frame) else {
+    let Some(records) = decode_frame(decoder, coord, raw_frame) else {
+        *retryable_pre_output = false;
         return;
     };
     for rec in records {
@@ -513,7 +530,7 @@ pub fn record_terminal_relay(
 
 #[cfg(test)]
 mod tests {
-    use super::parse_json_lenient;
+    use super::*;
 
     #[test]
     fn overflowing_number_is_replaced_only_when_it_is_valid_json_grammar() {
@@ -530,5 +547,30 @@ mod tests {
         ] {
             assert!(parse_json_lenient(invalid).is_none(), "{invalid}");
         }
+    }
+
+    #[test]
+    fn decode_failure_seals_replay_and_clears_cooldown() {
+        let mut decoder = SseDecoder::with_options(ocx_protocol::SseDecoderOptions {
+            max_event_bytes: 3,
+            ..Default::default()
+        });
+        let mut coord = TurnCoordinatorState::new();
+        let mut retry = true;
+        observe_relayed_frame(
+            &mut decoder,
+            &mut coord,
+            &mut None,
+            &mut None,
+            &mut None,
+            &mut None,
+            &mut None,
+            &mut None,
+            &mut retry,
+            b"data: 1234\n\n",
+        );
+        assert!(!coord.can_replay());
+        assert!(!retry);
+        assert!(decoder.feed(b"data: ok\n\n").is_ok());
     }
 }

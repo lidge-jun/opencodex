@@ -257,7 +257,12 @@ async fn r2_03_output_after_a_retryable_error_is_not_cooled() {
     let hits = Arc::new(AtomicUsize::new(0));
     let p1 = sse_upstream(Arc::clone(&hits), "", &[BARE_OVERLOAD]).await;
     let server = spawn_host(&home, single_target_config(p1)).await;
-    let _ = stream_turn(server.port()).await;
+    let (st, body) = stream_turn(server.port()).await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["error"]["code"],
+        "server_is_overloaded"
+    );
     let (st, _) = stream_turn(server.port()).await;
     assert_eq!(
         st,
@@ -329,5 +334,25 @@ fn entry(id: &str, at: SystemTime) -> RequestLogEntry {
             settled: 1,
             unresolved: 0,
         }),
+    }
+}
+
+#[tokio::test]
+async fn final_overload_settles_while_the_stream_stays_open() {
+    for tail in [b"data: [DONE]\n\n".as_slice(), b": ping\n\n"] {
+        let home = TestHome::new("open_overload");
+        let p1 = start_raw_upstream(move |mut sock, _| async move {
+            sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n").await.unwrap();
+            write_chunk(&mut sock, BARE_OVERLOAD).await.unwrap();
+            while write_chunk(&mut sock, tail).await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }).await;
+        let server = spawn_host(&home, single_target_config(p1)).await;
+        let (st, _) = tokio::time::timeout(Duration::from_secs(2), stream_turn(server.port()))
+            .await
+            .unwrap();
+        assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+        server.shutdown().await;
     }
 }

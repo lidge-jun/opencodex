@@ -8,7 +8,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
 
 use crate::combo_cooldown::ComboCooldowns;
 use crate::config::HostConfig;
@@ -322,6 +322,7 @@ impl Drop for UsageLogWriter {
 
 pub struct HostState {
     pub config: HostConfig,
+    pub(crate) request_bytes: Semaphore,
     pub home_dir: PathBuf,
     pub admin_token: String,
     pub bound_port: AtomicUsize,
@@ -393,6 +394,7 @@ impl HostState {
             home_dir,
             admin_token,
             bound_port: AtomicUsize::new(port as usize),
+            request_bytes: Semaphore::new(crate::config::request_body_budget()),
             sse_idle_timeout_ms: AtomicU64::new(resolve_sse_idle_timeout_ms()),
             turn_state: AtomicUsize::new(0),
             drain_notify: Notify::new(),
