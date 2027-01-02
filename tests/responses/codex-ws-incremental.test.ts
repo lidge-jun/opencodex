@@ -37,18 +37,19 @@ const frame = (input: any[], extras = {}) => JSON.stringify({ ...envelope, ...ex
 const answer = { ...message('assistant', 'hello'), id: 'msg-server', status: 'completed' };
 const ALICE = 'principal:alice';
 const prepare = (session: object, text: string, caller: string | undefined = ALICE) => prepareIncrementalFrame(session, text, caller);
-function seed(session: object, input = [message('user', 'prefix')]) {
-  const plan = prepare(session, frame(input))!;
+function seed(session: object, input = [message('user', 'prefix')], extras = {}) {
+  const plan = prepare(session, frame(input, extras))!;
   complete(plan, { id: 'resp-original', status: 'completed', output: [answer] });
   return input;
 }
 test('only acknowledged output anchors an exact prefix and new turn metadata permits delta', () => {
-  const session = {}; const input = seed(session);
-  const plan = prepare(session, frame([...input, message('assistant', 'hello'), message('user', 'next')],
-    { client_metadata: { thread_id: 'thread-1', turn_id: 'turn-2' } }))!;
+  const stamp = 'x-codex-ws-stream-request-start-ms';
+  const session = {}; const input = seed(session, undefined, { client_metadata: { ...envelope.client_metadata, [stamp]: '1798900000000' } });
+  const client_metadata = { thread_id: 'thread-1', turn_id: 'turn-2', [stamp]: '1798900000123' };
+  const next = message('user', 'next');
+  const plan = prepare(session, frame([...input, message('assistant', 'hello'), next], { client_metadata }))!;
   expect(plan.delta).toBe(true);
-  expect(JSON.parse(plan.frameText).previous_response_id).toBe('resp-original');
-  expect(JSON.parse(plan.frameText).input).toEqual([message('user', 'next')]);
+  expect(JSON.parse(plan.frameText)).toEqual({ ...envelope, client_metadata, previous_response_id: 'resp-original', input: [next] });
   forget(session);
 });
 test('only the admitted caller that seeded a prefix may continue it', () => {
