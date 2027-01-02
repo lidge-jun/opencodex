@@ -57,19 +57,42 @@ export function checkPortPolicy(paths: readonly string[], owned: readonly string
       throw new Error(`${config} must disallow ${method}`);
     }
   }
-  let workspaceDisallowed: unknown;
-  if (paths.includes("native/Cargo.toml")) {
-    const root = Bun.TOML.parse(read("native/Cargo.toml")) as {
-      workspace?: { lints?: { clippy?: { disallowed_methods?: unknown } } };
+  type ParsedManifest = {
+    workspace?: {
+      members?: unknown;
+      exclude?: unknown;
+      lints?: { clippy?: { disallowed_methods?: unknown } };
     };
-    workspaceDisallowed = root.workspace?.lints?.clippy?.disallowed_methods;
-  }
+    lints?: { workspace?: unknown; clippy?: { disallowed_methods?: unknown } };
+  };
+  const parsedCache = new Map<string, ParsedManifest>();
+  const parseManifest = (manifestPath: string): ParsedManifest => {
+    const cached = parsedCache.get(manifestPath);
+    if (cached) return cached;
+    const parsed = Bun.TOML.parse(read(manifestPath)) as ParsedManifest;
+    parsedCache.set(manifestPath, parsed);
+    return parsed;
+  };
+  const resolveWorkspaceDisallowed = (crateDir: string): unknown => {
+    let cursor = crateDir;
+    while (cursor === "native" || cursor.startsWith("native/")) {
+      const candidate = cursor + "/Cargo.toml";
+      if (paths.includes(candidate)) {
+        const manifest = parseManifest(candidate);
+        if (manifest.workspace && typeof manifest.workspace === "object") {
+          return manifest.workspace.lints?.clippy?.disallowed_methods;
+        }
+      }
+      const slash = cursor.lastIndexOf("/");
+      if (slash < 0) break;
+      cursor = cursor.slice(0, slash);
+    }
+    return undefined;
+  };
   for (const dir of owned) {
     const file = dir + "/Cargo.toml";
-    const { lints } = Bun.TOML.parse(read(file)) as {
-      lints?: { workspace?: unknown; clippy?: { disallowed_methods?: unknown } };
-    };
-    const effective = lints?.workspace === true ? workspaceDisallowed : lints?.clippy?.disallowed_methods;
+    const { lints } = parseManifest(file);
+    const effective = lints?.workspace === true ? resolveWorkspaceDisallowed(dir) : lints?.clippy?.disallowed_methods;
     if (effective !== "deny") {
       throw new Error(`${file} must set [lints.clippy] disallowed_methods = "deny" or inherit workspace lints`);
     }

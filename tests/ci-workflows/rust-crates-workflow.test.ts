@@ -60,6 +60,17 @@ describe("Rust port policy", () => {
     }
     expect(() => check({ "native/ocx-protocol/Cargo.toml": '[lints.clippy]\ndisallowed_methods = "allow"' })).toThrow("deny");
     expect(() => check({ "native/Cargo.toml": '[workspace]\nmembers = ["ocx-protocol"]\n[workspace.lints.clippy]\ndisallowed_methods = "warn"\n' })).toThrow("deny");
+    expect(() =>
+      checkPortPolicy(
+        [...tracked, "native/sub/Cargo.toml", "native/sub/rogue/Cargo.toml"],
+        [...owned, "native/sub/rogue"],
+        file =>
+          ({
+            "native/sub/Cargo.toml": '[workspace]\nmembers = ["rogue"]\n[workspace.lints.clippy]\ndisallowed_methods = "allow"\n',
+            "native/sub/rogue/Cargo.toml": '[package]\nname = "rogue"\n[lints]\nworkspace = true\n',
+          })[file] ?? readRepo(file),
+      ),
+    ).toThrow("deny");
     expect(() => check({ "native/clippy.toml": "disallowed-methods = []" })).toThrow("tokio::spawn");
   });
 

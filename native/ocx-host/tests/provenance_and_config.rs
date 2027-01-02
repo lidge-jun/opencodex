@@ -185,6 +185,10 @@ fn p13_02_build_rs_marks_dirty_for_any_workspace_dependency_crate() {
     let direct_dep_dir = native.join("ocx-dep-direct");
     let transitive_dep_dir = native.join("ocx-dep-transitive");
     let ws_dep_dir = native.join("ocx-dep-workspace");
+    let multiline_dep_dir = native.join("ocx-dep-multiline");
+    let ws_dotted_dir = native.join("ocx-dep-ws-dotted");
+    let ws_quoted_dir = native.join("ocx-dep-ws-quoted");
+    let patched_dep_dir = native.join("ocx-dep-patched");
     let unrelated_dir = native.join("ocx-unrelated");
 
     for dir in [
@@ -193,6 +197,10 @@ fn p13_02_build_rs_marks_dirty_for_any_workspace_dependency_crate() {
         &direct_dep_dir,
         &transitive_dep_dir,
         &ws_dep_dir,
+        &multiline_dep_dir,
+        &ws_dotted_dir,
+        &ws_quoted_dir,
+        &patched_dep_dir,
         &unrelated_dir,
     ] {
         fs::create_dir_all(dir.join("src")).expect("create src dir");
@@ -208,11 +216,22 @@ members = [
   "ocx-dep-direct",
   "ocx-dep-transitive",
   "ocx-dep-workspace",
+  "ocx-dep-multiline",
+  "ocx-dep-ws-dotted",
+  "ocx-dep-ws-quoted",
+  "ocx-dep-patched",
   "ocx-unrelated",
 ]
 
 [workspace.dependencies]
 ocx-dep-workspace = { path = "ocx-dep-workspace" }
+ocx-dep-ws-dotted.path = "ocx-dep-ws-dotted"
+"ocx-dep-ws-quoted" = {
+  path = "ocx-dep-ws-quoted",
+  features = [
+    "f1",
+  ],
+}
 "#,
     )
     .unwrap();
@@ -228,6 +247,22 @@ edition = "2024"
 ocx-protocol = { path = "../ocx-protocol" }
 ocx-dep-direct = { path = "../ocx-dep-direct" }
 ocx-dep-workspace = { workspace = true }
+ocx-dep-multiline = {
+  path = "../ocx-dep-multiline",
+  features = [
+    "alpha",
+  ],
+}
+ocx-dep-ws-dotted = {
+  workspace = true,
+  features = [
+    "beta",
+  ],
+}
+ocx-dep-ws-quoted.workspace = true
+
+[patch."https://example.test/org/repo"]
+ocx-dep-patched = { path = "../ocx-dep-patched" }
 "#,
     )
     .unwrap();
@@ -256,6 +291,10 @@ path = "../ocx-dep-transitive"
         (&direct_dep_dir, "ocx-dep-direct"),
         (&transitive_dep_dir, "ocx-dep-transitive"),
         (&ws_dep_dir, "ocx-dep-workspace"),
+        (&multiline_dep_dir, "ocx-dep-multiline"),
+        (&ws_dotted_dir, "ocx-dep-ws-dotted"),
+        (&ws_quoted_dir, "ocx-dep-ws-quoted"),
+        (&patched_dep_dir, "ocx-dep-patched"),
         (&unrelated_dir, "ocx-unrelated"),
     ] {
         fs::write(
@@ -266,17 +305,20 @@ path = "../ocx-dep-transitive"
         fs::write(dir.join("src/lib.rs"), "pub fn marker() -> u8 { 1 }\n").unwrap();
     }
 
+    let scrub_git_env = |cmd: &mut std::process::Command| {
+        for (key, _) in std::env::vars_os() {
+            if let Some(name) = key.to_str() {
+                let upper = name.to_ascii_uppercase();
+                if upper.starts_with("GIT_") {
+                    cmd.env_remove(&key);
+                }
+            }
+        }
+    };
+
     let git = |args: &[&str]| {
         let mut cmd = common::process::command("git");
-        for var in [
-            "GIT_DIR",
-            "GIT_WORK_TREE",
-            "GIT_INDEX_FILE",
-            "GIT_COMMON_DIR",
-            "GIT_OBJECT_DIRECTORY",
-        ] {
-            cmd.env_remove(var);
-        }
+        scrub_git_env(&mut cmd);
         let fixture_email = format!("{}@{}", "fixture", "example.test");
         let out = cmd
             .args(args)
@@ -319,17 +361,9 @@ path = "../ocx-dep-transitive"
 
     let run_build_rs = || -> String {
         let mut cmd = common::process::command(&bin_path);
-        for var in [
-            "OCX_BUILD_SHA",
-            "OCX_BUILD_DIRTY",
-            "GIT_DIR",
-            "GIT_WORK_TREE",
-            "GIT_INDEX_FILE",
-            "GIT_COMMON_DIR",
-            "GIT_OBJECT_DIRECTORY",
-        ] {
-            cmd.env_remove(var);
-        }
+        scrub_git_env(&mut cmd);
+        cmd.env_remove("OCX_BUILD_SHA");
+        cmd.env_remove("OCX_BUILD_DIRTY");
         let out = cmd
             .env("CARGO_MANIFEST_DIR", &host_dir)
             .current_dir(&host_dir)
@@ -348,7 +382,15 @@ path = "../ocx-dep-transitive"
         clean_out.contains("cargo:rustc-env=OCX_BUILD_DIRTY=false"),
         "clean workspace must report buildDirty=false:\n{clean_out}"
     );
-    for dep_name in ["ocx-dep-direct", "ocx-dep-transitive", "ocx-dep-workspace"] {
+    for dep_name in [
+        "ocx-dep-direct",
+        "ocx-dep-transitive",
+        "ocx-dep-workspace",
+        "ocx-dep-multiline",
+        "ocx-dep-ws-dotted",
+        "ocx-dep-ws-quoted",
+        "ocx-dep-patched",
+    ] {
         assert!(
             clean_out.contains(&format!("{dep_name}/src"))
                 || clean_out.contains(&format!("{dep_name}\\src")),
@@ -363,6 +405,10 @@ path = "../ocx-dep-transitive"
             transitive_dep_dir.join("src/lib.rs"),
         ),
         ("workspace dependency", ws_dep_dir.join("src/lib.rs")),
+        ("multiline inline dep", multiline_dep_dir.join("src/lib.rs")),
+        ("dotted workspace dep", ws_dotted_dir.join("src/lib.rs")),
+        ("quoted workspace dep", ws_quoted_dir.join("src/lib.rs")),
+        ("url-patched dep", patched_dep_dir.join("src/lib.rs")),
     ] {
         fs::write(&target, "pub fn marker() -> u8 { 2 }\n").unwrap();
         let dirty_out = run_build_rs();

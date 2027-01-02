@@ -1,88 +1,34 @@
 #!/usr/bin/env bun
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, posix, resolve } from "node:path";
+import { join, posix, relative, resolve } from "node:path";
 
 type TomlTable = Record<string, unknown>;
 
 export const MAX_LAYER = 4;
 export const UNSAFE_EXEMPT_CRATES: ReadonlySet<string> = new Set(["opencodex-child"]);
+export const ALLOWED_WORKSPACE_EXCLUDES: ReadonlySet<string> = new Set(["goat2"]);
 
 export const FORBIDDEN_TLS_CRATES: ReadonlySet<string> = new Set([
-  "openssl",
-  "openssl-sys",
-  "native-tls",
-  "tokio-native-tls",
-  "hyper-tls",
-  "aws-lc-rs",
-  "aws-lc-sys",
-  "aws-lc-fips-sys",
-  "boring",
-  "boring-sys",
-  "rustls-openssl",
+  "openssl", "openssl-sys", "native-tls", "tokio-native-tls", "hyper-tls",
+  "aws-lc-rs", "aws-lc-sys", "aws-lc-fips-sys", "boring", "boring-sys", "rustls-openssl",
 ]);
 
-export const REQUIRED_DENY_BANS: readonly string[] = [
-  "openssl",
-  "openssl-sys",
-  "native-tls",
-  "aws-lc-rs",
-  "aws-lc-sys",
-];
-
 export const FORBIDDEN_TLS_FEATURES: ReadonlySet<string> = new Set([
-  "native-tls",
-  "native-tls-vendored",
-  "native-tls-alpn",
-  "default-tls",
-  "aws-lc-rs",
-  "aws_lc_rs",
-  "aws-lc-fips",
-  "rustls-tls-aws-lc",
+  "native-tls", "native-tls-vendored", "native-tls-alpn", "default-tls",
+  "aws-lc-rs", "aws_lc_rs", "aws-lc-fips", "rustls-tls-aws-lc",
 ]);
 
 export const SINGLE_VERSION_TLS_CRATES: readonly string[] = [
-  "rustls",
-  "ring",
-  "tokio-rustls",
-  "hyper-rustls",
-  "rustls-webpki",
-  "rustls-pki-types",
+  "rustls", "ring", "tokio-rustls", "hyper-rustls", "rustls-webpki", "rustls-pki-types",
 ];
 
 export const WASM_FORBIDDEN_CRATES: ReadonlySet<string> = new Set([
-  "tokio",
-  "tokio-util",
-  "async-std",
-  "smol",
-  "futures-executor",
-  "reqwest",
-  "hyper",
-  "hyper-util",
-  "hyper-rustls",
-  "rustls",
-  "tokio-rustls",
-  "native-tls",
-  "tokio-native-tls",
-  "hyper-tls",
-  "openssl",
-  "openssl-sys",
-  "mio",
-  "socket2",
-  "tower",
-  "h2",
-  "http-body",
-  "tempfile",
-  "rustix",
-  "process-wrap",
-  "windows-sys",
-  "nix",
-  "fs2",
-  "walkdir",
-  "notify",
-  "chrono",
-  "time",
-  "getrandom",
-  "rand",
+  "tokio", "tokio-util", "async-std", "smol", "futures-executor",
+  "reqwest", "hyper", "hyper-util", "hyper-rustls", "rustls", "tokio-rustls",
+  "native-tls", "tokio-native-tls", "hyper-tls", "openssl", "openssl-sys",
+  "mio", "socket2", "tower", "h2", "http-body",
+  "tempfile", "rustix", "process-wrap", "windows-sys", "nix", "fs2", "walkdir", "notify",
+  "chrono", "time", "getrandom", "rand",
 ]);
 
 interface DepSpec {
@@ -122,6 +68,8 @@ const isTable = (value: unknown): value is TomlTable =>
 
 const stringList = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+
+const UNSAFE_WEAKEN_RE = /#!?\s*\[\s*(?:allow|warn|expect)\s*\([^)]*\bunsafe_code\b[^)]*\)\s*\]/;
 
 function parseTomlFile(filePath: string, errors: string[]): TomlTable | null {
   if (!existsSync(filePath)) {
@@ -243,6 +191,34 @@ function collectRustFiles(dir: string): string[] {
   return results;
 }
 
+function scanUnlistedManifests(
+  rootDir: string,
+  memberSet: ReadonlySet<string>,
+  errors: string[],
+): void {
+  const stack = [rootDir];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name === "target" || entry.name.startsWith(".")) continue;
+      const full = join(current, entry.name);
+      const rel = relative(rootDir, full).replaceAll("\\", "/");
+      if (ALLOWED_WORKSPACE_EXCLUDES.has(rel)) continue;
+      const manifestPath = join(full, "Cargo.toml");
+      if (existsSync(manifestPath)) {
+        const parsed = parseTomlFile(manifestPath, errors);
+        if (parsed && isTable(parsed.workspace)) {
+          errors.push(`native/${rel}/Cargo.toml defines a nested [workspace] outside the root workspace`);
+        }
+        if (parsed && isTable(parsed.package) && !memberSet.has(rel)) {
+          errors.push(`native/${rel}/Cargo.toml is not listed in native/Cargo.toml [workspace].members`);
+        }
+      }
+      stack.push(full);
+    }
+  }
+}
+
 function checkWorkspaceLintsAndUnsafe(
   workspaceTable: TomlTable,
   members: readonly MemberInfo[],
@@ -274,7 +250,7 @@ function checkWorkspaceLintsAndUnsafe(
       }
       for (const rsFile of collectRustFiles(member.absDir)) {
         const source = readFileSync(rsFile, "utf8");
-        if (/#!\s*\[\s*(?:allow|warn)\s*\(\s*unsafe_code\s*\)\s*\]/.test(source)) {
+        if (UNSAFE_WEAKEN_RE.test(source)) {
           errors.push(`${rsFile} weakens unsafe_code lint in non-exempt crate ${member.name}`);
         }
       }
@@ -373,6 +349,24 @@ function checkWasmPurity(
   }
 }
 
+function checkManifestTlsFeatures(members: readonly MemberInfo[], errors: string[]): void {
+  for (const member of members) {
+    const features = isTable(member.manifest.features) ? member.manifest.features : null;
+    if (!features) continue;
+    for (const [featureName, entries] of Object.entries(features)) {
+      for (const rawEntry of stringList(entries)) {
+        const slashIdx = rawEntry.indexOf("/");
+        const targetFeature = slashIdx >= 0 ? rawEntry.slice(slashIdx + 1) : rawEntry;
+        if (FORBIDDEN_TLS_FEATURES.has(targetFeature)) {
+          errors.push(
+            `${member.relDir}/Cargo.toml [features].${featureName} enables forbidden TLS feature ${rawEntry}`,
+          );
+        }
+      }
+    }
+  }
+}
+
 function checkTlsStack(
   members: readonly MemberInfo[],
   workspaceDeps: TomlTable,
@@ -395,6 +389,7 @@ function checkTlsStack(
       }
     }
   }
+  checkManifestTlsFeatures(members, errors);
 
   const versionsByName = new Map<string, Set<string>>();
   for (const pkg of lockPackages) {
@@ -429,6 +424,43 @@ function checkTlsStack(
   }
 }
 
+function matchesGitAllowPrefix(sourceUrl: string, rawPrefix: string): boolean {
+  const prefix = rawPrefix.trim().replace(/\/+$/, "");
+  if (prefix.length === 0) return false;
+  if (sourceUrl === prefix) return true;
+  if (!sourceUrl.startsWith(prefix)) return false;
+  const tail = sourceUrl.slice(prefix.length);
+  return tail.startsWith("/") || tail.startsWith("?") || tail.startsWith("#") || tail.startsWith(".git");
+}
+
+function checkDenySources(
+  denyTable: TomlTable,
+  lockPackages: readonly LockPackage[],
+  errors: string[],
+): void {
+  const sources = isTable(denyTable.sources) ? denyTable.sources : null;
+  if (sources?.["unknown-registry"] !== "deny" || sources?.["unknown-git"] !== "deny") {
+    errors.push('native/deny.toml [sources] must set unknown-registry = "deny" and unknown-git = "deny"');
+  }
+  const allowedRegistries = new Set(stringList(sources?.["allow-registry"]).map(url => `registry+${url}`));
+  const allowedGit = stringList(sources?.["allow-git"]);
+  for (const prefix of allowedGit) {
+    if (prefix.trim().length === 0) {
+      errors.push("native/deny.toml [sources].allow-git must not contain empty entries");
+    }
+  }
+  for (const pkg of lockPackages) {
+    if (!pkg.source) continue;
+    const okRegistry = allowedRegistries.has(pkg.source);
+    const okGit =
+      pkg.source.startsWith("git+") &&
+      allowedGit.some(prefix => matchesGitAllowPrefix(pkg.source!.slice("git+".length), prefix));
+    if (!okRegistry && !okGit) {
+      errors.push(`native/Cargo.lock package ${pkg.name}@${pkg.version} uses disallowed source ${pkg.source}`);
+    }
+  }
+}
+
 function checkDenyConfig(
   nativeDir: string,
   lockPackages: readonly LockPackage[],
@@ -436,6 +468,11 @@ function checkDenyConfig(
 ): void {
   const denyTable = parseTomlFile(join(nativeDir, "deny.toml"), errors);
   if (!denyTable) return;
+
+  const advisories = isTable(denyTable.advisories) ? denyTable.advisories : null;
+  if (advisories?.version !== 2 || advisories?.yanked !== "deny") {
+    errors.push('native/deny.toml [advisories] must set version = 2 and yanked = "deny"');
+  }
 
   const licenses = isTable(denyTable.licenses) ? denyTable.licenses : null;
   if (licenses?.version !== 2) {
@@ -463,28 +500,13 @@ function checkDenyConfig(
       else if (isTable(item) && typeof item.name === "string") bannedCrates.add(item.name);
     }
   }
-  for (const required of REQUIRED_DENY_BANS) {
+  for (const required of FORBIDDEN_TLS_CRATES) {
     if (!bannedCrates.has(required)) {
       errors.push(`native/deny.toml [bans].deny must include ${required}`);
     }
   }
 
-  const sources = isTable(denyTable.sources) ? denyTable.sources : null;
-  if (sources?.["unknown-registry"] !== "deny" || sources?.["unknown-git"] !== "deny") {
-    errors.push('native/deny.toml [sources] must set unknown-registry = "deny" and unknown-git = "deny"');
-  }
-  const allowedRegistries = new Set(stringList(sources?.["allow-registry"]).map(url => `registry+${url}`));
-  const allowedGit = stringList(sources?.["allow-git"]);
-  for (const pkg of lockPackages) {
-    if (!pkg.source) continue;
-    const okRegistry = allowedRegistries.has(pkg.source);
-    const okGit =
-      pkg.source.startsWith("git+") &&
-      allowedGit.some(prefix => pkg.source!.slice("git+".length).startsWith(prefix));
-    if (!okRegistry && !okGit) {
-      errors.push(`native/Cargo.lock package ${pkg.name}@${pkg.version} uses disallowed source ${pkg.source}`);
-    }
-  }
+  checkDenySources(denyTable, lockPackages, errors);
 }
 
 export function checkRustLayers(nativeDir: string): LayerCheckResult {
@@ -497,24 +519,19 @@ export function checkRustLayers(nativeDir: string): LayerCheckResult {
   }
 
   const workspaceTable = rootManifest.workspace;
-  const memberDirs = stringList(workspaceTable.members);
-  const excludeDirs = new Set(stringList(workspaceTable.exclude));
+  const memberDirs = stringList(workspaceTable.members).map(dir => posix.normalize(dir).replace(/\/+$/, ""));
+  const excludeDirs = stringList(workspaceTable.exclude).map(dir => posix.normalize(dir).replace(/\/+$/, ""));
   if (memberDirs.length === 0) {
     errors.push("native/Cargo.toml [workspace].members must be non-empty");
     return { ok: false, errors, members: [] };
   }
-  const workspaceDeps = isTable(workspaceTable.dependencies) ? workspaceTable.dependencies : {};
-
-  for (const entry of readdirSync(rootDir, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name === "target" || entry.name.startsWith(".")) continue;
-    if (excludeDirs.has(entry.name) || memberDirs.includes(entry.name)) continue;
-    const candidate = join(rootDir, entry.name, "Cargo.toml");
-    if (!existsSync(candidate)) continue;
-    const parsed = parseTomlFile(candidate, errors);
-    if (parsed && isTable(parsed.package)) {
-      errors.push(`native/${entry.name}/Cargo.toml is not listed in native/Cargo.toml [workspace].members`);
+  for (const excluded of excludeDirs) {
+    if (!ALLOWED_WORKSPACE_EXCLUDES.has(excluded)) {
+      errors.push(`native/Cargo.toml [workspace].exclude contains disallowed entry ${excluded}`);
     }
   }
+  const workspaceDeps = isTable(workspaceTable.dependencies) ? workspaceTable.dependencies : {};
+  scanUnlistedManifests(rootDir, new Set(memberDirs), errors);
 
   const members: MemberInfo[] = [];
   for (const relDir of memberDirs) {

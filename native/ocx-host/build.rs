@@ -15,17 +15,51 @@ mod config {
 }
 
 mod process {
+    const GIT_REPOSITORY_ENV: &[&str] = &[
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_CONFIG",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_GRAFT_FILE",
+        "GIT_INDEX_FILE",
+        "GIT_NO_REPLACE_OBJECTS",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_PREFIX",
+        "GIT_SHALLOW_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_INTERNAL_SUPER_PREFIX",
+    ];
+
+    fn is_git_repo_env(name: &str) -> bool {
+        let upper = name.to_ascii_uppercase();
+        if GIT_REPOSITORY_ENV.contains(&upper.as_str()) {
+            return true;
+        }
+        if let Some(rest) = upper
+            .strip_prefix("GIT_CONFIG_KEY_")
+            .or_else(|| upper.strip_prefix("GIT_CONFIG_VALUE_"))
+        {
+            return !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit());
+        }
+        false
+    }
+
     #[expect(clippy::disallowed_methods, reason = "Query Git for build provenance")]
     pub fn git() -> std::process::Command {
         let mut cmd = std::process::Command::new("git");
-        for key in [
-            "GIT_DIR",
-            "GIT_WORK_TREE",
-            "GIT_INDEX_FILE",
-            "GIT_COMMON_DIR",
-            "GIT_OBJECT_DIRECTORY",
-        ] {
+        for key in GIT_REPOSITORY_ENV {
             cmd.env_remove(key);
+        }
+        for (key, _) in std::env::vars_os() {
+            if let Some(name) = key.to_str()
+                && is_git_repo_env(name)
+            {
+                cmd.env_remove(&key);
+            }
         }
         cmd
     }
@@ -76,7 +110,7 @@ fn collect_build_inputs(manifest_dir: &Path) -> Vec<PathBuf> {
     let mut visited = BTreeSet::new();
     let mut queue = VecDeque::new();
     visited.insert(root_norm.clone());
-    queue.push_back(root_norm.clone());
+    queue.push_back(root_norm);
 
     while let Some(crate_dir) = queue.pop_front() {
         let manifest_path = crate_dir.join("Cargo.toml");
@@ -113,35 +147,100 @@ fn find_workspace_root(manifest_dir: &Path) -> Option<PathBuf> {
     None
 }
 
+fn logical_toml_lines(contents: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut acc = String::new();
+    let mut brace_depth = 0usize;
+    let mut bracket_depth = 0usize;
+
+    for raw_line in contents.lines() {
+        let clean = strip_comment(raw_line).trim();
+        if clean.is_empty() {
+            continue;
+        }
+        if !acc.is_empty() {
+            acc.push(' ');
+        }
+        acc.push_str(clean);
+
+        let mut in_double = false;
+        let mut in_single = false;
+        let mut escaped = false;
+        for ch in clean.chars() {
+            if in_double {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    in_double = false;
+                }
+                continue;
+            }
+            if in_single {
+                if ch == '\'' {
+                    in_single = false;
+                }
+                continue;
+            }
+            match ch {
+                '"' => in_double = true,
+                '\'' => in_single = true,
+                '{' => brace_depth += 1,
+                '}' => brace_depth = brace_depth.saturating_sub(1),
+                '[' => bracket_depth += 1,
+                ']' => bracket_depth = bracket_depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+
+        if brace_depth == 0 && bracket_depth == 0 {
+            out.push(std::mem::take(&mut acc));
+        }
+    }
+    if !acc.is_empty() {
+        out.push(acc);
+    }
+    out
+}
+
 fn parse_workspace_dep_paths(workspace_root: &Path) -> BTreeMap<String, PathBuf> {
     let mut deps = BTreeMap::new();
     let Ok(contents) = fs::read_to_string(workspace_root.join("Cargo.toml")) else {
         return deps;
     };
-    let mut section = String::new();
-    for raw_line in contents.lines() {
-        let line = strip_comment(raw_line).trim();
-        if line.is_empty() {
+    let mut section: Vec<String> = Vec::new();
+    for line in logical_toml_lines(&contents) {
+        if let Some(header) = parse_section_header(&line) {
+            section = split_section_segments(&header);
             continue;
         }
-        if let Some(header) = parse_section_header(line) {
-            section = header;
-            continue;
-        }
-        if section == "workspace.dependencies" {
-            if let Some((key, value)) = split_assignment(line)
-                && let Some(rel) = extract_inline_string(value, "path")
-            {
-                deps.insert(key.to_owned(), normalize_path(&workspace_root.join(rel)));
+        if section.len() == 2 && section[0] == "workspace" && section[1] == "dependencies" {
+            let Some((lhs, value)) = split_assignment(&line) else {
+                continue;
+            };
+            if let Some(dep_key) = lhs.strip_suffix(".path") {
+                if let Some(rel) = parse_toml_string(value) {
+                    deps.insert(
+                        unquote_key(dep_key).to_owned(),
+                        normalize_path(&workspace_root.join(rel)),
+                    );
+                }
+            } else if let Some(rel) = extract_inline_string(value, "path") {
+                deps.insert(
+                    unquote_key(lhs).to_owned(),
+                    normalize_path(&workspace_root.join(rel)),
+                );
             }
-        } else if let Some(dep_key) = section.strip_prefix("workspace.dependencies.")
-            && !dep_key.contains('.')
-            && let Some((key, value)) = split_assignment(line)
-            && key == "path"
+        } else if section.len() == 3
+            && section[0] == "workspace"
+            && section[1] == "dependencies"
+            && let Some((key, value)) = split_assignment(&line)
+            && unquote_key(key) == "path"
             && let Some(rel) = parse_toml_string(value)
         {
             deps.insert(
-                dep_key.to_owned(),
+                section[2].clone(),
                 normalize_path(&workspace_root.join(rel)),
             );
         }
@@ -163,7 +262,7 @@ fn parse_crate_local_dep_dirs(
     workspace_deps: &BTreeMap<String, PathBuf>,
 ) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    let mut section = String::new();
+    let mut section: Vec<String> = Vec::new();
     let mut pending: Option<SubtableDep> = None;
 
     let flush_pending = |pending: &mut Option<SubtableDep>, out: &mut Vec<PathBuf>| {
@@ -179,14 +278,10 @@ fn parse_crate_local_dep_dirs(
         }
     };
 
-    for raw_line in contents.lines() {
-        let line = strip_comment(raw_line).trim();
-        if line.is_empty() {
-            continue;
-        }
-        if let Some(header) = parse_section_header(line) {
+    for line in logical_toml_lines(contents) {
+        if let Some(header) = parse_section_header(&line) {
             flush_pending(&mut pending, &mut out);
-            section = header;
+            section = split_section_segments(&header);
             if let Some(dep_key) = dep_subtable_key(&section) {
                 pending = Some(SubtableDep {
                     key: dep_key,
@@ -197,8 +292,8 @@ fn parse_crate_local_dep_dirs(
         }
 
         if let Some(ref mut dep) = pending {
-            if let Some((key, value)) = split_assignment(line) {
-                match key {
+            if let Some((key, value)) = split_assignment(&line) {
+                match unquote_key(key) {
                     "path" => dep.path = parse_toml_string(value),
                     "package" => dep.package = parse_toml_string(value),
                     "workspace" if value.trim() == "true" => dep.workspace = true,
@@ -211,7 +306,7 @@ fn parse_crate_local_dep_dirs(
         if !is_dep_table_section(&section) {
             continue;
         }
-        let Some((lhs, value)) = split_assignment(line) else {
+        let Some((lhs, value)) = split_assignment(&line) else {
             continue;
         };
         if let Some(dep_key) = lhs.strip_suffix(".workspace") {
@@ -222,8 +317,7 @@ fn parse_crate_local_dep_dirs(
             }
             continue;
         }
-        if let Some(dep_key) = lhs.strip_suffix(".path") {
-            let _ = dep_key;
+        if lhs.ends_with(".path") {
             if let Some(rel) = parse_toml_string(value) {
                 out.push(normalize_path(&crate_dir.join(rel)));
             }
@@ -244,51 +338,68 @@ fn parse_crate_local_dep_dirs(
     out
 }
 
-fn is_dep_table_section(section: &str) -> bool {
-    if matches!(
-        section,
+fn is_dep_kind(name: &str) -> bool {
+    matches!(
+        name,
         "dependencies" | "dev-dependencies" | "build-dependencies"
-    ) {
-        return true;
-    }
-    if section.starts_with("patch.") && section.split('.').count() == 2 {
-        return true;
-    }
-    section.starts_with("target.")
-        && (section.ends_with(".dependencies")
-            || section.ends_with(".dev-dependencies")
-            || section.ends_with(".build-dependencies"))
+    )
 }
 
-fn dep_subtable_key(section: &str) -> Option<String> {
-    for prefix in ["dependencies.", "dev-dependencies.", "build-dependencies."] {
-        if let Some(rest) = section.strip_prefix(prefix)
-            && !rest.is_empty()
-            && !rest.contains('.')
-        {
-            return Some(unquote_key(rest).to_owned());
+fn is_dep_table_section(segments: &[String]) -> bool {
+    match segments {
+        [kind] => is_dep_kind(kind),
+        [head, _source] => head == "patch",
+        [head, _cfg, kind] => head == "target" && is_dep_kind(kind),
+        _ => false,
+    }
+}
+
+fn dep_subtable_key(segments: &[String]) -> Option<String> {
+    match segments {
+        [kind, name] if is_dep_kind(kind) && !name.is_empty() => Some(name.clone()),
+        [head, _source, name] if head == "patch" && !name.is_empty() => Some(name.clone()),
+        [head, _cfg, kind, name] if head == "target" && is_dep_kind(kind) && !name.is_empty() => {
+            Some(name.clone())
+        }
+        _ => None,
+    }
+}
+
+fn split_section_segments(header: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut start = 0;
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    for (idx, ch) in header.char_indices() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+            continue;
+        }
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_double = true,
+            '\'' => in_single = true,
+            '.' => {
+                segments.push(unquote_key(&header[start..idx]).to_owned());
+                start = idx + 1;
+            }
+            _ => {}
         }
     }
-    for marker in [
-        ".dependencies.",
-        ".dev-dependencies.",
-        ".build-dependencies.",
-    ] {
-        if section.starts_with("target.")
-            && let Some((_, rest)) = section.split_once(marker)
-            && !rest.is_empty()
-            && !rest.contains('.')
-        {
-            return Some(unquote_key(rest).to_owned());
-        }
-    }
-    if let Some(rest) = section.strip_prefix("patch.") {
-        let parts: Vec<&str> = rest.split('.').collect();
-        if parts.len() == 2 && !parts[1].is_empty() {
-            return Some(unquote_key(parts[1]).to_owned());
-        }
-    }
-    None
+    segments.push(unquote_key(&header[start..]).to_owned());
+    segments
 }
 
 fn strip_comment(line: &str) -> &str {
@@ -333,14 +444,40 @@ fn parse_section_header(line: &str) -> Option<String> {
 }
 
 fn split_assignment(line: &str) -> Option<(&str, &str)> {
-    let (lhs, rhs) = line.split_once('=')?;
-    Some((lhs.trim(), rhs.trim()))
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+            continue;
+        }
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_double = true,
+            '\'' => in_single = true,
+            '=' => return Some((line[..idx].trim(), line[idx + 1..].trim())),
+            _ => {}
+        }
+    }
+    None
 }
 
 fn unquote_key(key: &str) -> &str {
     let trimmed = key.trim();
-    if (trimmed.starts_with('"') && trimmed.ends_with('"'))
-        || (trimmed.starts_with('\'') && trimmed.ends_with('\''))
+    if (trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2)
+        || (trimmed.starts_with('\'') && trimmed.ends_with('\'') && trimmed.len() >= 2)
     {
         &trimmed[1..trimmed.len() - 1]
     } else {

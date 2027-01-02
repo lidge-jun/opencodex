@@ -498,5 +498,89 @@ opencodex-child = { path = "../ocx-child" }
     const rogueSource = checkRustLayers(dir);
     expect(rogueSource.ok).toBe(false);
     expect(rogueSource.errors.join("\n")).toContain("disallowed source");
+
+    // allow-git must enforce URL path boundaries (never match repo-evil for repo)
+    seedValidWorkspace(dir);
+    writeFile(
+      dir,
+      "deny.toml",
+      readFileSync(join(dir, "deny.toml"), "utf8").replace(
+        "allow-git = []",
+        'allow-git = ["https://example.invalid/org/repo"]',
+      ),
+    );
+    writeFile(
+      dir,
+      "Cargo.lock",
+      readFileSync(join(dir, "Cargo.lock"), "utf8") +
+        '\n[[package]]\nname = "evil"\nversion = "0.1.0"\nsource = "git+https://example.invalid/org/repo-evil"\n',
+    );
+    const boundary = checkRustLayers(dir);
+    expect(boundary.ok).toBe(false);
+    expect(boundary.errors.join("\n")).toContain("disallowed source");
+
+    // [advisories] and complete TLS ban list enforcement
+    seedValidWorkspace(dir);
+    writeFile(
+      dir,
+      "deny.toml",
+      readFileSync(join(dir, "deny.toml"), "utf8").replace('yanked = "deny"', 'yanked = "warn"'),
+    );
+    expect(checkRustLayers(dir).errors.join("\n")).toContain("[advisories]");
+  });
+
+  test("nested crates, nested workspaces, rogue excludes, grouped unsafe attrs, and [features] TLS bypasses fail", () => {
+    // Non-allowlisted [workspace].exclude entry
+    writeFile(
+      dir,
+      "Cargo.toml",
+      readFileSync(join(dir, "Cargo.toml"), "utf8").replace(
+        'exclude = ["goat2"]',
+        'exclude = ["goat2", "ocx-rogue"]',
+      ),
+    );
+    writeFile(dir, "ocx-rogue/Cargo.toml", '[package]\nname = "ocx-rogue"\nversion = "0.1.0"\n');
+    const excluded = runCli(dir);
+    expect(excluded.exitCode).toBe(1);
+    expect(excluded.stderr).toContain("disallowed entry ocx-rogue");
+    expect(excluded.stderr).toContain("native/ocx-rogue/Cargo.toml is not listed");
+
+    // Nested workspace and nested crate under native/sub/
+    seedValidWorkspace(dir);
+    writeFile(
+      dir,
+      "sub/Cargo.toml",
+      '[workspace]\nmembers = ["rogue-nested"]\n[workspace.lints.clippy]\ndisallowed_methods = "allow"\n',
+    );
+    writeFile(
+      dir,
+      "sub/rogue-nested/Cargo.toml",
+      '[package]\nname = "rogue-nested"\nversion = "0.1.0"\n[lints]\nworkspace = true\n',
+    );
+    const nested = checkRustLayers(dir);
+    expect(nested.ok).toBe(false);
+    expect(nested.errors.join("\n")).toContain("nested [workspace]");
+    expect(nested.errors.join("\n")).toContain("native/sub/rogue-nested/Cargo.toml is not listed");
+
+    // Grouped and outer unsafe_code attributes
+    for (const attr of ["#[allow(unsafe_code)]", "#![allow(unused, unsafe_code)]", "#![expect(unsafe_code)]"]) {
+      seedValidWorkspace(dir);
+      writeFile(dir, "ocx-host/src/lib.rs", `${attr}\npub fn x() {}\n`);
+      const res = checkRustLayers(dir);
+      expect(res.ok, attr).toBe(false);
+      expect(res.errors.join("\n"), attr).toContain("weakens unsafe_code lint");
+    }
+
+    // Crate-level [features] enabling forbidden TLS feature
+    seedValidWorkspace(dir);
+    writeFile(
+      dir,
+      "ocx-acp/Cargo.toml",
+      readFileSync(join(dir, "ocx-acp/Cargo.toml"), "utf8") +
+        '\n[features]\nalt-tls = ["reqwest/native-tls"]\n',
+    );
+    const crateFeat = checkRustLayers(dir);
+    expect(crateFeat.ok).toBe(false);
+    expect(crateFeat.errors.join("\n")).toContain("enables forbidden TLS feature reqwest/native-tls");
   });
 });
