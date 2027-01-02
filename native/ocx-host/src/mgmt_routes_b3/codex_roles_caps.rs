@@ -1,5 +1,7 @@
 //! P13-39: Codex agent role models, role history, reasoning retention & effort caps routes.
 
+use std::collections::HashSet;
+
 use hyper::{Response, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -14,6 +16,10 @@ use super::{
 };
 
 const VALID_REASONING_EFFORTS: [&str; 6] = ["none", "minimal", "low", "medium", "high", "xhigh"];
+const MAX_LAYERS: usize = 32;
+const MAX_TITLE_CHARS: usize = 80;
+const MAX_BODY_BYTES: usize = 64 * 1024;
+const MAX_COMPOSED_BYTES: usize = 128 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -451,4 +457,96 @@ pub(super) fn handle_effort_caps_put(
             "efforts": VALID_REASONING_EFFORTS,
         }),
     )
+}
+
+pub(super) fn validate_prompt_layers(layers: &[Value]) -> Result<(), Response<RespBody>> {
+    if layers.len() > MAX_LAYERS {
+        return Err(json_response(
+            StatusCode::BAD_REQUEST,
+            &json!({ "ok": false, "code": "too_many_layers", "message": format!("at most {MAX_LAYERS} layers") }),
+        ));
+    }
+    let mut seen = HashSet::new();
+    let mut composed_bytes = 0usize;
+    for item in layers {
+        let Some(obj) = item.as_object() else {
+            return Err(json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({ "ok": false, "code": "invalid_body", "message": "each layer must be an object" }),
+            ));
+        };
+        let Some(id) = obj.get("id").and_then(Value::as_str) else {
+            return Err(json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({ "ok": false, "code": "invalid_layer_id", "message": "id must be six lowercase alphanumerics" }),
+            ));
+        };
+        if id.len() != 6 || !id.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9')) {
+            return Err(json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({ "ok": false, "code": "invalid_layer_id", "message": "id must be six lowercase alphanumerics" }),
+            ));
+        }
+        if !seen.insert(id.to_owned()) {
+            return Err(json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({ "ok": false, "code": "duplicate_layer_id", "message": format!("duplicate id {id}") }),
+            ));
+        }
+        let Some(title) = obj.get("title").and_then(Value::as_str) else {
+            return Err(json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({ "ok": false, "code": "invalid_title", "message": "title must be 1-80 characters on a single line" }),
+            ));
+        };
+        if title.trim().is_empty()
+            || title.chars().count() > MAX_TITLE_CHARS
+            || title.contains('\n')
+            || title.contains('\r')
+        {
+            return Err(json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({ "ok": false, "code": "invalid_title", "message": "title must be 1-80 characters on a single line" }),
+            ));
+        }
+        let Some(layer_body) = obj.get("body").and_then(Value::as_str) else {
+            return Err(json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({ "ok": false, "code": "invalid_body", "message": "body must be a string" }),
+            ));
+        };
+        if layer_body.len() > MAX_BODY_BYTES {
+            return Err(json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({ "ok": false, "code": "body_too_large", "message": format!("layer {id} exceeds {MAX_BODY_BYTES} bytes") }),
+            ));
+        }
+        if has_invalid_prompt_control_char(layer_body) {
+            return Err(json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({ "ok": false, "code": "invalid_characters", "message": format!("layer {id} contains disallowed control characters") }),
+            ));
+        }
+        if obj.get("enabled").and_then(Value::as_bool).is_none() {
+            return Err(json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({ "ok": false, "code": "invalid_body", "message": "enabled must be a boolean" }),
+            ));
+        }
+        if obj.get("enabled").and_then(Value::as_bool) == Some(true) {
+            composed_bytes = composed_bytes.saturating_add(layer_body.len());
+        }
+    }
+    if composed_bytes > MAX_COMPOSED_BYTES {
+        return Err(json_response(
+            StatusCode::BAD_REQUEST,
+            &json!({ "ok": false, "code": "composed_too_large", "message": format!("composed prompt exceeds {MAX_COMPOSED_BYTES} bytes") }),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn has_invalid_prompt_control_char(s: &str) -> bool {
+    s.chars()
+        .any(|c| (c.is_control() && !matches!(c, '\t' | '\n' | '\r')) || c == '\u{202e}')
 }

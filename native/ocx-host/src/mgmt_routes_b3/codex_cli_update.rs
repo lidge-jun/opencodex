@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::auth::session::GuiSessionIssuance;
 use crate::management::{RespBody, json_response};
+use crate::peer_scope::{has_desktop_forwarding_headers, has_forwarding_headers};
 use crate::state::now_iso8601_utc;
 use crate::worker_client::{WorkerError, WorkerOp};
 
@@ -13,7 +15,11 @@ use super::safe_io::{
     generate_uuid_v4_like, is_valid_plan_id, is_valid_uuid_job_id, sanitize_public_error,
     sha256_hex,
 };
-use super::{Batch3Request, Batch3Services, parse_json_object_body};
+use super::{
+    Batch3Request, Batch3Services, has_valid_loopback_origin_and_host, parse_json_object_body,
+};
+
+const MAX_CLI_UPDATE_JOBS: usize = 64;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -75,11 +81,22 @@ pub(super) async fn handle_cli_update_plan(
     }
 }
 
+fn is_valid_cli_update_paired_session(req: &Batch3Request) -> bool {
+    req.has_human_gui_session()
+        && req.gui_issuance == Some(GuiSessionIssuance::Pairing)
+        && req.trusted_loopback
+        && req.is_paired_session
+        && req.is_current_session
+        && !has_forwarding_headers(&req.headers)
+        && !has_desktop_forwarding_headers(&req.headers)
+        && has_valid_loopback_origin_and_host(req, true)
+}
+
 pub(super) async fn handle_cli_update_apply(
     services: &Batch3Services,
     req: &Batch3Request,
 ) -> Response<RespBody> {
-    if !req.has_human_gui_session() || !req.trusted_loopback || !req.is_paired_session {
+    if !is_valid_cli_update_paired_session(req) {
         return json_response(
             StatusCode::FORBIDDEN,
             &json!({ "error": "local_dashboard_confirmation_required" }),
@@ -107,7 +124,13 @@ pub(super) async fn handle_cli_update_apply(
             &json!({ "error": "invalid_request" }),
         );
     };
-    if !keys_ok || !confirmed || request_id.is_empty() || !is_valid_plan_id(plan_id) {
+    if !keys_ok
+        || !confirmed
+        || request_id.is_empty()
+        || request_id.len() > 128
+        || request_id.bytes().any(|b| b < 0x20 || b == 0x7f)
+        || !is_valid_plan_id(plan_id)
+    {
         return json_response(
             StatusCode::BAD_REQUEST,
             &json!({ "error": "invalid_request" }),
@@ -130,6 +153,12 @@ pub(super) async fn handle_cli_update_apply(
                 );
             }
             return json_response(StatusCode::ACCEPTED, &json!({ "job": existing }));
+        }
+        if st.cli_update_jobs.len() >= MAX_CLI_UPDATE_JOBS {
+            return json_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &json!({ "error": "store_full" }),
+            );
         }
         let job_id = generate_uuid_v4_like();
         let now = now_iso8601_utc();

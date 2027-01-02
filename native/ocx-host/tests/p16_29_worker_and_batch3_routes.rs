@@ -470,52 +470,53 @@ async fn p13_39_codex_prompt_conflicts_roles_reasoning_and_cli_update_uncertain(
     }));
     let services = make_services(tmp.path(), worker.clone());
 
-    // 1. Prompt edit conflict statuses: stale_revision (409), recovery_required (409 + no retry), unsafe (422).
+    // 1. Prompt mutations require human-gui-session; AdminToken -> 403 dashboard_session_required.
+    let admin_toggle = make_req(
+        Method::PUT,
+        "/api/codex-prompt/toggle",
+        json!({ "revision": "stale-rev", "toggleId": "fast_mode", "enabled": true }),
+    );
+    let (s_admin_deny, b_admin_deny) = read_json(
+        try_dispatch_b3(&services, &admin_toggle)
+            .await
+            .expect("route"),
+    )
+    .await;
+    assert_eq!(s_admin_deny, StatusCode::FORBIDDEN);
+    assert_eq!(b_admin_deny["code"], "dashboard_session_required");
+
+    let make_gui_prompt_req = |rev: &str| {
+        let mut r = make_req(
+            Method::PUT,
+            "/api/codex-prompt/toggle",
+            json!({ "revision": rev, "toggleId": "fast_mode", "enabled": true }),
+        );
+        r.principal = ManagementPrincipal::GuiSession;
+        r.gui_issuance = Some(GuiSessionIssuance::Loopback);
+        r
+    };
     let (s_stale, b_stale) = read_json(
-        try_dispatch_b3(
-            &services,
-            &make_req(
-                Method::PUT,
-                "/api/codex-prompt/toggle",
-                json!({ "revision": "stale-rev", "toggleId": "fast_mode", "enabled": true }),
-            ),
-        )
-        .await
-        .expect("route"),
+        try_dispatch_b3(&services, &make_gui_prompt_req("stale-rev"))
+            .await
+            .expect("route"),
     )
     .await;
     assert_eq!(s_stale, StatusCode::CONFLICT);
     assert_eq!(b_stale["code"], "stale_revision");
-
     let (s_rec, b_rec) = read_json(
-        try_dispatch_b3(
-            &services,
-            &make_req(
-                Method::PUT,
-                "/api/codex-prompt/toggle",
-                json!({ "revision": "recover-me", "toggleId": "fast_mode", "enabled": true }),
-            ),
-        )
-        .await
-        .expect("route"),
+        try_dispatch_b3(&services, &make_gui_prompt_req("recover-me"))
+            .await
+            .expect("route"),
     )
     .await;
     assert_eq!(s_rec, StatusCode::CONFLICT);
     assert_eq!(b_rec["code"], "recovery_required");
     assert_eq!(b_rec["retryable"], false);
     assert_eq!(b_rec["requiresStatusInspection"], true);
-
     let (s_unsafe, _) = read_json(
-        try_dispatch_b3(
-            &services,
-            &make_req(
-                Method::PUT,
-                "/api/codex-prompt/toggle",
-                json!({ "revision": "unsafe-path", "toggleId": "fast_mode", "enabled": true }),
-            ),
-        )
-        .await
-        .expect("route"),
+        try_dispatch_b3(&services, &make_gui_prompt_req("unsafe-path"))
+            .await
+            .expect("route"),
     )
     .await;
     assert_eq!(s_unsafe, StatusCode::UNPROCESSABLE_ENTITY);
@@ -588,15 +589,22 @@ async fn p13_39_codex_prompt_conflicts_roles_reasoning_and_cli_update_uncertain(
     .await;
     assert_eq!(s_cli_deny, StatusCode::FORBIDDEN);
 
-    let mut paired_req = make_req(
-        Method::POST,
-        "/api/codex/cli-update/apply",
-        json!({ "requestId": "req-1", "planId": "0123456789abcdef", "confirmed": true }),
-    );
-    paired_req.principal = ManagementPrincipal::GuiSession;
-    paired_req.is_paired_session = true;
+    let make_paired_cli = |plan_id: &str| {
+        let mut r = make_req(
+            Method::POST,
+            "/api/codex/cli-update/apply",
+            json!({ "requestId": "req-1", "planId": plan_id, "confirmed": true }),
+        );
+        r.principal = ManagementPrincipal::GuiSession;
+        r.gui_issuance = Some(GuiSessionIssuance::Pairing);
+        r.is_paired_session = true;
+        r.is_current_session = true;
+        r.headers
+            .insert(ORIGIN, HeaderValue::from_static("http://127.0.0.1:14555"));
+        r
+    };
     let (s_cli, b_cli) = read_json(
-        try_dispatch_b3(&services, &paired_req)
+        try_dispatch_b3(&services, &make_paired_cli("0123456789abcdef"))
             .await
             .expect("route"),
     )
@@ -620,15 +628,8 @@ async fn p13_39_codex_prompt_conflicts_roles_reasoning_and_cli_update_uncertain(
     assert_eq!(worker.calls().len(), calls_before_inspect);
 
     // Same requestId with different planId -> 409 idempotency_conflict.
-    let mut conflict_req = make_req(
-        Method::POST,
-        "/api/codex/cli-update/apply",
-        json!({ "requestId": "req-1", "planId": "fedcba9876543210", "confirmed": true }),
-    );
-    conflict_req.principal = ManagementPrincipal::GuiSession;
-    conflict_req.is_paired_session = true;
     let (s_ic, b_ic) = read_json(
-        try_dispatch_b3(&services, &conflict_req)
+        try_dispatch_b3(&services, &make_paired_cli("fedcba9876543210"))
             .await
             .expect("route"),
     )

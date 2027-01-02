@@ -240,14 +240,14 @@ pub(super) async fn handle_aside_routes(
     match (m, path) {
         ("GET", "/api/client-integrations/aside") => handle_get_single_client(services, "aside"),
         ("PUT", "/api/client-integrations/aside") => {
-            handle_put_single_client(services, req, "aside").await
+            handle_put_single_client(services, req, "aside", None).await
         }
         ("GET", "/api/client-integrations/aside/profiles") => json_response(
             StatusCode::OK,
             &json!({ "clientId": "aside", "profiles": [] }),
         ),
         ("PUT", "/api/client-integrations/aside/profiles") => {
-            handle_put_single_client(services, req, "aside").await
+            handle_put_single_client(services, req, "aside", None).await
         }
         ("POST", "/api/client-integrations/aside/sync") => {
             let fs_req = FourStepRequest {
@@ -307,7 +307,7 @@ pub(super) async fn handle_aside_routes(
                     &json!({ "clientId": "aside", "profileId": profile_id, "state": "absent" }),
                 ),
                 AsideSubAction::PutProfile => {
-                    handle_put_single_client(services, req, "aside").await
+                    handle_put_single_client(services, req, "aside", Some(profile_store)).await
                 }
                 AsideSubAction::GetJournal => {
                     handle_journal_list(services, req, Some(profile_store))
@@ -315,9 +315,13 @@ pub(super) async fn handle_aside_routes(
                 AsideSubAction::DeleteJournal => {
                     handle_journal_delete(services, req, Some(profile_store))
                 }
-                AsideSubAction::Preview => handle_preview(services, req, Some("aside")).await,
+                AsideSubAction::Preview => {
+                    handle_preview(services, req, Some("aside"), Some(profile_store)).await
+                }
                 AsideSubAction::Recover => handle_recover(services, req, Some(profile_store)).await,
-                AsideSubAction::Restore => handle_restore(services, req, Some("aside")).await,
+                AsideSubAction::Restore => {
+                    handle_restore(services, req, Some("aside"), Some(profile_store)).await
+                }
             }
         }
     }

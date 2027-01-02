@@ -305,7 +305,7 @@ fn classify_subprocess_failure(
     match failure {
         SubprocessFailure::SpawnFailed { message } => WorkerError::SpawnFailed(message),
         SubprocessFailure::Cancelled { phase, .. } => {
-            if op.is_mutating() && phase == DispatchPhase::Dispatched {
+            if op.is_mutating() && phase.was_dispatched() {
                 WorkerError::Uncertain(UncertainOutcome {
                     correlation_id,
                     op,
@@ -323,7 +323,7 @@ fn classify_subprocess_failure(
                 "worker operation {op} timed out after {}ms",
                 timeout.as_millis()
             );
-            if op.is_mutating() && phase == DispatchPhase::Dispatched {
+            if op.is_mutating() && phase.was_dispatched() {
                 WorkerError::Uncertain(UncertainOutcome {
                     correlation_id,
                     op,
@@ -351,7 +351,7 @@ fn classify_subprocess_failure(
             stderr_excerpt,
             ..
         } => {
-            if op.is_mutating() && phase == DispatchPhase::Dispatched {
+            if op.is_mutating() && phase.was_dispatched() {
                 WorkerError::Uncertain(UncertainOutcome {
                     correlation_id,
                     op,
@@ -374,7 +374,7 @@ fn classify_subprocess_failure(
             ..
         } => {
             let reason = error.to_string();
-            if op.is_mutating() && phase == DispatchPhase::Dispatched {
+            if op.is_mutating() && phase.was_dispatched() {
                 WorkerError::Uncertain(UncertainOutcome {
                     correlation_id,
                     op,

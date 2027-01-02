@@ -1,6 +1,5 @@
 //! P13-28: Orca, Subagent, Injection, Connections & Agent Feature settings handlers.
 
-use hyper::header::ORIGIN;
 use hyper::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
@@ -11,7 +10,10 @@ use crate::worker_client::WorkerOp;
 
 use super::client_settings::delegate_client_file_cas_patch;
 use super::safe_io::sanitize_public_error;
-use super::{Batch3Request, Batch3Services, parse_json_object_body, worker_error_to_response};
+use super::{
+    Batch3Request, Batch3Services, has_valid_loopback_origin_and_host, parse_json_object_body,
+    worker_error_to_response,
+};
 
 const MAX_SUBAGENT_MODELS: usize = 24;
 
@@ -27,20 +29,12 @@ fn is_valid_orca_local_session(req: &Batch3Request) -> bool {
         req.gui_issuance,
         Some(GuiSessionIssuance::Loopback | GuiSessionIssuance::Pairing)
     );
-    let expected_origin = format!("http://127.0.0.1:{}", req.listen_port);
-    let origin_ok = req.method == Method::GET
-        || req
-            .headers
-            .get(ORIGIN)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|o| o == expected_origin);
     req.has_human_gui_session()
         && valid_issuance
         && req.trusted_loopback
         && !has_desktop_forwarding_headers(&req.headers)
         && !has_forwarding_headers(&req.headers)
-        && req.hostname == "127.0.0.1"
-        && origin_ok
+        && has_valid_loopback_origin_and_host(req, req.method != Method::GET)
         && req.is_current_session
 }
 

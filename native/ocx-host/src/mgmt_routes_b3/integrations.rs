@@ -107,10 +107,10 @@ pub async fn try_dispatch(
             Some(handle_journal_delete(services, req, None))
         }
         ("POST", "/api/client-integrations/preview") => {
-            Some(handle_preview(services, req, None).await)
+            Some(handle_preview(services, req, None, None).await)
         }
         ("POST", "/api/client-integrations/restore") => {
-            Some(handle_restore(services, req, None).await)
+            Some(handle_restore(services, req, None, None).await)
         }
         ("POST", "/api/client-integrations/restore/preview") => {
             Some(handle_restore_preview(services, req, None).await)
@@ -119,7 +119,7 @@ pub async fn try_dispatch(
             Some(handle_recover(services, req, None).await)
         }
         ("POST", "/api/client-integrations/commandcode/restore") => {
-            Some(handle_restore(services, req, Some("commandcode")).await)
+            Some(handle_restore(services, req, Some("commandcode"), None).await)
         }
         ("POST", "/api/client-integrations/commandcode/restore/preview") => {
             Some(handle_restore_preview(services, req, Some("commandcode")).await)
@@ -164,7 +164,7 @@ pub async fn try_dispatch(
             if let Some(client_id) = parse_single_client_path(path) {
                 return match m {
                     "GET" => Some(handle_get_single_client(services, &client_id)),
-                    "PUT" => Some(handle_put_single_client(services, req, &client_id).await),
+                    "PUT" => Some(handle_put_single_client(services, req, &client_id, None).await),
                     _ => None,
                 };
             }
@@ -231,6 +231,7 @@ pub(super) async fn handle_put_single_client(
     services: &Batch3Services,
     req: &Batch3Request,
     client_id: &str,
+    forced_store: Option<PathBuf>,
 ) -> Response<RespBody> {
     if !is_valid_integration_client_id(client_id) {
         return json_response(
@@ -271,7 +272,7 @@ pub(super) async fn handle_put_single_client(
         models,
         home: Some(services.client_home.to_string_lossy().into_owned()),
         env: Some(services.effective_worker_env()),
-        store_root: services.journal.integrations_dir(),
+        store_root: forced_store.unwrap_or_else(|| services.journal.integrations_dir()),
         op_id: None,
         confirm_drift: None,
     };
@@ -316,14 +317,20 @@ pub(super) fn handle_journal_list(
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(50)
         .clamp(1, 500);
-    let rows = services.journal.list_ts_journal_operations(
+    let all_rows = match services.journal.try_list_ts_journal_operations(
         client_filter.as_deref(),
-        limit,
+        usize::MAX,
         forced_store.as_deref(),
-    );
-    let operations: Vec<Value> = rows
+    ) {
+        Ok(r) => r,
+        Err(err) => return four_step_error_response("journal", &err),
+    };
+    let mut newest_seen = std::collections::HashSet::new();
+    let operations: Vec<Value> = all_rows
         .into_iter()
+        .take(limit)
         .map(|row| {
+            let is_newest = newest_seen.insert(row.client_id.clone());
             json!({
                 "opId": row.op_id,
                 "clientId": row.client_id,
@@ -332,7 +339,7 @@ pub(super) fn handle_journal_list(
                 "configPath": sanitize_public_error(&row.config_path),
                 "snapshot": row.snapshot.kind_label(),
                 "undoable": !matches!(row.snapshot, super::integrations_journal::SnapshotRef::Expired),
-                "deletable": true,
+                "deletable": !is_newest,
             })
         })
         .collect();
@@ -361,25 +368,37 @@ pub(super) fn handle_journal_delete(
             &json!({ "error": "invalid opId", "code": "invalid_op_id" }),
         );
     }
-    // Match TS `integration-routes.ts:449-456`: newest live operation per client is protected.
-    let existing_rows =
-        services
-            .journal
-            .list_ts_journal_operations(None, 500, forced_store.as_deref());
-    if let Some(target) = existing_rows.iter().find(|r| r.op_id == op_id) {
-        let newest_for_client = existing_rows
-            .iter()
-            .find(|r| r.client_id == target.client_id);
-        if newest_for_client.is_some_and(|newest| newest.op_id == op_id) {
-            return json_response(
-                StatusCode::CONFLICT,
-                &json!({
-                    "error": "the newest operation for this client cannot be deleted",
-                    "code": "integration_journal_newest_protected",
-                    "clientId": target.client_id,
-                }),
-            );
-        }
+    // Fail closed on unreadable/symlink journal, scan full bounded log, reject missing opId (404),
+    // and protect newest live operation per client (409 integration_journal_newest_protected).
+    let existing_rows = match services.journal.try_list_ts_journal_operations(
+        None,
+        usize::MAX,
+        forced_store.as_deref(),
+    ) {
+        Ok(r) => r,
+        Err(err) => return four_step_error_response("journal", &err),
+    };
+    let Some(target) = existing_rows.iter().find(|r| r.op_id == op_id) else {
+        return json_response(
+            StatusCode::NOT_FOUND,
+            &json!({
+                "error": "journal operation not found",
+                "code": "integration_journal_not_found",
+            }),
+        );
+    };
+    let newest_for_client = existing_rows
+        .iter()
+        .find(|r| r.client_id == target.client_id);
+    if newest_for_client.is_some_and(|newest| newest.op_id == op_id) {
+        return json_response(
+            StatusCode::CONFLICT,
+            &json!({
+                "error": "the newest operation for this client cannot be deleted",
+                "code": "integration_journal_newest_protected",
+                "clientId": target.client_id,
+            }),
+        );
     }
     match services.journal.retire_ts_journal_operation(
         &op_id,
@@ -395,6 +414,7 @@ pub(super) async fn handle_preview(
     services: &Batch3Services,
     req: &Batch3Request,
     forced_client: Option<&str>,
+    forced_store: Option<PathBuf>,
 ) -> Response<RespBody> {
     let body = match parse_json_object_body(&req.body) {
         Ok(b) => b,
@@ -423,6 +443,7 @@ pub(super) async fn handle_preview(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let store_root = forced_store.unwrap_or_else(|| services.journal.integrations_dir());
     match services
         .worker
         .call(
@@ -435,7 +456,7 @@ pub(super) async fn handle_preview(
                 "models": models,
                 "home": services.client_home.to_string_lossy(),
                 "env": services.effective_worker_env(),
-                "storeRoot": services.journal.integrations_dir().to_string_lossy(),
+                "storeRoot": store_root.to_string_lossy(),
             }),
             None,
             req.cancel.clone(),
@@ -506,6 +527,7 @@ pub(super) async fn handle_restore(
     services: &Batch3Services,
     req: &Batch3Request,
     forced_client: Option<&str>,
+    forced_store: Option<PathBuf>,
 ) -> Response<RespBody> {
     let body = match parse_json_object_body(&req.body) {
         Ok(b) => b,
@@ -538,7 +560,7 @@ pub(super) async fn handle_restore(
         models: Vec::new(),
         home: Some(services.client_home.to_string_lossy().into_owned()),
         env: Some(services.effective_worker_env()),
-        store_root: services.journal.integrations_dir(),
+        store_root: forced_store.unwrap_or_else(|| services.journal.integrations_dir()),
         op_id: Some(op_id.to_owned()),
         confirm_drift: body.get("confirmDrift").and_then(Value::as_bool),
     };

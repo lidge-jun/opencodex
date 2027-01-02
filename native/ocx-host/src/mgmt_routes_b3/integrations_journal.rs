@@ -134,6 +134,10 @@ pub struct HostIntentRecord {
     pub plan_fingerprint: String,
     pub backup_snapshot: BackupSnapshotMeta,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store_root: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_op_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker_op_id: Option<String>,
     pub created_at: String,
     pub updated_at: String,
@@ -350,6 +354,8 @@ impl IntegrationJournalCoordinator {
             step: HostIntentStep::Step2IntentCommitted,
             plan_fingerprint: plan_fingerprint.clone(),
             backup_snapshot: backup_snapshot.clone(),
+            store_root: Some(req.store_root.to_string_lossy().into_owned()),
+            requested_op_id: req.op_id.clone(),
             worker_op_id: None,
             created_at: now.clone(),
             updated_at: now,

@@ -7,7 +7,7 @@
 //! cancel-clean CLI update (0 orphan children), and `uncertain` status inspection
 //! without blind retry.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use crate::management::{RespBody, json_response};
 use crate::worker_client::{WorkerError, WorkerOp};
@@ -22,10 +22,8 @@ use super::{
     worker_error_to_response,
 };
 
-const MAX_LAYERS: usize = 32;
 const MAX_TITLE_CHARS: usize = 80;
 const MAX_BODY_BYTES: usize = 64 * 1024;
-const MAX_COMPOSED_BYTES: usize = 128 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct CodexSettingsStore {
@@ -107,6 +105,22 @@ pub async fn try_dispatch(
     services: &Batch3Services,
     req: &Batch3Request,
 ) -> Option<Response<RespBody>> {
+    // P0-1: All 7 mutating `/api/codex-prompt/*` routes require `human-gui-session`
+    // (`contracts/management-routes.json`, `src/server/management/codex-prompt-routes.ts`).
+    if req.path.starts_with("/api/codex-prompt")
+        && req.method != Method::GET
+        && req.method != Method::HEAD
+        && !req.has_human_gui_session()
+    {
+        return Some(json_response(
+            StatusCode::FORBIDDEN,
+            &json!({
+                "ok": false,
+                "code": "dashboard_session_required",
+                "message": "prompt layers are written from the dashboard; an admin token alone cannot rewrite config.toml",
+            }),
+        ));
+    }
     match (req.method.as_str(), req.path.as_str()) {
         // --- Prompt routes (9) ---
         ("GET", "/api/codex-prompt") => Some(handle_prompt_get(services)),
@@ -400,7 +414,7 @@ async fn handle_prompt_custom_put(
             &json!({ "ok": false, "code": "invalid_body", "message": "layers must be an array" }),
         );
     };
-    if let Err(resp) = validate_prompt_layers(layers) {
+    if let Err(resp) = super::codex_roles_caps::validate_prompt_layers(layers) {
         return resp;
     }
     let mut params = serde_json::Map::new();
@@ -408,87 +422,6 @@ async fn handle_prompt_custom_put(
     params.insert("revision".to_owned(), json!(revision));
     params.insert("layers".to_owned(), Value::Array(layers.clone()));
     dispatch_prompt_worker(services, req, params).await
-}
-
-fn validate_prompt_layers(layers: &[Value]) -> Result<(), Response<RespBody>> {
-    if layers.len() > MAX_LAYERS {
-        return Err(json_response(
-            StatusCode::BAD_REQUEST,
-            &json!({ "ok": false, "code": "too_many_layers", "message": format!("at most {MAX_LAYERS} layers") }),
-        ));
-    }
-    let mut seen = HashSet::new();
-    let mut composed_bytes = 0usize;
-    for item in layers {
-        let Some(obj) = item.as_object() else {
-            return Err(json_response(
-                StatusCode::BAD_REQUEST,
-                &json!({ "ok": false, "code": "invalid_body", "message": "each layer must be an object" }),
-            ));
-        };
-        let Some(id) = obj.get("id").and_then(Value::as_str) else {
-            return Err(json_response(
-                StatusCode::BAD_REQUEST,
-                &json!({ "ok": false, "code": "invalid_layer_id", "message": "id must be six lowercase alphanumerics" }),
-            ));
-        };
-        if id.len() != 6 || !id.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9')) {
-            return Err(json_response(
-                StatusCode::BAD_REQUEST,
-                &json!({ "ok": false, "code": "invalid_layer_id", "message": "id must be six lowercase alphanumerics" }),
-            ));
-        }
-        if !seen.insert(id.to_owned()) {
-            return Err(json_response(
-                StatusCode::BAD_REQUEST,
-                &json!({ "ok": false, "code": "duplicate_layer_id", "message": format!("duplicate id {id}") }),
-            ));
-        }
-        let Some(title) = obj.get("title").and_then(Value::as_str) else {
-            return Err(json_response(
-                StatusCode::BAD_REQUEST,
-                &json!({ "ok": false, "code": "invalid_title", "message": "title must be 1-80 characters on a single line" }),
-            ));
-        };
-        if title.trim().is_empty()
-            || title.chars().count() > MAX_TITLE_CHARS
-            || title.contains('\n')
-            || title.contains('\r')
-        {
-            return Err(json_response(
-                StatusCode::BAD_REQUEST,
-                &json!({ "ok": false, "code": "invalid_title", "message": "title must be 1-80 characters on a single line" }),
-            ));
-        }
-        let Some(layer_body) = obj.get("body").and_then(Value::as_str) else {
-            return Err(json_response(
-                StatusCode::BAD_REQUEST,
-                &json!({ "ok": false, "code": "invalid_body", "message": "body must be a string" }),
-            ));
-        };
-        if layer_body.len() > MAX_BODY_BYTES {
-            return Err(json_response(
-                StatusCode::BAD_REQUEST,
-                &json!({ "ok": false, "code": "body_too_large", "message": format!("layer {id} exceeds {MAX_BODY_BYTES} bytes") }),
-            ));
-        }
-        if obj.get("enabled").and_then(Value::as_bool).is_none() {
-            return Err(json_response(
-                StatusCode::BAD_REQUEST,
-                &json!({ "ok": false, "code": "invalid_body", "message": "enabled must be a boolean" }),
-            ));
-        }
-        if obj.get("enabled").and_then(Value::as_bool) == Some(true) {
-            composed_bytes = composed_bytes.saturating_add(layer_body.len());
-        }
-    }
-    if composed_bytes > MAX_COMPOSED_BYTES {
-        return Err(json_response(
-            StatusCode::BAD_REQUEST,
-            &json!({ "ok": false, "code": "composed_too_large", "message": format!("composed prompt exceeds {MAX_COMPOSED_BYTES} bytes") }),
-        ));
-    }
-    Ok(())
 }
 
 async fn handle_prompt_base_put(
@@ -529,6 +462,12 @@ async fn handle_prompt_base_put(
         return json_response(
             StatusCode::BAD_REQUEST,
             &json!({ "ok": false, "code": "body_too_large", "message": "base prompt exceeds limit" }),
+        );
+    }
+    if super::codex_roles_caps::has_invalid_prompt_control_char(text) {
+        return json_response(
+            StatusCode::BAD_REQUEST,
+            &json!({ "ok": false, "code": "invalid_characters", "message": "base prompt contains disallowed control characters" }),
         );
     }
     let mut params = serde_json::Map::new();
@@ -581,11 +520,29 @@ async fn handle_prompt_base_import(
         Ok(b) => b,
         Err(resp) => return resp,
     };
-    let revision = body
+    let Some(revision) = body
         .get("revision")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .unwrap_or("rev-import");
+    else {
+        return json_response(
+            StatusCode::BAD_REQUEST,
+            &json!({ "ok": false, "code": "invalid_body", "message": "revision is required" }),
+        );
+    };
+    let text = body.get("body").and_then(Value::as_str).unwrap_or("");
+    if text.len() > MAX_BODY_BYTES {
+        return json_response(
+            StatusCode::BAD_REQUEST,
+            &json!({ "ok": false, "code": "body_too_large", "message": "imported prompt exceeds limit" }),
+        );
+    }
+    if super::codex_roles_caps::has_invalid_prompt_control_char(text) {
+        return json_response(
+            StatusCode::BAD_REQUEST,
+            &json!({ "ok": false, "code": "invalid_characters", "message": "imported prompt contains disallowed control characters" }),
+        );
+    }
     let mut params = serde_json::Map::new();
     params.insert("action".to_owned(), json!("write-base"));
     params.insert("revision".to_owned(), json!(revision));
@@ -597,10 +554,7 @@ async fn handle_prompt_base_import(
                 .unwrap_or("Imported base")
         ),
     );
-    params.insert(
-        "body".to_owned(),
-        json!(body.get("body").and_then(Value::as_str).unwrap_or("")),
-    );
+    params.insert("body".to_owned(), json!(text));
     dispatch_prompt_worker(services, req, params).await
 }
 

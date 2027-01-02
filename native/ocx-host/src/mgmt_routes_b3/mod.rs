@@ -292,6 +292,46 @@ pub fn worker_error_to_response(err: &WorkerError) -> Response<RespBody> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SingleHeader<'a> {
+    Missing,
+    Single(&'a str),
+    Invalid,
+}
+
+pub fn single_header_str<'a>(
+    headers: &'a HeaderMap,
+    name: &hyper::header::HeaderName,
+) -> SingleHeader<'a> {
+    let mut iter = headers.get_all(name).iter();
+    let Some(first) = iter.next() else {
+        return SingleHeader::Missing;
+    };
+    if iter.next().is_some() {
+        return SingleHeader::Invalid;
+    }
+    match first.to_str() {
+        Ok(s) => SingleHeader::Single(s),
+        Err(_) => SingleHeader::Invalid,
+    }
+}
+
+pub fn has_valid_loopback_origin_and_host(req: &Batch3Request, require_origin: bool) -> bool {
+    let expected_origin = format!("http://127.0.0.1:{}", req.listen_port);
+    let expected_host = format!("127.0.0.1:{}", req.listen_port);
+    let origin_ok = match single_header_str(&req.headers, &hyper::header::ORIGIN) {
+        SingleHeader::Single(origin) => origin == expected_origin,
+        SingleHeader::Missing => !require_origin,
+        SingleHeader::Invalid => false,
+    };
+    let host_ok = match single_header_str(&req.headers, &hyper::header::HOST) {
+        SingleHeader::Single(host) => host.eq_ignore_ascii_case(&expected_host),
+        SingleHeader::Missing => true,
+        SingleHeader::Invalid => false,
+    };
+    req.hostname == "127.0.0.1" && origin_ok && host_ok
+}
+
 pub fn parse_query_pairs(query: Option<&str>) -> Vec<(String, String)> {
     let Some(q) = query else {
         return Vec::new();

@@ -46,6 +46,10 @@ impl DispatchPhase {
             _ => Self::PreWrite,
         }
     }
+
+    pub const fn was_dispatched(self) -> bool {
+        !matches!(self, Self::PreWrite)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -154,32 +158,36 @@ impl ChildGuard {
         }
     }
 
-    /// Wait briefly for a clean exit after receiving a valid reply; if the worker
-    /// lingers past grace, kill & reap immediately so 0 idle processes remain.
+    /// Wait briefly for a clean exit after receiving a valid reply; releases the mutex
+    /// between polls so `kill_and_reap` on timeout/cancel never blocks on sleep.
     fn finish_clean_or_kill(&self) -> Option<i32> {
-        let mut slot = self.child.lock().unwrap_or_else(|e| e.into_inner());
-        let child = slot.as_mut()?;
         let deadline = std::time::Instant::now() + EXIT_GRACE_AFTER_REPLY;
         loop {
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    *slot = None;
-                    self.terminated.store(true, Ordering::SeqCst);
-                    self.mark_reaped();
-                    return status.code();
-                }
-                Ok(None) if std::time::Instant::now() < deadline => {
-                    thread::sleep(EXIT_REAP_POLL_INTERVAL);
-                }
-                _ => {
-                    let _ = child.kill();
-                    let code = child.wait().ok().and_then(|s| s.code());
-                    *slot = None;
-                    self.terminated.store(true, Ordering::SeqCst);
-                    self.mark_reaped();
-                    return code;
+            if self.terminated.load(Ordering::SeqCst) {
+                return None;
+            }
+            {
+                let mut slot = self.child.lock().unwrap_or_else(|e| e.into_inner());
+                let child = slot.as_mut()?;
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        *slot = None;
+                        self.terminated.store(true, Ordering::SeqCst);
+                        self.mark_reaped();
+                        return status.code();
+                    }
+                    Ok(None) if std::time::Instant::now() < deadline => {}
+                    _ => {
+                        let _ = child.kill();
+                        let code = child.wait().ok().and_then(|s| s.code());
+                        *slot = None;
+                        self.terminated.store(true, Ordering::SeqCst);
+                        self.mark_reaped();
+                        return code;
+                    }
                 }
             }
+            thread::sleep(EXIT_REAP_POLL_INTERVAL);
         }
     }
 
@@ -427,6 +435,26 @@ fn execute_stdio_exchange(
                 stderr_excerpt,
             })
         }
+        Err(ReadLineError::Unterminated) => {
+            guard.kill_and_reap();
+            let stderr_excerpt = join_stderr(stderr_handle);
+            Err(SubprocessFailure::ProtocolError {
+                phase: DispatchPhase::Dispatched,
+                pid,
+                error: ProtocolParseError::UnterminatedFrame,
+                stderr_excerpt,
+            })
+        }
+        Err(ReadLineError::TrailingData) => {
+            guard.kill_and_reap();
+            let stderr_excerpt = join_stderr(stderr_handle);
+            Err(SubprocessFailure::ProtocolError {
+                phase: DispatchPhase::Dispatched,
+                pid,
+                error: ProtocolParseError::TrailingData,
+                stderr_excerpt,
+            })
+        }
         Err(ReadLineError::Io(err)) => {
             guard.kill_and_reap();
             let stderr_excerpt = join_stderr(stderr_handle);
@@ -468,21 +496,45 @@ fn execute_stdio_exchange(
 
 enum ReadLineError {
     TooLarge,
+    Unterminated,
+    TrailingData,
     Io(io::Error),
 }
 
 fn read_single_bounded_line(stdout: std::process::ChildStdout) -> Result<Vec<u8>, ReadLineError> {
-    let limit = MAX_WORKER_LINE_BYTES as u64 + 1;
-    let mut reader = BufReader::new(stdout.take(limit));
+    // Allow MAX_WORKER_LINE_BYTES payload + CRLF (`\r\n`) while enforcing strict cap.
+    let mut reader = BufReader::new(stdout);
     let mut buf = Vec::new();
-    let n = reader
-        .read_until(b'\n', &mut buf)
-        .map_err(ReadLineError::Io)?;
-    if n > MAX_WORKER_LINE_BYTES && !buf.ends_with(b"\n") {
+    let max_with_crlf = MAX_WORKER_LINE_BYTES + 2;
+    let n = {
+        let mut bounded = (&mut reader).take((max_with_crlf + 1) as u64);
+        bounded
+            .read_until(b'\n', &mut buf)
+            .map_err(ReadLineError::Io)?
+    };
+    if n == 0 {
+        return Ok(buf);
+    }
+    if !buf.ends_with(b"\n") {
+        return if n > MAX_WORKER_LINE_BYTES {
+            Err(ReadLineError::TooLarge)
+        } else {
+            Err(ReadLineError::Unterminated)
+        };
+    }
+    let payload_len = if buf.ends_with(b"\r\n") {
+        buf.len() - 2
+    } else {
+        buf.len() - 1
+    };
+    if payload_len > MAX_WORKER_LINE_BYTES {
         return Err(ReadLineError::TooLarge);
     }
-    if buf.len() > MAX_WORKER_LINE_BYTES + 1 {
-        return Err(ReadLineError::TooLarge);
+    // Reject unexpected trailing non-whitespace bytes (protocol desync / extra frames).
+    let mut extra = Vec::new();
+    let _ = reader.take(4096).read_to_end(&mut extra);
+    if extra.iter().any(|b| !b.is_ascii_whitespace()) {
+        return Err(ReadLineError::TrailingData);
     }
     Ok(buf)
 }

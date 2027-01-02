@@ -158,6 +158,8 @@ pub enum ProtocolParseError {
         limit: usize,
     },
     EmptyResponse,
+    UnterminatedFrame,
+    TrailingData,
     InvalidJson(String),
     UnsupportedVersion(u32),
     CorrelationMismatch {
@@ -177,6 +179,12 @@ impl fmt::Display for ProtocolParseError {
                 )
             }
             Self::EmptyResponse => f.write_str("worker closed stdout without sending a response"),
+            Self::UnterminatedFrame => {
+                f.write_str("worker closed stdout before terminating NDJSON frame with newline")
+            }
+            Self::TrailingData => {
+                f.write_str("worker emitted unexpected trailing data after NDJSON response frame")
+            }
             Self::InvalidJson(detail) => write!(f, "worker returned malformed JSON: {detail}"),
             Self::UnsupportedVersion(v) => {
                 write!(
@@ -259,11 +267,80 @@ fn trim_line_endings(mut bytes: &[u8]) -> &[u8] {
 }
 
 pub fn sanitize_worker_text(input: &str) -> String {
-    let mut scrubbed = redact_text(input);
+    let mut scrubbed = redact_user_paths(input);
+    scrubbed = redact_text(&scrubbed);
     for prefix in OCX_SECRET_PREFIXES {
         scrubbed = redact_prefixed_tokens(&scrubbed, prefix);
     }
     scrubbed
+}
+
+fn redact_user_paths(input: &str) -> String {
+    let mut out = input.to_owned();
+    for root in ["/Users/", "/home/"] {
+        out = replace_home_prefix(&out, root, '/');
+    }
+    replace_windows_home_prefix(&out)
+}
+
+fn replace_home_prefix(input: &str, prefix: &str, sep: char) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(pos) = rest.find(prefix) {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + prefix.len()..];
+        let seg_len = after
+            .bytes()
+            .take_while(|b| {
+                *b != sep as u8
+                    && !b.is_ascii_whitespace()
+                    && !matches!(b, b'\'' | b'"' | b')' | b']' | b',' | b';')
+            })
+            .count();
+        if seg_len == 0 {
+            out.push_str(prefix);
+            rest = after;
+        } else {
+            out.push('~');
+            rest = &after[seg_len..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn replace_windows_home_prefix(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if i + 9 <= bytes.len()
+            && bytes[i].is_ascii_alphabetic()
+            && bytes[i + 1] == b':'
+            && bytes[i + 2] == b'\\'
+            && bytes[i + 3..i + 9].eq_ignore_ascii_case(b"Users\\")
+        {
+            let after = &input[i + 9..];
+            let seg_len = after
+                .bytes()
+                .take_while(|b| {
+                    *b != b'\\'
+                        && *b != b'/'
+                        && !b.is_ascii_whitespace()
+                        && !matches!(b, b'\'' | b'"' | b')' | b']' | b',' | b';')
+                })
+                .count();
+            if seg_len > 0 {
+                out.push('~');
+                i += 9 + seg_len;
+                continue;
+            }
+        }
+        let ch = input[i..].chars().next().unwrap_or('\0');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 fn redact_prefixed_tokens(input: &str, prefix: &str) -> String {

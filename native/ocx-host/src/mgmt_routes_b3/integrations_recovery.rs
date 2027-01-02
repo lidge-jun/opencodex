@@ -34,10 +34,16 @@ impl IntegrationJournalCoordinator {
         cancel: CancellationToken,
     ) -> Result<Vec<RecoveryAction>, FourStepError> {
         let intents = self.list_intents()?;
-        let ts_rows = self.list_ts_journal_operations(None, 500, Some(store_root));
+        let target_store = store_root.to_string_lossy();
+        let ts_rows = self.try_list_ts_journal_operations(None, usize::MAX, Some(store_root))?;
         let mut actions = Vec::new();
 
         for mut intent in intents {
+            if let Some(ref intent_store) = intent.store_root
+                && intent_store != target_store.as_ref()
+            {
+                continue;
+            }
             match intent.step {
                 HostIntentStep::Step4Completed | HostIntentStep::Aborted => continue,
                 HostIntentStep::Step3WorkerApplied => {
@@ -76,16 +82,36 @@ impl IntegrationJournalCoordinator {
                         });
                         continue;
                     }
-                    let probe_params = json!({
-                        "mode": "integration",
-                        "clientId": intent.client_id,
-                        "operation": intent.operation,
-                        "port": port,
-                        "models": [],
-                        "storeRoot": store_root.to_string_lossy(),
-                        "home": home,
-                        "env": env,
-                    });
+                    let mut probe_map = serde_json::Map::new();
+                    probe_map.insert("mode".to_owned(), Value::String("integration".to_owned()));
+                    probe_map.insert(
+                        "clientId".to_owned(),
+                        Value::String(intent.client_id.clone()),
+                    );
+                    probe_map.insert(
+                        "operation".to_owned(),
+                        Value::String(intent.operation.clone()),
+                    );
+                    probe_map.insert("port".to_owned(), Value::from(port));
+                    probe_map.insert("models".to_owned(), Value::Array(Vec::new()));
+                    probe_map.insert(
+                        "storeRoot".to_owned(),
+                        Value::String(store_root.to_string_lossy().into_owned()),
+                    );
+                    if let Some(op_id) = &intent.requested_op_id {
+                        probe_map.insert("opId".to_owned(), Value::String(op_id.clone()));
+                    }
+                    if let Some(h) = home {
+                        probe_map.insert("home".to_owned(), Value::String(h.to_owned()));
+                    }
+                    if let Some(e) = env {
+                        let env_obj = e
+                            .iter()
+                            .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+                            .collect();
+                        probe_map.insert("env".to_owned(), Value::Object(env_obj));
+                    }
+                    let probe_params = Value::Object(probe_map);
                     let probe = worker
                         .call(WorkerOp::ClientPrepare, probe_params, None, cancel.clone())
                         .await;
@@ -143,21 +169,23 @@ impl IntegrationJournalCoordinator {
     }
 
     /// Read TS-compatible `<storeRoot>/journal.jsonl`, tolerating torn final lines
-    /// and filtering out tombstoned operations, newest-first.
-    pub fn list_ts_journal_operations(
+    /// and filtering out tombstoned operations, newest-first. Returns `Err` on I/O or
+    /// symlink refusal so callers fail closed rather than treating unreadable logs as empty.
+    pub fn try_list_ts_journal_operations(
         &self,
         client_id: Option<&str>,
         limit: usize,
         store_root: Option<&Path>,
-    ) -> Vec<TsJournalEntry> {
+    ) -> Result<Vec<TsJournalEntry>, FourStepError> {
         let root = store_root
             .map(Path::to_path_buf)
             .unwrap_or_else(|| self.integrations_dir());
-        let Ok(raw_bytes) =
-            read_bounded_contained_file(&root, &[JOURNAL_FILENAME], MAX_PASSIVE_READ_BYTES)
-        else {
-            return Vec::new();
-        };
+        let raw_bytes =
+            match read_bounded_contained_file(&root, &[JOURNAL_FILENAME], MAX_PASSIVE_READ_BYTES) {
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+                Err(e) => return Err(FourStepError::HostIo(sanitize_public_error(&e.to_string()))),
+            };
         let raw = String::from_utf8_lossy(&raw_bytes);
         let mut entries = Vec::new();
         let mut tombstones = HashSet::new();
@@ -173,12 +201,22 @@ impl IntegrationJournalCoordinator {
             }
         }
         entries.reverse();
-        entries
+        Ok(entries
             .into_iter()
             .filter(|e| !tombstones.contains(&e.op_id))
             .filter(|e| client_id.is_none_or(|c| e.client_id == c))
             .take(limit)
-            .collect()
+            .collect())
+    }
+
+    pub fn list_ts_journal_operations(
+        &self,
+        client_id: Option<&str>,
+        limit: usize,
+        store_root: Option<&Path>,
+    ) -> Vec<TsJournalEntry> {
+        self.try_list_ts_journal_operations(client_id, limit, store_root)
+            .unwrap_or_default()
     }
 
     /// Append a TS-compatible `JournalTombstone` line to `<storeRoot>/journal.jsonl`.
