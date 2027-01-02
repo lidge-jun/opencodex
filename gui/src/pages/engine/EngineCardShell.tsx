@@ -46,7 +46,7 @@ export function EngineCardShell({
             </span>
           )}
           <div className="flex min-w-0 flex-col gap-0.5">
-            <h3 className={cardTitle}>{title}</h3>
+            <h2 className={cardTitle}>{title}</h2>
             <p className={cardHint}>{description}</p>
           </div>
         </div>

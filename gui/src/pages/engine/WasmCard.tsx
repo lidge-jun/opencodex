@@ -57,6 +57,9 @@ export function WasmCard({ section, snapshot, loading, failed, onRetry, t }: Was
     value === null ? unknown : value ? t("engineV2.yes") : t("engineV2.no");
 
   const shortHash = section?.manifestSha256 ? `${section.manifestSha256.slice(0, 16)}…` : null;
+  const manifestBuild = section && (section.manifestBuildVersion || section.manifestBuildCommit)
+    ? [section.manifestBuildVersion, section.manifestBuildCommit?.slice(0, 12)].filter(Boolean).join(" · ")
+    : null;
 
   return (
     <EngineCardShell
@@ -80,50 +83,61 @@ export function WasmCard({ section, snapshot, loading, failed, onRetry, t }: Was
       }
     >
       {section && (
-        <dl className="m-0 flex flex-col">
-          <MetricRow
-            label={t("engineV2.wasmBackend")}
-            value={section.backend !== "unknown" ? <code>{section.backend}</code> : unknown}
-          />
-          <MetricRow
-            label={t("engineV2.wasmAbi")}
-            value={section.abiVersion !== null ? <code>{String(section.abiVersion)}</code> : unknown}
-            mono={section.abiVersion !== null}
-          />
-          <MetricRow label={t("engineV2.wasmEnabled")} value={boolLabel(section.enabled)} />
-          <MetricRow label={t("engineV2.wasmLoaded")} value={boolLabel(section.loaded)} />
-          <MetricRow
-            label={t("engineV2.wasmManifest")}
-            value={section.manifestStatus !== "unknown" ? <code>{section.manifestStatus}</code> : unknown}
-          />
-          <MetricRow
-            label={t("engineV2.wasmHash")}
-            value={shortHash ? <code>{shortHash}</code> : unknown}
-            title={section.manifestSha256 ?? undefined}
-            mono={shortHash !== null}
-          />
-          {section.fallbackReason && (
-            <MetricRow label={t("engineV2.wasmFallbackReason")} value={<code>{section.fallbackReason}</code>} />
-          )}
-          <MetricRow
-            label={t("engineV2.wasmResponsibilities")}
-            value={
-              section.supportedResponsibilities && section.activeResponsibilities
-                ? t("engineV2.wasmResponsibilitiesCount", {
-                  active: String(section.activeResponsibilities.length),
-                  supported: String(section.supportedResponsibilities.length),
-                })
-                : unknown
-            }
-          />
+        <>
+          <dl className="m-0 flex flex-col">
+            <MetricRow
+              label={t("engineV2.wasmBackend")}
+              value={section.backend !== "unknown" ? <code>{section.backend}</code> : unknown}
+            />
+            <MetricRow
+              label={t("engineV2.wasmAbi")}
+              value={section.abiVersion !== null ? <code>{String(section.abiVersion)}</code> : unknown}
+              mono={section.abiVersion !== null}
+            />
+            <MetricRow label={t("engineV2.wasmEnabled")} value={boolLabel(section.enabled)} />
+            <MetricRow label={t("engineV2.wasmLoaded")} value={boolLabel(section.loaded)} />
+            <MetricRow
+              label={t("engineV2.wasmManifest")}
+              value={section.manifestStatus !== "unknown" ? <code>{section.manifestStatus}</code> : unknown}
+            />
+            <MetricRow
+              label={t("engineV2.wasmManifestBuild")}
+              value={manifestBuild ? <code>{manifestBuild}</code> : unknown}
+              title={section.manifestBuildCommit ?? undefined}
+              mono={manifestBuild !== null}
+            />
+            <MetricRow
+              label={t("engineV2.wasmHash")}
+              value={shortHash ? <code>{shortHash}</code> : unknown}
+              title={section.manifestSha256 ?? undefined}
+              mono={shortHash !== null}
+            />
+            {section.fallbackReason && (
+              <MetricRow
+                label={t("engineV2.wasmFallbackReason")}
+                value={section.fallbackReason !== "unknown" ? <code>{section.fallbackReason}</code> : unknown}
+              />
+            )}
+            <MetricRow
+              label={t("engineV2.wasmResponsibilities")}
+              value={
+                section.supportedResponsibilities && section.activeResponsibilities
+                  ? t("engineV2.wasmResponsibilitiesCount", {
+                    active: String(section.activeResponsibilities.length),
+                    supported: String(section.supportedResponsibilities.length),
+                  })
+                  : unknown
+              }
+            />
+          </dl>
           {section.supportedResponsibilities && section.supportedResponsibilities.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-1.5">
               {section.supportedResponsibilities.map(item => (
                 <code key={item} className="rounded bg-surface-2 px-1.5 py-0.5 text-[11px] text-fg-muted">{item}</code>
               ))}
             </div>
           )}
-        </dl>
+        </>
       )}
     </EngineCardShell>
   );

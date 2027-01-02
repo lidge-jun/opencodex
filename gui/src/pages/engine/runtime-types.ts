@@ -102,7 +102,7 @@ export interface FeatureSwitchItem {
   id: string;
   disabled: boolean;
   disabledBy: string[];
-  restartRequired: boolean;
+  restartRequired: boolean | null;
   takesEffect: string;
   summary: string;
   whenDisabled: string;
@@ -124,6 +124,11 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 function asString(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function asKnownString(value: unknown): string | null {
+  const str = asString(value);
+  return str && str.toLowerCase() !== "unknown" ? str : null;
 }
 
 function asNumber(value: unknown): number | null {
@@ -251,8 +256,8 @@ function parseStorageSection(raw: unknown): StorageSectionView {
     status: asSectionStatus(sec?.status),
     stateManifestSchema: asNumber(sec?.stateManifestSchema),
     manifestStatus: asString(sec?.manifestStatus) ?? "unknown",
-    writtenByVersion: asString(writtenBy?.version),
-    writtenByEngine: asString(writtenBy?.engine),
+    writtenByVersion: asKnownString(writtenBy?.version),
+    writtenByEngine: asKnownString(writtenBy?.engine),
     knownStoreCount: asNumber(sec?.knownStoreCount),
     recordedStoreCount: asNumber(sec?.recordedStoreCount),
     formatVersions: parseFormatVersions(sec?.formatVersions),
@@ -271,9 +276,9 @@ function parseUpdateSection(raw: unknown, scope: "local" | "remote"): UpdateSect
     targetVersion: asString(job?.targetVersion),
     jobUpdatedAt: asString(job?.updatedAt),
     journalStatus: asString(rollback?.journalStatus) ?? "unknown",
-    rollbackPhase: asString(rollback?.phase),
+    rollbackPhase: asKnownString(rollback?.phase),
     rollbackEligible: asBoolean(scope === "local" ? rollback?.eligible : sec?.rollbackEligible),
-    rollbackReason: asString(rollback?.reason),
+    rollbackReason: asKnownString(rollback?.reason),
   };
 }
 
@@ -311,7 +316,7 @@ export function parseFeatureSafetyPayload(raw: unknown): FeatureSafetySnapshot |
       id,
       disabled: entry.disabled,
       disabledBy: asStringList(entry.disabledBy) ?? [],
-      restartRequired: entry.restartRequired === true,
+      restartRequired: asBoolean(entry.restartRequired),
       takesEffect: asString(entry.takesEffect) ?? "unknown",
       summary: asString(entry.summary) ?? "",
       whenDisabled: asString(entry.whenDisabled) ?? "",
@@ -331,6 +336,18 @@ export function formatTimestamp(iso: string | null, locale: string, unknownLabel
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return unknownLabel;
   return new Date(ms).toLocaleString(locale);
+}
+
+export function resolveRecoveryHref(apiBase: string): string {
+  const trimmed = apiBase.trim();
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      return `${new URL(trimmed).origin}/recovery`;
+    } catch {
+      return "/recovery";
+    }
+  }
+  return "/recovery";
 }
 
 export function resolveCardState(options: {

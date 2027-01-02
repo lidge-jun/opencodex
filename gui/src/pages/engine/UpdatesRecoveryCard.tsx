@@ -1,7 +1,7 @@
 import { IconExternal, IconRefresh } from "../../icons";
 import type { TFn } from "../../i18n/translation-context";
 import { EngineCardShell, MetricRow } from "./EngineCardShell";
-import { resolveCardState, type UpdateSectionView } from "./runtime-types";
+import { resolveCardState, resolveRecoveryHref, type UpdateSectionView } from "./runtime-types";
 
 interface UpdatesRecoveryCardProps {
   section: UpdateSectionView | null;
@@ -27,7 +27,7 @@ export function UpdatesRecoveryCard({ section, apiBase, loading, failed, onRetry
     allUnknown,
   });
 
-  const recoveryHref = `${apiBase.replace(/\/+$/, "")}/recovery`;
+  const recoveryHref = resolveRecoveryHref(apiBase);
   const journalDisplay = section && section.journalStatus !== "unknown"
     ? (section.rollbackPhase ? `${section.journalStatus} (${section.rollbackPhase})` : section.journalStatus)
     : null;

@@ -165,6 +165,7 @@ export default function Engine({ apiBase, navigate }: EngineProps) {
           snapshot={safetyData}
           loading={safetyLoading}
           failed={safetyFailed}
+          staleError={safety.state.showError && safetyData !== null}
           onRetry={retrySafety}
           t={t}
         />

@@ -88,7 +88,7 @@ export function EngineCard({ section, scope, loading, failed, locale, onRetry, t
           </dl>
 
           <div className="flex flex-col gap-2">
-            {section.selectionStatus === "unavailable" || section.selectionStatus === "error" ? (
+            {section.selectionStatus !== "ok" ? (
               <Notice tone="warn">{t("engineV2.engineSelectionUnavailable")}</Notice>
             ) : scope === "local" && section.blockers && section.blockers.length > 0 ? (
               <div className="flex flex-col gap-1.5 rounded-[8px] bg-bg p-3 ring-1 ring-line">
