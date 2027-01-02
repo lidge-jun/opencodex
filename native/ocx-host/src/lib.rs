@@ -7,6 +7,7 @@ pub mod dashboard;
 pub mod diagnostics;
 pub mod drain;
 pub mod errors;
+pub mod link_supervisor;
 pub mod listener;
 pub mod management;
 pub mod peer_scope;
