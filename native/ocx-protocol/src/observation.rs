@@ -44,6 +44,7 @@ pub struct EventError {
 pub struct EventObservation {
     pub usage: Option<EventUsage>,
     pub error: Option<Box<EventError>>,
+    pub bare_retry_eligible: bool,
     pub body_veto: bool,
     pub replay_unsafe: bool,
     pub semantic_output: bool,
@@ -71,6 +72,9 @@ impl EventObservation {
             error: root
                 .and_then(|v| EventError::from_event(v, name, ty))
                 .map(Box::new),
+            bare_retry_eligible: admitted.is_some()
+                && ty == Some("error")
+                && matches!(name, None | Some("" | "error")),
             body_veto: root.is_some_and(is_body_replay_veto_value),
             replay_unsafe: root
                 .is_some_and(|v| unsafe_flag(v) || v.get("response").is_some_and(unsafe_flag)),
@@ -80,8 +84,13 @@ impl EventObservation {
         }
     }
 
-    pub(crate) fn rewrite_failure(&mut self, error_type: &str, code: Option<&str>, preserve: bool) {
-        if !preserve {
+    pub(crate) fn rewrite_failure(
+        &mut self,
+        error_type: &str,
+        code: Option<&str>,
+        preserved: Option<&JsonValue>,
+    ) {
+        if preserved.is_none() {
             self.usage = None;
             self.replay_unsafe = false;
             self.semantic_output = false;
@@ -89,17 +98,22 @@ impl EventObservation {
         self.error = Some(Box::new(EventError {
             code: code.map(str::to_owned),
             error_type: Some(error_type.to_owned()),
-            status: if preserve {
-                self.error.as_ref().and_then(|e| e.status)
-            } else {
-                None
-            },
+            status: preserved.and_then(explicit_status),
             ..Default::default()
         }));
+        self.bare_retry_eligible = false;
         self.body_veto = true;
         self.created = false;
         self.decision = CommitDecision::AcceptedTerminal(TerminalKind::Failed);
     }
+}
+
+fn explicit_status(value: &JsonValue) -> Option<u16> {
+    value
+        .get("status")
+        .and_then(JsonValue::as_u64)
+        .filter(|n| (400..=599).contains(n))
+        .map(|n| n as u16)
 }
 
 fn unsafe_flag(value: &JsonValue) -> bool {
@@ -163,12 +177,7 @@ impl EventError {
         let status = [Some(root), error, nested]
             .into_iter()
             .flatten()
-            .find_map(|v| {
-                v.get("status")
-                    .and_then(JsonValue::as_u64)
-                    .filter(|n| (400..=599).contains(n))
-                    .map(|n| n as u16)
-            });
+            .find_map(explicit_status);
         let detail = [nested, error, Some(root)]
             .into_iter()
             .flatten()

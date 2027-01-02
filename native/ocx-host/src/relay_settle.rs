@@ -90,7 +90,8 @@ impl RelayEvidence {
             .and_then(classify_pre_output_sse_error)
             .filter(|e| e.retryable);
         // A final bare error can still yield to output during the preflight grace period.
-        let bare_retry = before && !event.body_veto && !event.replay_unsafe;
+        let bare_retry =
+            before && event.bare_retry_eligible && !event.body_veto && !event.replay_unsafe;
         if preflight
             && bare_retry
             && let Some(e) = &retry
@@ -109,7 +110,7 @@ impl RelayEvidence {
             if preflight {
                 return Err(err);
             }
-        } else if event.semantic_output {
+        } else if event.semantic_output || frame.terminal.is_some() {
             self.retryable_pre_output_error = false;
         }
         Ok(!held || frame.terminal.is_some())

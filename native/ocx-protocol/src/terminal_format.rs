@@ -425,7 +425,7 @@ pub(crate) fn format_replay_refusal_block(
             (norm_type, norm_code, NON_REPLAYABLE_COMPLETION_MESSAGE)
         }
     };
-    observation.rewrite_failure(err_type, code, false);
+    observation.rewrite_failure(err_type, code, None);
     let mut error_json = String::new();
     write_error_object(err_type, code, message, &mut error_json);
     let mut out = String::from(

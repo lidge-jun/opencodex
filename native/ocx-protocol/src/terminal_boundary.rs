@@ -333,13 +333,13 @@ impl TerminalBoundary {
                             } else {
                                 &policy.error_type
                             };
-                            event.rewrite_failure(ty, Some("cyber_policy"), !untyped);
-                            frame.block = policy_terminal_block(
-                                policy,
-                                untyped,
-                                projection.as_ref().expect("policy payload"),
-                                &text,
+                            let source = projection.as_ref().expect("policy payload");
+                            event.rewrite_failure(
+                                ty,
+                                Some("cyber_policy"),
+                                (!untyped).then_some(&source.value),
                             );
+                            frame.block = policy_terminal_block(policy, untyped, source, &text);
                         }
                         TerminalMatch::ReplayRefusal {
                             refusal_code,

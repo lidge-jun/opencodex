@@ -305,7 +305,7 @@ mod named_frame_tests {
         let mut acc = PreflightAcc::new();
         acc.final_target = true;
         let mut coord = TurnCoordinatorState::new();
-        let bare = b"event: error\r\ndata: {\"status\":503}\r\n\r\n";
+        let bare = b"event: error\r\ndata: {\"type\":\"error\",\"status\":503}\r\n\r\n";
         let frames = acc.boundary.feed_observed(bare).unwrap();
         assert!(!acc.process_batch(frames, &mut coord).unwrap());
         assert!(acc.evidence.retryable_pre_output_error);

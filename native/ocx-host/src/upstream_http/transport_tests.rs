@@ -317,3 +317,26 @@ async fn reset_after_reused_post_is_ambiguous_without_replay() {
         _ = tokio::time::sleep(Duration::from_secs(5)) => panic!("stalled"),
     }
 }
+
+#[tokio::test]
+async fn a_stalled_tls_peer_leaves_time_for_the_next_admitted_address() {
+    let stalled = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let live = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peers = [stalled.local_addr().unwrap(), live.local_addr().unwrap()];
+    let url = build_responses_url("https://localhost").unwrap();
+    let (acceptor, transport) = certificate("localhost");
+    let server = async {
+        let (mut first, _) = stalled.accept().await.unwrap();
+        let mut hello = [0; 1];
+        first.read_exact(&mut hello).await.unwrap();
+        let (second, _) = live.accept().await.unwrap();
+        let _tls = acceptor.accept(second).await.unwrap();
+    };
+    let client = async {
+        let _conn = transport
+            .connect(&url, &peers, Duration::from_secs(1))
+            .await
+            .unwrap();
+    };
+    run_pair(client, server).await;
+}

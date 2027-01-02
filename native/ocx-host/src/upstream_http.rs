@@ -13,6 +13,7 @@ use rustls::pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpStream, lookup_host};
 use tokio::sync::Semaphore;
+use tokio::time::{Instant, timeout_at};
 use tokio_rustls::{TlsConnector, rustls};
 use tokio_util::sync::CancellationToken;
 
@@ -370,14 +371,37 @@ impl UpstreamClient {
         &self,
         url: &ParsedHttpUrl,
         peers: &[SocketAddr],
+        budget: Duration,
     ) -> Result<Connection, UpstreamError> {
-        let stream = TcpStream::connect(peers)
+        let deadline = Instant::now() + budget;
+        let mut last = UpstreamError::Connect("upstream connection timed out".to_owned());
+        for (i, &peer) in peers.iter().enumerate() {
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let share = (deadline - now) / (peers.len() - i) as u32;
+            match timeout_at(now + share, self.connect_peer(url, peer)).await {
+                Ok(Ok(conn)) => return Ok(conn),
+                Ok(Err(error)) => last = error,
+                Err(_) => last = UpstreamError::Connect("upstream connection timed out".to_owned()),
+            }
+        }
+        Err(last)
+    }
+
+    async fn connect_peer(
+        &self,
+        url: &ParsedHttpUrl,
+        addr: SocketAddr,
+    ) -> Result<Connection, UpstreamError> {
+        let stream = TcpStream::connect(addr)
             .await
             .map_err(|e| UpstreamError::Connect(e.to_string()))?;
         let peer = stream
             .peer_addr()
             .map_err(|e| UpstreamError::Connect(e.to_string()))?;
-        if !peers.contains(&peer) {
+        if peer != addr {
             return Err(UpstreamError::Connect(
                 "unexpected upstream peer".to_owned(),
             ));
@@ -447,8 +471,7 @@ impl UpstreamClient {
                 None => tokio::select! {
                     biased;
                     _ = cancel.cancelled() => return Err(UpstreamError::Cancelled),
-                    result = tokio::time::timeout(UPSTREAM_CONNECT_TIMEOUT, self.connect(&url, &peers)) =>
-                        result.map_err(|_| UpstreamError::Connect("upstream connection timed out".to_owned()))??,
+                    result = self.connect(&url, &peers, UPSTREAM_CONNECT_TIMEOUT) => result?,
                 },
             };
 
