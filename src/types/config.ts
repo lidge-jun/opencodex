@@ -10,6 +10,7 @@ import type { OcxRoutingProfileConfig } from "./routing-profile";
 import type { OcxComboSpeedTier } from "./combo-speed-tier";
 import type { OcxWebSearchSidecarConfig } from "./web-search-sidecar";
 import type { OcxApiKeyPolicy } from "./api-key-policy";
+import type { OcxSpendConfig, ProviderSpendPolicy } from "./spend";
 import type { OcxAgyDelegationConfig } from "../agy-delegation/types";
 export type { AnthropicModelRoute, OcxAccountPoolRotationStrategy, OcxAccountPoolQuotaWindow } from "./anthropic-account-pool";
 export type { OcxClaudeCodeToolLoadingConfig } from "./claude-tool-loading";
@@ -234,7 +235,7 @@ export interface OcxClientConnectionConfig {
   };
 }
 
-export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
+export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig, ProviderSpendPolicy {
   /** Exact whole-proxy preference, including engine names from newer builds. */
   engine?: string;
   /** Experimental macOS app-server stdout shim; absent or false disables it. */
@@ -1051,20 +1052,4 @@ interface OcxCatalogAutoRefreshConfig {
   intervalMinutes?: number;
 }
 
-/** One scope's token ceiling. */
-export interface OcxSpendScopeConfig {
-  /** Tokens the scope may hold at once, counting settled spend, open reservations and unresolved spend. */
-  maxTokens?: number;
-}
-
-/** Durable spend ceilings. */
-export interface OcxSpendConfig {
-  /** Ceiling for one root workflow -- the user-visible task, including its whole fan-out. */
-  root?: OcxSpendScopeConfig;
-  /** Ceiling for one authenticated identity, across every root it serves. */
-  identity?: OcxSpendScopeConfig;
-  /** Ceiling for one account pool, across every identity in it. */
-  pool?: OcxSpendScopeConfig;
-  /** Days a dormant scope's accounting is retained. */
-  retentionDays?: number;
-}
+export type { OcxSpendConfig, OcxSpendScopeConfig } from "./spend";

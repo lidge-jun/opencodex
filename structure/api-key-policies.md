@@ -53,6 +53,55 @@ Only the in-process self-fetch (`selfFetchAdmissionToken`) skips an inactive key
   still accepts such a key, so a lease dropped while the key is inactive stays dropped when the key
   is enabled again ([Hub transport relay](remote-link.md#hub-transport-relay)).
 
+## Shared provider limits
+
+Set `providerSpendLimits` in config.json to share an estimated USD limit across local
+callers and every configured proxy key. For example:
+
+```json
+{
+  "providerSpendLimits": [
+    { "provider": "openai", "period": "month", "limitUsd": 50 },
+    { "provider": "anthropic", "period": "week", "limitUsd": 10 }
+  ]
+}
+```
+
+Use the routed provider ID. Periods are UTC day, Monday-based week, month or total.
+Every applicable rule must allow the route, including the caller's own key policies.
+The default is off. From the first enabled admission, finalized usage is grouped by
+provider and UTC day in `provider-spend.sqlite` in the config directory. It does not import
+older logs. Removing all rules pauses collection and preserves recorded totals.
+
+This is a soft threshold on local cost estimates. A request can cross it, and requests
+already in flight may finish. There is no billing API lookup or reservation of future cost.
+Each attempt counts toward its routed provider, including a namespaced account in a combo.
+Unpriced usage or an unresolved search send blocks that provider for the period.
+Malformed rules on disk preserve the listener and credentials but block budget-controlled
+destinations on reload until corrected. Unrelated saves preserve malformed rules even if
+edited after startup. If the file disappears or becomes unreadable while the policy is
+blocked, saving retains a blocking marker. A storage failure blocks configured
+routes. An incomplete write marker persists across restarts and requires reconciliation.
+The existing admission scope returns HTTP 403 with `key_budget_exceeded` or
+`key_budget_usage_unavailable`. Traffic outside the proxy is invisible to these limits.
+
+### Provider budget warnings
+
+Add `"warnAtPercent": [50, 80, 100]` to a provider rule to receive warnings at those
+percentages of its estimated USD limit. Use unique whole numbers from 1 to 100. An empty
+or omitted list disables warnings. Warnings do not change admission or the limit.
+
+After a priced request settles, the proxy logs the highest newly reached threshold.
+On macOS and Linux it also attempts a desktop notification using the existing quota
+notifier. Messages identify the rule by its one-based position in `providerSpendLimits`
+so the lock screen reveals no provider name, request content or dollar amount.
+
+Rules with the same canonical provider, period and limit combine thresholds and share
+a warning record for each request-start window in
+`provider-spend.sqlite`. Restarting preserves the highest level reported. The next UTC
+period starts fresh, while `total` never resets. Changing the limit creates a new record.
+Unpriced or incomplete windows suppress percentage notices. Delivery is best effort.
+
 ## Budgets
 
 A budget (`OcxApiKeyBudget` in `src/types/api-key-policy.ts`) has a metric (`usd`, `tokens` or

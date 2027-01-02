@@ -54,6 +54,7 @@ import type { AdapterTierMetadata } from "../providers/fastwire";
 import { UPSTREAM_RESET_REPLAY_REFUSED_CODE } from "../lib/upstream-retry";
 import { redactSecretString, sanitizeLogMetadataString } from "../lib/redact";
 import { persistUsageRow, routedProviderField, type RoutedProviderLogField } from "./request-log-usage-row";
+import { spendRoute } from "./provider-spend-limits";
 export { logAccountNamespaceRoute } from "./request-log-usage-row";
 export { registerCommittedTerminalCooldownHandler } from "./request-log-committed-terminal";
 import { reportCommittedTerminalCooldown, type CommittedComboLogFields } from "./request-log-committed-terminal";
@@ -173,6 +174,7 @@ export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorD
    * snapshot taken before the recovery legs that the row is meant to explain.
    */
   executionBudget?: RequestExecutionBudget;
+  standaloneSent?: boolean;
   /**
    * True once usage counts were taken from a response wire rather than reported raw by the
    * adapter. It decides cache provenance: the normalizer writes zero-default token-detail
@@ -861,7 +863,7 @@ export function addRequestLog(entry: RequestLogEntry) {
       ...(entry.conversationStateScrub === "account-change"
         ? { conversationStateScrub: "account-change" }
         : {}),
-    });
+    }, entry.routedProvider);
   } catch {
     /* request logging must never fail a user request */
   }
@@ -1163,7 +1165,7 @@ export function httpStatusForRequestLogTerminal(
 
 /** Aggregate one logical request's upstream spend from the rows that recorded it. */
 export function requestSpendRecord(
-  logCtx: Pick<RequestLogContext, "executionBudget" | "affinityMoveReasons" | "affinityReason" | "affinity">,
+  logCtx: Pick<RequestLogContext, "executionBudget" | "affinityMoveReasons" | "affinityReason" | "affinity" | "standaloneSent">,
   attempts: readonly PersistedUsageAttempt[] | undefined,
 ): PersistedRequestSpend | undefined {
   const rows = attempts ?? [];
@@ -1172,8 +1174,8 @@ export function requestSpendRecord(
     (logCtx.affinityMoveReasons ?? (logCtx.affinity !== "unbound" && logCtx.affinityReason ? [logCtx.affinityReason] : []))
       .filter(isKnownAffinityReason),
   )];
-  if (rows.length === 0 && !budget && reasons.length === 0) return undefined;
-  const sends = rows.reduce((total, attempt) => total + attempt.sendCount, 0);
+  if (rows.length === 0 && !budget && reasons.length === 0 && !logCtx.standaloneSent) return undefined;
+  const sends = rows.reduce((total, attempt) => total + attempt.sendCount, logCtx.standaloneSent ? 1 : 0);
   const settled = rows.reduce(
     (total, attempt) => attempt.status >= 100 ? total + attempt.sendCount : total,
     0,
@@ -1672,6 +1674,7 @@ export function recordAttemptCredentialSource(
   adapterName: string = provider.adapter,
 ): void {
   if (!attempt || sealedCredentialRefusals.has(attempt)) return;
+  if (attempt.sendCount === 0) Object.assign(attempt, { [spendRoute]: providerName });
   // Rebinding an attempt to an unrecognized route must not retain its previous attribution.
   delete attempt.credentialSource;
   if (providerName !== "xai"
