@@ -9,6 +9,9 @@ use hyper::{Method, Response, StatusCode};
 use serde_json::{Map, Value, json};
 
 use crate::management::{RespBody, json_response};
+use crate::mgmt_routes_b2::policy_eval::{
+    DryRunInput, evaluate_dry_run, parse_candidate_evidence_list, parse_request_evidence,
+};
 use crate::mgmt_routes_b2::routing::compute_revision;
 use crate::mgmt_routes_b2::{
     Batch2Context, Batch2Request, catalog_refresh_disposition, is_valid_identifier,
@@ -469,14 +472,24 @@ fn handle_post_routing_profile_dry_run(
             &json!({ "error": { "code": "missing_profile", "message": "profile is required" } }),
         );
     }
-    if let Some(ev) = body.get("evidence")
-        && !ev.is_object()
-    {
+    let Ok(req_ev) = parse_request_evidence(body.get("evidence")) else {
         return json_response(
             StatusCode::BAD_REQUEST,
             &json!({ "error": { "code": "invalid_evidence", "message": "evidence must be an object" } }),
         );
-    }
+    };
+    let supplied_candidates = match body.get("candidates") {
+        None => None,
+        Some(raw) => match parse_candidate_evidence_list(raw) {
+            Ok(list) => Some(list),
+            Err(()) => {
+                return json_response(
+                    StatusCode::BAD_REQUEST,
+                    &json!({ "error": { "code": "invalid_candidates", "message": "candidates must be an array of evidence objects" } }),
+                );
+            }
+        },
+    };
     let cfg = match ctx.store.read_config() {
         Ok(c) => c,
         Err(err) => return map_store_error(&err),
@@ -492,42 +505,21 @@ fn handle_post_routing_profile_dry_run(
         );
     };
     let blockers = evaluate_switch_blockers(&cfg, profile);
-    let providers = cfg.get("providers").and_then(Value::as_object);
-    let mut selected: Option<Value> = None;
-    let mut trace = Vec::new();
-    let blocked_providers: HashSet<String> = blockers
-        .iter()
-        .filter_map(|b| b.get("provider").and_then(Value::as_str).map(str::to_owned))
-        .collect();
-    if let Some(cands) = profile.get("candidates").and_then(Value::as_array) {
-        for cand in cands {
-            let prov = cand.get("provider").and_then(Value::as_str).unwrap_or("");
-            let model = cand.get("model").and_then(Value::as_str).unwrap_or("");
-            let enabled = providers
-                .and_then(|p| p.get(prov))
-                .and_then(Value::as_object)
-                .is_some_and(|o| o.get("disabled").and_then(Value::as_bool) != Some(true));
-            let excluded = !enabled || blocked_providers.contains(prov);
-            if !excluded && selected.is_none() {
-                selected = Some(json!({ "provider": prov, "model": model }));
-            }
-            trace.push(json!({
-                "provider": prov,
-                "model": model,
-                "eligible": !excluded,
-                "exclusions": if excluded { json!(["provider_unavailable"]) } else { json!([]) },
-            }));
-        }
-    }
-    json_response(
-        StatusCode::OK,
-        &json!({
-            "profileId": profile_id,
-            "selected": selected,
-            "switchBlockers": blockers,
-            "trace": trace,
-        }),
-    )
+    let revision = compute_revision(profile);
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
+    let result = evaluate_dry_run(&DryRunInput {
+        cfg: &cfg,
+        profile_id: &profile_id,
+        profile,
+        profile_revision: &revision,
+        req_ev: &req_ev,
+        supplied_candidates: supplied_candidates.as_deref(),
+        switch_blockers: &blockers,
+        now_ms,
+    });
+    json_response(StatusCode::OK, &result)
 }
 
 fn parse_query_int(raw: Option<String>) -> Result<Option<i64>, ()> {

@@ -677,7 +677,7 @@ async fn p13_41_api_keys_zero_leak_keychain_reasons_pool_resets_and_ts_roundtrip
         Method::PUT,
         "/api/pool/settings",
         None,
-        json!({ "provider": "codex", "strategy": "reset-first", "stickyLimit": 12 }),
+        json!({ "provider": "openai", "strategy": "reset-first", "stickyLimit": 12 }),
         ManagementPrincipal::AdminToken,
     ))
     .await;

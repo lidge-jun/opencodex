@@ -62,7 +62,9 @@ async fn cgate_r1_regressions_pending_rotation_generic_pool_legacy_key_and_combo
             "providers": {
                 "openai": { "adapter": "openai", "baseUrl": "https://api.openai.com/v1", "apiKey": "sk-legacy-11112222" },
                 "kiro": { "adapter": "kiro", "baseUrl": "https://kiro.example.com" },
-                "qwen": { "adapter": "qwen", "baseUrl": "https://qwen.example.com", "oauthAccountFailover": { "enabled": true } }
+                "qwen": { "adapter": "qwen", "baseUrl": "https://qwen.example.com", "oauthAccountFailover": { "enabled": true } },
+                "qwen-fresh": { "adapter": "qwen", "authMode": "oauth", "baseUrl": "https://qwen.example.com" },
+                "deepseek": { "adapter": "openai", "baseUrl": "https://api.deepseek.com/v1", "apiKey": "sk-ds-1111" }
             },
             "injectionModel": "policy/smart"
         }))
@@ -265,6 +267,117 @@ async fn cgate_r1_regressions_pending_rotation_generic_pool_legacy_key_and_combo
     let after: Value =
         serde_json::from_slice(&fs::read(home.join("config.json")).unwrap()).unwrap();
     assert_eq!(after["injectionModel"], "smart-v2");
+
+    // Unconfigured OAuth provider (authMode: "oauth", no stored oauthAccountFailover) classifies as generic
+    let (st, qf_get) = read_json(call_b2(
+        &ctx,
+        Method::GET,
+        "/api/pool/settings",
+        Some("provider=qwen-fresh"),
+        Value::Null,
+    ))
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(qf_get["kind"], "generic");
+    assert_eq!(qf_get["enabled"], Value::Null);
+    assert_eq!(qf_get["enabledEffective"], false);
+    assert_eq!(
+        qf_get["supported"],
+        json!(["enabled", "strategy", "stickyLimit", "autoSwitchThreshold"])
+    );
+    assert_eq!(qf_get["circuitState"], "closed");
+    assert_eq!(qf_get["quotaWindow"], Value::Null);
+    assert_eq!(qf_get["routes"], Value::Null);
+    assert_eq!(qf_get["cacheAffinity"], Value::Null);
+
+    let (st, qf_put) = read_json(call_b2(
+        &ctx,
+        Method::PUT,
+        "/api/pool/settings",
+        None,
+        json!({ "provider": "qwen-fresh", "enabled": true, "strategy": "quota" }),
+    ))
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(qf_put["kind"], "generic");
+    assert_eq!(qf_put["enabled"], true);
+    assert_eq!(qf_put["enabledEffective"], true);
+    let after: Value =
+        serde_json::from_slice(&fs::read(home.join("config.json")).unwrap()).unwrap();
+    assert_eq!(
+        after["providers"]["qwen-fresh"]["oauthAccountFailover"]["enabled"],
+        true
+    );
+    assert!(
+        after["providers"]["qwen-fresh"]
+            .get("apiKeyPoolStrategy")
+            .is_none()
+    );
+
+    // Unified PoolSettingsDto shape on api-key and codex pools
+    let (st, ds_get) = read_json(call_b2(
+        &ctx,
+        Method::GET,
+        "/api/pool/settings",
+        Some("provider=deepseek"),
+        Value::Null,
+    ))
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(ds_get["kind"], "api-key");
+    assert_eq!(ds_get["supported"], json!(["strategy", "cacheAffinity"]));
+    assert_eq!(ds_get["enabled"], Value::Null);
+    assert_eq!(ds_get["enabledEffective"], false);
+    assert_eq!(ds_get["cacheAffinity"], "auto");
+
+    // Routing-profile dry-run evaluates request evidence & candidate capability requirements
+    let (st, _) = read_json(call_b2(
+        &ctx,
+        Method::PUT,
+        "/api/routing-profiles",
+        None,
+        json!({
+            "id": "policy-eval",
+            "mode": "create",
+            "profile": {
+                "candidates": [
+                    { "provider": "openai", "model": "small-no-tools" },
+                    { "provider": "deepseek", "model": "large-with-tools" }
+                ]
+            }
+        }),
+    ))
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, dry) = read_json(call_b2(
+        &ctx,
+        Method::POST,
+        "/api/routing-profiles/dry-run",
+        None,
+        json!({
+            "profile": "policy-eval",
+            "evidence": { "contextWindow": 128000, "toolsRequired": true },
+            "candidates": [
+                {
+                    "provider": "openai",
+                    "model": "small-no-tools",
+                    "capability": { "contextWindow": 32000, "tools": false }
+                },
+                {
+                    "provider": "deepseek",
+                    "model": "large-with-tools",
+                    "capability": { "contextWindow": 200000, "tools": true }
+                }
+            ]
+        }),
+    ))
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(dry["selectedIndex"], 1);
+    assert_eq!(dry["selected"]["provider"], "deepseek");
+    assert_eq!(dry["candidates"][0]["eligible"], false);
+    assert_eq!(dry["candidates"][1]["eligible"], true);
+    assert_eq!(dry["trace"]["selected"]["candidateIndex"], 1);
 
     // P1 #4: symlink .build-version escaping gui_dist is rejected
     #[cfg(unix)]

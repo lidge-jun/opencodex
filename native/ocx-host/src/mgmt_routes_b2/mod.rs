@@ -8,6 +8,7 @@ pub mod config_store;
 pub mod events;
 pub mod keys;
 pub mod lifecycle;
+mod policy_eval;
 pub mod pool_resets;
 pub mod provider_keys;
 pub mod routing;
