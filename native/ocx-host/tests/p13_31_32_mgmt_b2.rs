@@ -167,9 +167,12 @@ async fn p13_31_lifecycle_roles_reply_before_shutdown_worker_and_update() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(v["sharedTeardown"], "not-owned");
 
-    // 3. POST /api/system/restart PID guard + short-grace capability refusal + 202
+    // 3. POST /api/system/restart PID guard (exact header name + strict grammar) + role exit code + 202
     let mut bad_pid_hdr = HeaderMap::new();
-    bad_pid_hdr.insert("x-opencodex-expected-pid", HeaderValue::from_static("9999"));
+    bad_pid_hdr.insert(
+        "x-opencodex-restart-expected-pid",
+        HeaderValue::from_static("9999"),
+    );
     let req = Batch2Request {
         method: &Method::POST,
         path: "/api/system/restart",
@@ -182,6 +185,23 @@ async fn p13_31_lifecycle_roles_reply_before_shutdown_worker_and_update() {
     let (st, _) = read_json(dispatch(&ctx, &req).unwrap()).await;
     assert_eq!(st, StatusCode::CONFLICT);
 
+    let mut leading_zero_hdr = HeaderMap::new();
+    leading_zero_hdr.insert(
+        "x-opencodex-restart-expected-pid",
+        HeaderValue::from_static("04242"),
+    );
+    let req_lz = Batch2Request {
+        method: &Method::POST,
+        path: "/api/system/restart",
+        query: None,
+        headers: &leading_zero_hdr,
+        body: b"{}",
+        principal: ManagementPrincipal::AdminToken,
+        session_validator: None,
+    };
+    let (st, _) = read_json(dispatch(&ctx, &req_lz).unwrap()).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
     let (st, _) = read_json(call_b2(
         &ctx,
         Method::POST,
@@ -193,10 +213,11 @@ async fn p13_31_lifecycle_roles_reply_before_shutdown_worker_and_update() {
     .await;
     assert_eq!(st, StatusCode::FORBIDDEN);
 
-    let restart_scheduled = Arc::new(AtomicBool::new(false));
-    let rs_clone = Arc::clone(&restart_scheduled);
-    ctx.lifecycle.schedule_restart = Arc::new(move |_| {
-        rs_clone.store(true, Ordering::SeqCst);
+    ctx.lifecycle.desktop_supervised = true;
+    let restart_exit = Arc::new(AtomicI32::new(-1));
+    let re_clone = Arc::clone(&restart_exit);
+    ctx.lifecycle.schedule_restart = Arc::new(move |plan| {
+        re_clone.store(plan.exit_code, Ordering::SeqCst);
     });
     let (st, v) = read_json(call_b2(
         &ctx,
@@ -210,7 +231,10 @@ async fn p13_31_lifecycle_roles_reply_before_shutdown_worker_and_update() {
     assert_eq!(st, StatusCode::ACCEPTED);
     assert_eq!(v["drainTimeoutMs"], 5000);
     assert_eq!(v["alreadyDraining"], false);
-    assert!(restart_scheduled.load(Ordering::SeqCst));
+    assert_eq!(
+        restart_exit.load(Ordering::SeqCst),
+        ocx_host::mgmt_routes_b2::lifecycle::DESKTOP_RESTART_EXIT_CODE
+    );
 
     // 4. POST /api/system/codex-restart delegates via NDJSON worker contract
     let worker_saw_op = Arc::new(AtomicBool::new(false));

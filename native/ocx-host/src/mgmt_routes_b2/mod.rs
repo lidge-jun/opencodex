@@ -33,6 +33,7 @@ use self::lifecycle::LifecycleRuntime;
 
 pub type CodexFeatureToggleFn = Arc<dyn Fn(&str, bool) -> Result<bool, String> + Send + Sync>;
 pub type DataKeyRevealCheckFn = Arc<dyn Fn() -> bool + Send + Sync>;
+pub type KeychainActionFn = Arc<dyn Fn(&str, &str) -> Result<Value, (u16, String)> + Send + Sync>;
 
 /// Request envelope passed to [`dispatch`].
 pub struct Batch2Request<'a> {
@@ -53,6 +54,7 @@ pub struct Batch2Context {
     pub catalog_available: bool,
     pub keychain_available: bool,
     pub keychain_unavailable_reason: String,
+    pub keychain_action: Option<KeychainActionFn>,
     pub events_hub: Arc<AccountEventsHub>,
     pub lifecycle: LifecycleRuntime,
     pub codex_feature_toggle: Option<CodexFeatureToggleFn>,
@@ -71,6 +73,7 @@ impl Batch2Context {
             keychain_available: false,
             keychain_unavailable_reason:
                 "OS keychain credential store is unavailable or locked on this host".to_owned(),
+            keychain_action: None,
             events_hub: Arc::new(AccountEventsHub::default()),
             lifecycle: LifecycleRuntime::default(),
             codex_feature_toggle: None,
@@ -146,7 +149,7 @@ pub(crate) fn map_store_error(err: &StoreError) -> Response<RespBody> {
     match err {
         StoreError::NewerConfigVersion { .. } => json_response(
             StatusCode::CONFLICT,
-            &json!({ "error": err.message(), "code": "config_newer_version" }),
+            &json!({ "error": err.message(), "code": "CONFIG_NEWER_VERSION" }),
         ),
         StoreError::Busy(_) => json_response(
             StatusCode::SERVICE_UNAVAILABLE,

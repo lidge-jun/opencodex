@@ -188,6 +188,94 @@ fn check_model_map_collision(
     None
 }
 
+fn migrate_profile_model_references(
+    cfg: &mut Map<String, Value>,
+    old_public: &str,
+    new_public: &str,
+) {
+    if old_public == new_public {
+        return;
+    }
+    for list_key in ["disabledModels", "subagentModels", "subagentModelFallback"] {
+        if let Some(arr) = cfg.get_mut(list_key).and_then(Value::as_array_mut) {
+            let mut seen = HashSet::new();
+            let mut next = Vec::with_capacity(arr.len());
+            for item in arr.iter() {
+                if let Some(s) = item.as_str() {
+                    let mapped = if s == old_public { new_public } else { s };
+                    if seen.insert(mapped.to_owned()) {
+                        next.push(Value::String(mapped.to_owned()));
+                    }
+                } else {
+                    next.push(item.clone());
+                }
+            }
+            *arr = next;
+        }
+    }
+    if cfg.get("injectionModel").and_then(Value::as_str) == Some(old_public) {
+        cfg.insert(
+            "injectionModel".to_owned(),
+            Value::String(new_public.to_owned()),
+        );
+    }
+    if let Some(sc) = cfg
+        .get_mut("shadowCallIntercept")
+        .and_then(Value::as_object_mut)
+        && sc.get("model").and_then(Value::as_str) == Some(old_public)
+    {
+        sc.insert("model".to_owned(), Value::String(new_public.to_owned()));
+    }
+    if let Some(cc) = cfg.get_mut("claudeCode").and_then(Value::as_object_mut) {
+        for field in ["model", "smallFastModel"] {
+            if cc.get(field).and_then(Value::as_str) == Some(old_public) {
+                cc.insert(field.to_owned(), Value::String(new_public.to_owned()));
+            }
+        }
+        if let Some(tiers) = cc.get_mut("tierModels").and_then(Value::as_object_mut) {
+            for val in tiers.values_mut() {
+                if val.as_str() == Some(old_public) {
+                    *val = Value::String(new_public.to_owned());
+                }
+            }
+        }
+        if let Some(mm) = cc.get_mut("modelMap").and_then(Value::as_object_mut) {
+            let entries: Vec<(String, Value)> = mm
+                .iter()
+                .map(|(k, v)| {
+                    let nk = if k == old_public {
+                        new_public.to_owned()
+                    } else {
+                        k.clone()
+                    };
+                    let nv = if v.as_str() == Some(old_public) {
+                        Value::String(new_public.to_owned())
+                    } else {
+                        v.clone()
+                    };
+                    (nk, nv)
+                })
+                .collect();
+            mm.clear();
+            for (k, v) in entries {
+                mm.insert(k, v);
+            }
+        }
+        if let Some(imm) = cc
+            .get_mut("intercept")
+            .and_then(Value::as_object_mut)
+            .and_then(|i| i.get_mut("modelMap"))
+            .and_then(Value::as_object_mut)
+        {
+            for val in imm.values_mut() {
+                if val.as_str() == Some(old_public) {
+                    *val = Value::String(new_public.to_owned());
+                }
+            }
+        }
+    }
+}
+
 fn handle_put_routing_profile(ctx: &Batch2Context, req: &Batch2Request<'_>) -> Response<RespBody> {
     let Ok(body) = parse_json_object(req.body) else {
         return json_response(
@@ -254,6 +342,7 @@ fn handle_put_routing_profile(ctx: &Batch2Context, req: &Batch2Request<'_>) -> R
                 &json!({ "error": { "code": "unknown_profile", "message": format!("unknown routing profile: {id}") } }),
             ));
         }
+        let mut alias_migration: Option<(String, String)> = None;
         if mode == "update"
             && let Some(prev) = cfg
                 .get("routingProfiles")
@@ -283,6 +372,9 @@ fn handle_put_routing_profile(ctx: &Batch2Context, req: &Batch2Request<'_>) -> R
                     &json!({ "error": { "code": "alias_reference_conflict", "message": collision } }),
                 ));
             }
+            if old_pub != new_pub {
+                alias_migration = Some((old_pub, new_pub));
+            }
         }
         let map = cfg
             .entry("routingProfiles")
@@ -293,6 +385,9 @@ fn handle_put_routing_profile(ctx: &Batch2Context, req: &Batch2Request<'_>) -> R
         map.as_object_mut()
             .expect("object")
             .insert(id.clone(), profile_val.clone());
+        if let Some((old_pub, new_pub)) = alias_migration {
+            migrate_profile_model_references(cfg, &old_pub, &new_pub);
+        }
         let dto = profile_dto(cfg, &id, &profile_val);
         let model = dto["model"].clone();
         Ok(json_response(

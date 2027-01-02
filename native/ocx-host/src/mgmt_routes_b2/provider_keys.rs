@@ -4,15 +4,17 @@
 //! and `GET/POST /api/providers/keychain`. Keychain-backed entries report explicit unreadable
 //! reasons (never `501`), and raw provider secrets are always masked.
 
+use std::fmt::Write as _;
+
 use hyper::{Method, Response, StatusCode};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::management::{RespBody, json_response};
 use crate::mgmt_routes_b2::{
     Batch2Context, Batch2Request, is_valid_identifier, map_store_error, parse_json_object,
     query_param,
 };
-use crate::security::generate_uuid_v4;
 use crate::state::unix_now_ms;
 
 pub fn handle_provider_key_routes(
@@ -65,6 +67,19 @@ fn is_env_reference(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+fn deterministic_key_id(key: &str) -> String {
+    let digest = Sha256::digest(key.as_bytes());
+    let mut out = String::with_capacity(8);
+    for b in &digest[..4] {
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn is_keychain_marker(k: &str) -> bool {
+    k.starts_with("keychain:") || k.starts_with("gcp-sa:")
+}
+
 fn provider_store_kind(prov: &Map<String, Value>) -> &'static str {
     let mut keys: Vec<&str> = Vec::new();
     if let Some(k) = prov
@@ -88,17 +103,13 @@ fn provider_store_kind(prov: &Map<String, Value>) -> &'static str {
     if keys.is_empty() {
         return "none";
     }
-    let has_kc = keys.iter().any(|k| k.starts_with("keychain:"));
-    let has_env = keys.iter().any(|k| is_env_reference(k));
-    let has_plain = keys
-        .iter()
-        .any(|k| !k.starts_with("keychain:") && !is_env_reference(k));
-    match (has_kc, has_env, has_plain) {
-        (true, false, false) => "keychain",
-        (false, true, false) => "env",
-        (false, false, true) => "plaintext",
-        _ => "mixed",
+    if keys.iter().all(|k| is_keychain_marker(k)) {
+        return "keychain";
     }
+    if keys.iter().all(|k| is_env_reference(k)) {
+        return "env";
+    }
+    "file"
 }
 
 fn handle_get_provider_keys(ctx: &Batch2Context, req: &Batch2Request<'_>) -> Response<RespBody> {
@@ -204,13 +215,19 @@ fn handle_post_provider_keys(ctx: &Batch2Context, req: &Batch2Request<'_>) -> Re
             &json!({ "error": "key is required" }),
         );
     }
+    if key.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return json_response(
+            StatusCode::BAD_REQUEST,
+            &json!({ "error": "key must not contain control characters or line breaks" }),
+        );
+    }
     let label = body
         .get("label")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
-    let new_id = generate_uuid_v4().unwrap_or_else(|_| format!("key-{}", unix_now_ms()));
+    let new_id = deterministic_key_id(&key);
 
     match ctx.store.mutate_config(|cfg| {
         let Some(prov) = cfg
@@ -224,17 +241,54 @@ fn handle_post_provider_keys(ctx: &Batch2Context, req: &Batch2Request<'_>) -> Re
                 &json!({ "error": "unknown provider" }),
             ));
         };
+        if matches!(
+            prov.get("authMode").and_then(Value::as_str),
+            Some("oauth" | "forward")
+        ) {
+            return Err(json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({ "error": "provider authMode does not accept API keys" }),
+            ));
+        }
+        let legacy_key = prov
+            .get("apiKey")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         let pool = prov
             .entry("apiKeyPool")
             .or_insert_with(|| Value::Array(Vec::new()));
         if !pool.is_array() {
             *pool = Value::Array(Vec::new());
         }
-        let mut row = json!({ "id": new_id, "key": key, "addedAt": unix_now_ms() });
-        if let Some(lbl) = &label {
-            row["label"] = Value::String(lbl.clone());
+        let arr = pool.as_array_mut().expect("array");
+        // Seed legacy single `apiKey` into the pool before appending so it is never lost.
+        if arr.is_empty()
+            && let Some(prev) = legacy_key
+            && prev != key
+        {
+            arr.push(json!({
+                "id": deterministic_key_id(&prev),
+                "key": prev,
+                "addedAt": unix_now_ms(),
+            }));
         }
-        pool.as_array_mut().expect("array").push(row);
+        if let Some(existing) = arr
+            .iter_mut()
+            .find(|item| item.get("id").and_then(Value::as_str) == Some(new_id.as_str()))
+            .and_then(Value::as_object_mut)
+        {
+            if let Some(lbl) = &label {
+                existing.insert("label".to_owned(), Value::String(lbl.clone()));
+            }
+        } else {
+            let mut row = json!({ "id": new_id, "key": key, "addedAt": unix_now_ms() });
+            if let Some(lbl) = &label {
+                row["label"] = Value::String(lbl.clone());
+            }
+            arr.push(row);
+        }
         prov.insert("activeApiKeyId".to_owned(), Value::String(new_id.clone()));
         prov.insert("apiKey".to_owned(), Value::String(key.clone()));
         Ok(json_response(
@@ -590,13 +644,31 @@ fn handle_post_provider_keychain(
             }),
         );
     }
-    json_response(
-        StatusCode::OK,
-        &json!({
-            "ok": true,
-            "name": name,
-            "action": action,
-            "store": provider_store_kind(prov),
-        }),
-    )
+    let Some(handler) = &ctx.keychain_action else {
+        return json_response(
+            StatusCode::CONFLICT,
+            &json!({
+                "ok": false,
+                "name": name,
+                "store": provider_store_kind(prov),
+                "error": ctx.keychain_unavailable_reason,
+                "code": "keychain_unreadable",
+                "keychainUnavailableReason": ctx.keychain_unavailable_reason,
+            }),
+        );
+    };
+    match handler(&name, action) {
+        Ok(mut result) => {
+            if let Some(obj) = result.as_object_mut() {
+                obj.insert("name".to_owned(), Value::String(name.clone()));
+                obj.entry("store".to_owned())
+                    .or_insert_with(|| Value::String(provider_store_kind(prov).to_owned()));
+            }
+            json_response(StatusCode::OK, &result)
+        }
+        Err((status_code, msg)) => {
+            let st = StatusCode::from_u16(status_code).unwrap_or(StatusCode::CONFLICT);
+            json_response(st, &json!({ "error": msg }))
+        }
+    }
 }

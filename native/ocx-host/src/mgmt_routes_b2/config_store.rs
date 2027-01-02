@@ -14,12 +14,16 @@ use serde_json::{Map, Value};
 use crate::security::generate_csprng_hex_token;
 
 const MAX_CONFIG_FILE_BYTES: u64 = 16 * 1024 * 1024;
-/// Highest `configVersion` supported by this host build; higher versions refuse writes (`409`).
-pub const SUPPORTED_CONFIG_VERSION: u64 = 1;
+/// Highest `openaiProviderTierVersion` supported (`src/types/wire.ts`, `src/config/newer-version.ts`).
+pub const SUPPORTED_OPENAI_PROVIDER_TIER_VERSION: u64 = 2;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum StoreError {
-    NewerConfigVersion { found: u64, supported: u64 },
+    NewerConfigVersion {
+        field: &'static str,
+        found: f64,
+        supported: u64,
+    },
     Unavailable(String),
     Busy(String),
     Io(String),
@@ -28,8 +32,12 @@ pub enum StoreError {
 impl StoreError {
     pub fn message(&self) -> String {
         match self {
-            Self::NewerConfigVersion { found, supported } => format!(
-                "config.json uses newer configVersion {found} (supported up to {supported}); upgrade ocx before saving"
+            Self::NewerConfigVersion {
+                field,
+                found,
+                supported,
+            } => format!(
+                "config.json was written by newer version: {field} is {found}, and this OpenCodex supports up to {supported}. The file was not changed. Update OpenCodex to use it."
             ),
             Self::Unavailable(msg) | Self::Busy(msg) | Self::Io(msg) => msg.clone(),
         }
@@ -141,12 +149,16 @@ impl RawConfigStore {
 }
 
 fn check_newer_config_version(root: &Map<String, Value>) -> Result<(), StoreError> {
-    if let Some(ver) = root.get("configVersion").and_then(Value::as_u64)
-        && ver > SUPPORTED_CONFIG_VERSION
+    if let Some(found) = root
+        .get("openaiProviderTierVersion")
+        .and_then(Value::as_f64)
+        && found.is_finite()
+        && found > SUPPORTED_OPENAI_PROVIDER_TIER_VERSION as f64
     {
         return Err(StoreError::NewerConfigVersion {
-            found: ver,
-            supported: SUPPORTED_CONFIG_VERSION,
+            field: "openaiProviderTierVersion",
+            found,
+            supported: SUPPORTED_OPENAI_PROVIDER_TIER_VERSION,
         });
     }
     Ok(())

@@ -212,23 +212,51 @@ fn handle_put_combo(ctx: &Batch2Context, req: &Batch2Request<'_>) -> Response<Re
             &json!({ "error": "combo.strategy must be failover, round-robin, random, least-used, reset-window, or jev" }),
         );
     }
-    let rename_from = body
-        .get("renameFrom")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && *s != id)
-        .map(str::to_owned);
-    let source_id = rename_from.clone().unwrap_or_else(|| id.clone());
+    if let Some(v) = body.get("ifRevision")
+        && !v.is_string()
+    {
+        return json_response(
+            StatusCode::BAD_REQUEST,
+            &json!({ "error": "ifRevision must be a string" }),
+        );
+    }
+    if let Some(v) = body.get("ifAbsent")
+        && v.as_bool() != Some(true)
+    {
+        return json_response(
+            StatusCode::BAD_REQUEST,
+            &json!({ "error": "ifAbsent must be true when present" }),
+        );
+    }
+    let if_absent = body.get("ifAbsent").and_then(Value::as_bool) == Some(true);
     let if_revision = body
         .get("ifRevision")
         .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
         .map(str::to_owned);
-    let if_absent = body
-        .get("ifAbsent")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let rename_from = if let Some(raw_rf) = body.get("renameFrom") {
+        let Some(rf) = raw_rf.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({ "error": "renameFrom must be a non-empty string" }),
+            );
+        };
+        if rf == id {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({ "error": "renameFrom must differ from id" }),
+            );
+        }
+        Some(rf.to_owned())
+    } else {
+        None
+    };
+    if if_absent && (if_revision.is_some() || rename_from.is_some()) {
+        return json_response(
+            StatusCode::BAD_REQUEST,
+            &json!({ "error": "ifAbsent cannot be combined with ifRevision or renameFrom" }),
+        );
+    }
+    let source_id = rename_from.clone().unwrap_or_else(|| id.clone());
 
     match ctx.store.mutate_config(|cfg| {
         if ctx.combo_write_expired(query_param(req.query, "fence").as_deref()) {
@@ -247,6 +275,15 @@ fn handle_put_combo(ctx: &Batch2Context, req: &Batch2Request<'_>) -> Response<Re
             *combos = Value::Object(Map::new());
         }
         let combos_map = combos.as_object_mut().expect("object");
+        if let Some(old_id) = &rename_from
+            && !combos_map.contains_key(old_id)
+            && if_revision.is_none()
+        {
+            return Err(json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({ "error": format!("combo \"{old_id}\" does not exist") }),
+            ));
+        }
         let existing_source = combos_map.get(&source_id);
         if if_absent && combos_map.contains_key(&id) {
             return Err(revision_conflict_response(combos_map, &id));
@@ -259,6 +296,11 @@ fn handle_put_combo(ctx: &Batch2Context, req: &Batch2Request<'_>) -> Response<Re
             if rename_from.is_some() && combos_map.contains_key(&id) {
                 return Err(revision_conflict_response(combos_map, &id));
             }
+        } else if rename_from.is_some() && combos_map.contains_key(&id) {
+            return Err(json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({ "error": format!("combo \"{id}\" already exists") }),
+            ));
         }
         if let Some(old_id) = &rename_from {
             combos_map.remove(old_id);
@@ -302,14 +344,30 @@ fn handle_delete_combo(ctx: &Batch2Context, req: &Batch2Request<'_>) -> Response
         );
     }
     let if_revision = query_param(req.query, "ifRevision");
+    let sent_fence = query_param(req.query, "fence");
     match ctx.store.mutate_config(|cfg| {
+        if ctx.combo_write_expired(sent_fence.as_deref()) {
+            return Err(json_response(
+                StatusCode::CONFLICT,
+                &json!({
+                    "error": "combos were verified after this write was sent",
+                    "code": "combo_write_expired",
+                }),
+            ));
+        }
         let Some(combos_map) = cfg.get_mut("combos").and_then(Value::as_object_mut) else {
             return Err(json_response(StatusCode::NOT_FOUND, &json!({ "error": "unknown combo" })));
         };
-        if !combos_map.contains_key(&id) {
+        let Some(target_combo) = combos_map.get(&id) else {
             return Err(json_response(StatusCode::NOT_FOUND, &json!({ "error": "unknown combo" })));
-        }
+        };
         let target_selector = format!("combo/{id}");
+        let target_alias = target_combo
+            .get("alias")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         let mut dependents: Vec<String> = combos_map
             .iter()
             .filter_map(|(other_id, combo)| {
@@ -317,7 +375,10 @@ fn handle_delete_combo(ctx: &Batch2Context, req: &Batch2Request<'_>) -> Response
                     return None;
                 }
                 let dm = combo.get("decisionModel").and_then(Value::as_str)?.trim();
-                (dm == id || dm == target_selector).then(|| other_id.clone())
+                let matches_target = dm == id
+                    || dm == target_selector
+                    || target_alias.as_deref() == Some(dm);
+                matches_target.then(|| other_id.clone())
             })
             .collect();
         dependents.sort();

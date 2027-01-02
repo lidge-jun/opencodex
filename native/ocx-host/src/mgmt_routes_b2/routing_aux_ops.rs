@@ -11,11 +11,14 @@ use crate::mgmt_routes_b2::{
 };
 
 const FEATURE_SAFETY_IDS: &[&str] = &[
+    "parked-mcp",
+    "acp-pool",
+    "wasm-core",
+    "codex-app-server",
+    "claude-cli-sdk",
+    "grok-acp",
+    "link-ws",
     "client-writers",
-    "catalog-convergence",
-    "auto-update",
-    "advisor",
-    "compatibility-lab",
 ];
 const DEFAULT_PROVIDER_CONTEXT_CAP: u64 = 200_000;
 
@@ -298,14 +301,13 @@ fn workflow_budget_view(cfg: &Map<String, Value>) -> Value {
         "maxConcurrentChildren": wb.and_then(|m| m.get("maxConcurrentChildren")).and_then(Value::as_i64).unwrap_or(8),
         "maxPhysicalSends": wb.and_then(|m| m.get("maxPhysicalSends")).and_then(Value::as_i64).unwrap_or(120),
         "maxDistinctChildren": wb.and_then(|m| m.get("maxDistinctChildren")).and_then(Value::as_i64).unwrap_or(32),
-        "interactiveReserve": wb.and_then(|m| m.get("interactiveReserve")).and_then(Value::as_i64).unwrap_or(2),
+        "interactiveReserve": 2,
         "windowMs": 60_000,
         "defaults": { "maxConcurrentChildren": 8, "maxPhysicalSends": 120, "maxDistinctChildren": 32 },
         "bounds": {
-            "maxConcurrentChildren": { "min": 1, "max": 64 },
+            "maxConcurrentChildren": { "min": 2, "max": 64 },
             "maxPhysicalSends": { "min": 1, "max": 10000 },
-            "maxDistinctChildren": { "min": 1, "max": 256 },
-            "interactiveReserve": { "min": 0, "max": 32 },
+            "maxDistinctChildren": { "min": 1, "max": 1024 },
         },
     })
 }
@@ -333,10 +335,9 @@ fn handle_put_workflow_budget(ctx: &Batch2Context, req: &Batch2Request<'_>) -> R
         };
         for (k, v) in obj {
             let valid = match k.as_str() {
-                "maxConcurrentChildren" => v.as_i64().is_some_and(|n| (1..=64).contains(&n)),
+                "maxConcurrentChildren" => v.as_i64().is_some_and(|n| (2..=64).contains(&n)),
                 "maxPhysicalSends" => v.as_i64().is_some_and(|n| (1..=10_000).contains(&n)),
-                "maxDistinctChildren" => v.as_i64().is_some_and(|n| (1..=256).contains(&n)),
-                "interactiveReserve" => v.as_i64().is_some_and(|n| (0..=32).contains(&n)),
+                "maxDistinctChildren" => v.as_i64().is_some_and(|n| (1..=1_024).contains(&n)),
                 _ => false,
             };
             if !valid {

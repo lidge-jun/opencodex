@@ -360,13 +360,46 @@ async fn p13_40_combos_routing_profiles_conflicts_partial_and_aux_settings() {
         Method::PUT,
         "/api/feature-safety",
         None,
+        json!({ "feature": "parked-mcp", "disabled": true }),
+        ManagementPrincipal::AdminToken,
+    ))
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(fs_res["disabled"], json!(["parked-mcp"]));
+
+    let (st, _) = read_json(call_b2(
+        &ctx,
+        Method::PUT,
+        "/api/feature-safety",
+        None,
         json!({ "feature": "client-writers", "disabled": true }),
         ManagementPrincipal::AdminToken,
     ))
     .await;
     assert_eq!(st, StatusCode::OK);
     assert!(ctx.is_client_writes_disabled());
-    assert_eq!(fs_res["disabled"], json!(["client-writers"]));
+
+    // workflowBudget rejects maxConcurrentChildren: 1 and interactiveReserve on PUT
+    let (st, _) = read_json(call_b2(
+        &ctx,
+        Method::PUT,
+        "/api/workflow-budget/settings",
+        None,
+        json!({ "maxConcurrentChildren": 1 }),
+        ManagementPrincipal::AdminToken,
+    ))
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = read_json(call_b2(
+        &ctx,
+        Method::PUT,
+        "/api/workflow-budget/settings",
+        None,
+        json!({ "interactiveReserve": 4 }),
+        ManagementPrincipal::AdminToken,
+    ))
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
 
     let (st, wb) = read_json(call_b2(
         &ctx,
@@ -397,9 +430,9 @@ async fn p13_40_combos_routing_profiles_conflicts_partial_and_aux_settings() {
         serde_json::from_slice(&fs::read(home.join("config.json")).unwrap()).unwrap();
     assert_eq!(persisted["unknownTsFieldPreserved"]["keep"], 42);
 
-    // Newer configVersion refuses writes with 409
+    // Newer openaiProviderTierVersion refuses writes with 409 CONFIG_NEWER_VERSION (incl. fallback)
     let mut bumped = persisted.as_object().unwrap().clone();
-    bumped.insert("configVersion".to_owned(), json!(99));
+    bumped.insert("openaiProviderTierVersion".to_owned(), json!(3));
     fs::write(
         home.join("config.json"),
         serde_json::to_vec_pretty(&bumped).unwrap(),
@@ -415,7 +448,19 @@ async fn p13_40_combos_routing_profiles_conflicts_partial_and_aux_settings() {
     ))
     .await;
     assert_eq!(st, StatusCode::CONFLICT);
-    assert_eq!(newer["code"], "config_newer_version");
+    assert_eq!(newer["code"], "CONFIG_NEWER_VERSION");
+
+    let (st, newer_fb) = read_json(call_b2(
+        &ctx,
+        Method::PUT,
+        "/api/fallback",
+        None,
+        json!({ "scope": "global", "setting": "model", "value": true }),
+        ManagementPrincipal::AdminToken,
+    ))
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(newer_fb["code"], "CONFIG_NEWER_VERSION");
 
     let _ = fs::remove_dir_all(&home);
 }

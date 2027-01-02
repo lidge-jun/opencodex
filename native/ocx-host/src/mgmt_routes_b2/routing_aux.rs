@@ -173,6 +173,10 @@ fn handle_put_fallback(ctx: &Batch2Context, req: &Batch2Request<'_>) -> Response
         Ok(fallback_view(cfg))
     }) {
         Ok(Ok(resp)) | Ok(Err(resp)) => resp,
+        Err(err @ crate::mgmt_routes_b2::config_store::StoreError::NewerConfigVersion { .. })
+        | Err(err @ crate::mgmt_routes_b2::config_store::StoreError::Busy(_)) => {
+            map_store_error(&err)
+        }
         Err(err) => json_response(
             StatusCode::CONFLICT,
             &json!({

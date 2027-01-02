@@ -3,7 +3,8 @@
 //! (`src/server/gui-static.ts`, `src/server/gui-freshness.ts`).
 
 use std::collections::HashSet;
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -19,7 +20,36 @@ use crate::management::{RespBody, VERSION, full_bytes_body, json_response};
 
 pub const DESKTOP_PRODUCT_NAME: &str = "OpenCodex";
 const MAX_STATIC_FILE_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_VERSION_MARKER_BYTES: u64 = 16 * 1024;
 const DEFAULT_MAX_FRESHNESS_ENTRIES: usize = 20_000;
+
+/// Symlink-safe, TOCTOU-checked (`dev`/`ino` on Unix), bounded file read.
+fn read_bounded_regular_file(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() || meta.len() > max_bytes {
+        return None;
+    }
+    let file = File::open(path).ok()?;
+    let fd_meta = file.metadata().ok()?;
+    if !fd_meta.file_type().is_file() || fd_meta.len() > max_bytes {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if fd_meta.dev() != meta.dev() || fd_meta.ino() != meta.ino() {
+            return None;
+        }
+    }
+    let mut raw = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut raw)
+        .ok()?;
+    if raw.len() as u64 > max_bytes {
+        return None;
+    }
+    Some(raw)
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct GuiServeOptions<'a> {
@@ -276,11 +306,8 @@ fn build_html_response(
     gui_dist: &Path,
     opts: &GuiServeOptions<'_>,
 ) -> Option<Response<RespBody>> {
-    let meta = fs::metadata(index_or_html_path).ok()?;
-    if !meta.is_file() || meta.len() > MAX_STATIC_FILE_BYTES {
-        return None;
-    }
-    let mut html = fs::read_to_string(index_or_html_path).ok()?;
+    let raw = read_bounded_regular_file(index_or_html_path, MAX_STATIC_FILE_BYTES)?;
+    let mut html = String::from_utf8(raw).ok()?;
     let mut bootstrap = String::new();
     if let Some(role) = opts.runtime_role {
         bootstrap.push_str(&format!(
@@ -408,7 +435,7 @@ pub fn serve_gui_file(
     } else {
         "no-cache"
     };
-    let bytes = fs::read(&file_path).ok()?;
+    let bytes = read_bounded_regular_file(&file_path, MAX_STATIC_FILE_BYTES)?;
     let mut resp = Response::builder()
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, mime_type_for_extension(ext))
@@ -516,38 +543,50 @@ pub fn stale_gui_bundle_lines(freshness: &GuiBundleFreshness) -> Vec<&'static st
     ]
 }
 
-/// Read the GUI bundle's build version marker (`.build-version`, `build-version.json`,
-/// or `<meta name="opencodex-gui-build-version" content="...">` inside `index.html`).
-pub fn read_gui_bundle_build_version(gui_dist: &Path) -> Option<String> {
-    let marker = gui_dist.join(".build-version");
-    if let Ok(raw) = fs::read_to_string(&marker) {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() {
-            return Some(trimmed.to_owned());
-        }
+fn sanitize_build_version(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 128
+        || !trimmed.bytes().all(|b| (0x21..=0x7e).contains(&b))
+    {
+        return None;
     }
-    let json_marker = gui_dist.join("build-version.json");
-    if let Ok(raw) = fs::read_to_string(&json_marker)
-        && let Ok(val) = serde_json::from_str::<Value>(&raw)
+    Some(trimmed.to_owned())
+}
+
+/// Read the GUI bundle's build version marker (`.build-version`, `build-version.json`,
+/// or `<meta name="opencodex-gui-build-version" content="...">` inside `index.html`),
+/// strictly contained inside `gui_dist` via symlink-safe bounded reads.
+pub fn read_gui_bundle_build_version(gui_dist: &Path) -> Option<String> {
+    if let Some(marker) = resolve_gui_file_path(gui_dist, "/.build-version")
+        && let Some(bytes) = read_bounded_regular_file(&marker, MAX_VERSION_MARKER_BYTES)
+        && let Ok(raw) = String::from_utf8(bytes)
+        && let Some(ver) = sanitize_build_version(&raw)
+    {
+        return Some(ver);
+    }
+    if let Some(json_marker) = resolve_gui_file_path(gui_dist, "/build-version.json")
+        && let Some(bytes) = read_bounded_regular_file(&json_marker, MAX_VERSION_MARKER_BYTES)
+        && let Ok(val) = serde_json::from_slice::<Value>(&bytes)
         && let Some(ver) = val
             .get("version")
             .or_else(|| val.get("buildVersion"))
             .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .and_then(sanitize_build_version)
     {
-        return Some(ver.to_owned());
+        return Some(ver);
     }
-    let index = gui_dist.join("index.html");
-    if let Ok(html) = fs::read_to_string(&index) {
+    if let Some(index) = resolve_gui_file_path(gui_dist, "/index.html")
+        && let Some(bytes) = read_bounded_regular_file(&index, MAX_STATIC_FILE_BYTES)
+        && let Ok(html) = String::from_utf8(bytes)
+    {
         let needle = r#"name="opencodex-gui-build-version" content=""#;
         if let Some(pos) = html.find(needle) {
             let rest = &html[pos + needle.len()..];
-            if let Some(end) = rest.find('"') {
-                let ver = rest[..end].trim();
-                if !ver.is_empty() {
-                    return Some(ver.to_owned());
-                }
+            if let Some(end) = rest.find('"')
+                && let Some(ver) = sanitize_build_version(&rest[..end])
+            {
+                return Some(ver);
             }
         }
     }

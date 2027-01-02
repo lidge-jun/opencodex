@@ -74,6 +74,67 @@ fn format_iso_utc_ms(epoch_ms: i64) -> String {
     format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
 }
 
+/// Parse an ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SS[.fff](Z|+HH:MM|-HH:MM)`) into UTC epoch ms.
+fn parse_iso_utc_ms(raw: &str) -> Option<i64> {
+    let (date_part, rest) = raw.split_once('T')?;
+    let mut d_it = date_part.split('-');
+    let year: i64 = d_it.next()?.parse().ok()?;
+    let month: u32 = d_it.next()?.parse().ok()?;
+    let day: u32 = d_it.next()?.parse().ok()?;
+    if d_it.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let (time_part, offset_secs) = if let Some(t) = rest.strip_suffix('Z') {
+        (t, 0i64)
+    } else if let Some(pos) = rest.rfind(['+', '-']) {
+        let (t, tz) = rest.split_at(pos);
+        let sign = if tz.starts_with('-') { -1i64 } else { 1i64 };
+        let (oh, om) = tz[1..].split_once(':')?;
+        let hrs: i64 = oh.parse().ok()?;
+        let mins: i64 = om.parse().ok()?;
+        if hrs > 23 || mins > 59 {
+            return None;
+        }
+        (t, sign * (hrs * 3600 + mins * 60))
+    } else {
+        return None;
+    };
+    let (hms, ms) = match time_part.split_once('.') {
+        Some((hms, frac)) => {
+            if frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let padded = format!("{frac:0<3}");
+            let ms: i64 = padded[..3].parse().ok()?;
+            (hms, ms)
+        }
+        None => (time_part, 0),
+    };
+    let mut t_it = hms.split(':');
+    let hour: i64 = t_it.next()?.parse().ok()?;
+    let minute: i64 = t_it.next()?.parse().ok()?;
+    let second: i64 = t_it.next()?.parse().ok()?;
+    if t_it.next().is_some() || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = (y - era * 400) as u64;
+    let mp = if month > 2 { month - 3 } else { month + 9 } as u64;
+    let doy = (153 * mp + 2) / 5 + u64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe as i64 - 719_468;
+    let secs = days * 86_400 + hour * 3600 + minute * 60 + second - offset_secs;
+    secs.checked_mul(1000)?.checked_add(ms)
+}
+
+fn pending_rotation_expires_ms(pending: &Map<String, Value>) -> Option<i64> {
+    pending
+        .get("expiresAt")
+        .and_then(Value::as_str)
+        .and_then(parse_iso_utc_ms)
+}
+
 fn validate_key_name(raw: Option<&Value>, required: bool) -> Result<String, &'static str> {
     let Some(val) = raw else {
         return if required {
@@ -103,6 +164,29 @@ fn validate_key_name(raw: Option<&Value>, required: bool) -> Result<String, &'st
         return Err("name too long");
     }
     Ok(trimmed.to_owned())
+}
+
+fn validate_allowed_models(raw: &Value) -> Result<Vec<String>, &'static str> {
+    let Some(arr) = raw.as_array() else {
+        return Err("allowedModels must be an array of non-empty model strings");
+    };
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let Some(s) = item.as_str() else {
+            return Err("allowedModels must contain only non-empty strings");
+        };
+        if s.bytes().any(|b| b < 0x20 || b == 0x7f) {
+            return Err("allowedModels entries must not contain control characters");
+        }
+        let trimmed = s.trim();
+        if trimmed.is_empty() || trimmed.chars().count() > 256 {
+            return Err(
+                "allowedModels entries must be non-empty strings of at most 256 characters",
+            );
+        }
+        out.push(trimmed.to_owned());
+    }
+    Ok(out)
 }
 
 fn data_key_prefix(raw_key: &str) -> String {
@@ -201,13 +285,11 @@ fn handle_post_keys(ctx: &Batch2Context, req: &Batch2Request<'_>) -> Response<Re
         entry.insert("disabled".to_owned(), Value::Bool(true));
     }
     if let Some(models) = body.get("allowedModels") {
-        if !models.is_array() {
-            return json_response(
-                StatusCode::BAD_REQUEST,
-                &json!({ "error": "allowedModels must be an array" }),
-            );
-        }
-        entry.insert("allowedModels".to_owned(), models.clone());
+        let validated = match validate_allowed_models(models) {
+            Ok(v) => v,
+            Err(msg) => return json_response(StatusCode::BAD_REQUEST, &json!({ "error": msg })),
+        };
+        entry.insert("allowedModels".to_owned(), json!(validated));
     }
 
     let entry_val = Value::Object(entry);
@@ -254,16 +336,20 @@ fn handle_patch_keys(ctx: &Batch2Context, req: &Batch2Request<'_>) -> Response<R
         );
     }
     let has_models = body.contains_key("allowedModels");
-    if has_models
-        && !body
-            .get("allowedModels")
-            .is_some_and(|v| v.is_array() || v.is_null())
-    {
-        return json_response(
-            StatusCode::BAD_REQUEST,
-            &json!({ "error": "allowedModels must be an array or null" }),
-        );
-    }
+    let validated_models: Option<Option<Vec<String>>> = if has_models {
+        match body.get("allowedModels") {
+            Some(Value::Null) => Some(None),
+            Some(v) => match validate_allowed_models(v) {
+                Ok(list) => Some(Some(list)),
+                Err(msg) => {
+                    return json_response(StatusCode::BAD_REQUEST, &json!({ "error": msg }));
+                }
+            },
+            None => None,
+        }
+    } else {
+        None
+    };
     if !renaming && !has_disabled && !has_models {
         return json_response(
             StatusCode::BAD_REQUEST,
@@ -296,11 +382,14 @@ fn handle_patch_keys(ctx: &Batch2Context, req: &Batch2Request<'_>) -> Response<R
                 entry.remove("disabled");
             }
         }
-        if let Some(m) = body.get("allowedModels") {
-            if m.is_null() {
-                entry.remove("allowedModels");
-            } else {
-                entry.insert("allowedModels".to_owned(), m.clone());
+        if let Some(m) = &validated_models {
+            match m {
+                None => {
+                    entry.remove("allowedModels");
+                }
+                Some(list) => {
+                    entry.insert("allowedModels".to_owned(), json!(list));
+                }
             }
         }
         let mut out = json!({
@@ -451,10 +540,7 @@ fn handle_post_keys_rotate(ctx: &Batch2Context, req: &Batch2Request<'_>) -> Resp
             ));
         };
         if let Some(pending) = entry.get("pendingRotation").and_then(Value::as_object)
-            && pending
-                .get("expiresAtMs")
-                .and_then(Value::as_i64)
-                .is_none_or(|exp| exp > now_ms)
+            && pending_rotation_expires_ms(pending).is_some_and(|exp| exp > now_ms)
         {
             return Err(json_response(
                 StatusCode::CONFLICT,
@@ -468,7 +554,6 @@ fn handle_post_keys_rotate(ctx: &Batch2Context, req: &Batch2Request<'_>) -> Resp
                 "key": new_key,
                 "createdAt": created_at,
                 "expiresAt": expires_at,
-                "expiresAtMs": now_ms + API_KEY_ROTATION_TTL_MS,
             }),
         );
         let name = entry
@@ -539,13 +624,10 @@ fn handle_post_keys_rotate_commit(
                 &json!({ "error": "key rotation not found" }),
             ));
         };
-        if pending
-            .get("expiresAtMs")
-            .and_then(Value::as_i64)
-            .is_some_and(|exp| exp <= now_ms)
-        {
+        if pending_rotation_expires_ms(&pending).is_none_or(|exp| exp <= now_ms) {
             entry.remove("pendingRotation");
-            return Err(json_response(
+            // Persist expired rotation cleanup, matching TS commitApiKeyRotation().
+            return Ok(json_response(
                 StatusCode::CONFLICT,
                 &json!({ "error": "rotation expired" }),
             ));

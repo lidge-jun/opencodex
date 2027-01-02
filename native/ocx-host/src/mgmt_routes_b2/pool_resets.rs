@@ -235,7 +235,58 @@ fn handle_put_pool_settings(ctx: &Batch2Context, req: &Batch2Request<'_>) -> Res
                     prov.insert("cacheAffinity".to_owned(), aff.clone());
                 }
             }
-            _ => {
+            "anthropic" => {
+                if let Some(en) = body.get("enabled")
+                    && !en.is_boolean()
+                {
+                    return Err(json_response(
+                        StatusCode::BAD_REQUEST,
+                        &json!({ "error": "enabled must be a boolean" }),
+                    ));
+                }
+                if let Some(nm) = body.get("nativeMessages")
+                    && !nm.is_boolean()
+                {
+                    return Err(json_response(
+                        StatusCode::BAD_REQUEST,
+                        &json!({ "error": "nativeMessages must be a boolean" }),
+                    ));
+                }
+                if let Some(s) = body.get("strategy")
+                    && !matches!(
+                        s.as_str(),
+                        Some("quota" | "round-robin" | "fill-first" | "reset-near-weighted")
+                    )
+                {
+                    return Err(json_response(
+                        StatusCode::BAD_REQUEST,
+                        &json!({ "error": "strategy must be one of: quota, round-robin, fill-first, reset-near-weighted" }),
+                    ));
+                }
+                if let Some(v) = body.get("stickyLimit")
+                    && !v.as_i64().is_some_and(|x| (1..=100).contains(&x))
+                {
+                    return Err(json_response(
+                        StatusCode::BAD_REQUEST,
+                        &json!({ "error": "stickyLimit must be an integer 1-100" }),
+                    ));
+                }
+                if let Some(v) = body.get("autoSwitchThreshold")
+                    && !v.as_i64().is_some_and(|x| (0..=100).contains(&x))
+                {
+                    return Err(json_response(
+                        StatusCode::BAD_REQUEST,
+                        &json!({ "error": "autoSwitchThreshold must be an integer 0-100" }),
+                    ));
+                }
+                if let Some(qw) = body.get("quotaWindow")
+                    && !matches!(qw.as_str(), Some("five-hour" | "weekly" | "max-utilization"))
+                {
+                    return Err(json_response(
+                        StatusCode::BAD_REQUEST,
+                        &json!({ "error": "quotaWindow must be one of: five-hour, weekly, max-utilization" }),
+                    ));
+                }
                 let pool = cfg
                     .entry("anthropicAccountPool")
                     .or_insert_with(|| Value::Object(Map::new()));
@@ -254,6 +305,92 @@ fn handle_put_pool_settings(ctx: &Batch2Context, req: &Batch2Request<'_>) -> Res
                     if let Some(val) = body.get(key) {
                         map.insert(key.to_owned(), val.clone());
                     }
+                }
+            }
+            _ => {
+                if let Some(en) = body.get("enabled")
+                    && !en.is_boolean()
+                {
+                    return Err(json_response(
+                        StatusCode::BAD_REQUEST,
+                        &json!({ "error": "enabled must be a boolean" }),
+                    ));
+                }
+                if let Some(s) = body.get("strategy")
+                    && !s.is_null()
+                    && !matches!(
+                        s.as_str(),
+                        Some("quota" | "round-robin" | "fill-first" | "reset-first" | "sticky-cache")
+                            | Some("least-loaded") if provider == "kiro"
+                    )
+                {
+                    return Err(json_response(
+                        StatusCode::BAD_REQUEST,
+                        &json!({ "error": "invalid generic OAuth pool strategy" }),
+                    ));
+                }
+                if let Some(v) = body.get("stickyLimit")
+                    && !v.is_null()
+                    && !v.as_i64().is_some_and(|x| (1..=100).contains(&x))
+                {
+                    return Err(json_response(
+                        StatusCode::BAD_REQUEST,
+                        &json!({ "error": "stickyLimit must be an integer 1-100" }),
+                    ));
+                }
+                if let Some(v) = body.get("autoSwitchThreshold")
+                    && !v.is_null()
+                    && !v.as_i64().is_some_and(|x| (0..=100).contains(&x))
+                {
+                    return Err(json_response(
+                        StatusCode::BAD_REQUEST,
+                        &json!({ "error": "autoSwitchThreshold must be an integer 0-100" }),
+                    ));
+                }
+                if let Some(cap) = body.get("maxConcurrentPerAccount") {
+                    if provider != "kiro" {
+                        return Err(json_response(
+                            StatusCode::BAD_REQUEST,
+                            &json!({ "error": "maxConcurrentPerAccount is only supported for Kiro OAuth" }),
+                        ));
+                    }
+                    if !cap.is_null() && !cap.as_i64().is_some_and(|x| (1..=100).contains(&x)) {
+                        return Err(json_response(
+                            StatusCode::BAD_REQUEST,
+                            &json!({ "error": "maxConcurrentPerAccount must be an integer 1-100 or null" }),
+                        ));
+                    }
+                }
+                let prov = cfg
+                    .get_mut("providers")
+                    .and_then(Value::as_object_mut)
+                    .and_then(|m| m.get_mut(&provider))
+                    .and_then(Value::as_object_mut)
+                    .expect("provider exists");
+                let fail = prov
+                    .entry("oauthAccountFailover")
+                    .or_insert_with(|| Value::Object(Map::new()));
+                if !fail.is_object() {
+                    *fail = Value::Object(Map::new());
+                }
+                let map = fail.as_object_mut().expect("object");
+                for key in [
+                    "enabled",
+                    "strategy",
+                    "stickyLimit",
+                    "autoSwitchThreshold",
+                    "maxConcurrentPerAccount",
+                ] {
+                    if let Some(val) = body.get(key) {
+                        if val.is_null() {
+                            map.remove(key);
+                        } else {
+                            map.insert(key.to_owned(), val.clone());
+                        }
+                    }
+                }
+                if map.is_empty() {
+                    prov.remove("oauthAccountFailover");
                 }
             }
         }

@@ -23,9 +23,25 @@ use crate::mgmt_routes_b2::{
 use crate::router::SIBLING_SKIP_MESSAGE;
 
 pub const STOP_CAPABILITIES_SCHEMA: &str = "ocx-stop-capabilities/1";
-pub const SYSTEM_RESTART_EXPECTED_PID_HEADER: &str = "x-opencodex-expected-pid";
+pub const SYSTEM_RESTART_EXPECTED_PID_HEADER: &str = "x-opencodex-restart-expected-pid";
 pub const MEMORY_DRAIN_RESTART_MS: u64 = 60_000;
+pub const DESKTOP_RESTART_EXIT_CODE: i32 = 75;
 pub const FILE_EDITOR_PROTOCOL_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestartRespawnMode {
+    DesktopSupervisor,
+    ServiceSupervisor,
+    DetachedReplacement,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestartPlan {
+    pub drain_timeout_ms: u64,
+    pub exit_code: i32,
+    pub respawn_mode: RestartRespawnMode,
+    pub preserve_client_routing: bool,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServiceRespawnRisk {
@@ -117,7 +133,7 @@ pub type ReceiptCheckFn = Arc<dyn Fn(Option<&str>) -> bool + Send + Sync>;
 pub type ServiceStopFn = Arc<dyn Fn(bool) -> ServiceStopOutcome + Send + Sync>;
 pub type TeardownFn = Arc<dyn Fn() -> SharedTeardownStatus + Send + Sync>;
 pub type ShutdownScheduleFn = Arc<dyn Fn(i32) + Send + Sync>;
-pub type RestartScheduleFn = Arc<dyn Fn(u64) + Send + Sync>;
+pub type RestartScheduleFn = Arc<dyn Fn(&RestartPlan) + Send + Sync>;
 pub type CodexRestartWorkerFn =
     Arc<dyn Fn(&WorkerCodexRestartRequest) -> Result<CodexRestartResult, String> + Send + Sync>;
 pub type CodexAppServerStateFn = Arc<dyn Fn() -> CodexAppServerState + Send + Sync>;
@@ -367,15 +383,12 @@ fn parse_expected_pid(header: Option<&str>) -> Result<Option<u32>, ()> {
     let Some(raw) = header else {
         return Ok(None);
     };
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+    let bytes = raw.as_bytes();
+    if bytes.is_empty() || !matches!(bytes[0], b'1'..=b'9') || !bytes.iter().all(u8::is_ascii_digit)
+    {
         return Err(());
     }
-    let pid = trimmed.parse::<u32>().map_err(|_| ())?;
-    if pid == 0 {
-        return Err(());
-    }
-    Ok(Some(pid))
+    raw.parse::<u32>().map(Some).map_err(|_| ())
 }
 
 fn handle_post_system_restart(ctx: &Batch2Context, req: &Batch2Request<'_>) -> Response<RespBody> {
@@ -458,7 +471,23 @@ fn handle_post_system_restart(ctx: &Batch2Context, req: &Batch2Request<'_>) -> R
         }),
     );
     if !already_draining {
-        (lc.schedule_restart)(drain_timeout_ms);
+        let (exit_code, respawn_mode) = if lc.desktop_supervised {
+            (
+                DESKTOP_RESTART_EXIT_CODE,
+                RestartRespawnMode::DesktopSupervisor,
+            )
+        } else if lc.respawn_risk != ServiceRespawnRisk::None {
+            (1, RestartRespawnMode::ServiceSupervisor)
+        } else {
+            (0, RestartRespawnMode::DetachedReplacement)
+        };
+        let plan = RestartPlan {
+            drain_timeout_ms,
+            exit_code,
+            respawn_mode,
+            preserve_client_routing: lc.connection_role == ClientConnectionRole::ConnectedNonLink,
+        };
+        (lc.schedule_restart)(&plan);
     }
     response
 }
