@@ -163,7 +163,9 @@ function cleanBlockers(raw: readonly EngineBlocker[] | undefined): EngineBlocker
   const out: EngineBlocker[] = [];
   for (const item of raw) {
     if (!item || typeof item !== "object") continue;
-    const kind = item.kind === "version" || item.kind === "home" || item.kind === "provider" ? item.kind : null;
+    const kind = item.kind === "version" || item.kind === "home" || item.kind === "provider" || item.kind === "feature"
+      ? item.kind
+      : null;
     const id = cleanIdent(item.id);
     const message = typeof item.message === "string" && item.message.length <= 200 && isSecretFree(item.message) ? item.message : null;
     if (kind && id && message) out.push({ kind, id, message });
@@ -210,9 +212,10 @@ function collectEngineSection(options: {
       if (diag.source === "fallback") {
         selection = { status: "unavailable", requested: null, engine: null, blockers: [] };
       } else {
+        const configDir = getConfigDir();
         const resolved = options.collectors.readHomeLease
-          ? resolveEngineSelection(diag.config.engine, switchBlocked === HOME_LOCK_UNSUPPORTED)
-          : localEngineSelection(diag.config.engine);
+          ? resolveEngineSelection(diag.config.engine, switchBlocked === HOME_LOCK_UNSUPPORTED, { config: diag.config, configDir })
+          : localEngineSelection(diag.config.engine, configDir, diag.config);
         selection = {
           status: "ok",
           requested: cleanIdent(resolved.requested) ?? "unknown",

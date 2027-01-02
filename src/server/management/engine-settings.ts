@@ -1,38 +1,56 @@
 import { statSync } from "node:fs";
 import { readConfigDiagnostics } from "../../config/diagnostics";
 import { rebaseAdoptedKeys } from "../../config/live-reconcile";
-import { getConfigPath } from "../../config/paths";
+import { getConfigDir, getConfigPath } from "../../config/paths";
 import { mutatePersistedConfig, throwNewerVersionRefusal } from "../../config/persisted-mutation";
 import { clearConfigTopLevelDeletionIntent } from "../../config/rebase-provenance";
+import {
+  evaluateConfigOptionalEngineBlockers,
+  type OptionalEngineBlocker,
+} from "../../runtime/engine-blockers/link-and-optional";
 import { engineRefusal, resolveEngineSelection } from "../../runtime/engine-selection";
 import { homeLeaseSnapshot } from "../../runtime/home-lease";
 import type { OcxConfig } from "../../types";
 import { jsonResponse } from "../auth-cors";
 
-let lastRead: { key: string; requested?: string } | undefined;
+interface PersistedEngineSnapshot {
+  requested?: string;
+  configBlockers: readonly OptionalEngineBlocker[];
+}
+
+let lastRead: { key: string; snapshot: PersistedEngineSnapshot } | undefined;
 
 // A CLI edit can precede the next live-config reconciliation. Polling reads only metadata
 // until the file changes. Never keep the rest of the config in this cache.
-function persistedRequest(): string | undefined | null {
+function persistedEngineSnapshot(): PersistedEngineSnapshot | null {
   const path = getConfigPath();
   try {
     const stat = statSync(path, { bigint: true });
     if (!stat.isFile()) return null;
     const key = JSON.stringify([path, ...[stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].map(String)]);
-    if (lastRead?.key === key) return lastRead.requested;
+    if (lastRead?.key === key) return lastRead.snapshot;
     const { source, config } = readConfigDiagnostics({ passive: true });
     if (source !== "file") return null;
-    lastRead = { key, requested: config.engine };
-    return config.engine;
+    const snapshot: PersistedEngineSnapshot = {
+      requested: config.engine,
+      configBlockers: evaluateConfigOptionalEngineBlockers(config),
+    };
+    lastRead = { key, snapshot };
+    return snapshot;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : null;
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+      ? { requested: undefined, configBlockers: [] }
+      : null;
   }
 }
 
 export function engineDiagnostics(lease: ReturnType<typeof homeLeaseSnapshot>) {
-  const requested = persistedRequest();
-  if (requested === null) return { engineSelectionUnavailable: true };
-  const selection = resolveEngineSelection(requested, !!lease.engineSwitchBlocked);
+  const snapshot = persistedEngineSnapshot();
+  if (snapshot === null) return { engineSelectionUnavailable: true };
+  const selection = resolveEngineSelection(snapshot.requested, !!lease.engineSwitchBlocked, {
+    precomputedConfigBlockers: snapshot.configBlockers,
+    configDir: getConfigDir(),
+  });
   // Keep even pathological hand edits below the signed discovery response budget (256 KiB).
   if (selection.requested.length > 4096) {
     return { engineSelection: { ...selection, requested: selection.requested.slice(0, 4096) + "…", requestedTruncated: true } };
@@ -42,7 +60,14 @@ export function engineDiagnostics(lease: ReturnType<typeof homeLeaseSnapshot>) {
 
 export function checkEngineSetting(body: Record<string, unknown>) {
   if (typeof body.engine !== "string") return jsonResponse({ error: "engine must be a string" }, 400);
-  const selection = resolveEngineSelection(body.engine, !!homeLeaseSnapshot().engineSwitchBlocked);
+  const snapshot = body.engine === "rust" ? persistedEngineSnapshot() : null;
+  const selection = resolveEngineSelection(
+    body.engine,
+    !!homeLeaseSnapshot().engineSwitchBlocked,
+    body.engine === "rust"
+      ? { precomputedConfigBlockers: snapshot?.configBlockers, configDir: getConfigDir() }
+      : undefined,
+  );
   const refusal = engineRefusal(selection);
   if (refusal) return jsonResponse(refusal, 409);
   if (Object.keys(body).length !== 1) return jsonResponse({ error: "Set engine separately from other settings." }, 400);

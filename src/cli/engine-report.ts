@@ -13,7 +13,7 @@ import {
   resolveShutdownTimeoutMs,
   stopExitWaitMs,
 } from "../lib/shutdown-budget";
-import { localEngineSelection } from "../runtime/engine-selection";
+import { localEngineSelection, type EngineBlocker } from "../runtime/engine-selection";
 import { homeLeaseSnapshot } from "../runtime/home-lease";
 import { observeHolder, readHomeLeaseDescriptor } from "../runtime/home-lease-descriptor";
 import { serviceRefusalStateFile } from "../service/start-refusal-pacing.mjs";
@@ -79,7 +79,7 @@ interface EngineReport {
   engineSelection: {
     requested: string;
     engine: "ts";
-    blockers: Array<{ kind: "version" | "home" | "provider"; id: string; message: string }>;
+    blockers: EngineBlocker[];
   };
   state: {
     configSource: string;
@@ -267,7 +267,7 @@ async function collectEngineReport(deps: EngineReportDeps = {}): Promise<EngineR
     const redact = (text: string) => redactDiagnosticText(text, homeRoots, usernames);
     const redactOpt = (text: string | null | undefined) => redactOptionalText(text, homeRoots, usernames);
     const configDiag = (deps.readConfig ?? (() => readConfigDiagnostics({ passive: true })))();
-    const selection = localEngineSelection(configDiag.config.engine, configDir);
+    const selection = localEngineSelection(configDiag.config.engine, configDir, configDiag.config);
     let manifestKind: EngineReport["state"]["manifestKind"] = "unreadable";
     let manifestSchema: number | null = null;
     let writtenBy: { version: string; engine: string } | null = null;

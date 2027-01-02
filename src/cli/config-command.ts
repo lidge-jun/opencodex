@@ -324,11 +324,11 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
     const args = [...argv];
     const wantsJson = takeFlag(args, "--json");
     const source = takeFlag(args, "--source");
-    function refuseEngineChange(requested: unknown, intent: "switch" | "restore"): boolean {
+    function refuseEngineChange(requested: unknown, intent: "switch" | "restore", config?: Partial<OcxConfig>): boolean {
       if (typeof requested !== "string") throw new CliUsageError("engine must be a string");
-      const selection = localEngineSelection(requested);
+      const selection = localEngineSelection(requested, undefined, config);
       // Import restores a preference without starting it. A home lock veto still applies.
-      if (intent === "restore" && selection.blockers.every(blocker => blocker.kind === "version")) return false;
+      if (intent === "restore" && selection.blockers.every(blocker => blocker.kind === "version" || blocker.kind === "feature")) return false;
       const refusal = engineRefusal(selection);
       if (!refusal) return false;
       printData(refusal, wantsJson, [refusal.error, ...refusal.engineSelection.blockers.map(
@@ -519,13 +519,13 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
           console.warn("Note: ignored agyDelegation block during config import; use `ocx agy-task` to manage Antigravity task delegation consent.");
         }
         const imported = validate(withAccountRoutesAsLoaded(rawInput));
-        if (imported.engine !== undefined && refuseEngineChange(imported.engine, "restore")) return;
+        if (imported.engine !== undefined && refuseEngineChange(imported.engine, "restore", imported)) return;
         const importedKeys = new Set(Object.keys(imported));
         // Do not hold the shared lock while reading stdin. Recheck the live mode and
         // the active client connection, then save in the same synchronous transaction;
         // saveConfig reuses this transaction.
         withConfigMutationLockSync(() => {
-          if (imported.engine !== undefined && refuseEngineChange(imported.engine, "restore")) return;
+          if (imported.engine !== undefined && refuseEngineChange(imported.engine, "restore", imported)) return;
           const client = readClientConnectionState();
           if (client.kind === "connected" && (imported.runtimeRole !== "client"
             || JSON.stringify(imported.client) !== JSON.stringify(client.value))) {
@@ -545,7 +545,7 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
           }
           requireDedicatedPlaintextTransition(inLockCurrent, imported);
           saveConfig(imported, { replaceEngine: importedKeys.has("engine") });
-          if (imported.engine !== undefined) restored = localEngineSelection(imported.engine);
+          if (imported.engine !== undefined) restored = localEngineSelection(imported.engine, undefined, imported);
           const kept = configBlocksWithUnknownFields(readRawConfigJson() ?? {}).filter(key => !importedKeys.has(key));
           if (kept.length > 0) {
             console.warn(`Note: kept ${kept.join(", ")} from the previous config, because this OpenCodex does not know every field in it. Remove a block with: ocx config unset <name>`);
