@@ -16,6 +16,7 @@ import { canonicalAntigravityUsageModel } from "../providers/antigravity-models"
 import { activeAccountPricingProviders, activeConfiguredProviders, activeCreditPrices, activePriceMultipliers, activeSubscriptionProviders, activeUserCostOverlays, activeUserPriceReferences, findUserPriceReference, userCostOverlayVersion } from "./user-cost-overlays";
 import { matchedPriceFromSnapshot, type PersistedPriceReferenceSnapshot } from "./price-reference-snapshot";
 import { redactSecretString } from "../lib/redact";
+import { calculateCostWithBrain, normalizeCostTokensWithBrain } from "../lib/ocx-core-brain";
 import { priceCatalogMissRetryAt, resolveCatalogPrice } from "./price-catalog";
 import { providerCostTotal, validProviderCost } from "./provider-cost";
 import { providerPricing, resolveProviderPriceReference, type ProviderPriceReference } from "./provider-pricing";
@@ -165,6 +166,8 @@ function hasNonZeroCost(cost: Cost4): boolean {
  * contradictory, fail closed (null).
  */
 export function normalizeCostTokens(usage: OcxUsage): CostTokens | null {
+  const bridged = normalizeCostTokensWithBrain(usage);
+  if (bridged !== undefined) return bridged;
   const input = usage.inputTokens;
   const output = usage.outputTokens;
   const cacheWrite = usage.cacheCreationInputTokens ?? 0;
@@ -196,6 +199,8 @@ export const CACHE_WRITE_1H_OVER_5M = 2 / 1.25;
 
 /** jawcode unit convention: USD per 1M tokens (jawcode stats/db.ts calculateCatalogCost). */
 export function calculateCost(tokens: CostTokens, cost4: Cost4): CostBreakdown {
+  const bridged = calculateCostWithBrain(tokens, cost4);
+  if (bridged) return bridged;
   const input = cost4.input * tokens.input / 1_000_000;
   const output = cost4.output * tokens.output / 1_000_000;
   const cacheRead = cost4.cacheRead * tokens.cacheRead / 1_000_000;
@@ -462,13 +467,7 @@ function resolveMatchedPriceExact(
 
 function multiplyCursorFastCost(cost4: Cost4, provider: string, modelId: string): Cost4 {
   const multiplier = cursorFastPriceMultiplier(provider, modelId);
-  if (multiplier === 1) return cost4;
-  return {
-    input: cost4.input * multiplier,
-    output: cost4.output * multiplier,
-    cacheRead: cost4.cacheRead * multiplier,
-    cacheWrite: cost4.cacheWrite * multiplier,
-  };
+  return multiplier === 1 ? cost4 : scaleCost4(cost4, multiplier);
 }
 
 function cursorFastPriceProvenance(provider: string, modelId: string): Pick<MatchedPrice, "sourceRef" | "status"> | Record<never, never> {
@@ -675,13 +674,7 @@ function applyPriorityMultiplier(
     ?? (officialAnthropicFast ? findPriorityPricingRule("anthropic-apikey", modelId) : undefined);
   if (rule?.requiresResponseConfirmation && !isConfirmedFast(serviceTier)) return [cost4, 1];
   const multiplier = rule?.multiplier ?? 1;
-  if (multiplier === 1) return [cost4, 1];
-  return [{
-    input: cost4.input * multiplier,
-    output: cost4.output * multiplier,
-    cacheRead: cost4.cacheRead * multiplier,
-    cacheWrite: cost4.cacheWrite * multiplier,
-  }, multiplier];
+  return multiplier === 1 ? [cost4, 1] : [scaleCost4(cost4, multiplier), multiplier];
 }
 
 // OpenRouter confirms the actual endpoint tier and documents priority as higher cost, but this branch
@@ -725,15 +718,7 @@ function applyUltrafastMultiplier(
   const multiplier = ultrafastPriceMultiplier(provider, modelId, pricedAt);
   if (multiplier === undefined) return { cost4 };
   if (contextTier && findContextTier(provider, modelId)?.confirmedPriorityRelation !== "stack") return { cost4, lowerBound: true };
-  return {
-    cost4: {
-      input: cost4.input * multiplier,
-      output: cost4.output * multiplier,
-      cacheRead: cost4.cacheRead * multiplier,
-      cacheWrite: cost4.cacheWrite * multiplier,
-    },
-    pricing: { tier: "ultrafast", multiplier, basis },
-  };
+  return { cost4: scaleCost4(cost4, multiplier), pricing: { tier: "ultrafast", multiplier, basis } };
 }
 
 /** True when the dated Ultrafast rate prices this attempt. */

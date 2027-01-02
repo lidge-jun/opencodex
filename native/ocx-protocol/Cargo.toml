@@ -6,11 +6,11 @@ rust-version = "1.90"
 license = "MIT"
 publish = false
 
-[lints.rust]
-unsafe_code = "forbid"
+[package.metadata.ocx]
+layer = 0
 
-[lints.clippy]
-disallowed_methods = "deny"
+[lints]
+workspace = true
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

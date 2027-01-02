@@ -6,6 +6,9 @@ rust-version = "1.95"
 license = "MIT"
 publish = false
 
+[package.metadata.ocx]
+layer = 1
+
 [lib]
 name = "ocx_core_wasm"
 path = "src/lib.rs"
@@ -26,8 +29,5 @@ sha2 = "0.10"
 # float_roundtrip comes from the dependency above, so that the tests notice when it is gone.
 serde_json = { version = "1", features = ["raw_value"] }
 
-[lints.rust]
-unsafe_code = "forbid"
-
-[lints.clippy]
-disallowed_methods = "deny"
+[lints]
+workspace = true

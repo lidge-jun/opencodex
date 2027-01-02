@@ -39,6 +39,7 @@ const DOMAINS: Record<string, readonly string[]> = {
   vision: [],
   "web-search": [],
   windows: [],
+  workers: [],
 };
 const ROOT_FILES = new Set(["test-layout.test.ts", "preload.ts", "fake-codex-server.ts", "tsconfig.doctor-service-memory-contract.json"]);
 const SUPPORT = new Set(["helpers", "fixtures"]);

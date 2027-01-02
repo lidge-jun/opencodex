@@ -62,6 +62,11 @@ multi-account pool selection, and a sans-IO circuit breaker.
 - `src/hub/client-facts.ts` records the verified vs unverified capability table across the 8 hub clients
   (MCP config formats, container paths, transports, key shapes, skills directories, and global prompt
   files), enforcing that unverified cells default to unsupported (`supported: false`).
+- `native/ocx-core-wasm/src/cost.rs` implements pure token-to-cost math (base/cache read/5m & 1h
+  cache write, optional reasoning/audio/image modalities, long-context tier thresholds, custom user
+  overlays, missing-price handling, credit billing, provider-reported cost summation, and
+  `> 2^32` integer-safe token counts with `<= 1e-6` USD parity against `src/usage/{cost,entry-cost,provider-cost}.ts`),
+  exposed via `calculate_usage_cost` and `sum_provider_costs` in `abi.rs`.
 - `native/ocx-core-wasm/src/input.rs` reads ABI requests as the TypeScript mirror does: every number is
   a double, and objects and enum strings are not accepted in any other form.
 - `native/ocx-core-wasm/src/abi.rs` exposes versioned JSON-in / JSON-out operations
@@ -124,8 +129,9 @@ multi-account pool selection, and a sans-IO circuit breaker.
   `ts-fallback` when `.wasm` is absent): server background lifecycle warmup
   (`src/server/background-lifecycle.ts`), scalar-only `coreBrain` health diagnostics on
   `GET /api/system/health` (`src/server/management/system-routes.ts`), account circuit-breaker
-  evaluation (`src/providers/account-pool/circuit-state.ts`), and hinted upstream error
-  body replay-veto inspection (`src/lib/turn-replay-receipt.ts`).
+  evaluation (`src/providers/account-pool/circuit-state.ts`), hinted upstream error
+  body replay-veto inspection (`src/lib/turn-replay-receipt.ts`), and pure usage cost helpers
+  (`src/usage/cost.ts`, `src/usage/entry-cost.ts`, `src/usage/provider-cost.ts`).
 
 ## Shared file and wire formats
 
