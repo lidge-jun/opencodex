@@ -228,22 +228,41 @@ describe("desktop/ui/index.html /recovery handoff (P12-12)", () => {
     expect(slow!.hidden).toBe(true);
   });
 
-  test("rejects non-loopback URLs in diagnostic or detail and never turns them into a recovery link", async () => {
+  test("rejects non-loopback URLs and ignores unrelated loopback URLs in runtime output when endpoint is unresolved", async () => {
     const harness = track(await mountDesktopBootstrap({
       snapshot: {
         phase: "failed",
         label: "OpenCodex could not start its runtime",
-        detail: "see https://evil.example:10100 or http://192.168.1.5:10100",
+        detail: "upstream http://127.0.0.1:11434 or https://evil.example:10100 failed",
         failedPhase: "step-a",
         completed: [],
         canRetry: true,
-        diagnostic: "endpoint: http://evil.example:10100",
+        diagnostic: "OpenCodex desktop 2.100.0\nendpoint: not resolved\nruntime output:\n  ollama listening on http://127.0.0.1:11434",
       },
     }));
 
     const link = harness.window.document.querySelector("#openRecovery") as HTMLAnchorElement | null;
     expect(link).not.toBeNull();
     expect(link!.hidden).toBe(true);
+  });
+
+  test("prefers explicit diagnostic endpoint line over unrelated loopback URLs in runtime output", async () => {
+    const harness = track(await mountDesktopBootstrap({
+      snapshot: {
+        phase: "failed",
+        label: "OpenCodex could not start its runtime",
+        detail: "failed to reach http://127.0.0.1:11434",
+        failedPhase: "step-b",
+        completed: ["step-a"],
+        canRetry: true,
+        diagnostic: "OpenCodex desktop 2.100.0\nendpoint: http://127.0.0.1:10420\nruntime output:\n  connected to http://127.0.0.1:11434",
+      },
+    }));
+
+    const link = harness.window.document.querySelector("#openRecovery") as HTMLAnchorElement | null;
+    expect(link).not.toBeNull();
+    expect(link!.hidden).toBe(false);
+    expect(link!.getAttribute("href")).toBe("http://127.0.0.1:10420/recovery");
   });
 
   test("pauses slow-startup recovery notice while host window is hidden", async () => {

@@ -74,6 +74,7 @@
         var phase = "html";
         var slowTimer = null;
         var graceTimer = null;
+        var slowShown = false;
         var reloadInFlight = false;
 
         function isTrayRoute() {
@@ -81,9 +82,13 @@
           return hash.split("?")[0] === "#/tray";
         }
         function isHostHidden() {
-          return document.visibilityState === "hidden"
-            || window.__OPENCODEX_HOST_VISIBLE__ === false
-            || document.documentElement.hasAttribute("data-host-hidden");
+          if (document.visibilityState === "hidden") return true;
+          if (isTrayRoute()) {
+            if (window.__OPENCODEX_TRAY_VISIBLE__ === false) return true;
+          } else if (window.__OPENCODEX_HOST_VISIBLE__ === false) {
+            return true;
+          }
+          return document.documentElement.hasAttribute("data-host-hidden");
         }
         function clearTimers() {
           if (slowTimer !== null) { clearTimeout(slowTimer); slowTimer = null; }
@@ -120,9 +125,9 @@
           document.addEventListener("DOMContentLoaded", renderFn, { once: true });
         }
         function showSlowNotice() {
-          if (phase !== "html" && phase !== "react") return;
+          if ((phase !== "html" && phase !== "react") || isHostHidden() || slowShown) return;
           mountWhenReady(function () {
-            if (phase !== "html" && phase !== "react") return;
+            if ((phase !== "html" && phase !== "react") || isHostHidden() || slowShown) return;
             var host = fallbackHost();
             if (!host) return;
             var bar = document.createElement("div");
@@ -135,6 +140,7 @@
             bar.appendChild(createRecoveryLink());
             host.replaceChildren(bar);
             host.hidden = false;
+            slowShown = true;
           });
         }
         function showBootError(detail) {
@@ -292,6 +298,7 @@
             if (slowTimer !== null) { clearTimeout(slowTimer); slowTimer = null; }
             return;
           }
+          if (slowShown) return;
           if (slowTimer === null) {
             slowTimer = setTimeout(function () {
               slowTimer = null;
@@ -299,13 +306,26 @@
             }, slowMs);
           }
         }
+        function onHostVisibility(event) {
+          if (event && typeof event.detail === "boolean") {
+            window.__OPENCODEX_HOST_VISIBLE__ = event.detail;
+          }
+          syncSlowTimer();
+        }
+        function onTrayVisibility(event) {
+          if (event && typeof event.detail === "boolean") {
+            window.__OPENCODEX_TRAY_VISIBLE__ = event.detail;
+          }
+          syncSlowTimer();
+        }
         function cleanupListeners() {
           clearTimers();
           window.removeEventListener("error", onError, true);
           window.removeEventListener("unhandledrejection", onRejection);
           window.removeEventListener("vite:preloadError", onPreloadError);
           document.removeEventListener("visibilitychange", syncSlowTimer);
-          window.removeEventListener("opencodex:host-visibility", syncSlowTimer);
+          window.removeEventListener("opencodex:host-visibility", onHostVisibility);
+          window.removeEventListener("opencodex:tray-visibility", onTrayVisibility);
         }
         window.__OCX_BOOT__ = {
           handOffToReact: function () {
@@ -327,7 +347,8 @@
         window.addEventListener("unhandledrejection", onRejection);
         window.addEventListener("vite:preloadError", onPreloadError);
         document.addEventListener("visibilitychange", syncSlowTimer);
-        window.addEventListener("opencodex:host-visibility", syncSlowTimer);
+        window.addEventListener("opencodex:host-visibility", onHostVisibility);
+        window.addEventListener("opencodex:tray-visibility", onTrayVisibility);
         syncSlowTimer();
       })();
     </script>

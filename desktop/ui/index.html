@@ -214,16 +214,30 @@ function extractLoopbackOrigin(text) {
   return Number.isInteger(port) && port >= 1 && port <= 65535 ? "http://127.0.0.1:" + port : null;
 }
 
+function extractDiagnosticEndpoint(diagnosticText) {
+  if (typeof diagnosticText !== "string" || !diagnosticText) return null;
+  const line = /^endpoint:\s*(.+?)\s*$/m.exec(diagnosticText);
+  if (!line) return null;
+  return extractLoopbackOrigin(line[1]);
+}
+
+function extractLeadingLoopbackOrigin(detailText) {
+  if (typeof detailText !== "string" || !detailText) return null;
+  const match = /^http:\/\/127\.0\.0\.1:(\d{1,5})(?=[/\s,;#?]|$)/.exec(detailText.trim());
+  if (!match) return null;
+  const port = Number(match[1]);
+  return Number.isInteger(port) && port >= 1 && port <= 65535 ? "http://127.0.0.1:" + port : null;
+}
+
 function captureRecoveryOrigin(progress) {
   if (!progress) return;
   const candidates = [
-    progress.dashboard,
-    progress.consent && progress.consent.endpoint,
-    progress.detail,
-    progress.diagnostic,
+    extractLoopbackOrigin(progress.dashboard),
+    extractLoopbackOrigin(progress.consent && progress.consent.endpoint),
+    extractDiagnosticEndpoint(progress.diagnostic),
+    extractLeadingLoopbackOrigin(progress.detail),
   ];
-  for (const candidate of candidates) {
-    const origin = extractLoopbackOrigin(candidate);
+  for (const origin of candidates) {
     if (origin) {
       recoveryOrigin = origin;
       return;

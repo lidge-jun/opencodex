@@ -344,26 +344,45 @@ describe("gui/index.html boot failure handoff (P12-12)", () => {
     expect(harness.window.document.querySelector('[role="status"]')).toBeNull();
   });
 
-  test("mode 4 (#/tray + hidden host): pauses slow notice while host-hidden and opens /recovery in new tab on #/tray", async () => {
+  test("mode 4 (#/tray + hidden host): pauses/resumes via opencodex:tray-visibility and opens /recovery in new tab on #/tray", async () => {
     const harness = track(mountIndexWatchdog({
       url: "http://127.0.0.1:10100/#/tray",
       slowMs: 8000,
       hostHidden: true,
     }));
+    (harness.window as unknown as { __OPENCODEX_TRAY_VISIBLE__?: boolean }).__OPENCODEX_TRAY_VISIBLE__ = false;
     await harness.clock.advance(20000);
     expect(harness.window.document.querySelector('[role="status"]')).toBeNull();
 
     harness.window.document.documentElement.removeAttribute("data-host-hidden");
     const CustomEventCtor = (harness.window as unknown as { CustomEvent: typeof CustomEvent }).CustomEvent;
-    harness.window.dispatchEvent(new CustomEventCtor("opencodex:host-visibility", { detail: true }));
+    harness.window.dispatchEvent(new CustomEventCtor("opencodex:tray-visibility", { detail: true }));
+    await harness.clock.advance(4000);
+
+    // Hiding the tray popup mid-wait cancels the timer so nothing mounts while hidden.
+    harness.window.document.documentElement.setAttribute("data-host-hidden", "");
+    harness.window.dispatchEvent(new CustomEventCtor("opencodex:tray-visibility", { detail: false }));
+    await harness.clock.advance(10000);
+    expect(harness.window.document.querySelector('[role="status"]')).toBeNull();
+
+    // Showing the tray popup again arms the timer and reveals the new-tab /recovery link.
+    harness.window.document.documentElement.removeAttribute("data-host-hidden");
+    harness.window.dispatchEvent(new CustomEventCtor("opencodex:tray-visibility", { detail: true }));
     await harness.clock.advance(8000);
 
-    const link = harness.window.document.querySelector('[role="status"] a[href="/recovery"]');
+    const status = harness.window.document.querySelector('[role="status"]');
+    expect(status).not.toBeNull();
+    const link = status!.querySelector('a[href="/recovery"]');
     expect(link).not.toBeNull();
     expect(link!.getAttribute("target")).toBe("_blank");
     expect(link!.getAttribute("rel")).toContain("noreferrer");
     expect(harness.reloads()).toBe(0);
     expect(harness.navigations()).toEqual([]);
+
+    // Repeated visibility toggles after slow notice is mounted must not replace the DOM node.
+    harness.window.dispatchEvent(new CustomEventCtor("opencodex:tray-visibility", { detail: true }));
+    await harness.clock.advance(8000);
+    expect(harness.window.document.querySelector('[role="status"]')).toBe(status);
   });
 });
 
