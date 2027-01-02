@@ -1,12 +1,13 @@
 //! Secret-, path-, and email-free sanitization plus bounded non-symlink passive
 //! file readers shared across Batch 1 management routes.
 
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
 
 use serde_json::{Map, Value};
 
+use crate::auth::session::open_readonly_nofollow;
 use crate::secret::redact_text;
 
 pub const MAX_PASSIVE_JSON_BYTES: u64 = 256 * 1024;
@@ -19,7 +20,44 @@ pub enum PassiveFileRead {
     Unreadable,
 }
 
-/// Read a bounded regular file without following symlinks and without creating
+/// Read a bounded regular file under `home_dir` by verifying that every
+/// intermediate directory component is a real non-symlink directory before
+/// opening the leaf with `O_NOFOLLOW | O_NONBLOCK`.
+pub fn read_bounded_home_file(
+    home_dir: &Path,
+    components: &[&str],
+    max_bytes: u64,
+) -> PassiveFileRead {
+    if components.is_empty() {
+        return PassiveFileRead::Unreadable;
+    }
+    let mut cur = home_dir.to_path_buf();
+    for (idx, &part) in components.iter().enumerate() {
+        if part.is_empty()
+            || part == "."
+            || part == ".."
+            || part.contains('/')
+            || part.contains('\\')
+        {
+            return PassiveFileRead::Unreadable;
+        }
+        cur.push(part);
+        let is_last = idx + 1 == components.len();
+        if !is_last {
+            match fs::symlink_metadata(&cur) {
+                Ok(meta) if meta.file_type().is_dir() => {}
+                Ok(_) => return PassiveFileRead::Unreadable,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                    return PassiveFileRead::Missing;
+                }
+                Err(_) => return PassiveFileRead::Unreadable,
+            }
+        }
+    }
+    read_bounded_regular_file(&cur, max_bytes)
+}
+
+/// Read a bounded regular file using `O_NOFOLLOW | O_NONBLOCK` without creating
 /// or mutating any filesystem state.
 pub fn read_bounded_regular_file(path: &Path, max_bytes: u64) -> PassiveFileRead {
     let meta = match fs::symlink_metadata(path) {
@@ -30,7 +68,7 @@ pub fn read_bounded_regular_file(path: &Path, max_bytes: u64) -> PassiveFileRead
     if !meta.file_type().is_file() || meta.len() > max_bytes {
         return PassiveFileRead::Unreadable;
     }
-    let file = match File::open(path) {
+    let file = match open_readonly_nofollow(path) {
         Ok(f) => f,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return PassiveFileRead::Missing,
         Err(_) => return PassiveFileRead::Unreadable,
@@ -118,13 +156,17 @@ pub fn is_secret_free(value: &str) -> bool {
 }
 
 fn contains_ocx_token_prefix(value: &str) -> bool {
-    const PREFIXES: [&str; 6] = [
+    const PREFIXES: [&str; 10] = [
         "ocx_admin_",
-        "ocx_pair_",
+        "ocx_session_",
         "ocx_device_",
         "ocx_proof_",
+        "ocx_pair_",
         "ocx_catalog_",
+        "ocx_data_",
+        "ocx_hub_relay_",
         "ocx_gui_",
+        "ocxrw_",
     ];
     PREFIXES.iter().any(|p| value.contains(p))
 }
@@ -248,12 +290,12 @@ mod tests {
     #[test]
     fn detects_paths_emails_and_tokens() {
         assert!(contains_path_like("/Users/alice/.opencodex/config.json"));
-        assert!(contains_path_like("/home/ubuntu/secret"));
+        assert!(contains_path_like("/home/alice/secret"));
         assert!(contains_path_like(r"C:\Users\alice\AppData"));
         assert!(!contains_path_like("ocx.system-runtime/1"));
 
         assert!(contains_email_like("alice@example.com"));
-        assert!(contains_email_like("err bob@corp.io failed"));
+        assert!(contains_email_like("err bob@example.org failed"));
         assert!(!contains_email_like("no-email-here"));
 
         assert!(!is_secret_free("sk-live-secret-999999"));

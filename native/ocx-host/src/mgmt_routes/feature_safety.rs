@@ -7,7 +7,8 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::mgmt_routes::sanitize::{
-    MAX_FEATURE_SAFETY_BYTES, PassiveFileRead, printable_feature_id, read_bounded_regular_file,
+    MAX_FEATURE_SAFETY_BYTES, PassiveFileRead, is_secret_free, printable_feature_id,
+    read_bounded_home_file,
 };
 
 pub const FEATURE_SAFETY_FILE: &str = "feature-safety.json";
@@ -182,8 +183,7 @@ fn recover_escaped_quoted_ids(text: &str, disabled: &mut BTreeSet<String>) {
 }
 
 pub fn read_feature_safety_file(home_dir: &Path) -> FeatureSafetyFileState {
-    let path = home_dir.join(FEATURE_SAFETY_FILE);
-    match read_bounded_regular_file(&path, MAX_FEATURE_SAFETY_BYTES) {
+    match read_bounded_home_file(home_dir, &[FEATURE_SAFETY_FILE], MAX_FEATURE_SAFETY_BYTES) {
         PassiveFileRead::Missing => FeatureSafetyFileState {
             status: "missing",
             disabled: BTreeSet::new(),
@@ -230,15 +230,15 @@ pub fn feature_safety_status_json(home_dir: &Path, raw_env: Option<&str>) -> Val
             })
         })
         .collect();
-    let file_unknown: Vec<String> = file
-        .unknown
-        .iter()
-        .map(|u| printable_feature_id(u))
-        .collect();
-    let env_unknown: Vec<String> = env_unknown
-        .iter()
-        .map(|u| printable_feature_id(u))
-        .collect();
+    let sanitize_unknown = |u: &str| {
+        if is_secret_free(u) {
+            printable_feature_id(u)
+        } else {
+            "unknown".to_owned()
+        }
+    };
+    let file_unknown: Vec<String> = file.unknown.iter().map(|u| sanitize_unknown(u)).collect();
+    let env_unknown: Vec<String> = env_unknown.iter().map(|u| sanitize_unknown(u)).collect();
     json!({
         "file": {
             "status": file.status,

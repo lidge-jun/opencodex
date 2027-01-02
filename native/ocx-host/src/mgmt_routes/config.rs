@@ -12,7 +12,7 @@ use crate::health::read_process_memory_metrics;
 use crate::management::{RespBody, json_response};
 use crate::mgmt_routes::feature_safety::read_feature_safety_file;
 use crate::mgmt_routes::sanitize::{
-    MAX_PASSIVE_JSON_BYTES, PassiveFileRead, read_bounded_regular_file, sanitize_output_tree,
+    MAX_PASSIVE_JSON_BYTES, PassiveFileRead, read_bounded_home_file, sanitize_output_tree,
 };
 use crate::mgmt_routes::system::{
     CONFIG_SCHEMA_VERSION, KNOWN_STORE_FORMATS, STATE_MANIFEST_SCHEMA, package_status_str,
@@ -126,8 +126,7 @@ pub fn handle_config_schema_version(state: &HostState) -> Response<RespBody> {
 }
 
 fn inspect_config_file_source(state: &HostState) -> (&'static str, bool) {
-    let path = state.home_dir.join("config.json");
-    match read_bounded_regular_file(&path, MAX_PASSIVE_JSON_BYTES) {
+    match read_bounded_home_file(&state.home_dir, &["config.json"], MAX_PASSIVE_JSON_BYTES) {
         PassiveFileRead::Missing => ("default", true),
         PassiveFileRead::Unreadable => ("fallback", false),
         PassiveFileRead::Ok(text) => match serde_json::from_str::<Value>(&text) {

@@ -11,7 +11,7 @@ use crate::management::{BUILD_SHA, RespBody, VERSION, json_response};
 use crate::mgmt_routes::MgmtRouteContext;
 use crate::mgmt_routes::sanitize::{
     MAX_PASSIVE_JSON_BYTES, PassiveFileRead, clean_hex, clean_ident, clean_iso_timestamp,
-    clean_semver, read_bounded_regular_file, sanitize_output_tree,
+    clean_semver, read_bounded_home_file, sanitize_output_tree,
 };
 use crate::mgmt_routes::system::{
     KNOWN_STORE_FORMATS, PROTOCOL_CONTRACT_VERSION, PersistedEngineRequest, SYSTEM_RUNTIME_SCHEMA,
@@ -167,88 +167,49 @@ fn collect_wasm_section() -> Value {
 }
 
 fn collect_helpers_section(home_dir: &Path, role: &'static str) -> Value {
-    let owned = match read_bounded_regular_file(
-        &home_dir.join("owned-processes.json"),
-        MAX_PASSIVE_JSON_BYTES,
-    ) {
-        PassiveFileRead::Ok(text) => match serde_json::from_str::<Value>(&text) {
-            Ok(Value::Object(obj)) => {
-                let entries = obj
-                    .get("entries")
-                    .or_else(|| obj.get("processes"))
-                    .and_then(Value::as_array);
-                let mut acp = 0u64;
-                let mut ssh = 0u64;
-                let mut cli = 0u64;
-                let mut total = 0u64;
-                if let Some(list) = entries {
-                    for item in list {
-                        total += 1;
-                        match item.get("kind").and_then(Value::as_str) {
-                            Some("acp") => acp += 1,
-                            Some("ssh") => ssh += 1,
-                            Some("cli") => cli += 1,
-                            _ => {}
+    let owned =
+        match read_bounded_home_file(home_dir, &["owned-processes.json"], MAX_PASSIVE_JSON_BYTES) {
+            PassiveFileRead::Ok(text) => match serde_json::from_str::<Value>(&text) {
+                Ok(Value::Object(obj)) => {
+                    let entries = obj
+                        .get("entries")
+                        .or_else(|| obj.get("processes"))
+                        .and_then(Value::as_array);
+                    let mut acp = 0u64;
+                    let mut ssh = 0u64;
+                    let mut cli = 0u64;
+                    let mut total = 0u64;
+                    if let Some(list) = entries {
+                        for item in list {
+                            total += 1;
+                            match item.get("kind").and_then(Value::as_str) {
+                                Some("acp") => acp += 1,
+                                Some("ssh") => ssh += 1,
+                                Some("cli") => cli += 1,
+                                _ => {}
+                            }
                         }
                     }
+                    json!({
+                        "status": "tracked",
+                        "blocked": false,
+                        "total": total,
+                        "acpCount": acp,
+                        "sshCount": ssh,
+                        "cliCount": cli,
+                        "unconfirmedCount": 0,
+                    })
                 }
-                json!({
-                    "status": "tracked",
-                    "blocked": false,
-                    "total": total,
-                    "acpCount": acp,
-                    "sshCount": ssh,
-                    "cliCount": cli,
-                    "unconfirmedCount": 0,
-                })
-            }
-            _ => untracked_owned_processes(),
-        },
-        PassiveFileRead::Missing | PassiveFileRead::Unreadable => untracked_owned_processes(),
-    };
+                _ => untracked_owned_processes(),
+            },
+            PassiveFileRead::Missing | PassiveFileRead::Unreadable => untracked_owned_processes(),
+        };
 
-    let remote_link = match read_bounded_regular_file(
-        &home_dir.join("link").join("links.json"),
-        MAX_PASSIVE_JSON_BYTES,
-    ) {
-        PassiveFileRead::Missing => {
-            let link_role = if role == "client" {
-                "child"
-            } else {
-                "standalone"
-            };
-            json!({
-                "status": "ok",
-                "role": link_role,
-                "listenerState": "unknown",
-                "totalLinks": 0,
-                "ocxChildCount": 0,
-                "fullChildCount": 0,
-                "connectedCount": null,
-                "reconnectingCount": null,
-                "failedCount": null,
-            })
-        }
-        PassiveFileRead::Ok(text) => match serde_json::from_str::<Value>(&text) {
-            Ok(Value::Object(obj)) => {
-                let links = obj
-                    .get("links")
-                    .and_then(Value::as_array)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
-                let mut ocx_child = 0u64;
-                let mut full_child = 0u64;
-                for link in links {
-                    if link.get("childKind").and_then(Value::as_str) == Some("ephemeral") {
-                        ocx_child += 1;
-                    } else {
-                        full_child += 1;
-                    }
-                }
+    let remote_link =
+        match read_bounded_home_file(home_dir, &["link", "links.json"], MAX_PASSIVE_JSON_BYTES) {
+            PassiveFileRead::Missing => {
                 let link_role = if role == "client" {
                     "child"
-                } else if !links.is_empty() {
-                    "home"
                 } else {
                     "standalone"
                 };
@@ -256,18 +217,53 @@ fn collect_helpers_section(home_dir: &Path, role: &'static str) -> Value {
                     "status": "ok",
                     "role": link_role,
                     "listenerState": "unknown",
-                    "totalLinks": links.len(),
-                    "ocxChildCount": ocx_child,
-                    "fullChildCount": full_child,
+                    "totalLinks": 0,
+                    "ocxChildCount": 0,
+                    "fullChildCount": 0,
                     "connectedCount": null,
                     "reconnectingCount": null,
                     "failedCount": null,
                 })
             }
-            _ => unavailable_remote_link(),
-        },
-        PassiveFileRead::Unreadable => unavailable_remote_link(),
-    };
+            PassiveFileRead::Ok(text) => match serde_json::from_str::<Value>(&text) {
+                Ok(Value::Object(obj)) => {
+                    let links = obj
+                        .get("links")
+                        .and_then(Value::as_array)
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
+                    let mut ocx_child = 0u64;
+                    let mut full_child = 0u64;
+                    for link in links {
+                        if link.get("childKind").and_then(Value::as_str) == Some("ephemeral") {
+                            ocx_child += 1;
+                        } else {
+                            full_child += 1;
+                        }
+                    }
+                    let link_role = if role == "client" {
+                        "child"
+                    } else if !links.is_empty() {
+                        "home"
+                    } else {
+                        "standalone"
+                    };
+                    json!({
+                        "status": "ok",
+                        "role": link_role,
+                        "listenerState": "unknown",
+                        "totalLinks": links.len(),
+                        "ocxChildCount": ocx_child,
+                        "fullChildCount": full_child,
+                        "connectedCount": null,
+                        "reconnectingCount": null,
+                        "failedCount": null,
+                    })
+                }
+                _ => unavailable_remote_link(),
+            },
+            PassiveFileRead::Unreadable => unavailable_remote_link(),
+        };
 
     json!({
         "status": "ok",
@@ -339,10 +335,7 @@ fn collect_update_section(home_dir: &Path) -> Value {
     } else {
         "latest"
     };
-    let job = match read_bounded_regular_file(
-        &home_dir.join("update-job.json"),
-        MAX_PASSIVE_JSON_BYTES,
-    ) {
+    let job = match read_bounded_home_file(home_dir, &["update-job.json"], MAX_PASSIVE_JSON_BYTES) {
         PassiveFileRead::Missing => {
             json!({ "status": "idle", "targetVersion": null, "updatedAt": null })
         }
@@ -365,8 +358,9 @@ fn collect_update_section(home_dir: &Path) -> Value {
             json!({ "status": "unknown", "targetVersion": null, "updatedAt": null })
         }
     };
-    let rollback = match read_bounded_regular_file(
-        &home_dir.join("update").join("journal.json"),
+    let rollback = match read_bounded_home_file(
+        home_dir,
+        &["update", "journal.json"],
         MAX_PASSIVE_JSON_BYTES,
     ) {
         PassiveFileRead::Missing => json!({

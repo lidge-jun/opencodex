@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 
 use crate::errors::{HostError, RouteError};
 use crate::management::{RespBody, json_response};
+use crate::mgmt_routes::sanitize::sanitize_output_tree;
 use crate::mgmt_routes::system::{KNOWN_STORE_FORMATS, read_state_manifest_summary};
 use crate::secret::redact_text;
 use crate::state::{HostState, RequestLogEntry, USAGE_READ_FLUSH_TIMEOUT, unix_now_ms};
@@ -244,7 +245,7 @@ pub async fn handle_usage_recent(state: &HostState, uri: &Uri) -> Response<RespB
 
     json_response(
         StatusCode::OK,
-        &json!({
+        &sanitize_output_tree(json!({
             "timeZone": "UTC",
             "generatedAt": unix_now_ms(),
             "limit": query.limit,
@@ -253,7 +254,7 @@ pub async fn handle_usage_recent(state: &HostState, uri: &Uri) -> Response<RespB
             "returned": returned,
             "truncated": truncated,
             "entries": entries,
-        }),
+        })),
     )
 }
 
@@ -303,10 +304,12 @@ fn classify_home_entry(top_name: &str, file_name: &str) -> &'static str {
 }
 
 fn scan_home_passive(dir: &Path, top_name: Option<&str>, depth: usize, acc: &mut PassiveHomeScan) {
-    if depth > MAX_STORAGE_SCAN_DEPTH || acc.visited >= MAX_STORAGE_SCAN_ENTRIES {
-        if acc.visited >= MAX_STORAGE_SCAN_ENTRIES {
-            acc.scan_truncated = true;
-        }
+    if depth > MAX_STORAGE_SCAN_DEPTH {
+        acc.scan_truncated = true;
+        return;
+    }
+    if acc.visited >= MAX_STORAGE_SCAN_ENTRIES {
+        acc.scan_truncated = true;
         return;
     }
     let Ok(entries) = fs::read_dir(dir) else {

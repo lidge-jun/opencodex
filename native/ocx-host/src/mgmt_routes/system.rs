@@ -18,7 +18,7 @@ use crate::mgmt_routes::feature_safety::feature_safety_status_json;
 pub use crate::mgmt_routes::runtime::handle_system_runtime;
 use crate::mgmt_routes::sanitize::{
     MAX_PASSIVE_JSON_BYTES, PassiveFileRead, clean_hex, clean_ident, clean_semver, is_secret_free,
-    read_bounded_regular_file, sanitize_output_tree,
+    read_bounded_home_file, sanitize_output_tree,
 };
 use crate::state::HostState;
 
@@ -54,31 +54,40 @@ pub struct StateManifestSummary {
     pub recorded_config_format: Option<u64>,
 }
 
+fn is_valid_home_id(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    bytes.len() == 36
+        && bytes.iter().enumerate().all(|(i, &b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+}
+
 pub fn read_state_manifest_summary(home_dir: &Path) -> StateManifestSummary {
-    let path = home_dir.join("state-manifest.json");
-    let text = match read_bounded_regular_file(&path, MAX_PASSIVE_JSON_BYTES) {
-        PassiveFileRead::Missing => {
-            return StateManifestSummary {
-                status: "missing",
-                schema: STATE_MANIFEST_SCHEMA,
-                written_by_version: None,
-                written_by_engine: None,
-                recorded_store_count: None,
-                recorded_config_format: None,
-            };
-        }
-        PassiveFileRead::Unreadable => {
-            return StateManifestSummary {
-                status: "unknown",
-                schema: STATE_MANIFEST_SCHEMA,
-                written_by_version: None,
-                written_by_engine: None,
-                recorded_store_count: None,
-                recorded_config_format: None,
-            };
-        }
-        PassiveFileRead::Ok(t) => t,
-    };
+    let text =
+        match read_bounded_home_file(home_dir, &["state-manifest.json"], MAX_PASSIVE_JSON_BYTES) {
+            PassiveFileRead::Missing => {
+                return StateManifestSummary {
+                    status: "missing",
+                    schema: STATE_MANIFEST_SCHEMA,
+                    written_by_version: None,
+                    written_by_engine: None,
+                    recorded_store_count: None,
+                    recorded_config_format: None,
+                };
+            }
+            PassiveFileRead::Unreadable => {
+                return StateManifestSummary {
+                    status: "unknown",
+                    schema: STATE_MANIFEST_SCHEMA,
+                    written_by_version: None,
+                    written_by_engine: None,
+                    recorded_store_count: None,
+                    recorded_config_format: None,
+                };
+            }
+            PassiveFileRead::Ok(t) => t,
+        };
     let Ok(Value::Object(root)) = serde_json::from_str::<Value>(&text) else {
         return corrupt_manifest();
     };
@@ -101,7 +110,7 @@ pub fn read_state_manifest_summary(home_dir: &Path) -> StateManifestSummary {
     let home_id_ok = root
         .get("homeId")
         .and_then(Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty());
+        .is_some_and(is_valid_home_id);
     let stores = root.get("stores").and_then(Value::as_object);
     let written_by = root.get("writtenBy").and_then(Value::as_object);
     let wb_ver = written_by
@@ -111,8 +120,21 @@ pub fn read_state_manifest_summary(home_dir: &Path) -> StateManifestSummary {
         .and_then(|w| w.get("engine"))
         .and_then(Value::as_str);
 
+    let known_rows_valid = stores.is_some_and(|map| {
+        KNOWN_STORE_FORMATS.iter().all(|(id, _)| {
+            !map.contains_key(*id)
+                || map
+                    .get(*id)
+                    .and_then(Value::as_object)
+                    .and_then(|row| row.get("format"))
+                    .and_then(Value::as_u64)
+                    .is_some_and(|fmt| fmt >= 1)
+        })
+    });
+
     if schema_ok
         && home_id_ok
+        && known_rows_valid
         && let (Some(stores), Some(ver), Some(eng)) = (stores, wb_ver, wb_eng)
     {
         let recorded_config_format = stores
@@ -156,10 +178,11 @@ pub struct HomeLeaseView {
 }
 
 pub fn read_home_lease_view(state: &HostState) -> HomeLeaseView {
-    let descriptor_path = state.home_dir.join("home-lease.json");
-    if let PassiveFileRead::Ok(text) =
-        read_bounded_regular_file(&descriptor_path, MAX_PASSIVE_JSON_BYTES)
-        && let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(&text)
+    if let PassiveFileRead::Ok(text) = read_bounded_home_file(
+        &state.home_dir,
+        &["home-lease.json"],
+        MAX_PASSIVE_JSON_BYTES,
+    ) && let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(&text)
     {
         let epoch = obj
             .get("writerEpoch")
@@ -205,8 +228,7 @@ pub enum PersistedEngineRequest {
 }
 
 pub fn read_persisted_engine_request(home_dir: &Path) -> PersistedEngineRequest {
-    let path = home_dir.join("config.json");
-    match read_bounded_regular_file(&path, MAX_PASSIVE_JSON_BYTES) {
+    match read_bounded_home_file(home_dir, &["config.json"], MAX_PASSIVE_JSON_BYTES) {
         PassiveFileRead::Missing => PersistedEngineRequest::DefaultTs,
         PassiveFileRead::Unreadable => PersistedEngineRequest::Unavailable,
         PassiveFileRead::Ok(text) => match serde_json::from_str::<Value>(&text) {

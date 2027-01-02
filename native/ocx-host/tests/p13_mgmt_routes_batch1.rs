@@ -65,6 +65,28 @@ async fn send_req(
     (status, hdrs, bytes)
 }
 
+async fn get_status(port: u16, path: &str, headers: &[(&str, &str)]) -> StatusCode {
+    send_req(port, Method::GET, path, headers, Bytes::new())
+        .await
+        .0
+}
+
+fn write_json(path: std::path::PathBuf, val: &Value) {
+    fs::write(path, val.to_string()).unwrap();
+}
+
+fn write_ready_manifest(dir: &std::path::Path, stores: Value) {
+    write_json(
+        dir.join("state-manifest.json"),
+        &json!({
+            "schema": 1,
+            "homeId": "11111111-2222-4333-8444-555555555555",
+            "writtenBy": { "version": "2.100.0", "engine": "ts" },
+            "stores": stores,
+        }),
+    );
+}
+
 fn dir_snapshot(dir: &std::path::Path) -> Vec<(String, u64)> {
     let mut out = Vec::new();
     for entry in fs::read_dir(dir).unwrap().flatten() {
@@ -248,59 +270,45 @@ async fn system_runtime_local_vs_remote_redaction_and_zero_leaks() {
     let planted_win = r"C:\Users\alice\AppData\ocx";
     let planted_email = "alice@example.com";
 
-    fs::write(
+    write_json(
         home.dir.join("config.json"),
-        json!({ "engine": "rust", "port": 10100, "providers": {} }).to_string(),
-    )
-    .unwrap();
-    fs::write(
-        home.dir.join("state-manifest.json"),
-        json!({
-            "schema": 1,
-            "homeId": "11111111-2222-4333-8444-555555555555",
-            "writtenBy": { "version": "2.100.0", "engine": "ts" },
-            "stores": { "config": { "format": 2 }, "auth": { "format": 1 } }
-        })
-        .to_string(),
-    )
-    .unwrap();
+        &json!({ "engine": "rust", "port": 10100, "providers": {} }),
+    );
+    write_ready_manifest(
+        &home.dir,
+        json!({ "config": { "format": 2 }, "auth": { "format": 1 } }),
+    );
     fs::create_dir_all(home.dir.join("link")).unwrap();
-    fs::write(
+    write_json(
         home.dir.join("link").join("links.json"),
-        json!({
+        &json!({
             "version": 1,
             "links": [
                 { "id": "lnk_1", "alias": "a", "childKind": "ephemeral" },
                 { "id": "lnk_2", "alias": "b", "childKind": "full" }
             ]
-        })
-        .to_string(),
-    )
-    .unwrap();
-    fs::write(
+        }),
+    );
+    write_json(
         home.dir.join("update-job.json"),
-        json!({
+        &json!({
             "status": "succeeded",
             "latestVersion": "2.101.0",
             "updatedAt": "2027-01-02T11:05:00.000Z",
             "log": [planted_posix, planted_win, planted_email, planted_secret]
-        })
-        .to_string(),
-    )
-    .unwrap();
+        }),
+    );
     fs::create_dir_all(home.dir.join("update")).unwrap();
-    fs::write(
+    write_json(
         home.dir.join("update").join("journal.json"),
-        json!({
+        &json!({
             "schema": 1,
             "kind": "update",
             "phase": "probation",
             "from": { "root": planted_posix, "version": "2.100.0" },
             "to": { "root": planted_win, "version": "2.101.0" }
-        })
-        .to_string(),
-    )
-    .unwrap();
+        }),
+    );
 
     let server = spawn_host(&home, make_host_config(1, 1)).await;
     let port = server.port();
@@ -441,15 +449,10 @@ async fn system_runtime_local_vs_remote_redaction_and_zero_leaks() {
         "local"
     );
     // Replay rejected 401.
-    let (st_replay, _, _) = send_req(
-        port,
-        Method::GET,
-        "/api/system/runtime",
-        &cap_hdrs,
-        Bytes::new(),
-    )
-    .await;
-    assert_eq!(st_replay, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        get_status(port, "/api/system/runtime", &cap_hdrs).await,
+        StatusCode::UNAUTHORIZED
+    );
 
     server.shutdown().await;
 
@@ -491,17 +494,7 @@ async fn config_schema_diagnostics_and_passive_zero_outbound_invariant() {
         format!("http://127.0.0.1:{upstream_port}/v1?api_key=qs-secret");
     cfg.api_keys = vec![concat!("ocx_data_", "SECRET_KEY_999").into()];
 
-    fs::write(
-        home.dir.join("state-manifest.json"),
-        json!({
-            "schema": 1,
-            "homeId": "11111111-2222-4333-8444-555555555555",
-            "writtenBy": { "version": "2.100.0", "engine": "ts" },
-            "stores": { "config": { "format": 2 } }
-        })
-        .to_string(),
-    )
-    .unwrap();
+    write_ready_manifest(&home.dir, json!({ "config": { "format": 2 } }));
 
     let server = spawn_host(&home, cfg).await;
     let port = server.port();
@@ -599,17 +592,7 @@ async fn usage_summary_recent_and_storage_summary_contracts() {
         b"{}\n",
     )
     .unwrap();
-    fs::write(
-        home.dir.join("state-manifest.json"),
-        json!({
-            "schema": 1,
-            "homeId": "11111111-2222-4333-8444-555555555555",
-            "writtenBy": { "version": "2.100.0", "engine": "ts" },
-            "stores": { "config": { "format": 2 } }
-        })
-        .to_string(),
-    )
-    .unwrap();
+    write_ready_manifest(&home.dir, json!({ "config": { "format": 2 } }));
 
     let server = spawn_host(&home, make_host_config(1, 1)).await;
     let port = server.port();
@@ -632,15 +615,11 @@ async fn usage_summary_recent_and_storage_summary_contracts() {
         "?surface=codex",
         "?range=%ZZ",
     ] {
-        let (st, _, _) = send_req(
-            port,
-            Method::GET,
-            &format!("/api/usage/summary{bad_q}"),
-            &[ADMIN_HDR],
-            Bytes::new(),
-        )
-        .await;
-        assert_eq!(st, StatusCode::BAD_REQUEST, "{bad_q}");
+        assert_eq!(
+            get_status(port, &format!("/api/usage/summary{bad_q}"), &[ADMIN_HDR]).await,
+            StatusCode::BAD_REQUEST,
+            "{bad_q}"
+        );
     }
 
     // 2. GET /api/usage/recent is newest-first, bounded, filterable, and secret-free.
@@ -670,15 +649,11 @@ async fn usage_summary_recent_and_storage_summary_contracts() {
         "?limit=%ZZ",
         "?provider=",
     ] {
-        let (st, _, _) = send_req(
-            port,
-            Method::GET,
-            &format!("/api/usage/recent{bad_q}"),
-            &[ADMIN_HDR],
-            Bytes::new(),
-        )
-        .await;
-        assert_eq!(st, StatusCode::BAD_REQUEST, "{bad_q}");
+        assert_eq!(
+            get_status(port, &format!("/api/usage/recent{bad_q}"), &[ADMIN_HDR]).await,
+            StatusCode::BAD_REQUEST,
+            "{bad_q}"
+        );
     }
 
     // 3. GET /api/storage/summary is passive, 0-outbound, and leaks zero paths.
@@ -730,20 +705,16 @@ async fn auth_classes_and_unported_501_are_enforced_across_batch1() {
     let catalog_hdr = format!("Bearer {}", opencode_catalog_token(ADMIN_TOKEN));
 
     for path in batch1_paths {
-        // Unauthenticated -> 401.
-        let (st, _, _) = send_req(port, Method::GET, path, &[], Bytes::new()).await;
-        assert_eq!(st, StatusCode::UNAUTHORIZED, "unauth {path}");
-
-        // Scoped opencode-catalog-token -> 401 (only queryless GET /api/models is allowed).
-        let (st_cat, _, _) = send_req(
-            port,
-            Method::GET,
-            path,
-            &[(AUTHORIZATION.as_str(), &catalog_hdr)],
-            Bytes::new(),
-        )
-        .await;
-        assert_eq!(st_cat, StatusCode::UNAUTHORIZED, "catalog token {path}");
+        assert_eq!(
+            get_status(port, path, &[]).await,
+            StatusCode::UNAUTHORIZED,
+            "unauth {path}"
+        );
+        assert_eq!(
+            get_status(port, path, &[(AUTHORIZATION.as_str(), &catalog_hdr)]).await,
+            StatusCode::UNAUTHORIZED,
+            "catalog token {path}"
+        );
     }
 
     // Registered unported write routes still return canonical 501 `engine_route_unported` without Retry-After.
@@ -873,4 +844,146 @@ async fn live_rust_responses_match_typescript_authority_outputs() {
     }
 
     server.shutdown().await;
+}
+
+#[tokio::test]
+async fn cgate_r1_redaction_symlink_traversal_oversize_sqlite_and_cap_regressions() {
+    let home = TestHome::new("b1_cgate_r1");
+    let tok_sess = concat!(
+        "ocx_session_",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    );
+    let tok_data = concat!("ocx_data_", "0123456789abcdef0123456789abcdef01234567");
+    let tok_relay = concat!(
+        "ocx_hub_relay_",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    );
+    let tok_rw = concat!("ocxrw_", "ccccccccccccccccccccccccccccccccccccccccccc");
+    let tok_sk = concat!("sk-", "unknown-feature-secret-999999");
+
+    // 1. Sensitive tokens in config.json engine + feature-safety.json unknown + usage.jsonl fields.
+    fs::write(
+        home.dir.join("config.json"),
+        json!({ "engine": tok_sess }).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        home.dir.join("feature-safety.json"),
+        json!({ "disabled": ["wasm-core", tok_sk, tok_relay, tok_rw] }).to_string(),
+    )
+    .unwrap();
+    let mut dirty_row = make_entry("req-dirty", unix_now_ms(), "p1", "m1", 10);
+    dirty_row.error_code = Some("/Users/alice/.opencodex/auth.json".to_owned());
+    dirty_row.close_reason = Some(format!("failed for alice@example.com {tok_data} {tok_rw}"));
+    fs::write(
+        home.dir.join("usage.jsonl"),
+        serde_json::to_string(&dirty_row).unwrap() + "\n",
+    )
+    .unwrap();
+    // Plant a SQLite file and a depth-4 subdir to verify zero WAL/SHM creation + scanTruncated.
+    fs::write(home.dir.join("probe.sqlite"), b"SQLite format 3\0").unwrap();
+    fs::create_dir_all(home.dir.join("d1/d2/d3/d4")).unwrap();
+    fs::write(home.dir.join("d1/d2/d3/d4/deep.txt"), b"x").unwrap();
+
+    // 2. Symlinked parent dirs `link/` and `update/` must fail closed without dereferencing.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let ext = TestHome::new("b1_ext_target");
+        fs::write(ext.dir.join("links.json"), r#"{"links":[{"id":"ext"}]}"#).unwrap();
+        fs::write(
+            ext.dir.join("journal.json"),
+            r#"{"schema":1,"kind":"update","phase":"probation"}"#,
+        )
+        .unwrap();
+        symlink(&ext.dir, home.dir.join("link")).unwrap();
+        symlink(&ext.dir, home.dir.join("update")).unwrap();
+
+        let server = spawn_host(&home, make_host_config(1, 1)).await;
+        let port = server.port();
+
+        let rt = get_admin_json(port, "/api/system/runtime").await;
+        assert_eq!(rt["helpers"]["remoteLink"]["status"], "unavailable");
+        assert_eq!(rt["update"]["rollback"]["journalStatus"], "unreadable");
+
+        let eng = get_admin_json(port, "/api/system/engine").await;
+        let health = get_admin_json(port, "/api/system/health").await;
+        let safety = get_admin_json(port, "/api/feature-safety").await;
+        let recent = get_admin_json(port, "/api/usage/recent?limit=5").await;
+        let storage = get_admin_json(port, "/api/storage/summary").await;
+
+        assert_no_sensitive_leaks(
+            "cgate r1 all payloads",
+            &format!("{rt}{eng}{health}{safety}{recent}{storage}"),
+            &[
+                tok_sess,
+                tok_data,
+                tok_relay,
+                tok_rw,
+                tok_sk,
+                "/Users/alice",
+                "alice@example.com",
+            ],
+        );
+        assert_eq!(storage["scanTruncated"], true);
+        assert!(!home.dir.join("probe.sqlite-wal").exists());
+        assert!(!home.dir.join("probe.sqlite-shm").exists());
+
+        // 3. Oversized (>64 KiB) feature-safety.json and (>256 KiB) state-manifest.json fail closed.
+        fs::write(home.dir.join("feature-safety.json"), "a".repeat(70 * 1024)).unwrap();
+        fs::write(home.dir.join("state-manifest.json"), "a".repeat(260 * 1024)).unwrap();
+        assert_eq!(
+            get_admin_json(port, "/api/feature-safety").await["file"]["status"],
+            "unreadable"
+        );
+        let rt_over = get_admin_json(port, "/api/system/runtime").await;
+        assert_eq!(rt_over["partial"], true);
+        assert_eq!(rt_over["sections"]["storage"], "error");
+
+        // 4. LocalReadCapability is rejected on `management`-only Batch 1 routes (even with real HMAC).
+        let secret = fs::read_to_string(home.dir.join(attestation::SECRET_FILE)).unwrap();
+        let pid = std::process::id();
+        let pid_s = pid.to_string();
+        let exp = unix_now_ms() + 8_000;
+        let exp_s = exp.to_string();
+        for path in [
+            "/api/system/status",
+            "/api/system/engine",
+            "/api/diagnostics/summary",
+            "/api/usage/recent",
+            "/api/storage/summary",
+        ] {
+            let nonce = attestation::create_secret().unwrap();
+            assert!(
+                create_local_read_capability(&secret, &nonce, "GET", path, pid, port, exp)
+                    .is_none()
+            );
+            let payload = format!(
+                "opencodex-local-management-read-v1\n{nonce}\nGET\n{path}\n{pid}\n{port}\n{exp}"
+            );
+            let forged = attestation::base64url_encode(&attestation::hmac_sha256(
+                secret.as_bytes(),
+                payload.as_bytes(),
+            ));
+            let (st, _, _) = send_req(
+                port,
+                Method::GET,
+                path,
+                &[
+                    (LOCAL_EXPECTED_PID_HEADER, pid_s.as_str()),
+                    (LOCAL_NONCE_HEADER, nonce.as_str()),
+                    (LOCAL_EXPIRES_AT_HEADER, exp_s.as_str()),
+                    (LOCAL_CAPABILITY_HEADER, forged.as_str()),
+                ],
+                Bytes::new(),
+            )
+            .await;
+            assert_eq!(
+                st,
+                StatusCode::UNAUTHORIZED,
+                "local-read rejected on {path}"
+            );
+        }
+        server.shutdown().await;
+    }
 }
