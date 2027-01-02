@@ -25,6 +25,7 @@ const DOMAINS: Record<string, readonly string[]> = {
   integrations: [],
   lab: [],
   lib: [],
+  link: [],
   oauth: [],
   providers: ["cursor", "github-copilot", "kiro", "ollama", "xai"],
   responses: [],
