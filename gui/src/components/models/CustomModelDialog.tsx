@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { useElementKeyDown } from "../shared/use-element-keydown";
+import { useOverlayEscape } from "../shared/use-element-keydown";
 import { readJsonOrThrow } from "../../fetch-json";
 import type { TFn } from "../../i18n/translation-context";
 import {
@@ -148,11 +148,10 @@ export function CustomModelDialog({
     ? t("models.customEditTitle", { provider: formatProviderDisplayName(provider, t) })
     : t("models.customAddTitle", { provider: formatProviderDisplayName(provider, t) });
 
-  useElementKeyDown(null, event => { if (event.key === "Escape" && !saving) onClose(); });
+  const overlayRef = useOverlayEscape(onClose, !saving);
 
   return (
-    <div
-      className="modal-overlay"
+    <div ref={overlayRef} className="modal-overlay"
       role="dialog"
       aria-modal="true"
       aria-label={isEdit ? title : t("models.customAdd")}

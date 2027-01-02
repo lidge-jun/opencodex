@@ -7,6 +7,7 @@ import { confirmAction, requestTextValue } from "../../src/action-dialogs";
 import { useManagedDialog } from "../../src/components/shared/use-managed-dialog";
 import ProviderModelsNotice from "../../src/components/ProviderModelsNotice";
 import { RemoveConfirmDialog, UnsavedLeaveDialog } from "../../src/components/provider-workspace/ProviderDialogs";
+import { ModelsContextSettingsModal } from "../../src/components/models-page/ModelsContextSettingsModal";
 import { Select } from "../../src/ui";
 import { SegmentedControl } from "../../src/components/ui-v2/segmented-control";
 import { SectionTabs } from "../../src/components/section-tabs";
@@ -206,6 +207,71 @@ describe("WCAG 2.2 AA dialogs, focus restoration, and destructive-button safety"
 
     await act(async () => { closer.click(); });
     expect(dom.document.activeElement).toBe(opener);
+  });
+
+  test("Escape inside ModelsContextSettingsModal closes an open Select or stacked dialog without dismissing the modal", async () => {
+    const t = (key: TKey, vars?: Vars) => interpolate(EN_CATALOG[key], vars);
+    let closed = 0;
+
+    function ModalWithSelect() {
+      const [choice, setChoice] = useState("a");
+      return (
+        <TestI18nProvider>
+          <ModelsContextSettingsModal
+            provider="openai"
+            saving={false}
+            error=""
+            t={t}
+            onClose={() => { closed += 1; }}
+            onSave={() => {}}
+          >
+            <Select
+              value={choice}
+              label="Target model"
+              options={[
+                { value: "a", label: "Model A" },
+                { value: "b", label: "Model B" },
+              ]}
+              onChange={setChoice}
+            />
+          </ModelsContextSettingsModal>
+        </TestI18nProvider>
+      );
+    }
+
+    const { container } = await dom.mount(<ModalWithSelect />);
+    const selectTrigger = container.querySelector<HTMLButtonElement>('[role="combobox"]')!;
+    selectTrigger.focus();
+
+    await act(async () => {
+      selectTrigger.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    expect(selectTrigger.getAttribute("aria-expanded")).toBe("true");
+
+    await act(async () => {
+      selectTrigger.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    expect(selectTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(closed).toBe(0);
+
+    await act(async () => {
+      dom.document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    expect(closed).toBe(0);
+
+    const stacked = confirmAction({ message: "Discard draft?" });
+    await settled();
+    await act(async () => {
+      dom.document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    expect(closed).toBe(0);
+    dom.document.querySelector("dialog")?.dispatchEvent(new dom.window.Event("cancel", { cancelable: true }) as unknown as Event);
+    expect(await stacked).toBe(false);
+
+    await act(async () => {
+      dom.document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    expect(closed).toBe(1);
   });
 });
 

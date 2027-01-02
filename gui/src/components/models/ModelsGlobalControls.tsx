@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { TFn } from "../../i18n/translation-context";
+import { useOverlayEscape } from "../shared/use-element-keydown";
 import { IconPencil } from "../../icons";
 import {
   CAP_OPTION_SET,
@@ -211,16 +212,11 @@ export function ModelsAliasesCard({ modelAliases, t, onEditModelAlias }: ModelsA
 }
 
 export function ModelsV2HelpModal({ t, onClose }: { t: TFn; onClose: () => void }) {
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  const overlayRef = useOverlayEscape(onClose);
 
   return (
     <div
+      ref={overlayRef}
       className="modal-overlay"
       role="dialog"
       aria-modal="true"

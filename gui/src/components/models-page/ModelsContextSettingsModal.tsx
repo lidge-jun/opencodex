@@ -3,6 +3,7 @@ import type { TFn } from "../../i18n/translation-context";
 import { Notice, Select } from "../../ui";
 import { formatProviderDisplayName } from "../../provider-icons";
 import { ownRecordValue } from "../../own-record-value";
+import { useOverlayEscape } from "../shared/use-element-keydown";
 
 export function ModelsContextSettingsModal({
   provider,
@@ -21,16 +22,11 @@ export function ModelsContextSettingsModal({
   onSave: () => void;
   children: ReactNode;
 }) {
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !saving) onClose();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [onClose, saving]);
+  const overlayRef = useOverlayEscape(onClose, !saving);
 
   return (
     <div
+      ref={overlayRef}
       className="modal-overlay"
       role="dialog"
       aria-modal="true"

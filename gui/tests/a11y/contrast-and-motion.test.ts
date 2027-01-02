@@ -241,9 +241,35 @@ describe("WCAG 2.2 AA design-token contrast", () => {
       if (accentRatio < 4.5) failures.push(`v1 ${mode} --accent-ink on --accent: ${accentRatio.toFixed(2)}:1`);
 
       const toggleOff = parseColor(resolveTokenValue("--toggle-off-bg", v1Tokens, mode));
+      const toggleOn = parseColor(resolveTokenValue("--toggle-on-bg", v1Tokens, mode));
+      const toggleDot = parseColor(resolveTokenValue("--toggle-dot-color", v1Tokens, mode));
       const surface = parseColor(resolveTokenValue("--surface", v1Tokens, mode));
       if (contrastRatio(toggleOff, surface) < 3.0) {
         failures.push(`v1 ${mode} --toggle-off-bg on --surface: ${contrastRatio(toggleOff, surface).toFixed(2)}:1`);
+      }
+      if (contrastRatio(toggleDot, toggleOn) < 3.0) {
+        failures.push(`v1 ${mode} --toggle-dot-color on --toggle-on-bg: ${contrastRatio(toggleDot, toggleOn).toFixed(2)}:1`);
+      }
+      if (contrastRatio(toggleDot, toggleOff) < 3.0) {
+        failures.push(`v1 ${mode} --toggle-dot-color on --toggle-off-bg: ${contrastRatio(toggleDot, toggleOff).toFixed(2)}:1`);
+      }
+
+      const v1SoftPairs = [
+        ["--green", "--green-soft"],
+        ["--amber", "--amber-soft"],
+        ["--red", "--red-soft"],
+        ["--blue", "--blue-soft"],
+      ] as const;
+      for (const [fgName, softName] of v1SoftPairs) {
+        const fg = parseColor(resolveTokenValue(fgName, v1Tokens, mode));
+        const soft = parseColor(resolveTokenValue(softName, v1Tokens, mode));
+        for (const hostName of surfaces) {
+          const effectiveBg = compositeOver(soft, parseColor(resolveTokenValue(hostName, v1Tokens, mode)));
+          const ratio = contrastRatio(fg, effectiveBg);
+          if (ratio < 4.5) {
+            failures.push(`v1 ${mode} ${fgName} on ${softName}/${hostName}: ${ratio.toFixed(2)}:1 (< 4.5:1)`);
+          }
+        }
       }
       expect(failures).toEqual([]);
     });
@@ -253,6 +279,11 @@ describe("WCAG 2.2 AA design-token contrast", () => {
 describe("WCAG 2.2 AA reduced-motion support", () => {
   test("global and bridge stylesheets disable transitions and animations under prefers-reduced-motion: reduce", () => {
     expect(stylesCss).toMatch(/@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{\s*\*\s*\{[^}]*transition\s*:\s*none\s*!important[^}]*animation\s*:\s*none\s*!important/);
-    expect(bridgeCss).toMatch(/@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)/);
+    const bridgeBlocks = [...bridgeCss.matchAll(/@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{([\s\S]*?)\n\}/g)];
+    const bridgeInline = [...bridgeCss.matchAll(/@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{([^\n]+)\}/g)];
+    const allBlocks = [...bridgeBlocks.map(m => m[1] ?? ""), ...bridgeInline.map(m => m[1] ?? "")];
+    expect(allBlocks.length).toBeGreaterThanOrEqual(4);
+    expect(allBlocks.some(block => /transition\s*:\s*none/.test(block))).toBe(true);
+    expect(allBlocks.some(block => /animation\s*:\s*none/.test(block))).toBe(true);
   });
 });
