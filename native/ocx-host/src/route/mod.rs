@@ -166,8 +166,6 @@ pub struct RouteProviderConfig {
     #[serde(default)]
     pub api_key_pool: Option<Vec<RouteApiKeyPoolEntry>>,
     #[serde(default)]
-    pub api_key_paused: Option<bool>,
-    #[serde(default)]
     pub key_optional: Option<bool>,
     #[serde(default)]
     pub disabled: Option<bool>,

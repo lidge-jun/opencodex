@@ -15,6 +15,7 @@ pub enum DestinationKind {
     LinkLocal,
     Unspecified,
     Metadata,
+    InvalidHost,
 }
 
 pub struct EffectiveProviderFields {
@@ -28,11 +29,15 @@ pub struct EffectiveProviderFields {
 pub fn normalized_strict_base_url(value: &str) -> Option<String> {
     let trimmed = value.trim();
     let (scheme, rest) = split_http_scheme(trimmed)?;
-    let (authority, path_and_more) = match rest.find(['/', '?', '#']) {
+    let (authority, path_and_more) = match rest.find(['/', '\\', '?', '#']) {
         Some(idx) => (&rest[..idx], &rest[idx..]),
         None => (rest, ""),
     };
-    if authority.contains('@') || path_and_more.contains('?') || path_and_more.contains('#') {
+    if authority.contains('@')
+        || path_and_more.contains('\\')
+        || path_and_more.contains('?')
+        || path_and_more.contains('#')
+    {
         return None;
     }
     let host = extract_lower_authority(scheme, authority)?;
@@ -110,13 +115,17 @@ fn classify_ipv4(ip: Ipv4Addr) -> (DestinationKind, &'static str) {
     if a == 0 {
         return (DestinationKind::Unspecified, "unspecified address");
     }
-    if (a == 192 && b == 0 && (c == 0 || c == 2))
-        || (a == 198 && (b == 18 || b == 19))
-        || (a == 198 && b == 51 && c == 100)
-        || (a == 203 && b == 0 && c == 113)
-        || a >= 224
-    {
+    if a == 192 && b == 0 && (c == 0 || c == 2) {
         return (DestinationKind::Private, "reserved address");
+    }
+    if a == 198 && (b == 18 || b == 19) {
+        return (DestinationKind::Private, "benchmark address");
+    }
+    if (a == 198 && b == 51 && c == 100) || (a == 203 && b == 0 && c == 113) {
+        return (DestinationKind::Private, "documentation address");
+    }
+    if a >= 224 {
+        return (DestinationKind::Private, "multicast/reserved address");
     }
     (DestinationKind::Public, "public IP")
 }
@@ -166,51 +175,217 @@ fn classify_ipv6(ip: Ipv6Addr) -> (DestinationKind, &'static str) {
     (DestinationKind::Private, "non-global address")
 }
 
-fn extract_hostname(base_url: &str) -> Option<(&'static str, String)> {
-    let (scheme, rest) = split_http_scheme(base_url.trim())?;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let hostport = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    let raw_host = if let Some(after_open) = hostport.strip_prefix('[') {
-        after_open.split(']').next()?
-    } else if let Some((h, p)) = hostport.rsplit_once(':')
-        && !p.is_empty()
-        && p.bytes().all(|b| b.is_ascii_digit())
+fn split_any_url_scheme(value: &str) -> Option<(String, &str)> {
+    let colon = value.find("://")?;
+    let scheme = &value[..colon];
+    if scheme.is_empty()
+        || !scheme.as_bytes()[0].is_ascii_alphabetic()
+        || !scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
     {
-        h
-    } else {
-        hostport
-    };
-    let norm = raw_host
-        .trim()
-        .to_ascii_lowercase()
-        .trim_end_matches('.')
-        .to_owned();
-    (!norm.is_empty()).then_some((scheme, norm))
+        return None;
+    }
+    Some((scheme.to_ascii_lowercase(), &value[colon + 3..]))
 }
 
-fn assess_destination(base_url: &str) -> Option<(&'static str, DestinationKind, &'static str)> {
-    let (scheme, host) = extract_hostname(base_url)?;
-    if matches!(
-        host.as_str(),
-        "instance-data.ec2.internal" | "metadata.azure.internal" | "metadata.google.internal"
-    ) {
-        return Some((
-            scheme,
-            DestinationKind::Metadata,
-            "blocked metadata endpoint",
-        ));
+fn percent_decode_utf8(input: &str) -> Option<String> {
+    if !input.contains('%') {
+        return Some(input.to_owned());
     }
-    if host == "localhost" || host.ends_with(".localhost") {
-        return Some((scheme, DestinationKind::Localhost, "localhost destination"));
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
+            let hi = (bytes[i + 1] as char).to_digit(16)?;
+            let lo = (bytes[i + 2] as char).to_digit(16)?;
+            out.push(((hi << 4) | lo) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
     }
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        let (kind, detail) = match ip {
-            IpAddr::V4(v4) => classify_ipv4(v4),
-            IpAddr::V6(v6) => classify_ipv6(v6),
+    String::from_utf8(out).ok()
+}
+
+fn parse_ipv4_number(input: &str) -> Option<u64> {
+    if input.is_empty() {
+        return None;
+    }
+    let (digits, radix) = if let Some(hex) = input
+        .strip_prefix("0x")
+        .or_else(|| input.strip_prefix("0X"))
+    {
+        (hex, 16)
+    } else if input.len() > 1 && input.starts_with('0') {
+        (&input[1..], 8)
+    } else {
+        (input, 10)
+    };
+    if digits.is_empty() {
+        return Some(0);
+    }
+    if !digits.chars().all(|c| c.is_digit(radix)) {
+        return None;
+    }
+    let significant = digits.trim_start_matches('0');
+    if significant.is_empty() {
+        return Some(0);
+    }
+    Some(u64::from_str_radix(significant, radix).unwrap_or(u64::MAX))
+}
+
+fn ends_in_a_number(host: &str) -> bool {
+    let mut parts: Vec<&str> = host.split('.').collect();
+    if parts.last() == Some(&"") {
+        if parts.len() == 1 {
+            return false;
+        }
+        parts.pop();
+    }
+    let last = parts.last().copied().unwrap_or("");
+    (!last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()))
+        || parse_ipv4_number(last).is_some()
+}
+
+fn parse_whatwg_ipv4(host: &str) -> Option<Ipv4Addr> {
+    let mut parts: Vec<&str> = host.split('.').collect();
+    if parts.last() == Some(&"") && parts.len() > 1 {
+        parts.pop();
+    }
+    if parts.len() > 4 {
+        return None;
+    }
+    let numbers: Vec<u64> = parts
+        .iter()
+        .map(|p| parse_ipv4_number(p))
+        .collect::<Option<_>>()?;
+    let (last, rest) = numbers.split_last()?;
+    if rest.iter().any(|n| *n > 255) || *last >= 256u64.pow(5 - numbers.len() as u32) {
+        return None;
+    }
+    let mut ipv4 = *last;
+    for (i, n) in rest.iter().enumerate() {
+        ipv4 += n * 256u64.pow(3 - i as u32);
+    }
+    Some(Ipv4Addr::from(u32::try_from(ipv4).ok()?))
+}
+
+fn is_plain_url_host(host: &str) -> bool {
+    host.bytes().all(|b| {
+        b.is_ascii_graphic()
+            && !matches!(
+                b,
+                b'#' | b'%'
+                    | b'/'
+                    | b':'
+                    | b'<'
+                    | b'>'
+                    | b'?'
+                    | b'@'
+                    | b'['
+                    | b'\\'
+                    | b']'
+                    | b'^'
+                    | b'|'
+            )
+    })
+}
+
+enum ParsedHost {
+    Ip(IpAddr),
+    Domain(String),
+    Invalid,
+}
+
+fn parse_url_host(base_url: &str) -> Option<(String, ParsedHost)> {
+    let (scheme, rest) = split_any_url_scheme(base_url.trim())?;
+    let is_special = matches!(scheme.as_str(), "http" | "https" | "ws" | "wss" | "ftp");
+    let authority = if is_special {
+        rest.split(['/', '\\', '?', '#']).next()?
+    } else {
+        rest.split(['/', '?', '#']).next()?
+    };
+    let hostport = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    if hostport.is_empty() {
+        return Some((scheme, ParsedHost::Invalid));
+    }
+    if let Some(after_open) = hostport.strip_prefix('[') {
+        let Some((inside, after_close)) = after_open.split_once(']') else {
+            return Some((scheme, ParsedHost::Invalid));
         };
-        return Some((scheme, kind, detail));
+        if !after_close.is_empty()
+            && !after_close
+                .strip_prefix(':')
+                .is_some_and(|p| p.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return Some((scheme, ParsedHost::Invalid));
+        }
+        let addr_only = inside.split('%').next().unwrap_or(inside);
+        return match addr_only.parse::<Ipv6Addr>() {
+            Ok(v6) => Some((scheme, ParsedHost::Ip(IpAddr::V6(v6)))),
+            Err(_) => Some((scheme, ParsedHost::Invalid)),
+        };
     }
-    Some((scheme, DestinationKind::Hostname, "hostname destination"))
+    let raw_host = match hostport.rsplit_once(':') {
+        Some((h, p)) if p.bytes().all(|b| b.is_ascii_digit()) => h,
+        _ => hostport,
+    };
+    let Some(decoded) = percent_decode_utf8(raw_host) else {
+        return Some((scheme, ParsedHost::Invalid));
+    };
+    let Ok(ascii) = idna::domain_to_ascii_cow(decoded.as_bytes(), idna::AsciiDenyList::URL) else {
+        return Some((scheme, ParsedHost::Invalid));
+    };
+    if ends_in_a_number(&ascii) {
+        return match parse_whatwg_ipv4(&ascii) {
+            Some(v4) => Some((scheme, ParsedHost::Ip(IpAddr::V4(v4)))),
+            None => Some((scheme, ParsedHost::Invalid)),
+        };
+    }
+    let norm = ascii.trim_end_matches('.').to_ascii_lowercase();
+    if norm.is_empty() || !is_plain_url_host(&norm) {
+        return Some((scheme, ParsedHost::Invalid));
+    }
+    Some((scheme, ParsedHost::Domain(norm)))
+}
+
+fn assess_destination(base_url: &str) -> Option<(String, DestinationKind, &'static str)> {
+    let (scheme, parsed) = parse_url_host(base_url)?;
+    match parsed {
+        ParsedHost::Invalid => Some((scheme, DestinationKind::InvalidHost, "invalid hostname")),
+        ParsedHost::Ip(IpAddr::V4(v4)) => {
+            let (kind, detail) = classify_ipv4(v4);
+            Some((scheme, kind, detail))
+        }
+        ParsedHost::Ip(IpAddr::V6(v6)) => {
+            let (kind, detail) = classify_ipv6(v6);
+            Some((scheme, kind, detail))
+        }
+        ParsedHost::Domain(host) => {
+            if matches!(
+                host.as_str(),
+                "instance-data.ec2.internal"
+                    | "metadata.azure.internal"
+                    | "metadata.google.internal"
+            ) {
+                return Some((
+                    scheme,
+                    DestinationKind::Metadata,
+                    "blocked metadata endpoint",
+                ));
+            }
+            if host == "localhost" || host.ends_with(".localhost") {
+                return Some((scheme, DestinationKind::Localhost, "localhost destination"));
+            }
+            Some((scheme, DestinationKind::Hostname, "hostname destination"))
+        }
+    }
 }
 
 fn provider_allows_private_network(
@@ -251,7 +426,7 @@ pub fn validate_provider_destination(
                 "invalid_request_error",
                 requested_model,
                 format!(
-                    "provider {provider_name} baseUrl must use https: this provider sends OAuth credentials to its endpoint"
+                    "provider {provider_name} baseUrl must use https: this provider sends OAuth credentials to its endpoint, and http is allowed only for loopback/private relays"
                 ),
             ));
         }
@@ -264,6 +439,13 @@ pub fn validate_provider_destination(
             "invalid_request_error",
             requested_model,
             format!("provider {provider_name} baseUrl targets a blocked metadata endpoint"),
+        )),
+        DestinationKind::InvalidHost => Err(RouteRefusal::simple(
+            RefusalReason::DestinationBlocked,
+            403,
+            "invalid_request_error",
+            requested_model,
+            format!("provider {provider_name} baseUrl has an invalid hostname"),
         )),
         _ if allows_private => Ok(()),
         _ => Err(RouteRefusal::simple(

@@ -75,9 +75,6 @@ fn is_provider_api_key_paused(provider: &RouteProviderConfig, auth_mode: &str) -
     if matches!(auth_mode, "oauth" | "forward" | "local") {
         return false;
     }
-    if provider.api_key_paused == Some(true) {
-        return true;
-    }
     let Some(pool) = provider.api_key_pool.as_deref() else {
         return false;
     };

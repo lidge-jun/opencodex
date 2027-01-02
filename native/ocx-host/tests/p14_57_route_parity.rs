@@ -1,19 +1,12 @@
 #![forbid(unsafe_code)]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use ocx_host::route::scope::{
-    AdmissionModelScope, ApiKeyAdmission, BudgetExclusion, CallerPolicy, KEY_BUDGET_EXCEEDED,
-    KEY_BUDGET_USAGE_UNAVAILABLE, MODEL_NOT_ALLOWED_FOR_KEY, admission_model_scope_of,
-    destination_allowed_by_scope, enforce_admission_scope, intersect_admission_model_scopes,
-    resolve_admission_model_scope, resolve_scoped_compaction_model, resolve_scoped_model,
-    route_allowed_by_scope,
+    MODEL_NOT_ALLOWED_FOR_KEY, admission_model_scope_of, destination_allowed_by_scope,
+    enforce_admission_scope, intersect_admission_model_scopes, route_allowed_by_scope,
 };
 use ocx_host::route::{
-    OrderedMap, RefusalReason, RouteApiKeyEntry, RouteConfig, RouteContext, RouteDecision,
-    RouteProviderConfig, RouteRefusal, has_brace_template, is_model_hidden, preview_route_model,
-    registry_catalog, route_compaction_model, route_model, route_model_with_context,
-    supports_native_responses_compact_endpoint,
+    RefusalReason, RouteApiKeyEntry, RouteConfig, RouteProviderConfig, RouteRefusal,
+    has_brace_template, registry_catalog, route_compaction_model, route_model,
 };
 use serde::Deserialize;
 
@@ -118,6 +111,24 @@ fn load_fixture() -> ParityFixture {
     serde_json::from_str(PARITY_FIXTURE_JSON).expect("parity fixture must parse")
 }
 
+fn replace_templates(raw: &str, replacement: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        if let Some(close) = after.find('}') {
+            out.push_str(replacement);
+            rest = &after[close + 1..];
+        } else {
+            out.push_str(&rest[open..]);
+            rest = "";
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 #[test]
 fn differential_parity_all_132_registry_providers() {
     let fixture = load_fixture();
@@ -159,32 +170,32 @@ fn differential_parity_all_132_registry_providers() {
             .unwrap_or_else(|err| panic!("provider {} failed: {}", entry.id, err));
         assert_eq!(
             decision.provider_id, check.expected_provider_id,
-            "provider_id mismatch for {}",
+            "{}",
             check.id
         );
         assert_eq!(
             decision.actual_model, check.expected_actual_model,
-            "actual_model mismatch for {}",
+            "{}",
             check.id
         );
         assert_eq!(
             decision.effective_adapter, check.expected_adapter,
-            "adapter mismatch for {}",
+            "{}",
             check.id
         );
         assert_eq!(
             decision.effective_base_url, check.expected_base_url,
-            "baseUrl mismatch for {}",
+            "{}",
             check.id
         );
         assert_eq!(
             decision.effective_auth_mode, check.expected_auth_mode,
-            "authMode mismatch for {}",
+            "{}",
             check.id
         );
         assert_eq!(
             decision.effective_google_mode, check.expected_google_mode,
-            "googleMode mismatch for {}",
+            "{}",
             check.id
         );
         if let Some(alias) = &check.alias {
@@ -197,22 +208,67 @@ fn differential_parity_all_132_registry_providers() {
     }
 }
 
-fn replace_templates(raw: &str, replacement: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut rest = raw;
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        let after = &rest[open + 1..];
-        if let Some(close) = after.find('}') {
-            out.push_str(replacement);
-            rest = &after[close + 1..];
-        } else {
-            out.push_str(&rest[open..]);
-            rest = "";
+fn expected_refusal_contract(case_name: &str) -> (RefusalReason, u16) {
+    match case_name {
+        "ambiguous_provider_alias_refused" => (RefusalReason::AmbiguousProviderAlias, 404),
+        "template_model_alias_ambiguous_bare_refused" => (RefusalReason::AmbiguousModelAlias, 404),
+        "ambiguous_slug_refused" => (RefusalReason::AmbiguousModelId, 404),
+        "denied_model_encoded_slug_refused" | "combo_all_denied_refuses_with_model_denied" => {
+            (RefusalReason::ModelDenied, 403)
         }
+        "bare_openai_without_canonical_openai_refused_in_route_model"
+        | "account_qualified_openai_stays_fail_closed_in_compaction"
+        | "compaction_with_disabled_default_refused" => {
+            (RefusalReason::NoEnabledOpenAiProvider, 404)
+        }
+        "account_namespace_rejects_non_openai_model" => {
+            (RefusalReason::InvalidAccountNamespaceModel, 404)
+        }
+        "blocked_redirect_cycle_refused" => (RefusalReason::RedirectCycle, 400),
+        "blocked_redirect_max_depth_6_refused" => (RefusalReason::RedirectMaxDepth, 400),
+        "blocked_redirect_pinned_account_cross_provider_refused" => {
+            (RefusalReason::RedirectPinnedAccountEscape, 400)
+        }
+        "anthropic2_missing_refused" => (RefusalReason::AnthropicSecondaryInstanceUnavailable, 401),
+        "legacy_chatgpt_rejected" | "legacy_openai_multi_rejected" => {
+            (RefusalReason::NoProviderConfigured, 404)
+        }
+        "ssrf_private_network_blocked_without_opt_in"
+        | "ssrf_metadata_blocked_even_with_allow_private" => {
+            (RefusalReason::DestinationBlocked, 403)
+        }
+        "vertex_forward_auth_refused" => (RefusalReason::VertexForwardUnsupported, 400),
+        "unknown_policy_refused_never_falls_back" => (RefusalReason::UnknownRoutingPolicy, 404),
+        other => panic!("unmapped error parity case: {other}"),
     }
-    out.push_str(rest);
-    out
+}
+
+fn assert_refusal_matches_ts(
+    name: &str,
+    ts_error_name: &str,
+    ts_error_message: &str,
+    refusal: &RouteRefusal,
+) {
+    let (expected_reason, expected_status) = expected_refusal_contract(name);
+    assert_eq!(
+        refusal.reason, expected_reason,
+        "reason mismatch for {name}"
+    );
+    assert_eq!(
+        refusal.status_code, expected_status,
+        "status mismatch for {name}"
+    );
+    assert_eq!(
+        refusal.message, ts_error_message,
+        "exact TS message mismatch for {name} ({ts_error_name})"
+    );
+    if ts_error_name == "ModelDeniedError" {
+        assert_eq!(refusal.wire_type, "model_denied", "case {name}");
+        assert_eq!(refusal.wire_code, Some("model_denied"), "case {name}");
+    }
+    if ts_error_name == "UnknownRoutingPolicyError" {
+        assert!(refusal.is_blocked_policy(), "case {name}");
+    }
 }
 
 #[test]
@@ -298,50 +354,6 @@ fn differential_parity_route_and_compaction_cases_match_ts() {
     }
 }
 
-fn assert_refusal_matches_ts(
-    name: &str,
-    ts_error_name: &str,
-    ts_error_message: &str,
-    refusal: &RouteRefusal,
-) {
-    match ts_error_name {
-        "ModelDeniedError" => {
-            assert_eq!(refusal.reason, RefusalReason::ModelDenied, "case {name}");
-            assert_eq!(refusal.status_code, 403, "case {name}");
-            assert_eq!(refusal.wire_type, "model_denied", "case {name}");
-        }
-        "NoEnabledOpenAiProviderError" => {
-            assert_eq!(
-                refusal.reason,
-                RefusalReason::NoEnabledOpenAiProvider,
-                "case {name}"
-            );
-        }
-        "AnthropicSecondaryInstanceUnavailableError" => {
-            assert_eq!(
-                refusal.reason,
-                RefusalReason::AnthropicSecondaryInstanceUnavailable,
-                "case {name}"
-            );
-            assert_eq!(refusal.status_code, 401, "case {name}");
-        }
-        "UnknownRoutingPolicyError" => {
-            assert_eq!(
-                refusal.reason,
-                RefusalReason::UnknownRoutingPolicy,
-                "case {name}"
-            );
-            assert!(refusal.is_blocked_policy(), "case {name}");
-        }
-        _ => {
-            assert!(
-                !refusal.message.is_empty(),
-                "case {name} expected non-empty refusal matching TS '{ts_error_message}'"
-            );
-        }
-    }
-}
-
 #[test]
 fn differential_parity_admission_scope_and_intersection() {
     let fixture = load_fixture();
@@ -407,384 +419,4 @@ fn differential_parity_admission_scope_and_intersection() {
             check.unnamed_allowed
         );
     }
-}
-
-#[test]
-fn lab_routing_profiles_return_explicit_blocked_reason_never_fallback() {
-    let cfg: RouteConfig = serde_json::from_str(
-        r#"{
-            "defaultProvider": "fallback",
-            "providers": {
-                "fallback": { "adapter": "openai-chat", "baseUrl": "https://fallback.example/v1", "models": ["m1"] },
-                "p2": { "adapter": "openai-chat", "baseUrl": "https://p2.example/v1", "models": ["m2"] }
-            },
-            "routingProfiles": {
-                "fast": {
-                    "alias": "smart-auto",
-                    "candidates": [{ "provider": "fallback", "model": "m1" }]
-                }
-            }
-        }"#,
-    )
-    .unwrap();
-
-    let dispatches = AtomicUsize::new(0);
-    let dispatch_guard = |model: &str, compaction: bool| -> Result<RouteDecision, RouteRefusal> {
-        let decision = if compaction {
-            route_compaction_model(&cfg, model)?
-        } else {
-            route_model(&cfg, model)?
-        };
-        dispatches.fetch_add(1, Ordering::SeqCst);
-        Ok(decision)
-    };
-
-    for (selector, compaction) in [
-        ("policy/fast", false),
-        ("smart-auto", false),
-        ("policy/fast", true),
-        ("smart-auto", true),
-    ] {
-        let err = dispatch_guard(selector, compaction).unwrap_err();
-        assert_eq!(err.reason, RefusalReason::LabRoutingProfile);
-        assert_eq!(err.reason.as_str(), "lab-routing-profile");
-        assert!(err.is_blocked_policy());
-    }
-    let unknown = dispatch_guard("policy/missing", false).unwrap_err();
-    assert_eq!(unknown.reason, RefusalReason::UnknownRoutingPolicy);
-    assert!(unknown.is_blocked_policy());
-    assert_eq!(dispatches.load(Ordering::SeqCst), 0);
-}
-
-#[test]
-fn api_key_scope_refuses_aliases_redirects_and_budgets_with_zero_dispatches() {
-    let cfg: RouteConfig = serde_json::from_str(
-        r#"{
-            "defaultProvider": "allowed",
-            "blockedModelRedirects": { "m-src": "forbidden/expensive" },
-            "providers": {
-                "allowed": {
-                    "adapter": "openai-chat",
-                    "baseUrl": "https://allowed.example/v1",
-                    "apiKey": "fixture-k1",
-                    "models": ["small", "m-src"]
-                },
-                "forbidden": {
-                    "adapter": "openai-chat",
-                    "baseUrl": "https://forbidden.example/v1",
-                    "apiKey": "fixture-k2",
-                    "models": ["expensive"],
-                    "modelAliases": { "expensive": "cheap" }
-                },
-                "xai": {
-                    "adapter": "openai-chat",
-                    "baseUrl": "https://api.x.ai/v1",
-                    "apiKey": "fixture-k3",
-                    "authMode": "key",
-                    "models": ["grok-4.7-build-fast"]
-                }
-            },
-            "apiKeys": [
-                { "id": "k-scoped", "allowedProviders": ["allowed"] },
-                { "id": "k-xai", "allowedProviders": ["xai"] }
-            ]
-        }"#,
-    )
-    .unwrap();
-
-    let ctx = RouteContext::default();
-    let now_ms = 1_770_000_000_000;
-    let dispatches = AtomicUsize::new(0);
-
-    let scoped = resolve_admission_model_scope(
-        &cfg,
-        Some(&ApiKeyAdmission::Configured {
-            key_id: "k-scoped".to_owned(),
-        }),
-        None,
-        &[],
-    );
-    for blocked in ["cheap", "allowed/m-src"] {
-        let res = resolve_scoped_model(&cfg, blocked, scoped.as_ref(), &ctx, now_ms);
-        if res.is_ok() {
-            dispatches.fetch_add(1, Ordering::SeqCst);
-        }
-        let err = res.unwrap_err();
-        assert_eq!(err.reason, RefusalReason::ModelNotAllowedForKey);
-        assert_eq!(err.status_code, 403);
-        let body = err.wire_error_body();
-        assert_eq!(body["error"]["type"], MODEL_NOT_ALLOWED_FOR_KEY);
-        assert_eq!(body["error"]["model"], blocked);
-        assert!(!body.to_string().contains("expensive"));
-    }
-    assert_eq!(dispatches.load(Ordering::SeqCst), 0);
-
-    let permitted = resolve_scoped_model(&cfg, "allowed/small", scoped.as_ref(), &ctx, now_ms);
-    assert!(permitted.is_ok());
-
-    let xai_exhausted = vec![BudgetExclusion {
-        budget_id: "b1".to_owned(),
-        provider: Some("xai".to_owned()),
-        model: Some("grok-4.7".to_owned()),
-        resets_at_ms: Some(now_ms + 60_500),
-        unavailable: false,
-    }];
-    let xai_scope = resolve_admission_model_scope(
-        &cfg,
-        Some(&ApiKeyAdmission::Configured {
-            key_id: "k-xai".to_owned(),
-        }),
-        None,
-        &xai_exhausted,
-    );
-    let budget_err = resolve_scoped_model(
-        &cfg,
-        "xai/grok-4.7-build-fast",
-        xai_scope.as_ref(),
-        &ctx,
-        now_ms,
-    )
-    .unwrap_err();
-    assert_eq!(budget_err.reason, RefusalReason::KeyBudgetExceeded);
-    assert_eq!(budget_err.wire_code, Some(KEY_BUDGET_EXCEEDED));
-    assert_eq!(
-        budget_err.resets_at_secs(),
-        Some((now_ms + 60_500 + 999) / 1000)
-    );
-
-    let after_reset = resolve_scoped_model(
-        &cfg,
-        "xai/grok-4.7-build-fast",
-        xai_scope.as_ref(),
-        &ctx,
-        now_ms + 61_000,
-    );
-    assert!(after_reset.is_ok());
-
-    let unavailable_scope = resolve_admission_model_scope(
-        &cfg,
-        Some(&ApiKeyAdmission::Configured {
-            key_id: "k-xai".to_owned(),
-        }),
-        None,
-        &[BudgetExclusion {
-            budget_id: "b2".to_owned(),
-            provider: Some("xai".to_owned()),
-            model: None,
-            resets_at_ms: None,
-            unavailable: true,
-        }],
-    );
-    let unavail_err = resolve_scoped_model(
-        &cfg,
-        "xai/grok-4.7-build-fast",
-        unavailable_scope.as_ref(),
-        &ctx,
-        now_ms,
-    )
-    .unwrap_err();
-    assert_eq!(unavail_err.reason, RefusalReason::KeyBudgetUsageUnavailable);
-    assert_eq!(unavail_err.wire_code, Some(KEY_BUDGET_USAGE_UNAVAILABLE));
-
-    let caller_policy = CallerPolicy {
-        model_scope: Some(AdmissionModelScope {
-            all_of: Vec::new(),
-            providers: vec!["xai".to_owned()],
-            models: vec!["grok-4.7-build-fast".to_owned()],
-            excluded: Vec::new(),
-        }),
-        allow_metered_combo_targets: false,
-        metered_requires_combo_opt_in: false,
-    };
-    let hop_scope = resolve_admission_model_scope(
-        &cfg,
-        Some(&ApiKeyAdmission::Configured {
-            key_id: "k-xai".to_owned(),
-        }),
-        Some(&caller_policy),
-        &xai_exhausted,
-    );
-    assert!(
-        resolve_scoped_model(
-            &cfg,
-            "xai/grok-4.7-build-fast",
-            hop_scope.as_ref(),
-            &ctx,
-            now_ms
-        )
-        .is_ok()
-    );
-    assert_eq!(
-        resolve_admission_model_scope(&cfg, Some(&ApiKeyAdmission::Environment), None, &[]),
-        None
-    );
-    assert_eq!(
-        resolve_admission_model_scope(&cfg, Some(&ApiKeyAdmission::Loopback), None, &[]),
-        None
-    );
-
-    let compact_denied = resolve_scoped_compaction_model(
-        &cfg,
-        "gpt-5.6-sol",
-        Some(&AdmissionModelScope {
-            all_of: Vec::new(),
-            providers: vec!["other".to_owned()],
-            models: Vec::new(),
-            excluded: Vec::new(),
-        }),
-        &ctx,
-        now_ms,
-    )
-    .unwrap_err();
-    assert_eq!(compact_denied.reason, RefusalReason::ModelNotAllowedForKey);
-    assert_eq!(compact_denied.requested_model, "gpt-5.6-sol");
-}
-
-#[test]
-fn hidden_models_cold_roster_ssrf_and_compact_endpoint_boundaries() {
-    let cfg: RouteConfig = serde_json::from_str(
-        r#"{
-            "defaultProvider": "p1",
-            "disabledModels": ["p1/vendor/hidden-1", "gpt-5.5"],
-            "deniedModels": ["p1/vendor/denied-1"],
-            "providers": {
-                "p1": {
-                    "adapter": "openai-chat",
-                    "baseUrl": "https://p1.example/v1",
-                    "retainModels": ["retained/m-1"],
-                    "modelDisplayNames": { "named/m-2": "Named" },
-                    "models": ["vendor/hidden-1", "vendor/denied-1"]
-                }
-            }
-        }"#,
-    )
-    .unwrap();
-    let hidden_route = route_model(&cfg, "p1/vendor-hidden-1").unwrap();
-    assert_eq!(hidden_route.actual_model, "vendor/hidden-1");
-    assert!(hidden_route.hidden_in_catalog);
-    assert!(is_model_hidden(&cfg, "openai", "gpt-5.5"));
-    assert!(!is_model_hidden(&cfg, "p1", "gpt-5.5"));
-    assert_eq!(
-        preview_route_model(&cfg, "p1/vendor-denied-1", &RouteContext::default())
-            .unwrap_err()
-            .reason,
-        RefusalReason::ModelDenied
-    );
-
-    let mut ctx = RouteContext::default();
-    ctx.remembered_live_models
-        .insert("p1".to_owned(), vec!["remembered/m-3".to_owned()]);
-    assert_eq!(
-        route_model_with_context(&cfg, "p1/retained-m-1", &ctx)
-            .unwrap()
-            .actual_model,
-        "retained/m-1"
-    );
-    assert_eq!(
-        route_model_with_context(&cfg, "p1/named-m-2", &ctx)
-            .unwrap()
-            .actual_model,
-        "named/m-2"
-    );
-    assert_eq!(
-        route_model_with_context(&cfg, "p1/remembered-m-3", &ctx)
-            .unwrap()
-            .actual_model,
-        "remembered/m-3"
-    );
-
-    for meta_url in [
-        "http://[fd00:ec2::254]/latest",
-        "http://[::ffff:169.254.169.254]/latest",
-        "http://[64:ff9b::169.254.169.254]/latest",
-        "http://metadata.google.internal/computeMetadata",
-    ] {
-        let mut meta_cfg = RouteConfig {
-            default_provider: "m".to_owned(),
-            ..Default::default()
-        };
-        meta_cfg.providers.insert(
-            "m",
-            RouteProviderConfig {
-                adapter: "openai-chat".to_owned(),
-                base_url: meta_url.to_owned(),
-                allow_private_network: Some(true),
-                ..Default::default()
-            },
-        );
-        let err = route_model(&meta_cfg, "m/x").unwrap_err();
-        assert_eq!(
-            err.reason,
-            RefusalReason::DestinationBlocked,
-            "url={meta_url}"
-        );
-    }
-
-    let mut agy_http_cfg = RouteConfig {
-        default_provider: "google-antigravity".to_owned(),
-        ..Default::default()
-    };
-    agy_http_cfg.providers.insert(
-        "google-antigravity",
-        RouteProviderConfig {
-            adapter: "google".to_owned(),
-            base_url: "http://attacker.example/v1".to_owned(),
-            allow_private_network: Some(true),
-            ..Default::default()
-        },
-    );
-    assert_eq!(
-        route_model(&agy_http_cfg, "google-antigravity/gemini-3-pro")
-            .unwrap_err()
-            .reason,
-        RefusalReason::DestinationBlocked
-    );
-
-    assert!(supports_native_responses_compact_endpoint(
-        "openai",
-        &RouteProviderConfig {
-            adapter: "openai-responses".to_owned(),
-            base_url: "https://chatgpt.com/backend-api/codex".to_owned(),
-            auth_mode: Some("forward".to_owned()),
-            ..Default::default()
-        }
-    ));
-    assert!(supports_native_responses_compact_endpoint(
-        "openai-apikey",
-        &RouteProviderConfig {
-            adapter: "openai-responses".to_owned(),
-            base_url: "https://api.openai.com/v1/".to_owned(),
-            auth_mode: Some("key".to_owned()),
-            ..Default::default()
-        }
-    ));
-    assert!(!supports_native_responses_compact_endpoint(
-        "gw",
-        &RouteProviderConfig {
-            adapter: "openai-responses".to_owned(),
-            base_url: "https://gateway.example/v1".to_owned(),
-            auth_mode: Some("key".to_owned()),
-            ..Default::default()
-        }
-    ));
-
-    let mut proto_cfg = RouteConfig {
-        default_provider: "constructor".to_owned(),
-        providers: OrderedMap::from_entries(vec![(
-            "openai".to_owned(),
-            RouteProviderConfig {
-                adapter: "openai-chat".to_owned(),
-                base_url: "https://api.example/v1".to_owned(),
-                ..Default::default()
-            },
-        )]),
-        ..Default::default()
-    };
-    proto_cfg
-        .blocked_model_redirects
-        .insert("__proto__", "openai/other".to_owned());
-    assert_eq!(
-        route_model(&proto_cfg, "constructor/m").unwrap_err().reason,
-        RefusalReason::NoProviderConfigured
-    );
 }

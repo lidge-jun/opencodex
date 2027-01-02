@@ -397,6 +397,65 @@ fn budget_closing(
     })
 }
 
+fn is_valid_client_model_segment(seg: &str) -> bool {
+    let mut bytes = seg.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    first.is_ascii_alphanumeric()
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+pub fn client_facing_model_label(requested_model: Option<&str>) -> String {
+    match requested_model {
+        None => UNNAMED_DESTINATION_MODEL.to_owned(),
+        Some(raw) => {
+            if raw.len() <= 128 {
+                let mut parts = raw.split('/');
+                let mut count = 0usize;
+                let mut valid = true;
+                for seg in &mut parts {
+                    count += 1;
+                    if count > 4 || !is_valid_client_model_segment(seg) {
+                        valid = false;
+                        break;
+                    }
+                }
+                if valid && count >= 1 {
+                    return raw.to_owned();
+                }
+            }
+            "the requested model".to_owned()
+        }
+    }
+}
+
+fn format_utc_iso_ms(epoch_ms: i64) -> String {
+    let total_secs = epoch_ms.div_euclid(1000);
+    let millis = epoch_ms.rem_euclid(1000);
+    let days = total_secs.div_euclid(86_400);
+    let secs_of_day = total_secs.rem_euclid(86_400);
+    let hour = secs_of_day / 3600;
+    let minute = (secs_of_day % 3600) / 60;
+    let second = secs_of_day % 60;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
+}
+
+fn ceil_div_1000(ms: i64) -> i64 {
+    let q = ms.div_euclid(1000);
+    if ms.rem_euclid(1000) > 0 { q + 1 } else { q }
+}
+
 pub fn enforce_admission_scope(
     scope: Option<&AdmissionModelScope>,
     requested_model: Option<&str>,
@@ -410,11 +469,7 @@ pub fn enforce_admission_scope(
     if destination_allowed_by_scope(Some(scope), provider_name, model_id, now_ms) {
         return Ok(());
     }
-    let label = requested_model
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(UNNAMED_DESTINATION_MODEL)
-        .to_owned();
+    let label = client_facing_model_label(requested_model);
     let closing = budget_closing(scope, provider_name, model_id, now_ms);
     let (reason, wire_code, message, resets_at_secs) = match closing {
         Some(BudgetClosing {
@@ -431,8 +486,14 @@ pub fn enforce_admission_scope(
             resets_at_ms,
             unavailable: false,
         }) => {
-            let resets_secs = resets_at_ms.map(|ms| (ms + 999) / 1000);
-            let msg = format!("API key budget exhausted for model {label}");
+            let resets_secs = resets_at_ms.map(ceil_div_1000);
+            let msg = match resets_at_ms {
+                Some(ms) => format!(
+                    "API key budget exhausted for model {label} until {}",
+                    format_utc_iso_ms(ms)
+                ),
+                None => format!("API key budget exhausted for model {label}"),
+            };
             (
                 RefusalReason::KeyBudgetExceeded,
                 Some(KEY_BUDGET_EXCEEDED),

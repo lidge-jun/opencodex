@@ -123,20 +123,23 @@ fn route_combo_target_enabled(
     config: &RouteConfig,
     target: &RouteComboTarget,
     registry: &RegistryCatalog,
-) -> bool {
+) -> Result<bool, RouteRefusal> {
     if lookup_codex_account_namespace(config, &target.provider).is_some() {
-        return is_bare_openai_family_model(&target.model)
+        return Ok(is_bare_openai_family_model(&target.model)
             && config
                 .providers
                 .get(OPENAI_CODEX_PROVIDER_ID)
                 .is_some_and(|p| {
                     p.disabled != Some(true) && is_canonical_openai_account_provider(p)
-                });
+                }));
     }
-    matches!(
-        resolve_provider_selector_name(config, &target.provider, registry),
-        Ok(Some(name)) if config.providers.get(&name).is_some_and(|p| p.disabled != Some(true))
-    )
+    let resolved = resolve_provider_selector_name(config, &target.provider, registry)?;
+    Ok(resolved.is_some_and(|name| {
+        config
+            .providers
+            .get(&name)
+            .is_some_and(|p| p.disabled != Some(true))
+    }))
 }
 
 fn combo_target_is_denied(
@@ -175,11 +178,12 @@ pub(crate) fn route_combo(
             format!("Unknown combo: {combo_id}"),
         ));
     };
-    let enabled: Vec<&RouteComboTarget> = combo
-        .targets
-        .iter()
-        .filter(|t| route_combo_target_enabled(config, t, registry))
-        .collect();
+    let mut enabled: Vec<&RouteComboTarget> = Vec::new();
+    for target in &combo.targets {
+        if route_combo_target_enabled(config, target, registry)? {
+            enabled.push(target);
+        }
+    }
     let picked = if !config.denied_models.is_empty() {
         enabled
             .iter()
