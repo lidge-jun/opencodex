@@ -5,20 +5,99 @@ import { findGuiDist } from "../server/gui-static";
 import { inspectGuiBundleFreshness, staleGuiBundleLines } from "../server/gui-freshness";
 import { readOcxProviderTableBlock } from "../codex/inject/remove";
 import { loadConfig } from "../config";
+import { LOCAL_MANAGEMENT_READ_PATHS } from "../lib/local-management-capability";
+import { fetchBoundLocalManagementRead } from "../server/local-management-read-client";
+import { collectRuntimeStatus, SYSTEM_RUNTIME_SCHEMA, type RuntimeStatusLocal } from "../server/management/runtime-routes";
+import { findLiveProxy } from "../server/proxy-liveness";
 import { takeFlag } from "./runtime-api";
 import { collectStatus, detectMissingCodexCatalogPath, hubStatusLines, missingCodexCatalogLines, remoteHubBannerLine, remoteHubStatusLines, runtimeSupervisorLine, statusDeadProxyLines, statusProxyUp, statusUnusedProxyLines } from "./status";
 import { formatStartupRoutingDetail, startupHealthSummary } from "../codex/autostart-health";
 
-export async function runStatusCommand(argv: string[]): Promise<void> {
+const RUNTIME_FETCH_TIMEOUT_MS = 3_000;
+
+function isRuntimeStatusPayload(value: unknown): value is RuntimeStatusLocal {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return record.schema === SYSTEM_RUNTIME_SCHEMA
+    && record.schemaVersion === 1
+    && typeof record.sections === "object"
+    && record.sections !== null;
+}
+
+async function fetchLiveRuntimeStatus(): Promise<RuntimeStatusLocal | null> {
+  const live = await findLiveProxy({ deadlineAt: Date.now() + RUNTIME_FETCH_TIMEOUT_MS });
+  if (!live) return null;
+  const result = await fetchBoundLocalManagementRead(
+    live,
+    LOCAL_MANAGEMENT_READ_PATHS.systemRuntime,
+    { timeoutMs: RUNTIME_FETCH_TIMEOUT_MS, requireResponseProof: true },
+  );
+  if (result.kind !== "response" || !result.response.ok) return null;
+  try {
+    const payload = await result.response.json();
+    return isRuntimeStatusPayload(payload) ? payload : null;
+  } catch {
+    return null;
+  }
+}
+
+async function runRuntimeStatus(wantsJson: boolean): Promise<void> {
+  const runtime = (await fetchLiveRuntimeStatus()) ?? collectRuntimeStatus({ source: "local" });
+  if (wantsJson) {
+    console.log(JSON.stringify(runtime, null, 2));
+    return;
+  }
+  const { engine, wasm, helpers, storage, update } = runtime;
+  console.log(`Runtime (${runtime.source}, scope: ${runtime.scope}):`);
+  console.log(`   Engine: ${engine.active.engine} v${engine.active.version ?? "unknown"}${engine.active.buildSha ? ` (${engine.active.buildSha.slice(0, 12)})` : ""}`);
+  console.log(`   Selection: ${engine.selection.engine ?? "unknown"} (requested: ${engine.selection.requested ?? "unknown"}, blockers: ${engine.selection.blockers.length})`);
+  console.log(`   WASM core: ${wasm.backend} (enabled: ${wasm.enabled ?? "unknown"}, abi: ${wasm.abiVersion ?? "unknown"}, manifest: ${wasm.manifest.status})`);
+  console.log(`   Helpers: owned=${helpers.ownedProcesses.status} (total: ${helpers.ownedProcesses.total ?? "unknown"}, acp: ${helpers.ownedProcesses.acpCount ?? "unknown"}), link=${helpers.remoteLink.role}/${helpers.remoteLink.listenerState} (ocx-child: ${helpers.remoteLink.ocxChildCount ?? "unknown"})`);
+  console.log(`   Storage: schema=${storage.stateManifestSchema ?? "unknown"}, manifest=${storage.manifestStatus}, knownStores=${storage.knownStoreCount ?? "unknown"}`);
+  console.log(`   Update: installer=${update.installer}, channel=${update.channel}, job=${update.job.status}, rollback=${update.rollback.journalStatus}`);
+  if (runtime.source === "local") {
+    console.log("   Note: no running proxy answered; showing local offline runtime state.");
+  }
+}
+
+function parseStatusFlags(argv: string[]): { wantsJson: boolean; wantsRuntime: boolean } {
   const statusArgs = argv.slice(1);
-  // Order-independent: the previous form only honoured `--json` as the LONE argument, so
-  // `ocx status --json --anything` silently printed human output to a caller that asked
-  // for JSON. Take the flag out of argv, then reject whatever is left over -- which keeps
-  // the strict unknown-argument behaviour rather than trading one defect for another.
   const wantsJson = takeFlag(statusArgs, "--json");
+  const wantsRuntime = takeFlag(statusArgs, "--runtime");
   if (statusArgs.length > 0) {
-    console.error("Usage: ocx status [--json]");
+    console.error("Usage: ocx status [--runtime] [--json]");
     process.exit(1);
+  }
+  return { wantsJson, wantsRuntime };
+}
+
+async function printStatusOAuthSection(status: Awaited<ReturnType<typeof collectStatus>>, local: string): Promise<void> {
+  const { collectOAuthHealthEntriesForCli, oauthLoginSummary } = await import("../oauth");
+  const { emailMaskingEnabled } = await import("../lib/privacy");
+  const { formatOAuthHealthForStatus } = await import("./status-oauth");
+  for (const line of remoteHubStatusLines(status.json.remoteHub, status.json.connection.transport)) console.log(`   ${line}`);
+  if (status.json.remoteHub.connected) {
+    console.log(status.json.remoteHub.stateSource === "unavailable"
+      ? status.json.connection.transport === "link"
+        ? "   Local-only credential state (Home state is unavailable over Remote Link):"
+        : "   Local-only credential state (this is NOT the hub's; the hub's state could not be read):"
+      : "   Local-only (not used for routing while connected):");
+  }
+  console.log(`   OAuth logins${local}:`);
+  for (const e of oauthLoginSummary(emailMaskingEnabled(loadConfig()))) {
+    console.log(`     ${e.provider.padEnd(10)} ${e.loggedIn ? `✓ logged in${e.email ? ` (${e.email})` : ""}` : "✗ not logged in"}`);
+  }
+  const oauthHealthBlock = formatOAuthHealthForStatus(await collectOAuthHealthEntriesForCli());
+  if (oauthHealthBlock) {
+    for (const line of oauthHealthBlock.split("\n")) console.log(`   ${line}`);
+  }
+}
+
+export async function runStatusCommand(argv: string[]): Promise<void> {
+  const { wantsJson, wantsRuntime } = parseStatusFlags(argv);
+  if (wantsRuntime) {
+    await runRuntimeStatus(wantsJson);
+    return;
   }
 
   const status = await collectStatus({ mainAccountPolicy: wantsJson });
@@ -167,32 +246,5 @@ export async function runStatusCommand(argv: string[]): Promise<void> {
       console.log(`      Suggested: ${status.json.codexPlugins.suggestedRepair}`);
     }
   }
-  const { collectOAuthHealthEntriesForCli, oauthLoginSummary } = await import("../oauth");
-  const { emailMaskingEnabled } = await import("../lib/privacy");
-  const { formatOAuthHealthForStatus } = await import("./status-oauth");
-  // On a connected client the HUB's providers and logins come first, because they are the ones
-  // that decide what a request can route to. The local block still prints — an operator debugging
-  // a half-migrated machine needs to see it — but under a heading that says it is not in use, and
-  // below the hub's, so the hub's is what a reader (or an agent) encounters first (#4236).
-  for (const line of remoteHubStatusLines(status.json.remoteHub, status.json.connection.transport)) console.log(`   ${line}`);
-  if (status.json.remoteHub.connected) {
-    console.log(status.json.remoteHub.stateSource === "unavailable"
-      ? status.json.connection.transport === "link"
-        ? "   Local-only credential state (Home state is unavailable over Remote Link):"
-        : "   Local-only credential state (this is NOT the hub's; the hub's state could not be read):"
-      : "   Local-only (not used for routing while connected):");
-  }
-  console.log(`   OAuth logins${local}:`);
-  // The operator's own `privacy.maskEmails` decision applies to the CLI too: `ocx status` is not
-  // the dashboard, but it reads the same stored addresses, and a flag that only moved one of the
-  // two would leave the operator unable to tell which surface they had configured.
-  for (const e of oauthLoginSummary(emailMaskingEnabled(loadConfig()))) {
-    console.log(`     ${e.provider.padEnd(10)} ${e.loggedIn ? `✓ logged in${e.email ? ` (${e.email})` : ""}` : "✗ not logged in"}`);
-  }
-  const oauthHealthBlock = formatOAuthHealthForStatus(await collectOAuthHealthEntriesForCli());
-  if (oauthHealthBlock) {
-    for (const line of oauthHealthBlock.split("\n")) {
-      console.log(`   ${line}`);
-    }
-  }
+  await printStatusOAuthSection(status, local);
 }

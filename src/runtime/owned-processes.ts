@@ -227,6 +227,19 @@ class Registry {
     this.unconfirmed.clear();
   }
 
+  /** Passive in-memory summary for runtime introspection. Reads no files and signals no processes. */
+  snapshot(): { blocked: boolean; total: number; acp: number; ssh: number; cli: number; unconfirmed: number } {
+    let acp = 0;
+    let ssh = 0;
+    let cli = 0;
+    for (const row of this.children) {
+      if (row.kind === "acp") acp += 1;
+      else if (row.kind === "ssh") ssh += 1;
+      else if (row.kind === "cli") cli += 1;
+    }
+    return { blocked: this.blocked, total: this.children.length, acp, ssh, cli, unconfirmed: this.unconfirmed.size };
+  }
+
   admit(key?: string): void {
     if (this.blocked) throw new Error("Managed child cleanup is unconfirmed");
     this.check();
@@ -321,6 +334,33 @@ export function spawnOwnedProcess<T extends ManagedChild & { exited: Promise<num
 
 export function serverTracksChildren(): boolean {
   return active !== undefined;
+}
+
+export interface OwnedProcessesSnapshot {
+  readonly tracked: boolean;
+  readonly blocked: boolean | null;
+  readonly total: number | null;
+  readonly acpCount: number | null;
+  readonly sshCount: number | null;
+  readonly cliCount: number | null;
+  readonly unconfirmedCount: number | null;
+}
+
+/** Passive in-memory snapshot of server-tracked children. Unknown/null when no server lease is active. */
+export function ownedProcessesSnapshot(): OwnedProcessesSnapshot {
+  if (!active) {
+    return { tracked: false, blocked: null, total: null, acpCount: null, sshCount: null, cliCount: null, unconfirmedCount: null };
+  }
+  const snap = active.snapshot();
+  return {
+    tracked: true,
+    blocked: snap.blocked,
+    total: snap.total,
+    acpCount: snap.acp,
+    sshCount: snap.ssh,
+    cliCount: snap.cli,
+    unconfirmedCount: snap.unconfirmed,
+  };
 }
 
 export function spawnOwnedCli(command: string, args: readonly string[], options: SpawnOptions): ChildProcess {
