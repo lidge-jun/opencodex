@@ -74,6 +74,18 @@ export interface ProviderQuotaCreditsUsd {
   unlimited?: boolean;
 }
 
+export interface CursorPlanMetadata {
+  planName?: string;
+  price?: string;
+  includedUsagePeriod?: "weekly" | "monthly";
+  includedUsageResetsAt?: number;
+  billingCycleEnd?: number;
+  keptLegacyPlanName?: string;
+  isMerged?: boolean;
+  legacySuperGrokPlan?: string;
+  legacyTeamSeat?: boolean;
+}
+
 export interface ProviderQuota {
   /** Display-only budget windows for which the upstream did not provide a usable entitlement. */
   unknownBudgetWindows?: { label: string; resetAt?: number }[];
@@ -99,6 +111,10 @@ export interface ProviderQuota {
    */
   displayWindows?: ProviderQuotaWindow[];
   creditsUsd?: ProviderQuotaCreditsUsd;
+  /** Bounded subscription plan label observed alongside quota. */
+  planLabel?: string;
+  /** Bounded Cursor / Grok Build plan and legacy SuperGrok metadata. */
+  cursorPlan?: CursorPlanMetadata;
   updatedAt: number;
 }
 

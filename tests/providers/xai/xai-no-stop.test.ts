@@ -7,6 +7,7 @@ import type { OcxParsedRequest, OcxProviderConfig } from "../../../src/types";
 import { withTestTranslatorBudget } from "../../helpers/translator-budget";
 
 const XAI_NO_STOP_MODELS = [
+  "grok-5-beta",
   "grok-4.7",
   "grok-4.7-build-fast",
   "grok-4.6",

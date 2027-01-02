@@ -64,12 +64,12 @@ import {
   fetchChatGptForwardQuota,
   fetchClaudeCliObservedQuota, heldClaudeCliObservedQuota, refreshHeldClaudeCliReports,
   refreshClaudeCliSignIn,
-  fetchCursorQuota,
   fetchKiroQuota,
   fetchMuseKeyQuota,
   fetchPassiveProviderQuota,
   fetchXaiQuota,
 } from "./quota/vendor-probes-oauth";
+import { fetchCursorQuota } from "./quota/cursor";
 import { fetchCommandCodeQuota, fetchKimiQuota, isCanonicalKimiCodeBaseUrl, isCanonicalCommandCodeBaseUrl, keyQuotaReaderForProvider } from "./quota/vendor-probes-key";
 import { antigravityQuotaDiagnosticIdentity, fetchAntigravityQuota, probeAntigravityUsageQuota } from "./quota/antigravity";
 import { persistKiroAccountState } from "./kiro-account-state-disk";

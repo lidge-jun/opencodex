@@ -448,7 +448,6 @@
   "src/providers/provider-id-rewrite.ts::rewriteProviderReferences": {"lines":138,"branches":59},
   "src/providers/quota-unified/unified-projection.ts::assembleUnifiedQuotas": {"lines":134,"branches":80},
   "src/providers/quota/antigravity.ts::parseAntigravityQuotaSummary": {"lines":63,"branches":46},
-  "src/providers/quota/vendor-probes-oauth.ts::fetchCursorQuota": {"lines":139,"branches":71},
   "src/providers/reasoning-effort-diagnostic.ts::diagnosticRecordBlamesReasoningEffort": {"lines":67,"branches":53},
   "src/providers/reasoning-effort-diagnostic.ts::hasConflictingReasoningEffortCode": {"lines":165,"branches":82},
   "src/providers/reasoning-effort-diagnostic.ts::isReasoningEffortRejection": {"lines":157,"branches":130},

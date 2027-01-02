@@ -364,6 +364,7 @@
     "grok-4.6": [["high,low,medium,xhigh",null,null],["high,low,medium",null,null]],
     "grok-4.6-fast": [["high,low,medium",null,null],["high,low,medium,xhigh",null,null]],
     "grok-4.7": [["high,low,medium,xhigh",null,null]],
+    "grok-5-beta": [["high,low,max,medium",null,"medium"]],
     "grok-build-0.1": [["",null,null]],
     "grok-code-fast-1": [["",null,null]],
     "kimi-k2.5": [["",null,null]],
@@ -427,6 +428,12 @@
     "gemini-4-hydrogen": [["high,low,medium,xhigh",null,"high"]],
     "gemini-4-neon": [["high,low,medium,xhigh",null,"high"]],
     "gemini-helium": [["high,low,medium,minimal,xhigh",{"minimal":"minimal"},"high"]]
+  },
+  "grok-acp": {
+    "grok-5-beta": [["high,low,max,medium",null,"medium"]]
+  },
+  "grok-legacy-oauth": {
+    "grok-5-beta": [["high,low,max,medium",null,"medium"]]
   },
   "kimi": {
     "k3": [["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","none":"none","xhigh":"max"},"max"],["max",null,null]],
@@ -743,7 +750,8 @@
     "grok-4.5": [["high,low,medium",null,null]],
     "grok-4.6": [["high,low,medium,xhigh",null,"high"],["high,low,medium",null,null]],
     "grok-4.7": [["high,low,medium,xhigh",null,"high"]],
-    "grok-4.7-build-fast": [["high,low,medium,xhigh",null,"high"]]
+    "grok-4.7-build-fast": [["high,low,medium,xhigh",null,"high"]],
+    "grok-5-beta": [["high,low,max,medium",null,"medium"]]
   },
   "xiaomi-mimo": {
     "*": [["high,low,medium",{"max":"high","ultra":"high","xhigh":"high"},null]]
