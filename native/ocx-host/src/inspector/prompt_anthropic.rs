@@ -303,7 +303,7 @@ fn parse_part(
             } else {
                 "Image"
             };
-            image_block(si, Some(role), lbl, p, ch, wh, cc)
+            image_block(si, Some(role), lbl, p, redact, ch, wh, cc)
         }
         _ => other_block(si, Some(role), ptype, part, model_id, redact, wh, cc),
     }

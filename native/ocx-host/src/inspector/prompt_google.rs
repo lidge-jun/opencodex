@@ -141,6 +141,7 @@ pub(crate) fn parse_google_body(
                     Some(role),
                     "Media",
                     p,
+                    redact,
                     wh.clone(),
                     wh,
                     None,

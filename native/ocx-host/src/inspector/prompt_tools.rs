@@ -72,15 +72,7 @@ pub fn strip_large_base64(value: &Value, redact: bool, depth: usize) -> Value {
         Value::String(s) => {
             if s.starts_with("data:") && s.len() > 512 {
                 let raw_mime = s[5..].split([';', ',']).next().unwrap_or("");
-                let mime = if !raw_mime.is_empty()
-                    && raw_mime.len() <= 64
-                    && raw_mime.bytes().all(|b| {
-                        b.is_ascii_alphanumeric() || matches!(b, b'/' | b'+' | b'-' | b'.')
-                    }) {
-                    raw_mime
-                } else {
-                    "binary"
-                };
+                let mime = sanitize_data_uri_mime(raw_mime, redact);
                 let kb = ((s.len() as f64 * 0.75) / 1024.0).round().max(1.0) as u64;
                 return Value::String(format!("[data-uri: {mime}, ~{kb} KB]"));
             }
@@ -181,15 +173,41 @@ pub(crate) fn text_block(
     }
 }
 
-pub(crate) fn summarize_media_block(block: &Map<String, Value>) -> String {
+fn is_valid_mime_part(part: &str) -> bool {
+    !part.is_empty()
+        && part
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+}
+
+fn sanitize_data_uri_mime(raw_mime: &str, redact: bool) -> String {
+    if raw_mime.len() > 64 {
+        return "binary".to_owned();
+    }
+    let Some((major, minor)) = raw_mime.split_once('/') else {
+        return "binary".to_owned();
+    };
+    if minor.contains('/') || !is_valid_mime_part(major) || !is_valid_mime_part(minor) {
+        return "binary".to_owned();
+    }
+    if redact && redact_text(raw_mime) != raw_mime {
+        return "binary".to_owned();
+    }
+    raw_mime.to_owned()
+}
+
+pub(crate) fn summarize_media_block(block: &Map<String, Value>, redact: bool) -> String {
+    let clean = |s: &str| -> String { if redact { redact_text(s) } else { s.to_owned() } };
     if let Some(src) = block.get("source").and_then(Value::as_object) {
-        let media_type = src
-            .get("media_type")
-            .and_then(Value::as_str)
-            .unwrap_or("binary");
-        let btype = block.get("type").and_then(Value::as_str).unwrap_or("image");
+        let media_type = clean(
+            src.get("media_type")
+                .and_then(Value::as_str)
+                .unwrap_or("binary"),
+        );
+        let btype = clean(block.get("type").and_then(Value::as_str).unwrap_or("image"));
         if let Some(url) = src.get("url").and_then(Value::as_str) {
-            let head: String = url.chars().take(80).collect();
+            let safe_url = clean(url);
+            let head: String = safe_url.chars().take(80).collect();
             return format!("[{btype}: {media_type} ({head})]");
         }
         let kb = src
@@ -202,10 +220,12 @@ pub(crate) fn summarize_media_block(block: &Map<String, Value>) -> String {
         };
     }
     if let Some(inline) = block.get("inlineData").and_then(Value::as_object) {
-        let mime = inline
-            .get("mimeType")
-            .and_then(Value::as_str)
-            .unwrap_or("binary");
+        let mime = clean(
+            inline
+                .get("mimeType")
+                .and_then(Value::as_str)
+                .unwrap_or("binary"),
+        );
         let kb = inline
             .get("data")
             .and_then(Value::as_str)
@@ -218,20 +238,22 @@ pub(crate) fn summarize_media_block(block: &Map<String, Value>) -> String {
     }
     format!(
         "[{}]",
-        block.get("type").and_then(Value::as_str).unwrap_or("media")
+        clean(block.get("type").and_then(Value::as_str).unwrap_or("media"))
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn image_block(
     section_index: usize,
     role: Option<&str>,
     label: &str,
     part: &Map<String, Value>,
+    redact: bool,
     content_hash: String,
     wire_hash: String,
     cache_control: Option<CacheBreakpointInfo>,
 ) -> PromptBlock {
-    let summary = summarize_media_block(part);
+    let summary = summarize_media_block(part, redact);
     PromptBlock {
         id: String::new(),
         index: 0,

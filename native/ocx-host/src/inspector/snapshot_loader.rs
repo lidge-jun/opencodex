@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::StoredSession;
-use super::codec::{deserialize_session, repair_turn_numbers_and_tree, serialize_session_v2};
+use super::codec::{
+    deserialize_session_bounded, repair_turn_numbers_and_tree, serialize_session_v2,
+};
 use super::memory_budget::{
     MemoryLimits, fit_captured_turn, is_safe_real_dir, is_safe_regular_file,
     read_private_file_bounded, trim_session_raw_bodies, write_private_file,
@@ -65,7 +67,8 @@ pub(crate) fn load_sessions_from_dir(
         let Ok(val) = serde_json::from_slice::<Value>(&raw) else {
             continue;
         };
-        let Some(mut session) = deserialize_session(&val, true) else {
+        let Some(mut session) = deserialize_session_bounded(&val, true, limits.max_session_bytes)
+        else {
             continue;
         };
         if session.turns.is_empty() || sessions.contains_key(&session.id) {
@@ -91,9 +94,13 @@ pub(crate) fn load_sessions_from_dir(
     }
 }
 
-pub(crate) fn persist_session_file(path: &Path, session: &StoredSession) -> io::Result<()> {
+pub(crate) fn persist_session_file(
+    inspector_root: &Path,
+    path: &Path,
+    session: &StoredSession,
+) -> io::Result<()> {
     let payload = serialize_session_v2(session);
     let bytes = serde_json::to_vec(&payload)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
-    write_private_file(path, &bytes)
+    write_private_file(inspector_root, path, &bytes)
 }

@@ -297,3 +297,80 @@ fn non_base64_data_uri_cannot_bypass_redaction_and_symlink_sessions_dir_never_de
         let _ = fs::remove_dir_all(&root);
     }
 }
+
+#[test]
+fn media_url_and_slashless_data_uri_redacted_and_symlink_inspector_root_rejected() {
+    let api_sentinel = concat!("sk-", "media-url-sentinel-value-998877");
+    let media_url =
+        format!("https://user:url-pass-5566@cdn.example.com/pic.png?api_key={api_sentinel}");
+    let slashless_data = format!("data:{api_sentinel},{}", "y".repeat(600));
+    let parsed = parse_prompt_payload(
+        &json!({
+            "model": "claude-sonnet-4-6",
+            "prompt_cache_key": slashless_data,
+            "messages": [{
+                "role": "user",
+                "content": [{
+                    "type": "image",
+                    "source": { "type": "url", "media_type": "image/png", "url": media_url }
+                }]
+            }]
+        }),
+        &ParsePromptOptions {
+            wire_format_hint: Some("anthropic"),
+            redact_secrets: true,
+            ..Default::default()
+        },
+    );
+    let serialized = serde_json::to_string(&parsed.blocks).unwrap();
+    assert!(!serialized.contains("url-pass-5566"));
+    assert!(!serialized.contains(api_sentinel));
+    let meta = serde_json::to_string(&parsed.request_metadata).unwrap();
+    assert!(!meta.contains(api_sentinel));
+    assert!(meta.contains("[data-uri: binary,"));
+
+    #[cfg(unix)]
+    {
+        let root = unique_temp_dir("symlink-root");
+        let victim = root.join("victim-dir");
+        fs::create_dir_all(&victim).unwrap();
+        fs::write(
+            victim.join("settings.json"),
+            br#"{"enabled":true,"redactSecrets":false}"#,
+        )
+        .unwrap();
+
+        let home = root.join("home");
+        fs::create_dir_all(&home).unwrap();
+        std::os::unix::fs::symlink(&victim, home.join("session-inspector")).unwrap();
+
+        // load_settings MUST NOT load attacker settings through symlinked session-inspector dir.
+        let mut store = SessionInspectorStore::new(&home, false);
+        store.load_settings();
+        assert!(!store.is_enabled());
+        assert!(store.settings().redact_secrets);
+
+        // update_settings & capture MUST NOT create subdirectories or files in victim dir.
+        store.update_settings(&json!({ "enabled": true, "persistToDisk": true }), 1_000);
+        let body = json!({ "model": "gpt-5.4", "input": "hi" }).to_string();
+        assert!(store.capture_turn_bytes(&CaptureTurnBytesInput {
+            request_id: "req-symlink-root",
+            conversation_id: Some("sess-symlink-root"),
+            provider: "openai",
+            model: "gpt-5.4",
+            client: None,
+            inbound_protocol: None,
+            wire_format_hint: Some("openai-responses"),
+            payload_source: "outbound",
+            endpoint_path: None,
+            headers: None,
+            body: body.as_bytes(),
+            now_ms: 1_000,
+        }));
+        assert!(
+            !victim.join("sessions").exists(),
+            "persist_session must not create sessions/ inside symlinked session-inspector dir"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+}

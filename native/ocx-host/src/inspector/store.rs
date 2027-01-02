@@ -14,7 +14,7 @@ use super::codec::{
 };
 use super::memory_budget::{
     clear_safe_session_files, evict_one_for_total_budget, fit_all_session_caps, fit_captured_turn,
-    measure_storage_bytes, read_private_file_bounded, remove_safe_session_file,
+    is_safe_real_dir, measure_storage_bytes, read_private_file_bounded, remove_safe_session_file,
     trim_session_raw_bodies, trim_session_turn_cap, virtual_store_bytes, write_private_file,
 };
 use super::parser::{ParsePromptOptions, parse_prompt_payload};
@@ -78,14 +78,16 @@ impl SessionInspectorStore {
         &self.settings
     }
 
+    pub fn inspector_dir(&self) -> PathBuf {
+        self.config_dir.join("session-inspector")
+    }
+
     pub fn sessions_dir(&self) -> PathBuf {
-        self.config_dir.join("session-inspector").join("sessions")
+        self.inspector_dir().join("sessions")
     }
 
     pub fn settings_path(&self) -> PathBuf {
-        self.config_dir
-            .join("session-inspector")
-            .join("settings.json")
+        self.inspector_dir().join("settings.json")
     }
 
     pub fn session_json_path(&self, session_id: &str) -> PathBuf {
@@ -94,6 +96,9 @@ impl SessionInspectorStore {
     }
 
     pub fn load_settings(&mut self) {
+        if !is_safe_real_dir(&self.inspector_dir()) {
+            return;
+        }
         let path = self.settings_path();
         if let Ok(raw) = read_private_file_bounded(&path, 64 * 1024)
             && let Ok(val) = serde_json::from_slice::<Value>(&raw)
@@ -363,7 +368,7 @@ impl SessionInspectorStore {
             self.pending_by_request_id.clear();
         }
         if let Ok(encoded) = serde_json::to_vec(&self.settings) {
-            let _ = write_private_file(&self.settings_path(), &encoded);
+            let _ = write_private_file(&self.inspector_dir(), &self.settings_path(), &encoded);
         }
         let empty_protected = HashSet::new();
         for sess in self.sessions.values_mut() {
@@ -581,6 +586,10 @@ impl SessionInspectorStore {
     }
 
     fn persist_session(&self, session: &StoredSession) -> io::Result<()> {
-        persist_session_file(&self.session_json_path(&session.id), session)
+        persist_session_file(
+            &self.inspector_dir(),
+            &self.session_json_path(&session.id),
+            session,
+        )
     }
 }

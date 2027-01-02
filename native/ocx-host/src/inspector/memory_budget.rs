@@ -284,20 +284,48 @@ pub(crate) fn read_private_file_bounded(path: &Path, max_bytes: u64) -> io::Resu
     Ok(out)
 }
 
-pub(crate) fn write_private_file(path: &Path, data: &[u8]) -> io::Result<()> {
+pub(crate) fn ensure_safe_private_dir(root_dir: &Path, sub_dir: Option<&Path>) -> io::Result<()> {
+    let check_or_create = |dir: &Path| -> io::Result<()> {
+        match fs::symlink_metadata(dir) {
+            Ok(meta) => {
+                if !meta.file_type().is_dir() || meta.file_type().is_symlink() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "inspector directory must be a real non-symlink directory",
+                    ));
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                fs::create_dir_all(dir)?;
+                if !is_safe_real_dir(dir) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "inspector directory changed to unsafe type",
+                    ));
+                }
+            }
+            Err(err) => return Err(err),
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+        }
+        Ok(())
+    };
+    check_or_create(root_dir)?;
+    if let Some(sub) = sub_dir {
+        check_or_create(sub)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn write_private_file(root_dir: &Path, path: &Path, data: &[u8]) -> io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing parent dir"))?;
-    fs::create_dir_all(parent)?;
-    let dir_meta = fs::symlink_metadata(parent)?;
-    if !dir_meta.file_type().is_dir() || dir_meta.file_type().is_symlink() {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "unsafe dir"));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
-    }
+    let sub_dir = (parent != root_dir).then_some(parent);
+    ensure_safe_private_dir(root_dir, sub_dir)?;
     if let Ok(dest_meta) = fs::symlink_metadata(path)
         && !is_safe_regular_file(&dest_meta)
     {

@@ -220,25 +220,19 @@ impl SseResponseAccumulator {
             };
             let cb_type = cb.get("type").and_then(Value::as_str).unwrap_or("");
             if cb_type == "thinking" {
-                self.anthropic_blocks.insert(
-                    idx,
-                    RawResponseItem::thinking(
-                        cb.get("thinking")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_owned(),
-                    ),
-                );
+                let mut text = String::new();
+                if let Some(init) = cb.get("thinking").and_then(Value::as_str) {
+                    self.append_bounded(&mut text, init);
+                }
+                self.anthropic_blocks
+                    .insert(idx, RawResponseItem::thinking(text));
             } else if cb_type == "text" {
-                self.anthropic_blocks.insert(
-                    idx,
-                    RawResponseItem::assistant(
-                        cb.get("text")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_owned(),
-                    ),
-                );
+                let mut text = String::new();
+                if let Some(init) = cb.get("text").and_then(Value::as_str) {
+                    self.append_bounded(&mut text, init);
+                }
+                self.anthropic_blocks
+                    .insert(idx, RawResponseItem::assistant(text));
             } else if matches!(cb_type, "tool_use" | "server_tool_use") {
                 let name = cb
                     .get("name")
@@ -247,18 +241,21 @@ impl SseResponseAccumulator {
                     .unwrap_or("tool")
                     .to_owned();
                 let id = cb.get("id").and_then(Value::as_str).map(str::to_owned);
-                let init = cb
+                let mut text = String::new();
+                if let Some(init) = cb
                     .get("input")
                     .and_then(Value::as_object)
                     .filter(|o| !o.is_empty())
                     .and_then(|o| serde_json::to_string(o).ok())
-                    .unwrap_or_default();
+                {
+                    self.append_bounded(&mut text, &init);
+                }
                 self.anthropic_blocks.insert(
                     idx,
                     RawResponseItem {
                         kind: PromptBlockKind::ToolCall,
                         label: format!("Tool Call: {name}"),
-                        text: init,
+                        text,
                         tool_name: Some(name),
                         tool_call_id: id,
                     },
@@ -477,7 +474,7 @@ impl SseResponseAccumulator {
                     slot.1 = Some(id.to_owned());
                 }
                 if let Some(n) = f.and_then(|o| o.get("name")).and_then(Value::as_str) {
-                    slot.0.push_str(n);
+                    self.append_bounded(&mut slot.0, n);
                 }
                 if let Some(a) = f.and_then(|o| o.get("arguments")).and_then(Value::as_str) {
                     self.append_bounded(&mut slot.2, a);

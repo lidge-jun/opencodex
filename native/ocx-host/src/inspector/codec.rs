@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::analyzer::{TreeCandidate, compute_cache_cutoff, place_turn_in_tree};
+use super::memory_budget::MAX_SESSION_BYTES;
+use super::retained_size::expanded_retained_bytes;
 use super::{
     CapturedTurn, CapturedTurnSummary, PrefixDivergenceStatus, PromptBlock, PromptBlockKind,
     PromptSectionHeading, PromptToolDefinition, SessionSummary, StoredSession, WireFormat,
@@ -161,7 +163,12 @@ pub fn serialize_session_v2(session: &StoredSession) -> Value {
     })
 }
 
-fn hydrate_block(raw: &Value, blobs: &Map<String, Value>) -> Option<PromptBlock> {
+fn hydrate_block_bounded(
+    raw: &Value,
+    blobs: &Map<String, Value>,
+    hydrated_bytes: &mut usize,
+    max_hydrated_bytes: usize,
+) -> Option<PromptBlock> {
     let mut obj = raw.as_object()?.clone();
     let blob_key = obj
         .remove("blobKey")
@@ -173,37 +180,44 @@ fn hydrate_block(raw: &Value, blobs: &Map<String, Value>) -> Option<PromptBlock>
         .to_owned();
     if let Some(key) = blob_key
         && let Some(blob_val) = blobs.get(&key)
-        && let Ok(blob) = serde_json::from_value::<DeduplicatedBlockBlob>(blob_val.clone())
     {
-        if let Some(text) = blob.text {
-            obj.insert("text".to_owned(), Value::String(text));
+        let remaining = max_hydrated_bytes.saturating_sub(*hydrated_bytes);
+        let blob_bytes = expanded_retained_bytes(blob_val, remaining);
+        if blob_bytes > remaining {
+            return None;
         }
-        if let Some(tools) = blob.tools
-            && let Ok(v) = serde_json::to_value(tools)
-        {
-            obj.insert("tools".to_owned(), v);
-        }
-        if let Some(raw_data) = blob.raw_data {
-            obj.insert("rawData".to_owned(), raw_data);
-        }
-        if let Some(headings) = blob.headings
-            && !headings.is_empty()
-        {
-            let hydrated: Vec<PromptSectionHeading> = headings
-                .into_iter()
-                .enumerate()
-                .map(|(idx, h)| PromptSectionHeading {
-                    id: h.id.unwrap_or_else(|| format!("{block_id}-h-{idx}")),
-                    level: h.level,
-                    title: h.title,
-                    char_offset: h.char_offset,
-                    estimated_tokens: h.estimated_tokens,
-                    xml_tag_name: h.xml_tag_name,
-                    depth: h.depth,
-                })
-                .collect();
-            if let Ok(v) = serde_json::to_value(hydrated) {
-                obj.insert("headings".to_owned(), v);
+        *hydrated_bytes = hydrated_bytes.saturating_add(blob_bytes);
+        if let Ok(blob) = serde_json::from_value::<DeduplicatedBlockBlob>(blob_val.clone()) {
+            if let Some(text) = blob.text {
+                obj.insert("text".to_owned(), Value::String(text));
+            }
+            if let Some(tools) = blob.tools
+                && let Ok(v) = serde_json::to_value(tools)
+            {
+                obj.insert("tools".to_owned(), v);
+            }
+            if let Some(raw_data) = blob.raw_data {
+                obj.insert("rawData".to_owned(), raw_data);
+            }
+            if let Some(headings) = blob.headings
+                && !headings.is_empty()
+            {
+                let hydrated: Vec<PromptSectionHeading> = headings
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, h)| PromptSectionHeading {
+                        id: h.id.unwrap_or_else(|| format!("{block_id}-h-{idx}")),
+                        level: h.level,
+                        title: h.title,
+                        char_offset: h.char_offset,
+                        estimated_tokens: h.estimated_tokens,
+                        xml_tag_name: h.xml_tag_name,
+                        depth: h.depth,
+                    })
+                    .collect();
+                if let Ok(v) = serde_json::to_value(hydrated) {
+                    obj.insert("headings".to_owned(), v);
+                }
             }
         }
     }
@@ -212,11 +226,22 @@ fn hydrate_block(raw: &Value, blobs: &Map<String, Value>) -> Option<PromptBlock>
 
 /// Deserialize either V2 (`{ format: 2, session, blobs }`) or legacy V1 `.json` session records.
 pub fn deserialize_session(parsed: &Value, on_load: bool) -> Option<StoredSession> {
+    deserialize_session_bounded(parsed, on_load, MAX_SESSION_BYTES)
+}
+
+/// Deserialize V1 or V2 session records while enforcing a cumulative hydration byte ceiling
+/// to prevent V2 blob-amplification DoS.
+pub fn deserialize_session_bounded(
+    parsed: &Value,
+    on_load: bool,
+    max_hydrated_bytes: usize,
+) -> Option<StoredSession> {
     let rec = parsed.as_object()?;
     if rec.get("format").and_then(Value::as_u64) == Some(2)
         && let Some(sess_obj) = rec.get("session").and_then(Value::as_object)
         && let Some(blobs) = rec.get("blobs").and_then(Value::as_object)
     {
+        let mut hydrated_bytes = 0usize;
         let mut hydrated_sess = sess_obj.clone();
         let raw_turns = sess_obj.get("turns")?.as_array()?;
         let mut hydrated_turns = Vec::with_capacity(raw_turns.len());
@@ -226,19 +251,21 @@ pub fn deserialize_session(parsed: &Value, on_load: bool) -> Option<StoredSessio
                 t_obj.insert("inFlight".to_owned(), Value::Bool(false));
             }
             if let Some(raw_blocks) = t_obj.get("blocks").and_then(Value::as_array) {
-                let blocks: Vec<Value> = raw_blocks
-                    .iter()
-                    .filter_map(|b| hydrate_block(b, blobs))
-                    .filter_map(|b| serde_json::to_value(b).ok())
-                    .collect();
+                let mut blocks = Vec::with_capacity(raw_blocks.len());
+                for b in raw_blocks {
+                    let hydrated =
+                        hydrate_block_bounded(b, blobs, &mut hydrated_bytes, max_hydrated_bytes)?;
+                    blocks.push(serde_json::to_value(hydrated).ok()?);
+                }
                 t_obj.insert("blocks".to_owned(), Value::Array(blocks));
             }
             if let Some(raw_resp) = t_obj.get("responseBlocks").and_then(Value::as_array) {
-                let rb: Vec<Value> = raw_resp
-                    .iter()
-                    .filter_map(|b| hydrate_block(b, blobs))
-                    .filter_map(|b| serde_json::to_value(b).ok())
-                    .collect();
+                let mut rb = Vec::with_capacity(raw_resp.len());
+                for b in raw_resp {
+                    let hydrated =
+                        hydrate_block_bounded(b, blobs, &mut hydrated_bytes, max_hydrated_bytes)?;
+                    rb.push(serde_json::to_value(hydrated).ok()?);
+                }
                 t_obj.insert("responseBlocks".to_owned(), Value::Array(rb));
             }
             hydrated_turns.push(Value::Object(t_obj));
