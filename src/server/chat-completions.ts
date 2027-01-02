@@ -78,7 +78,10 @@ import {
   linkRequestSessionLane,
 } from "./request-log-conversation";
 import type { OcxConfig } from "../types";
-import { DecompressedBodyTooLargeError, UnsupportedContentEncodingError, markInternalRequestBody, readJsonRequestBody, resolveInboundBodyLimitBytes } from "./request-decompress";
+import { detachJson } from "../lib/detached-json";
+import { jsonUtf8Bytes } from "../lib/json-byte-size";
+import { createInternalJsonRequest, readIngressJsonBody } from "./internal-json-request";
+import { DecompressedBodyTooLargeError, UnsupportedContentEncodingError, resolveInboundBodyLimitBytes } from "./request-decompress";
 import {
   addFinalRequestLog,
   cacheDiagnosticsObserving,
@@ -178,7 +181,7 @@ function routingPolicyRefusalMessage(kind: "unknown" | "unavailable", model: Cli
 }
 async function readChatBody(req: Request, budget: TranslatorBudget, maxBytes: number): Promise<unknown> {
   try {
-    return await readJsonRequestBody(req, budget, maxBytes);
+    return await readIngressJsonBody(req, budget, maxBytes);
   } catch (err) {
     if (isTranslatorBudgetExceededError(err)) throw err;
     rethrowRequestContainerCapacity(err);
@@ -627,13 +630,10 @@ async function handleChatCompletionsWithBudget(
     }
   }
 
-  let internalBodyJson: string;
+  let internalReq: Request;
   try {
-    internalBodyJson = JSON.stringify(internalBody);
-    translatorBudget.chargeRetained(
-      Buffer.byteLength(internalBodyJson, "utf8"),
-      { kind: "request_copies" },
-    );
+    translatorBudget.chargeRetained(jsonUtf8Bytes(internalBody), { kind: "request_copies" });
+    internalReq = createInternalJsonRequest("http://localhost/v1/responses", { headers }, detachJson(internalBody));
   } catch (err) {
     const overflow = isTranslatorBudgetExceededError(err);
     const status = overflow ? 413 : 500;
@@ -645,12 +645,7 @@ async function handleChatCompletionsWithBudget(
       overflow ? "translation_buffer_limit" : undefined,
     );
   }
-  const internalReq = new Request("http://localhost/v1/responses", {
-    method: "POST",
-    headers,
-    body: internalBodyJson,
-  });
-  linkRequestSessionLane(req, markInternalRequestBody(internalReq));
+  linkRequestSessionLane(req, internalReq);
 
   const finalizeNativeLog = createFinalRequestLog(logIds, logCtx).finish;
   const upstream = await handleResponses(internalReq, config, logCtx, {

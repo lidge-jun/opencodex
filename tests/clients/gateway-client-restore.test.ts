@@ -212,6 +212,23 @@ test("Antigravity keeps a single-file v1 original when reconnect adds modern set
   expect(existsSync(record("antigravity"))).toBe(false);
 });
 
+test("Antigravity restores lists edited between connects without replacing the original gateway", () => {
+  const app = GATEWAY_CLIENTS.antigravity;
+  writeFileSync(settings(), JSON.stringify(originalSettings));
+  expect(app.connect(ctx, target).ok).toBe(true);
+  for (const path of [settings(), modernSettings()]) {
+    const doc = JSON.parse(read(path));
+    doc.models.list = path === settings() ? [{ modelId: "second" }] : [];
+    writeFileSync(path, JSON.stringify(doc));
+  }
+  expect(app.connect(ctx, target).ok).toBe(true);
+  expect(JSON.parse(read(settings())).models.list).toBeUndefined();
+  expect(app.connect(ctx, target).ok).toBe(true);
+  expect(app.disconnect(ctx)).toMatchObject({ ok: true, restore: "path-wise" });
+  expect(JSON.parse(read(settings()))).toEqual({ ...originalSettings, models: { ...originalSettings.models, list: [{ modelId: "second" }] } });
+  expect(JSON.parse(read(modernSettings()))).toEqual({ models: { list: [] } });
+});
+
 test.each([false, true])("Antigravity reconnect preserves both originals with unrelated edits = %s", edited => {
   const app = GATEWAY_CLIENTS.antigravity;
   const modernOriginal = { ...originalSettings, theme: "modern", models: { defaultModelId: "modern-model", list: [{ modelId: "modern-model" }] } };

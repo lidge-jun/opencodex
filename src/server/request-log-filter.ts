@@ -92,6 +92,9 @@ export function filteredRequestLogCount(logs: RequestLogEntry[], params: URLSear
 }
 
 /** A bare ID may itself contain slashes; compare against each observed destination as a whole. */
-function matchesModel(row: { provider?: string; model?: string }, model: string): boolean {
-  return row.model === model || (row.provider !== undefined && row.model !== undefined && `${row.provider}/${row.model}` === model);
+function matchesModel(row: { provider?: string; model?: string; requestedModel?: string }, model: string): boolean {
+  if (row.model === model || row.requestedModel === model) return true;
+  if (row.provider === undefined) return false;
+  return (row.model !== undefined && `${row.provider}/${row.model}` === model)
+    || (row.requestedModel !== undefined && `${row.provider}/${row.requestedModel}` === model);
 }

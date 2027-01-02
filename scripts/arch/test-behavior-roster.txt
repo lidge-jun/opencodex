@@ -357,6 +357,7 @@
 1	Antigravity refuses to create settings through a redirected directory
 3	Antigravity refuses to restore a changed %s and keeps the settings and record
 2	Antigravity restores a single-file v1 record with modern settings present = %s
+1	Antigravity restores lists edited between connects without replacing the original gateway
 1	Antigravity restores reordered gateway keys and preserves unrelated edits
 1	Antigravity retries a partial restore without revisiting the restored modern file
 1	Antigravity retries after a restored file could not be removed from the journal
@@ -1083,6 +1084,7 @@
 1	Pool-only pause with an absent home still respects native-main admission
 1	PowerShell Vibe sign-in saves and restores every temporary variable on failure
 1	PowerShell parses the remote command as sh invocation
+1	PreparedUpstreamBody releases canonical >16 MiB source and coded buffers on mismatch
 1	Qoder catalogs with selector-hostile IDs support status, preview and apply
 2	Qoder records only admitted spawns after a 401 (deny replacement=%s)
 1	R1 inactive weekly retains both shared projections
@@ -1211,7 +1213,9 @@
 1	W1/W3 envelope writers are covered by explicit dispositions
 1	W2 local fail calls each retain a producer disposition
 2	WHAM included-plan refusal respects the main spending control (%j)
+1	WS upstream avoids redundant JSON.parse calls across providerFetch, pool identity and incremental planning
 1	WS upstream does not reload config after reserving its session
+1	WS upstream releases large non-delta and post-recovery frames while stream stays open
 1	WSL probe preserves the explicit Windows profile among two Codex homes
 3	WSL with networking mode %s keeps the refusal-only rule and never binds (#9416)
 1	WebSocket before the header is read from frames: off
@@ -5191,6 +5195,7 @@
 1	already-cancelled request opens no proxy connection
 1	already-running ensure leaves Raycast untouched when saved host and listener policy diverge
 2	alternate Aside spelling %s cannot reach the legacy writer
+1	alternate-account pool retry preserves codexWsCaller and seeds incremental reuse on the new account
 1	ambiguous aliases refuse before writes; exact ID wins even against another alias
 1	ambiguous and mismatched original resource errors cannot authorize model denial
 1	ambiguous key aliases are never rewritten when they contain OAuth
@@ -6454,6 +6459,7 @@
 1	combo revisions reject stale saves and allow matching and unconditional saves
 2	combo set refuses a concurrent $name without replacing the newer save
 1	combo statistics count the dropped attempts too
+1	command-code logs default when a new reasoning level is omitted or stripped on retry
 1	commands report the refusal once, without a stack trace, and leave the file alone
 1	commit after the pending TTL, with no other request in between: dropped as expired
 1	commit authority does not reach queued work and its exception releases through the async wrapper
@@ -6745,6 +6751,7 @@
 1	cross-coordinate namespace conflict cannot publish continuation
 1	cross-home discovery marks only a live other-process owner
 1	cross-model, new-thread/fork and reset cache misses project unknown-source cells instead of guessing from ids
+3	cross-platform (%s, home=%s) launcher failure marker surfaces %s
 1	cross-platform workflows have only PR and manual triggers and reject non-dev dispatches
 1	cross-process manual selection revokes affinity without a local publication
 1	cross-turn reuse keys on account and thread
@@ -7076,6 +7083,7 @@
 1	effort in effect follows the change point: a tool-only turn after an increase matches
 1	effort none or absent: off, never a change point
 1	effort safety valve: routes with a definitive no-effort ladder get reasoning stripped (devlog 136 B6)
+1	effort-row expansion and parsing accept listed new levels without splitting arbitrary double-dash IDs
 1	eight concurrent local HTTP JSON requests retain live fixture streams without an upstream
 1	eject --json is the same runner and gets the same teardown
 1	elapsed, ticking, stale, and future observations fail closed
@@ -7188,6 +7196,7 @@
 1	every ad-hoc holder probe reads the kernel through the shared rule
 1	every authentication rejection includes a Basic proxy challenge before any dial
 1	every character a catalog path can hold is recognized as OpenCodex writes it
+1	every closed launcher failure reason survives persisted job sanitization and argv parsing
 1	every confirm-host write goes through the locked pin check
 1	every contended entry point and probe answers from one attempt that never waits
 1	every cooperating writer bumps only when its committed bytes change
@@ -7584,6 +7593,7 @@
 1	foreign upload destinations, aborted requests and malformed upstream references are rejected
 1	foreign valid providerless sync preserves catalog and cache
 1	forged and non-object lease values fail without creating a lock file
+1	forged, mid-stream, unknown-reason, or status-0 failure markers are rejected
 1	forward-auth failure surfaces its own error when no keyed provider exists
 1	forwarded headers cannot upgrade plaintext or change the origin binding
 1	four featured precede distinct discovered native source priorities including fallback
@@ -8323,12 +8333,15 @@
 1	loop deadline returns verified subset
 1	loopback CLI bridge accepts only its bearer and delegates to the E2EE coordinator
 1	loopback CLI bridge rejects excess work before buffering another request
+1	loopback ChatGPT OAuth JWT enables socket reuse and incremental deltas in direct and pool modes, isolated per bearer
+1	loopback WS with live ConnectionReplayScope reuses within socket and isolates across sockets
 1	loopback hub reads only the explicitly authenticated key and strips account attribution
 1	loopback inspection failure is joined and never treated as a lost candidate
 1	loopback metered consent is explicit on/off, survives partial edits and rejects malformed input before transport
 1	losing the account guard during a delayed interim save stops the remaining refresh
 1	lost enrollment reply retains transaction; repeating the exact command reconciles rather than replaces credentials
 1	lstat to open replacement and every descriptor identity field fail closed
+1	m365-copilot emits default reasoningLog on physical send for a new reasoning level
 1	macOS ACL inspection distinguishes plain metadata from access entries
 1	macOS ACL seam rejects entries and failed checks before JSON interpretation
 1	macOS Link stop sends only an orderly signal when the attested Child remains live
@@ -8443,6 +8456,7 @@
 1	manual OpenAI visibility preserves the pending-selection error contract
 1	manual account continues at 95 with a cooler alternative, but not while paused or cooled
 1	manual active switch while A is pending keeps A's measurement off B
+1	manual client exports reject every loopback-only writer on a wildcard bind before discovery
 1	manual idempotent resume on an enabled key fences in-flight account auto-pause attempts
 1	manual models replace management rows with the same provider/id and deletion restores natives
 1	manual override revokes pooled affinity while unbound bindings retain the global fence
@@ -8900,6 +8914,7 @@
 1	non-loopback enable REMOVES an existing fence: 200, not a refusal
 1	non-loopback enable over an orphaned marker refuses, never absent
 1	non-loopback enable with no fence reports changed:false
+1	non-loopback, forwarded, unrecognized API key, revoked WS principal, and unauthenticated HTTP fail closed
 4	non-native 401 never sends inference
 1	non-native gateway targets keep their reasoning object
 1	non-pnpm registry lookups keep the caller's working directory
@@ -9148,6 +9163,7 @@
 2	opaque incoming executor refuses before socket or upload (image=%s)
 1	open and damaged records are named without tokens or hashes
 1	open immediately removes expired and excess rows
+1	openai-chat falls back to medium thinking_budget or logs default when a new level is dropped, and zed forwards reasoningLog
 1	opencodex's own admission key is not counted as user auth
 1	opened descriptor type and inode are checked before reading
 1	operations lists, reads and resolves; resolve needs --yes
@@ -9553,6 +9569,7 @@
 3	post-rename ACL %s reports unknown publication without retry or rollback
 1	post-send disconnect never replays accepted steering through HTTP or another socket
 1	post-stop restore reports unowned Link file receipts despite disconnected saved state
+3	post-stop runtime-ownership-refused surfaces reason and proxy-restored=%s without leaking token
 1	post-update probe resolves Bun and its compatibility floor from the actual new package
 1	post-version custom models never expand legacy ownership
 1	powershell environment drops module paths case-insensitively
@@ -9662,6 +9679,7 @@
 1	production Node uncaught throw in stopForReplacement or pre-swap closes activation before propagating
 1	production Windows inspector binds selected npm shim, package, backing and toolchain with no candidate execution
 1	production adapter contract rejects omitted translator budgets at typecheck
+1	production bin/ocx.mjs post-stop refusal emits token-bound failure marker with proxy-restored
 4	production catalog refuses redirect %i without contacting its target
 1	production catalog transport ignores proxy environment; its control reaches the proxy
 1	production child checker refuses client and competing runtime before acquisition
@@ -9712,6 +9730,7 @@
 1	proof covers every distinct endpoint, not just the preferred one
 1	proof stays out of cookies, bootstrap HTML, URLs, disk plaintext and logs
 1	proofs bind direction, both machines, transaction and both fresh nonces
+1	prospectiveResponseSpillBytes avoids JSON.stringify above 16 MiB and matches exact on-disk size
 1	protected source bytes displace unrelated batches within the read budget
 1	protected store retains validated metadata and fences identity changes
 1	proven spent window still respects the 18-send physical ceiling on a 20-account pool
@@ -10043,6 +10062,7 @@
 1	refresh waiting for its lock observes a newly persisted pause without upstream use
 1	refresh, pause, replacement and fresh-process reads retain threshold; deletion cleans it
 1	refreshOnly skips an enabled unowned Aside profile before loading models
+1	refreshToolGuardState skips outbound JSON.parse on canonical forward routes and still parses when needed
 1	refreshing B catalog retains captured target when registry discovery changes after admission
 1	refreshing catalog checks the captured row even when persisted/live config changes
 1	refreshing discovery unions usable siblings while retaining each account's own roster
@@ -10295,6 +10315,7 @@
 1	reports saved slots and refused disk-only deletion without a scoped removal backend
 3	representable client tool choice %j reaches Chat unchanged
 1	request construction and read-only policy checks do not capture before actual start
+1	request log model filter matches requestedModel and provider/requestedModel for rewritten requests
 1	request matcher accepts only GET bootstrap paths
 3	request preparation $name
 1	request replay preserves explicit foreign namespace identity
@@ -10323,6 +10344,7 @@
 1	reset-first retains account-bound Kiro headroom and exhaustion when resets are unknown
 1	reset-only rejects malformed bodies and unrelated providers without selecting an account
 1	resets_at is the upstream window reset, and is omitted when any held account's reset is unknown
+1	residentEntryBytes matches JSON.stringify replacer across edge cases without calling JSON.stringify
 1	residue inspection detects adjacent large file identities
 1	resolve authorizes automatic restart only for an older proxy bound to this macOS bundle's service
 1	resolve binds the probe to live PID and retains exit zero on failure or mismatch
@@ -10707,6 +10729,7 @@
 1	secret files refuse symbolic-link targets
 1	seed cleanup checks the owning reporter count and rejects another owner
 1	seed reverse indexes release all sends and retain shared scope pins until the last seed closes
+1	selectProtocolSafeResetResponse releases recover closure once output commits behind an open held stream
 1	selected Pool bearer owns Authorization despite a differently cased configured header
 1	selected empty B refuses instead of borrowing healthy A for search
 1	selection and previews share one main decision
@@ -11073,6 +11096,7 @@
 1	structured terminal evidence on the FIRST 401 needs no refresh and is generation-scoped
 1	structured terminal evidence on the REPLAY is scoped to the refreshed credential
 1	subagent preview evaluates affinity separately for Reserve candidates
+1	subagentModelFallback preserves original requestedModel on logCtx.routeDecision
 1	submits frames and references in xAI shape with the new default
 1	submitted objects are copied so later caller mutation cannot alter a queued send
 1	subscription and Cursor limited moves an opted-in caller to the API key with x-api-key and cache_control
@@ -12264,6 +12288,7 @@
 1	wrapper root slots reject extra occurrences
 1	writable homes, redirected records, oversized files and live/crashed mutation locks fail closed
 1	writeDesktop3pConfig emits a config whose model list passes the guard end to end
+1	writeResponseSpillDurablyAsync releases its serialized buffer before awaiting temp ACL hardening
 2	writer + " retains operator Ultra Fast across two catalog/cache writes and removes it when disabled"
 2	writer + " updates both app catalog and cache across declaration changes"
 2	writer + " writes native and Combo Ultrafast to the catalog and cache, and removes it when disabled"
@@ -13305,6 +13330,7 @@
 1	Sonnet 5.5 keeps between_tools and Opus 5.5 keeps an omitted effort for reasoning none
 1	first-party Opus 5.6 gets progress updates with their beta; Sonnet 5.6 and gateways do not
 # 6. Stable replay & multimodal image edge cases
+1	buildArgs allows listed new reasoning levels and runTurn emits mappedReasoningLogForNewLevel once per physical send
 1	imagePart handles RFC 2397 data URL parameters, uppercase BASE64, and whitespace in payload
 1	stable replay retains originating assistant call for every paired result in a trailing parallel tool batch
 # A/B native wire features
@@ -14191,6 +14217,7 @@
 5	`disabled tools for ${version}`
 1	adapter disables agy's local built-ins on session/new without client tools
 1	merges metadata with either system prompt mode
+1	new reasoning levels are accepted by effortLabels/readThoughtLevels and log default when thought_level is absent
 # Antigravity static lineup (3.8 / 4 / 5.5 / 5.5)
 1	Claude 5.5 efforts ride their suffix wire ids on the IDE UA
 1	is exactly the four confirmed base models
@@ -18173,6 +18200,12 @@
 1	explicit Fast model ids use Cursor's published Fast tuples
 1	persisted Cursor Fast tier outcome doubles the request estimate
 1	standard Cursor rows remain at their base rates
+# Cursor GetPlanInfo and legacy SuperGrok subscription probe
+1	degrades gracefully to monthly quota when GetPlanInfo and GetUnificationLegacySuperGrokPlan fail or time out
+1	keeps INCLUDED_USAGE_PERIOD_MONTHLY in monthly slot and surfaces legacySuperGrokPlan when keptLegacyPlanName is absent
+1	maps INCLUDED_USAGE_PERIOD_WEEKLY to weekly slot and surfaces plan + keptLegacyPlanName + supergrok-heavy
+1	preserves distinct legacy labels, sanitizes controls/emails, avoids monthly billingCycleEnd on weekly reset, and catches auth-usage errors
+1	projects weekly window and plan label through unified quotas and quota pool
 # Cursor Grok exec continuation output boundary
 1	does not apply to another model, ordinary functions, or a fresh user turn
 2	keeps output-channel guidance after the current user request on normal/retry continuation %s
@@ -19785,6 +19818,7 @@
 # F7 explicit reasoning disable survives the Chat boundary
 1	an unknown effort is still ignored rather than forwarded
 1	every other ladder value is unchanged
+1	new reasoning levels survive Chat inbound, Claude output_config, and configuration_update normalization
 1	omitting an effort entirely still produces no effort
 1	preserves a flat reasoning_effort of none
 1	preserves the nested reasoning.effort spelling
@@ -26660,6 +26694,12 @@
 1	job-store fixture allocation stays inside the OS temp directory
 1	private-store admission and status fence one production Worker completion
 1	private-store completion preserves an unknown live Worker without replaying its engine
+# Windows Codex CLI update step timing
+1	aggregates sync, async, explicit durations, call counts, counters, and unwinds on throw
+1	formatSummary sanitizes adversarial path or newline tokens to single-line path-free output
+1	nesting plan inside apply emits one apply summary and records nested plan step
+1	plan, apply, prefix check, isolation removal, and observation integrate with timing scope
+1	stays silent on stderr by default on win32 and emits path-free timing only when opted in
 # Windows Installer execution
 1	a spawn failure is a failure, never an install
 1	an installer past its deadline is uncertain and is not killed
@@ -32667,7 +32707,11 @@
 # canonical management API thread limits
 2	API accepts the largest safe backend limit with V2 enabled=%s
 1	hybrid GET and limit-only PUT use canonical agents storage without enabling global V2
+1	mode switching v1 <-> v2-plaintext mirrors and cleans up the V2 limit key
+1	per-model v2 pins mirror and clean up the V2 limit key with global flag off
+1	prepareInjectedV1SurfaceReconcile preserves the V2 limit in v2-plaintext and removes it in v1
 2	unsafe API limit %s returns 400 before combined mutations
+1	v2-plaintext limit saves mirror V2 total via PUT /api/v2 and ocx v2 threads, and stale agents-only reads null
 # canonical plain-data structural identity
 3	distinguishes different container shapes: %j and %j
 1	keeps array order and primitive types significant
@@ -32709,6 +32753,7 @@
 1	custom-row capability survives an empty ladder and preserves explicit false
 1	explicit false axes and defaults survive projection and stale efforts cannot override them
 1	independent capability truth survives management and both CLI projections without a fake ladder
+1	new reasoning levels survive arbitrary-string exporters and knownReasoningSupport, while strict-enum exporters drop them
 1	rosterless custom rows inherit configured independent axes and noReasoningModels remains authoritative
 # capability facade and optional usage consumers
 1	absent usage preserves exact legacy JSON shape, help and alias output
@@ -34291,6 +34336,7 @@
 1	reassembles a JSON frame fragmented across chunk boundaries
 1	reassembles a multi-byte UTF-8 character split across chunks
 # codebuddy tool bridge wire names and scaffold guard child termination
+1	codebuddy adapter emits mappedReasoningLogForNewLevel on physical send
 1	projects tool history to MCP names, accepts declared wire names, and rejects undeclared or ambiguous tools
 1	scaffold guard invokes onRefuse once and kills a parked child immediately on refusal
 # codex WS failure classification
@@ -37925,6 +37971,7 @@
 1	parses cursor-agent status without guessing authentication
 # cursor-acp protocol framing, modes, extensions, mcp_identity, usage, and prefix hash
 1	canonicalHistoryPrefixHash distinguishes toolCall IDs, toolResult isError, and significant whitespace
+1	cursor-acp emits default reasoningLog on physical send for a new reasoning level
 1	folds cachedRead/cachedWrite cleanly into inclusive OcxUsage and mints 37-char call IDs
 1	handles cursor/update_todos (replace, merge, cancel, session binding), ask_question, and create_plan
 1	initializeFrame advertises parameterizedModelPicker + subagents _meta and no fs/terminal capabilities
@@ -42161,6 +42208,10 @@
 1	retains every raw grpc-status value while preserving legacy trailer fields
 1	round-trips grpc-web data framing and parses trailers
 1	surfaces grpc-status 3 error on invalid token redemption
+# grok-5-beta metadata, visibility, constraints, and pricing
+1	cursor and grok-acp expose grok-5-beta with verified context, maxModeVerified, and effort ladder
+1	pricing applies 50% beta base rates below 256k and whole-request 2x at >=256k prompt tokens
+1	xai and grok-legacy-oauth expose static visibility, 576k/128k limits, efforts, and parameter constraints
 # grok-acp binary discovery, version probe, and multi-profile isolation
 1	isolates named profiles under private GROK_HOME and strips XAI_API_KEY / CURSOR_API_KEY
 1	parses grok version and refuses standalone cursor binary in version and initialize
@@ -42171,6 +42222,7 @@
 1	probeGrokAcpQuota reports ok, needs_login, not_eligible, and unavailable cleanly without leaking stderr
 # grok-acp, grok-legacy-oauth, and cursor-acp deprecation wiring
 1	deprecates cursor-acp cleanly with migration metadata without breaking saved configs
+1	grok-acp emits default reasoningLog on physical send for a new reasoning level
 1	handles /api/grok-acp/accounts and /api/grok-acp/quota with D18 optional labels
 1	handles /api/grok-legacy-oauth/login status and /api/grok-legacy-oauth/quota
 1	preserves 4-way Grok separation while keeping xai and cursor 100% intact
@@ -43176,6 +43228,7 @@
 5	does not hop on a lookalike or conflicting image refusal: %j
 # image turns that overlap
 1	a WebSocket image turn that ends is collected while another turn is still running
+1	a running HTTP turn through %s holds one copy of the image request
 1	a running WebSocket turn holds its images and the outbound body, and no serialized copy between them
 1	a running WebSocket turn releases the serialized image request while streaming
 4	a small %s message to %s that continues an image conversation counts the history it restores
@@ -44653,6 +44706,7 @@
 1	K4b: all-terminal overflow DROPS oldest images (kiro has no downstream guard)
 # kiro native reasoning effort — probed Claude models
 9	`${modelId} sends its accepted rungs natively, with no thinking tags`
+1	emulated Kiro models record default reasoningLog when a new level emits no thinking tags
 1	models that rejected the native field stay emulated
 1	xhigh on the 4.6 pair stays emulated
 # kiro native reasoning effort — the GPT-5.6 family
@@ -47247,6 +47301,7 @@
 1	never an unattended target: subagent fallback, subagent default, auto compaction, memory or shadow calls
 # mistral-vibe-acp inside a routing profile
 1	a refused Vibe candidate ends the request instead of hopping to the Mistral API candidate
+1	vibe-acp emits default reasoningLog on physical send for a new reasoning level
 # mixed OpenCode export through the real proxy (opt-in)
 2	`${generation} uses the native upstream protocol for both models from one config`
 # mixed persisted Logs history
@@ -56148,6 +56203,7 @@
 1	live account roster is authoritative and static models are only fallback
 1	parses the documented plaintext table with validation and dedupe
 1	passes PAT only in scoped env and supports Windows cmd shims
+1	qoder adapter emits mappedReasoningLogForNewLevel on physical send
 1	sequential accounts receive only their own PAT and authentication failures are redacted
 # qoder prompt budget, empty required tools, and scaffold child termination
 1	bounds huge system prompts out of env into stdin and returns 400 when required tool catalog is empty
@@ -58319,7 +58375,9 @@
 1	reject malformed JSON and invalid fields with exact envelopes
 # request copies under a stalled reader (#8601)
 1	a non-streaming answer is repaired from the same single parse
+1	a non-streaming answer is repaired without parsing the outbound body
 1	readers get the outbound body's tool scope, never its input, from one parse per build
+1	readers get the outbound body's tool scope, never its input, without parsing it
 # request evidence extraction (RI-05)
 1	images nested under input[].content are detected
 1	images nested under messages[].content are detected (chat/claude bodies)

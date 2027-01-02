@@ -514,7 +514,7 @@ export interface CodexPoolAccountRetryArgs {
     workflowRootId?: string;
     /** Compact recovery keeps client metadata even on adapters that do not forward by default. */
     compactionRecoveryKind?: "compaction-v1" | "compaction-v2";
-    codexWsCooldown?: CodexWsCooldownTurn;
+    codexWsCooldown?: CodexWsCooldownTurn; codexWsCaller?: string;
   };
   firstAuthCtx: Extract<CodexAuthContext, { kind: "pool" | "main-pool" }>;
   firstResponse: Response;
@@ -1110,7 +1110,7 @@ export async function retryCodexPoolOnAlternateAccount(
             connectMs,
             stream,
             providerFetch(retryProvider, options.codexWsRuntimeIdentity, { account: () => codexPoolAccountRoute(config, retryAuthCtx),
-              codexWsCooldown: options.codexWsCooldown,
+              codexWsCooldown: options.codexWsCooldown, codexWsCaller: options.codexWsCaller,
               httpOnly,
               providerName: route.providerName,
               modelId: route.modelId,

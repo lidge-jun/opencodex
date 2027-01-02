@@ -1,19 +1,30 @@
 use std::fmt;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
-use hyper::header::{ACCEPT, AUTHORIZATION, CONNECTION, CONTENT_TYPE, HOST, HeaderValue};
+use hyper::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HOST, HeaderValue};
 use hyper::{HeaderMap, Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
+use rustls::pki_types::ServerName;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpStream, lookup_host};
-use tokio::task::JoinHandle;
+use tokio::sync::Semaphore;
+use tokio::time::{Instant, timeout_at};
+use tokio_rustls::{TlsConnector, rustls};
 use tokio_util::sync::CancellationToken;
 
 use crate::security::{is_restricted_hostname, is_restricted_ip};
 
+mod pool;
+pub use pool::AbortOnDrop;
+use pool::{Connection, Pool};
+
+const MAX_ACTIVE: usize = 256;
+const FINISH_TIMEOUT: Duration = Duration::from_millis(75);
 const MAX_UPSTREAM_BODY_BYTES: usize = 32 * 1024 * 1024;
 const UPSTREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const UPSTREAM_HEADER_TIMEOUT: Duration = Duration::from_secs(60);
@@ -46,6 +57,7 @@ impl std::error::Error for UpstreamError {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedHttpUrl {
+    pub https: bool,
     pub host: String,
     pub port: u16,
     pub host_header: String,
@@ -59,9 +71,13 @@ pub fn build_responses_url(base_url: &str) -> Result<ParsedHttpUrl, UpstreamErro
             "URI fragment not allowed in '{trimmed}'"
         )));
     }
-    let rest = trimmed
-        .strip_prefix("http://")
-        .ok_or_else(|| UpstreamError::InvalidUrl(format!("unsupported scheme in '{trimmed}'")))?;
+    let (https, default_port, rest) = if let Some(rest) = trimmed.strip_prefix("https://") {
+        (true, 443, rest)
+    } else if let Some(rest) = trimmed.strip_prefix("http://") {
+        (false, 80, rest)
+    } else {
+        return Err(UpstreamError::InvalidUrl("unsupported scheme".to_owned()));
+    };
     // CR#21: Separate authority at first `/` OR `?` so `http://host?q=1` splits cleanly.
     let (authority, raw_path) = match rest.find(['/', '?']) {
         Some(idx) => (&rest[..idx], &rest[idx..]),
@@ -73,8 +89,13 @@ pub fn build_responses_url(base_url: &str) -> Result<ParsedHttpUrl, UpstreamErro
         )));
     }
 
-    let (host, port) = parse_authority(authority)?;
-    let host_header = if port == 80 {
+    let (host, port) = parse_authority(authority, default_port)?;
+    if https && ServerName::try_from(host.as_str()).is_err() {
+        return Err(UpstreamError::InvalidUrl(
+            "invalid TLS server name".to_owned(),
+        ));
+    }
+    let host_header = if port == default_port {
         if host.contains(':') {
             format!("[{host}]")
         } else {
@@ -123,6 +144,7 @@ pub fn build_responses_url(base_url: &str) -> Result<ParsedHttpUrl, UpstreamErro
     }
 
     Ok(ParsedHttpUrl {
+        https,
         host,
         port,
         host_header,
@@ -130,7 +152,7 @@ pub fn build_responses_url(base_url: &str) -> Result<ParsedHttpUrl, UpstreamErro
     })
 }
 
-fn parse_authority(authority: &str) -> Result<(String, u16), UpstreamError> {
+fn parse_authority(authority: &str, default_port: u16) -> Result<(String, u16), UpstreamError> {
     if authority.contains('@') || authority.bytes().any(|b| b <= 0x20 || b == 0x7f) {
         return Err(UpstreamError::InvalidUrl(format!(
             "invalid authority '{authority}'"
@@ -142,9 +164,9 @@ fn parse_authority(authority: &str) -> Result<(String, u16), UpstreamError> {
             .ok_or_else(|| UpstreamError::InvalidUrl(format!("malformed IPv6 '{authority}'")))?;
         let host = bracketed[..end].to_owned();
         // CR-R2#9: Reject empty bracketed host such as `http://[]?region=us`.
-        if host.is_empty() {
+        if host.parse::<std::net::Ipv6Addr>().is_err() {
             return Err(UpstreamError::InvalidUrl(format!(
-                "empty bracketed host in '{authority}'"
+                "invalid bracketed host in '{authority}'"
             )));
         }
         let after = &bracketed[end + 1..];
@@ -153,7 +175,7 @@ fn parse_authority(authority: &str) -> Result<(String, u16), UpstreamError> {
                 .parse::<u16>()
                 .map_err(|_| UpstreamError::InvalidUrl(format!("invalid port in '{authority}'")))?
         } else if after.is_empty() {
-            80
+            default_port
         } else {
             return Err(UpstreamError::InvalidUrl(format!(
                 "invalid authority '{authority}'"
@@ -174,33 +196,7 @@ fn parse_authority(authority: &str) -> Result<(String, u16), UpstreamError> {
                 .map_err(|_| UpstreamError::InvalidUrl(format!("invalid port in '{authority}'")))?;
             Ok((host.to_owned(), port))
         }
-        None => Ok((authority.to_owned(), 80)),
-    }
-}
-
-/// Aborts the HTTP/1.1 connection driver immediately on drop so upstream TCP
-/// sockets close right away when a client cancels or fails over.
-pub struct AbortOnDrop {
-    handle: Option<JoinHandle<()>>,
-}
-
-impl AbortOnDrop {
-    fn new(handle: JoinHandle<()>) -> Self {
-        Self {
-            handle: Some(handle),
-        }
-    }
-
-    pub fn abort_now(&mut self) {
-        if let Some(handle) = self.handle.take() {
-            handle.abort();
-        }
-    }
-}
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.abort_now();
+        None => Ok((authority.to_owned(), default_port)),
     }
 }
 
@@ -232,7 +228,10 @@ impl UpstreamResponse {
             .and_then(|v| v.to_str().ok())
     }
 
-    pub async fn collect_bytes(self, cancel: &CancellationToken) -> Result<Bytes, UpstreamError> {
+    pub async fn collect_bytes(
+        mut self,
+        cancel: &CancellationToken,
+    ) -> Result<Bytes, UpstreamError> {
         let limited = Limited::new(self.body, MAX_UPSTREAM_BODY_BYTES);
         let collected = tokio::select! {
             biased;
@@ -252,7 +251,30 @@ impl UpstreamResponse {
                 }
             }
         };
+        let _ = tokio::time::timeout(FINISH_TIMEOUT, self._conn_guard.release(cancel)).await;
         Ok(collected.to_bytes())
+    }
+
+    pub async fn finish_stream(&mut self, cancel: &CancellationToken) {
+        let finish = async {
+            let mut remaining = MAX_UPSTREAM_BODY_BYTES;
+            while let Some(frame) = self.body.frame().await {
+                let Ok(frame) = frame else { return };
+                if let Some(data) = frame.data_ref() {
+                    let Some(left) = remaining.checked_sub(data.len()) else {
+                        return;
+                    };
+                    remaining = left;
+                }
+            }
+            self._conn_guard.release(cancel).await;
+        };
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => (),
+            _ = tokio::time::timeout(FINISH_TIMEOUT, finish) => (),
+        }
+        self._conn_guard.abort_now();
     }
 }
 
@@ -262,7 +284,7 @@ async fn resolve_pinned_addrs(
     host: &str,
     port: u16,
     allow_private: bool,
-    has_credential: bool,
+    cleartext_credential: bool,
     cancel: &CancellationToken,
 ) -> Result<Vec<SocketAddr>, UpstreamError> {
     if !allow_private && is_restricted_hostname(host) {
@@ -289,7 +311,7 @@ async fn resolve_pinned_addrs(
         )));
     }
     // CR#23 (CWE-319): Never transmit bearer credentials over cleartext HTTP to non-loopback IPs.
-    if has_credential && let Some(remote) = addrs.iter().find(|a| !a.ip().is_loopback()) {
+    if cleartext_credential && let Some(remote) = addrs.iter().find(|a| !a.ip().is_loopback()) {
         return Err(UpstreamError::InvalidUrl(format!(
             "refusing to send bearer credential over non-loopback cleartext HTTP to '{}'",
             remote.ip()
@@ -304,115 +326,200 @@ async fn resolve_pinned_addrs(
     Ok(addrs)
 }
 
-async fn connect_pinned(
-    addrs: &[SocketAddr],
-    cancel: &CancellationToken,
-) -> Result<TcpStream, UpstreamError> {
-    let mut last_err = None;
-    for &addr in addrs {
-        let res = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return Err(UpstreamError::Cancelled),
-            r = tokio::time::timeout(UPSTREAM_CONNECT_TIMEOUT, TcpStream::connect(addr)) => r,
-        };
-        match res {
-            Ok(Ok(stream)) => return Ok(stream),
-            Ok(Err(err)) => last_err = Some(err.to_string()),
-            Err(_) => last_err = Some("upstream TCP connect timed out".to_owned()),
-        }
-    }
-    Err(UpstreamError::Connect(last_err.unwrap_or_else(|| {
-        "failed to connect to upstream".to_owned()
-    })))
+pub struct UpstreamClient {
+    pool: Arc<Pool>,
+    active: Arc<Semaphore>,
+    tls: TlsConnector,
 }
 
-pub async fn post_responses(
-    base_url: &str,
-    api_key: Option<&str>,
-    allow_private_network: Option<bool>,
-    body: Bytes,
-    _expect_stream: bool,
-    cancel: &CancellationToken,
-) -> Result<UpstreamResponse, UpstreamError> {
-    if cancel.is_cancelled() {
-        return Err(UpstreamError::Cancelled);
+impl Default for UpstreamClient {
+    fn default() -> Self {
+        let roots =
+            rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        Self::with_roots(roots)
     }
-    let parsed = build_responses_url(base_url)?;
-    // P1-SEC-3 & CR#23: Default-deny private/loopback unless explicitly enabled,
-    // and never send bearer credentials over non-loopback cleartext HTTP.
-    let allow_private = allow_private_network == Some(true);
-    let has_credential = api_key.is_some_and(|k| !k.trim().is_empty());
-    let pinned_addrs = resolve_pinned_addrs(
-        &parsed.host,
-        parsed.port,
-        allow_private,
-        has_credential,
-        cancel,
-    )
-    .await?;
-    let stream = connect_pinned(&pinned_addrs, cancel).await?;
-    let _ = stream.set_nodelay(true);
-    let io = TokioIo::new(stream);
+}
 
-    let (mut sender, conn) = tokio::select! {
-        biased;
-        _ = cancel.cancelled() => return Err(UpstreamError::Cancelled),
-        res = tokio::time::timeout(UPSTREAM_CONNECT_TIMEOUT, hyper::client::conn::http1::handshake(io)) => {
-            match res {
-                Ok(Ok(pair)) => pair,
-                Ok(Err(err)) => return Err(UpstreamError::Protocol(err.to_string())),
-                Err(_) => return Err(UpstreamError::Protocol("upstream HTTP handshake timed out".to_owned())),
+#[expect(
+    deprecated,
+    reason = "ocx-host uses the ring provider, which lacks post-quantum algorithms"
+)]
+fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    rustls::crypto::ring::default_provider().into()
+}
+
+impl UpstreamClient {
+    fn with_roots(roots: rustls::RootCertStore) -> Self {
+        let mut config = rustls::ClientConfig::builder_with_provider(ring_provider())
+            .with_safe_default_protocol_versions()
+            .expect("ring supports the default TLS versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        Self {
+            pool: Arc::default(),
+            active: Arc::new(Semaphore::new(MAX_ACTIVE)),
+            tls: TlsConnector::from(Arc::new(config)),
+        }
+    }
+
+    pub(crate) fn shutdown(&self) {
+        self.pool.shutdown();
+    }
+
+    async fn connect(
+        &self,
+        url: &ParsedHttpUrl,
+        peers: &[SocketAddr],
+        budget: Duration,
+    ) -> Result<Connection, UpstreamError> {
+        let deadline = Instant::now() + budget;
+        let mut last = UpstreamError::Connect("upstream connection timed out".to_owned());
+        for (i, &peer) in peers.iter().enumerate() {
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let share = (deadline - now) / (peers.len() - i) as u32;
+            match timeout_at(now + share, self.connect_peer(url, peer)).await {
+                Ok(Ok(conn)) => return Ok(conn),
+                Ok(Err(error)) => last = error,
+                Err(_) => last = UpstreamError::Connect("upstream connection timed out".to_owned()),
             }
         }
-    };
+        Err(last)
+    }
 
+    async fn connect_peer(
+        &self,
+        url: &ParsedHttpUrl,
+        addr: SocketAddr,
+    ) -> Result<Connection, UpstreamError> {
+        let stream = TcpStream::connect(addr)
+            .await
+            .map_err(|e| UpstreamError::Connect(e.to_string()))?;
+        let peer = stream
+            .peer_addr()
+            .map_err(|e| UpstreamError::Connect(e.to_string()))?;
+        if peer != addr {
+            return Err(UpstreamError::Connect(
+                "unexpected upstream peer".to_owned(),
+            ));
+        }
+        let _ = stream.set_nodelay(true);
+        if url.https {
+            let name = ServerName::try_from(url.host.clone())
+                .map_err(|_| UpstreamError::InvalidUrl("invalid TLS server name".to_owned()))?;
+            let tls = self
+                .tls
+                .connect(name, stream)
+                .await
+                .map_err(|e| UpstreamError::Connect(format!("TLS handshake failed: {e}")))?;
+            handshake(url, peer, tls).await
+        } else {
+            handshake(url, peer, stream).await
+        }
+    }
+
+    pub async fn post_responses(
+        &self,
+        base_url: &str,
+        api_key: Option<&str>,
+        allow_private_network: Option<bool>,
+        body: Bytes,
+        cancel: &CancellationToken,
+    ) -> Result<UpstreamResponse, UpstreamError> {
+        if cancel.is_cancelled() {
+            return Err(UpstreamError::Cancelled);
+        }
+        let url = build_responses_url(base_url)?;
+        let key = api_key.map(str::trim).filter(|key| !key.is_empty());
+        let permit =
+            self.active.clone().try_acquire_owned().map_err(|_| {
+                UpstreamError::Connect("upstream connection limit reached".to_owned())
+            })?;
+        let peers = resolve_pinned_addrs(
+            &url.host,
+            url.port,
+            allow_private_network == Some(true),
+            !url.https && key.is_some(),
+            cancel,
+        )
+        .await?;
+        let mut builder = Request::builder()
+            .method(Method::POST)
+            .uri(&url.path_and_query)
+            .header(HOST, &url.host_header)
+            .header(CONTENT_TYPE, "application/json")
+            .header(ACCEPT, "*/*");
+        if let Some(key) = key {
+            let mut value = HeaderValue::from_str(&format!("Bearer {key}"))
+                .map_err(|_| UpstreamError::Protocol("invalid bearer header".to_owned()))?;
+            value.set_sensitive(true);
+            builder = builder.header(AUTHORIZATION, value);
+        }
+        let req = builder
+            .body(Full::new(body))
+            .map_err(|e| UpstreamError::Protocol(e.to_string()))?;
+
+        let mut pooled = self.pool.checkout(&url, &peers);
+        let mut request = req;
+        let (conn, resp) = loop {
+            let reused = pooled.is_some();
+            let mut conn = match pooled.take() {
+                Some(conn) => conn,
+                None => tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => return Err(UpstreamError::Cancelled),
+                    result = self.connect(&url, &peers, UPSTREAM_CONNECT_TIMEOUT) => result?,
+                },
+            };
+
+            let result = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Err(UpstreamError::Cancelled),
+                res = tokio::time::timeout(UPSTREAM_HEADER_TIMEOUT, async { conn.sender.try_send_request(request).await }) =>
+                    res.map_err(|_| UpstreamError::AmbiguousSend("upstream response header timed out".to_owned()))?,
+            };
+            match result {
+                Ok(response) => break (conn, response),
+                Err(mut err) => {
+                    // Hyper only returns the request if it never began serialization.
+                    if reused && let Some(unsent) = err.take_message() {
+                        request = unsent;
+                        continue;
+                    }
+                    return Err(UpstreamError::AmbiguousSend(err.into_error().to_string()));
+                }
+            }
+        };
+        let (parts, body) = resp.into_parts();
+        Ok(UpstreamResponse {
+            status: parts.status,
+            headers: parts.headers,
+            body,
+            _conn_guard: AbortOnDrop::new(conn, &self.pool, permit),
+        })
+    }
+}
+
+async fn handshake(
+    url: &ParsedHttpUrl,
+    peer: SocketAddr,
+    stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+) -> Result<Connection, UpstreamError> {
+    let (sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+        .await
+        .map_err(|e| UpstreamError::Protocol(e.to_string()))?;
     let driver = async move {
         let _ = conn.await;
     };
     #[expect(
         clippy::disallowed_methods,
-        reason = "AbortOnDrop owns the upstream driver"
+        reason = "Connection owns the upstream driver"
     )]
-    let conn_handle = tokio::spawn(driver);
-    let conn_guard = AbortOnDrop::new(conn_handle);
-
-    let mut builder = Request::builder()
-        .method(Method::POST)
-        .uri(&parsed.path_and_query)
-        .header(HOST, &parsed.host_header)
-        .header(CONTENT_TYPE, "application/json")
-        .header(ACCEPT, "*/*")
-        .header(CONNECTION, "close");
-
-    if let Some(key) = api_key
-        && !key.trim().is_empty()
-    {
-        builder = builder.header(AUTHORIZATION, format!("Bearer {}", key.trim()));
-    }
-
-    let req = builder
-        .body(Full::new(body))
-        .map_err(|e| UpstreamError::Protocol(e.to_string()))?;
-
-    let resp = tokio::select! {
-        biased;
-        _ = cancel.cancelled() => return Err(UpstreamError::Cancelled),
-        res = tokio::time::timeout(UPSTREAM_HEADER_TIMEOUT, sender.send_request(req)) => {
-            match res {
-                Ok(Ok(r)) => r,
-                Ok(Err(err)) => return Err(UpstreamError::AmbiguousSend(err.to_string())),
-                Err(_) => return Err(UpstreamError::AmbiguousSend("upstream response header timed out".to_owned())),
-            }
-        }
-    };
-
-    let (parts, body) = resp.into_parts();
-    Ok(UpstreamResponse {
-        status: parts.status,
-        headers: parts.headers,
-        body,
-        _conn_guard: conn_guard,
-    })
+    let handle = tokio::spawn(driver);
+    Ok(Connection::new(url, peer, sender, handle))
 }
 
 #[cfg(test)]
@@ -435,5 +542,19 @@ mod tests {
         let d = build_responses_url("http://[::1]/v1?x=1").unwrap();
         assert_eq!(d.host_header, "[::1]");
         assert_eq!(d.path_and_query, "/v1/responses?x=1");
+
+        let tls = build_responses_url("https://example.test:443/v1").unwrap();
+        assert_eq!(tls.host_header, "example.test");
+        assert_eq!(
+            build_responses_url("https://example.test").unwrap().port,
+            443
+        );
+        assert_eq!(
+            build_responses_url("https://[::1]:80").unwrap().host_header,
+            "[::1]:80"
+        );
     }
 }
+
+#[cfg(test)]
+mod transport_tests;

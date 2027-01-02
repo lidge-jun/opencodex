@@ -1,4 +1,5 @@
 import { constants, createHash, generateKeyPairSync, privateDecrypt, randomUUID } from "node:crypto";
+import { readBoundedResponseBytes } from "../lib/bounded-body";
 import { redactSecretString } from "../lib/redact";
 
 const ZED_WEB_BASE_URL = "https://zed.dev";
@@ -259,31 +260,12 @@ async function responseJson(response: Response, label: string, credentials: ZedC
     await response.body?.cancel().catch(() => undefined);
     throw new Error(`${label}: response exceeded the size limit`);
   }
-  const reader = response.body?.getReader();
-  if (!reader) {
+  if (!response.body) {
     if (!response.ok) throw new Error(`${label}: HTTP ${response.status}`);
     return null;
   }
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      total += value.byteLength;
-      if (total > SMALL_RESPONSE_MAX_BYTES) {
-        await reader.cancel().catch(() => undefined);
-        throw new Error(`${label}: response exceeded the size limit`);
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  const { bytes, oversized } = await readBoundedResponseBytes(response, { maxBytes: SMALL_RESPONSE_MAX_BYTES });
+  if (oversized) throw new Error(`${label}: response exceeded the size limit`);
   const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
   let data: unknown = null;
   if (text) {
@@ -482,28 +464,9 @@ async function readBoundedJson(response: Response, maxBytes: number): Promise<un
     if (response.body) await response.body.cancel().catch(() => undefined);
     throw new Error("Zed model catalog exceeded the response size limit");
   }
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error("Zed model catalog returned no body");
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => undefined);
-        throw new Error("Zed model catalog exceeded the response size limit");
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  if (!response.body) throw new Error("Zed model catalog returned no body");
+  const { bytes, oversized } = await readBoundedResponseBytes(response, { maxBytes });
+  if (oversized) throw new Error("Zed model catalog exceeded the response size limit");
   try {
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
   } catch {

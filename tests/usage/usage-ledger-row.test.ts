@@ -9,6 +9,7 @@ import { USAGE_LEDGER_MAX_ROW_BYTES } from "../../src/usage/ledger-layout";
 import { appendUsageEntry, readUsageEntries, resetUsageReadCacheForTests, usageLogPath, type PersistedUsageAttempt, type PersistedUsageEntry } from "../../src/usage/log";
 import { normalizeUsageEntryForTest } from "../../src/usage/log-normalize";
 import { createUsageSummaryAccumulator, usageAttributions } from "../../src/usage/summary";
+import { dayCountForAllRange } from "../../src/usage/summary-contract";
 import { summarizeUsage } from "../helpers/usage-summary";
 import { requestLogEntryFromPersistedUsage } from "../../src/server/request-log";
 import { costResult } from "../../src/server/management/request-log-metrics";
@@ -312,4 +313,28 @@ test.each(["no output first", "no duration first"] as const)("attempts without a
   };
   expect(speeds(row)).toEqual(speeds(entry));
   expect(speeds(row)[0]).toEqual([0, 0, 0]);
+});
+
+test("all-range history has one bucket per local calendar day, including daylight saving changes", () => {
+  const dates = (oldest: Date, now: Date) => {
+    const entry = { requestId: "r", timestamp: oldest.getTime(), provider: "openai", model: "gpt-5.5", status: 200, durationMs: 1, usageStatus: "reported", totalTokens: 2 } satisfies PersistedUsageEntry;
+    return summarizeUsage([entry], "all", now.getTime()).days.map(row => row.date);
+  };
+  expect(dates(new Date(2027, 0, 1, 12), new Date(2027, 0, 1, 13))).toEqual(["2027-01-01"]);
+  expect(dates(new Date(2027, 0, 1, 23, 59), new Date(2027, 0, 2, 0, 1))).toEqual(["2027-01-01", "2027-01-02"]);
+  // Timestamps outside the Date range, as a damaged log row can hold them.
+  expect(dayCountForAllRange(-8_640_000_000_000_001, NOW)).toBe(366);
+  expect(dayCountForAllRange(8_640_000_000_000_001, NOW)).toBe(1);
+  const previousTimeZone = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    // The zone must be in effect, or the two checks below would not cross a clock change.
+    expect(new Date(2026, 2, 7).getTimezoneOffset() - new Date(2026, 2, 9).getTimezoneOffset()).toBe(60);
+    expect(new Date(2026, 9, 31).getTimezoneOffset() - new Date(2026, 10, 2).getTimezoneOffset()).toBe(-60);
+    expect(dates(new Date(2026, 2, 7, 23, 59), new Date(2026, 2, 9, 0, 1))).toEqual(["2026-03-07", "2026-03-08", "2026-03-09"]);
+    expect(dates(new Date(2026, 9, 31, 23, 59), new Date(2026, 10, 2, 0, 1))).toEqual(["2026-10-31", "2026-11-01", "2026-11-02"]);
+  } finally {
+    if (previousTimeZone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTimeZone;
+  }
 });

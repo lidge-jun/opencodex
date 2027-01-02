@@ -1,4 +1,5 @@
-import { markInternalRequestBody } from "../request-decompress";
+import { detachJson } from "../../lib/detached-json";
+import { createInternalJsonRequest } from "../internal-json-request";
 import { clientFacingModelText } from "../../lib/error-destination";
 import { isProxyError, ownedChatErrorPayload } from "../../lib/client-error-body";
 import type { AdapterEvent, OcxConfig } from "../../types";
@@ -385,8 +386,8 @@ function runConfiguredCompactionRecovery(dispatch: Dispatch): Dispatch {
     let fallback: Response;
     let fallbackReportedSends = 0;
     try {
-      const child = new Request(req.url, { method: "POST", headers, body: JSON.stringify(nextBody), signal: req.signal });
-      linkRequestSessionLane(req, markInternalRequestBody(child));
+      const child = createInternalJsonRequest(req.url, { headers, signal: req.signal }, detachJson(nextBody));
+      linkRequestSessionLane(req, child);
       // The source send is finished. The child reuses this account-load holder and may
       // select the same Kiro account, so return its lease before child admission can
       // acquire and replace the holder's reference.

@@ -1,5 +1,6 @@
 // ACP session config options for `agy acp`: model and thought-level selection, and the Gemini/Claude
 // model proof (delegating generic config-option parsing and matching to `acp-core/config-options`).
+import { isNewReasoningLevel } from "../../reasoning-effort";
 import {
   currentAcpSelection,
   findAcpConfigSelector,
@@ -63,9 +64,9 @@ const EFFORT_LABELS: Record<string, readonly string[]> = {
   max: ["max"],
 };
 
-export function effortLabels(effort: string): readonly string[] | undefined {
+export function effortLabels(effort: string, allowNewLevel = false): readonly string[] | undefined {
   const key = effort.trim().toLowerCase();
-  return Object.hasOwn(EFFORT_LABELS, key) ? EFFORT_LABELS[key] : undefined;
+  return Object.hasOwn(EFFORT_LABELS, key) ? EFFORT_LABELS[key] : allowNewLevel && isNewReasoningLevel(key) ? [key] : undefined;
 }
 
 export interface AgyThoughtLevels {
@@ -80,13 +81,26 @@ export function readThoughtLevels(state: readonly AcpConfigOption[]): AgyThought
   const { selector } = found;
   const current = currentAcpSelection(selector);
   const levels: AgyThoughtLevels = { efforts: [] };
+  const matchedValues = new Set<string>();
+  const standardFor = (raw: string) => Object.entries(EFFORT_LABELS).find(([, names]) => names.includes(normalizeAcpLabel(raw)))?.[0];
   for (const [effort, labels] of Object.entries(EFFORT_LABELS)) {
     const match = matchAcpSelectValue(selector.values, labels);
     if (!match.ok || selector.values.filter(v => v.value === match.value.value).length !== 1) continue;
-    const wireEffort = Object.entries(EFFORT_LABELS).find(([, names]) => names.includes(normalizeAcpLabel(match.value.value)))?.[0];
+    const wireEffort = standardFor(match.value.value);
     if (wireEffort && wireEffort !== effort) continue;
     levels.efforts.push(effort);
+    matchedValues.add(match.value.value);
     if (current === match.value) levels.current = effort;
+  }
+  for (const option of selector.values) {
+    if (matchedValues.has(option.value) || selector.values.filter(v => v.value === option.value).length !== 1) continue;
+    if (standardFor(option.value) || standardFor(option.name)) continue;
+    const normalized = normalizeAcpLabel(option.value);
+    if (!isNewReasoningLevel(normalized) || levels.efforts.includes(normalized)) continue;
+    const match = matchAcpSelectValue(selector.values, [normalized]);
+    if (!match.ok || match.value !== option) continue;
+    levels.efforts.push(normalized);
+    if (current === option) levels.current = normalized;
   }
   return levels;
 }

@@ -1,3 +1,5 @@
+import type { AdapterReasoningLog } from "../base";
+import { defaultReasoningLogForNewLevel } from "../reasoning-controls";
 import { normalizeKiroModelId } from "../../providers/kiro-models";
 import { isNewReasoningLevel } from "../../reasoning-effort";
 import { namespacedToolName } from "../../types";
@@ -104,6 +106,30 @@ function kiroCompletionTool(): Record<string, unknown> {
   };
 }
 
+function applyKiroReasoningAndLog(
+  payload: Record<string, unknown>,
+  parsed: OcxParsedRequest,
+  configuredEfforts: readonly string[] | undefined,
+  emittedThinkingTags: boolean,
+): AdapterReasoningLog | undefined {
+  const effortField = kiroNativeEffortField(parsed.modelId);
+  const effort = effortField && parsed.options.reasoning === "ultra" && KIRO_NATIVE_EFFORTS.includes("max")
+    ? "max" : parsed.options.reasoning;
+  if (effortField && effort && effort !== "none") {
+    const configured = isNewReasoningLevel(effort) && configuredEfforts?.includes(effort);
+    if (!KIRO_NATIVE_EFFORTS.includes(effort) && !configured && !kiroEmulatesUnsupportedEffort(parsed.modelId, effort)) {
+      throw new Error(`Kiro ${normalizeKiroModelId(parsed.modelId)} does not support reasoning effort ${JSON.stringify(effort)}`);
+    }
+    const verifiedEffortField = configured ? effortField : kiroNativeEffortField(parsed.modelId, effort);
+    if (verifiedEffortField) {
+      payload.additionalModelRequestFields = { [verifiedEffortField]: { effort } };
+    }
+  }
+  return !payload.additionalModelRequestFields && !emittedThinkingTags
+    ? defaultReasoningLogForNewLevel(parsed.options.reasoning)
+    : undefined;
+}
+
 /** Build the Kiro wire request, retaining markers for images that cannot be inlined. */
 export function buildKiroPayload(
   parsed: OcxParsedRequest,
@@ -117,6 +143,7 @@ export function buildKiroPayload(
   conversationId: string;
   completionMode: KiroCompletionMode;
   structuredOutput?: KiroStructuredOutputSpec;
+  reasoningLog?: AdapterReasoningLog;
 } {
   validateKiroCapabilities(parsed);
   const modelId = mapModelId(parsed.modelId);
@@ -411,6 +438,7 @@ export function buildKiroPayload(
   if (kiroTools.length > 0) {
     currentUim.userInputMessageContext = { ...(currentUim.userInputMessageContext ?? {}), tools: kiroTools };
   }
+  let emittedThinkingTags = false;
   if (completionMode === "text_fallback") {
     // Never append the retry instruction onto the answer-delivered acknowledgement: it exists
     // precisely to avoid asking a finished turn for another completion call, and appending here
@@ -423,7 +451,9 @@ export function buildKiroPayload(
     && currentUim.content !== KIRO_CONTINUATION_MESSAGE
     && !answerDeliveredAck
   ) {
+    const beforeThinking = currentUim.content;
     currentUim.content = injectKiroThinkingTags(currentUim.content, parsed);
+    emittedThinkingTags = currentUim.content !== beforeThinking;
   }
 
   validateKiroConversationState(history, currentEntry);
@@ -440,22 +470,7 @@ export function buildKiroPayload(
       ...(history.length > 0 ? { history } : {}),
     },
   };
-  const effortField = kiroNativeEffortField(parsed.modelId);
-  const effort = effortField && parsed.options.reasoning === "ultra" && KIRO_NATIVE_EFFORTS.includes("max")
-    ? "max" : parsed.options.reasoning;
-  if (effortField && effort && effort !== "none") {
-    // A new level that is configured for the model goes out as written.
-    const configured = isNewReasoningLevel(effort) && configuredEfforts?.includes(effort);
-    if (!KIRO_NATIVE_EFFORTS.includes(effort) && !configured && !kiroEmulatesUnsupportedEffort(parsed.modelId, effort)) {
-      throw new Error(`Kiro ${normalizeKiroModelId(parsed.modelId)} does not support reasoning effort ${JSON.stringify(effort)}`);
-    }
-    // Model eligibility still owns unsupported-effort validation above; wire eligibility
-    // is narrower for luna/terra, whose unverified rungs retain the thinking-tag path.
-    const verifiedEffortField = configured ? effortField : kiroNativeEffortField(parsed.modelId, effort);
-    if (verifiedEffortField) {
-      payload.additionalModelRequestFields = { [verifiedEffortField]: { effort } };
-    }
-  }
+  const reasoningLog = applyKiroReasoningAndLog(payload, parsed, configuredEfforts, emittedThinkingTags);
   if (profileArn) payload.profileArn = profileArn;
-  return { payload, nameMap, conversationId, completionMode, ...(structuredOutput ? { structuredOutput } : {}) };
+  return { payload, nameMap, conversationId, completionMode, ...(structuredOutput ? { structuredOutput } : {}), ...(reasoningLog ? { reasoningLog } : {}) };
 }

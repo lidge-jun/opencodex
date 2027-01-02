@@ -158,7 +158,7 @@ describe("ZCode reasoning export", () => {
           namespaced: "opencode-go/muse-spark-1.3-contributor",
           provider: "opencode-go",
           id: "muse-spark-1.3-contributor",
-          reasoningEfforts: ["none", "high", "ultra", "turbo"],
+          reasoningEfforts: ["none", "high", "ultra", "Bad Name"],
           defaultReasoningEffort: "none",
         },
         { namespaced: "a/none-only", provider: "a", id: "none-only", reasoningEfforts: ["none"] },

@@ -1352,10 +1352,12 @@ on the schema to reject a malformed argument.
 | Reasoning summary/text | `thinking` block with the replayed signature, or a bounded `ocxr1` fallback envelope |
 | Redacted reasoning | `redacted_thinking` blocks replayed from the reasoning envelope |
 | Function-call frames | `tool_use` block with `input_json_delta` |
+| Refusal deltas | Text, sent just before the terminal event |
 | Terminal event | `message_delta` → `message_stop` |
 | EOF before terminal | 502-style `api_error` |
 
-**Stop reason mapping:** `completed` → `tool_use` (if any tool call) or `end_turn`;
+**Stop reason mapping:** `completed` → `tool_use` (if it has a client `tool_use` block), `refusal` (if the
+upstream sent refusal text, [details](/reference/proxy-formats/#post-v1messages-and-count_tokens)) or `end_turn`;
 `incomplete/max_output_tokens` → `max_tokens`; `incomplete/content_filter` → `refusal`.
 
 **Error taxonomy:** 400 `invalid_request_error`, 401 `authentication_error`,

@@ -6,14 +6,21 @@
 state behind the default-off `codexWsIncrementalUpload` switch. The process flag lives in
 `src/config/codex-ws-incremental-setting.ts`, so config loading never reaches the Responses
 transport from a Child or Hub client; the transport subscribes to clear its state on disable.
-Enabling incremental upload also enables cross-turn reuse for attempts that pass the
-admitted caller principal to the WebSocket transport. While enabled, the planner counts
-each ordinary canonical WebSocket attempt it receives without that principal as
-`unidentifiedCaller` before sending. Such attempts
-use one-shot sockets and neither send a delta nor retain a prefix. They include keyless loopback
-requests and retries on another account after a 429. Even for an authenticated request,
-`src/server/responses/core-codex-account.ts` passes the cooldown turn to `providerFetch`
-on retry without forwarding `codexWsCaller`. Caller identity comes from admission, never the request body.
+Enabling incremental upload also enables cross-turn reuse for attempts that resolve a
+trusted WebSocket caller key. `src/server/responses/codex-ws-caller.ts` resolves an
+admitted data-plane principal (`principal:*`) first; on a verified local loopback request
+(`admission.kind === "loopback"` and `currentRequestIsLocal()`) without an unrecognized
+API-key header or revoked WebSocket principal, it derives a process-local HMAC key from
+either the captured ChatGPT OAuth JWT credential (`loopback-auth:*`, hashing the full
+bearer string and account id so distinct tokens with the same account claim stay isolated)
+or a live loopback WebSocket `ConnectionReplayScope` (`loopback-ws:*`). While enabled,
+the planner counts each ordinary canonical WebSocket attempt without a resolved caller as
+`unidentifiedCaller` before sending; such attempts (including non-loopback, forwarded,
+revoked WebSocket principal, unrecognized API-key header and unauthenticated HTTP loopback
+requests) use one-shot sockets and neither send a delta nor retain a prefix.
+`src/server/responses/core-codex-account.ts` forwards both `codexWsCooldown` and
+`codexWsCaller` to `providerFetch` on alternate-account retries. Caller identity comes
+from admission or verified loopback session state, never the request body.
 Ordinary canonical ChatGPT creates can send only newly
 appended input and the acknowledged response ID when the envelope and full prefix match.
 Previously sent input items must match every field of the adapter-prepared input. Only
@@ -68,9 +75,14 @@ Idle retention is at most ten minutes, total age fifty minutes and 32 exchanges 
 comparison state is capped at 64 MiB per context and 128 MiB across contexts. Those caps
 cover retained comparison keys only. An incremental delta needs its full create for recovery until
 the upstream response commits. Only the delta has to fit a frame, so the recovery text can reach the inbound
-body limit. At commitment the ordinary exchange drops the HTTP fallback, dispatch callbacks and full
-delta recovery text. The sent frame remains available for failure diagnostics and the comparison keys
-for completion. Native control keeps its separate continuation state.
+body limit. Ordinary exchanges release the serialized `frameText`, `prepared.frameText`,
+`incrementalPlan.frameText` and `incrementalPlan.fullFrameText` immediately after send for
+non-delta and post-recovery creates, and at commitment alongside HTTP fallback and dispatch
+callbacks for delta creates, while recording the sent byte length for failure diagnostics
+and keeping compact comparison keys for completion. Native control releases `prepared.frameText`
+on settle and keeps its separate continuation state. `src/server/responses/codex-ws-request.ts`
+reuses the parsed request object across eligibility, reuse identity and incremental planning
+and clears it before exchange start.
 Disabling the feature clears comparison state.
 Even a cold create waits for the selected socket's handshake before the size decision.
 The [connection's message limit](responses-wire-shapes.md) applies to the frame about to

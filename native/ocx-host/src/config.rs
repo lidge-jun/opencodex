@@ -333,7 +333,10 @@ impl HostConfig {
                     )
                 })?;
             let has_key = p.api_key.as_deref().is_some_and(|k| !k.trim().is_empty());
-            if has_key && crate::security::resolve_loopback_bind_ip(&parsed_url.host).is_err() {
+            if has_key
+                && !parsed_url.https
+                && crate::security::resolve_loopback_bind_ip(&parsed_url.host).is_err()
+            {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     format!(
@@ -527,6 +530,23 @@ impl HostConfig {
 )]
 pub fn admin_token_from_env() -> Option<String> {
     env::var("OPENCODEX_ADMIN_AUTH_TOKEN").ok()
+}
+
+pub(crate) const MAX_REQUEST_BODY_BYTES: usize = 32 * 1024 * 1024;
+
+/// Aggregate admitted request bytes. OCX_MAX_IN_FLIGHT_BODY_BYTES accepts 32–512 MiB in bytes.
+pub fn request_body_budget() -> usize {
+    const DEFAULT: usize = 128 * 1024 * 1024;
+    let Some(raw) = env::var_os("OCX_MAX_IN_FLIGHT_BODY_BYTES") else {
+        return DEFAULT;
+    };
+    match raw.to_str().and_then(|s| s.trim().parse::<usize>().ok()) {
+        Some(bytes) if (MAX_REQUEST_BODY_BYTES..=512 * 1024 * 1024).contains(&bytes) => bytes,
+        _ => {
+            crate::diagnostics::emit("Invalid OCX_MAX_IN_FLIGHT_BODY_BYTES (expected 32–512 MiB in bytes), using 128 MiB".to_owned());
+            DEFAULT
+        }
+    }
 }
 
 #[expect(

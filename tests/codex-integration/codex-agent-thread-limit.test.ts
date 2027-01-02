@@ -3,7 +3,10 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeF
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { inspectCodexAdvisorRegistration, syncCodexAdvisorRegistration } from "../../src/advisor/codex-mcp-config";
-import { getAgentsEnabled, getAgentsMaxDepth, getAgentsMaxThreads, getLogicalMaxThreads, getMaxConcurrentThreads, hasAgentsMaxThreads, transitionMultiAgentV2 } from "../../src/codex/features";
+import { getAgentsEnabled, getAgentsMaxDepth, getAgentsMaxThreads, getLogicalMaxThreads, getMaxConcurrentThreads, hasAgentsMaxThreads, isMultiAgentV2Enabled, transitionMultiAgentV2 } from "../../src/codex/features";
+import { cmdV2 } from "../../src/cli/v2";
+import { prepareInjectedV1SurfaceReconcile, setCodexMultiAgentV2ToggleForTests } from "../../src/codex/inject/multi-agent-v2";
+import { saveConfig } from "../../src/config";
 import { CONFIG_UNINSTALL_MANIFEST, configPathOwnership, initializeConfigOwnership, recordOwnedConfigPath } from "../../src/lib/config-ownership";
 import { handleManagementAPI } from "../../src/server/management-api";
 import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
@@ -334,13 +337,234 @@ describe("canonical management API thread limits", () => {
       expect(response?.status).toBe(200);
       expect(await response?.json()).toMatchObject({ enabled: false, multiAgentMode: "v2", keepNativeChatGptOnV1: true, maxConcurrentThreadsPerSession: 6 });
       expect(Bun.TOML.parse(readFileSync(path, "utf8")).agents).toEqual({ max_concurrent_threads_per_session: 6 });
-      expect(getMaxConcurrentThreads(path)).toBe(null);
+      expect(isMultiAgentV2Enabled(path)).toBe(false);
+      expect(getMaxConcurrentThreads(path)).toBe(7);
       expect(toggles).toBe(0);
       const reread = await handleManagementAPI(get, new URL(get.url), config, deps);
       expect(await reread?.json()).toMatchObject({ maxConcurrentThreadsPerSession: 6 });
     } finally {
       if (oldCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = oldCodexHome;
       if (oldOcxHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = oldOcxHome;
+    }
+  });
+
+  test("v2-plaintext limit saves mirror V2 total via PUT /api/v2 and ocx v2 threads, and stale agents-only reads null", async () => {
+    const path = fixtureConfig("[agents]\nmax_concurrent_threads_per_session = 16\n");
+    const oldCodexHome = process.env.CODEX_HOME;
+    const oldOcxHome = process.env.OPENCODEX_HOME;
+    const ocxHome = mkdtempSync(join(tmpdir(), "ocx-v2-plaintext-limit-"));
+    process.env.CODEX_HOME = dirname(path);
+    process.env.OPENCODEX_HOME = ocxHome;
+    const config = { providers: [], multiAgentMode: "v2-plaintext" } as never;
+    saveConfig(config);
+    let toggles = 0;
+    const deps = { toggleCodexMultiAgentV2: () => { toggles++; }, createManagementConvergeCodex: catalogConvergenceFactory() };
+    const getReq = () => new Request("http://localhost/api/v2", { headers: { Host: "localhost" } });
+    const putReq = (body: unknown) => new Request("http://localhost/api/v2", {
+      method: "PUT", headers: { Host: "localhost", "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    try {
+      expect(await (await handleManagementAPI(getReq(), new URL("http://localhost/api/v2"), config, deps))?.json())
+        .toMatchObject({ enabled: false, multiAgentMode: "v2-plaintext", maxConcurrentThreadsPerSession: null });
+
+      const statusLogs: string[] = [];
+      expect(await cmdV2(["status", "--json"], {
+        log: { log: (m?: unknown) => { statusLogs.push(String(m)); }, error: () => {} },
+      })).toBe(0);
+      expect(JSON.parse(statusLogs.at(-1)!).state.maxConcurrentThreadsPerSession).toBe(null);
+
+      const put = await handleManagementAPI(putReq({ maxConcurrentThreadsPerSession: 8 }), new URL("http://localhost/api/v2"), config, deps);
+      expect(put?.status).toBe(200);
+      expect(await put?.json()).toMatchObject({ enabled: false, multiAgentMode: "v2-plaintext", maxConcurrentThreadsPerSession: 8 });
+      expect(isMultiAgentV2Enabled(path)).toBe(false);
+      expect(getAgentsMaxThreads(path)).toBe(8);
+      expect(getMaxConcurrentThreads(path)).toBe(9);
+      expect(toggles).toBe(0);
+
+      const cliLogs: string[] = [];
+      expect(await cmdV2(["threads", "12"], {
+        log: { log: (m?: unknown) => { cliLogs.push(String(m)); }, error: () => {} },
+      })).toBe(0);
+      expect(cliLogs.join("\n")).not.toContain("(v1)");
+      expect(isMultiAgentV2Enabled(path)).toBe(false);
+      expect(getAgentsMaxThreads(path)).toBe(12);
+      expect(getMaxConcurrentThreads(path)).toBe(13);
+
+      const outOfRange = await handleManagementAPI(putReq({ maxConcurrentThreadsPerSession: 1_000_001 }), new URL("http://localhost/api/v2"), config, deps);
+      expect(outOfRange?.status).toBe(502);
+      expect(getAgentsMaxThreads(path)).toBe(12);
+      expect(getMaxConcurrentThreads(path)).toBe(13);
+
+      // Non-decimal TOML integers decode and replace cleanly without duplicate keys,
+      // and v2-plaintext CLI commands preserve the authoritative V2 limit over stale [agents].
+      writeFileSync(path, "[agents]\nmax_concurrent_threads_per_session = 16\n\n[features.multi_agent_v2]\nenabled = false\nmax_concurrent_threads_per_session = 1_7\n");
+      expect(getMaxConcurrentThreads(path)).toBe(17);
+      const getUnderscored = await handleManagementAPI(new Request("http://localhost/api/v2", { headers: { Host: "localhost" } }), new URL("http://localhost/api/v2"), config, deps);
+      expect((await getUnderscored?.json())?.maxConcurrentThreadsPerSession).toBe(16);
+
+      writeFileSync(path, "[agents]\nmax_concurrent_threads_per_session = 16\n\n[features.multi_agent_v2]\nenabled = false\nmax_concurrent_threads_per_session = 0x11\n");
+      expect(getMaxConcurrentThreads(path)).toBe(17);
+      const v1Cfg = { providers: [], multiAgentMode: "v1" } as never;
+      saveConfig(v1Cfg);
+      const addPin = await handleManagementAPI(putReq({ multiAgentModeByModel: { "xai/grok-4.7": "v2" } }), new URL("http://localhost/api/v2"), v1Cfg, deps);
+      expect(addPin?.status).toBe(200);
+      expect(Bun.TOML.parse(readFileSync(path, "utf8"))).toBeDefined();
+
+      const syncStub = async () => ({ status: "applied", ok: true, added: 0, catalogPath: null, catalogExists: true, catalogWritten: false, cacheSynced: false, message: "fixture" });
+      const silentLog = { log: () => {}, error: () => {} };
+      writeFileSync(path, "[agents]\nmax_concurrent_threads_per_session = 16\n\n[features.multi_agent_v2]\nenabled = false\nmax_concurrent_threads_per_session = 5\n");
+      saveConfig(config);
+      expect(await cmdV2(["off"], { sync: syncStub, log: silentLog })).toBe(0);
+      expect(getMaxConcurrentThreads(path)).toBe(5);
+      expect(getAgentsMaxThreads(path)).toBe(4);
+      writeFileSync(path, "[agents]\nmax_concurrent_threads_per_session = 16\n\n[features.multi_agent_v2]\nenabled = false\nmax_concurrent_threads_per_session = 5\n");
+      expect(await cmdV2(["keep-native-v1", "on"], { sync: syncStub, log: silentLog })).toBe(0);
+      expect(getMaxConcurrentThreads(path)).toBe(5);
+      expect(getAgentsMaxThreads(path)).toBe(4);
+    } finally {
+      if (oldCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = oldCodexHome;
+      if (oldOcxHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = oldOcxHome;
+      removeTreeWithRetry(dirname(path));
+      removeTreeWithRetry(ocxHome);
+    }
+  });
+
+  test("mode switching v1 <-> v2-plaintext mirrors and cleans up the V2 limit key", async () => {
+    const path = fixtureConfig("[agents]\nmax_concurrent_threads_per_session = 10\n");
+    const oldCodexHome = process.env.CODEX_HOME;
+    const oldOcxHome = process.env.OPENCODEX_HOME;
+    const ocxHome = mkdtempSync(join(tmpdir(), "ocx-v1-v2pt-switch-"));
+    process.env.CODEX_HOME = dirname(path);
+    process.env.OPENCODEX_HOME = ocxHome;
+    const config = { providers: [], multiAgentMode: "v1" } as never;
+    saveConfig(config);
+    const deps = { toggleCodexMultiAgentV2: () => {}, createManagementConvergeCodex: catalogConvergenceFactory() };
+    const putReq = (body: unknown) => new Request("http://localhost/api/v2", {
+      method: "PUT", headers: { Host: "localhost", "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    try {
+      const toPlaintext = await handleManagementAPI(
+        putReq({ multiAgentMode: "v2-plaintext", plaintextAgentMessagesAcknowledged: true }),
+        new URL("http://localhost/api/v2"), config, deps,
+      );
+      expect(toPlaintext?.status).toBe(200);
+      expect(await toPlaintext?.json()).toMatchObject({ enabled: false, multiAgentMode: "v2-plaintext", maxConcurrentThreadsPerSession: 10 });
+      expect(isMultiAgentV2Enabled(path)).toBe(false);
+      expect(getAgentsMaxThreads(path)).toBe(10);
+      expect(getMaxConcurrentThreads(path)).toBe(11);
+
+      const backToV1 = await handleManagementAPI(putReq({ multiAgentMode: "v1" }), new URL("http://localhost/api/v2"), config, deps);
+      expect(backToV1?.status).toBe(200);
+      expect(await backToV1?.json()).toMatchObject({ enabled: false, multiAgentMode: "v1", maxConcurrentThreadsPerSession: 10 });
+      expect(getAgentsMaxThreads(path)).toBe(10);
+      expect(getMaxConcurrentThreads(path)).toBe(null);
+
+      const syncStub = async () => ({ status: "applied", ok: true, added: 0, catalogPath: null, catalogExists: true, catalogWritten: false, cacheSynced: false, message: "fixture" });
+      const silentLog = { log: () => {}, error: () => {} };
+      expect(await cmdV2(["mode", "v2-plaintext", "--acknowledge-plaintext-agent-messages"], { sync: syncStub, log: silentLog })).toBe(0);
+      expect(getAgentsMaxThreads(path)).toBe(10);
+      expect(getMaxConcurrentThreads(path)).toBe(11);
+
+      expect(await cmdV2(["mode", "default"], { sync: syncStub, log: silentLog })).toBe(0);
+      expect(getAgentsMaxThreads(path)).toBe(10);
+      expect(getMaxConcurrentThreads(path)).toBe(null);
+    } finally {
+      if (oldCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = oldCodexHome;
+      if (oldOcxHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = oldOcxHome;
+      removeTreeWithRetry(dirname(path));
+      removeTreeWithRetry(ocxHome);
+    }
+  });
+
+  test("per-model v2 pins mirror and clean up the V2 limit key with global flag off", async () => {
+    const path = fixtureConfig("[agents]\nmax_concurrent_threads_per_session = 7\n");
+    const oldCodexHome = process.env.CODEX_HOME;
+    const oldOcxHome = process.env.OPENCODEX_HOME;
+    const ocxHome = mkdtempSync(join(tmpdir(), "ocx-model-pin-limit-"));
+    process.env.CODEX_HOME = dirname(path);
+    process.env.OPENCODEX_HOME = ocxHome;
+    const config = { providers: [], multiAgentMode: "v1" } as never;
+    saveConfig(config);
+    const deps = { toggleCodexMultiAgentV2: () => {}, createManagementConvergeCodex: catalogConvergenceFactory() };
+    const putReq = (body: unknown) => new Request("http://localhost/api/v2", {
+      method: "PUT", headers: { Host: "localhost", "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    try {
+      const addPin = await handleManagementAPI(
+        putReq({ multiAgentModeByModel: { "xai/grok-4.7": "v2" } }),
+        new URL("http://localhost/api/v2"), config, deps,
+      );
+      expect(addPin?.status).toBe(200);
+      expect(isMultiAgentV2Enabled(path)).toBe(false);
+      expect(getAgentsMaxThreads(path)).toBe(7);
+      expect(getMaxConcurrentThreads(path)).toBe(8);
+
+      const updateLimit = await handleManagementAPI(
+        putReq({ maxConcurrentThreadsPerSession: 5 }),
+        new URL("http://localhost/api/v2"), config, deps,
+      );
+      expect(updateLimit?.status).toBe(200);
+      expect(getAgentsMaxThreads(path)).toBe(5);
+      expect(getMaxConcurrentThreads(path)).toBe(6);
+
+      const removePin = await handleManagementAPI(
+        putReq({ multiAgentModeByModel: { "xai/grok-4.7": null } }),
+        new URL("http://localhost/api/v2"), config, deps,
+      );
+      expect(removePin?.status).toBe(200);
+      expect(getAgentsMaxThreads(path)).toBe(5);
+      expect(getMaxConcurrentThreads(path)).toBe(null);
+
+      const syncStub = async () => ({ status: "applied", ok: true, added: 0, catalogPath: null, catalogExists: true, catalogWritten: false, cacheSynced: false, message: "fixture" });
+      const silentLog = { log: () => {}, error: () => {} };
+      expect(await cmdV2(["model-mode", "xai/grok-4.7", "v2"], { sync: syncStub, log: silentLog })).toBe(0);
+      expect(getAgentsMaxThreads(path)).toBe(5);
+      expect(getMaxConcurrentThreads(path)).toBe(6);
+
+      expect(await cmdV2(["model-mode", "xai/grok-4.7", "default"], { sync: syncStub, log: silentLog })).toBe(0);
+      expect(getAgentsMaxThreads(path)).toBe(5);
+      expect(getMaxConcurrentThreads(path)).toBe(null);
+    } finally {
+      if (oldCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = oldCodexHome;
+      if (oldOcxHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = oldOcxHome;
+      removeTreeWithRetry(dirname(path));
+      removeTreeWithRetry(ocxHome);
+    }
+  });
+
+  test("prepareInjectedV1SurfaceReconcile preserves the V2 limit in v2-plaintext and removes it in v1", async () => {
+    const oldCodexHome = process.env.CODEX_HOME;
+    const oldOcxHome = process.env.OPENCODEX_HOME;
+    const flip = (path: string) => (enabled: boolean) => {
+      writeFileSync(path, readFileSync(path, "utf8").replace(/^enabled\s*=\s*(?:true|false)$/m, `enabled = ${enabled}`));
+    };
+    const dirs: string[] = [];
+    try {
+      for (const mode of ["v2-plaintext", "v1"] as const) {
+        const path = fixtureConfig("[features.multi_agent_v2]\nenabled = true\nmax_concurrent_threads_per_session = 17\n");
+        const ocxHome = mkdtempSync(join(tmpdir(), `ocx-reconcile-${mode}-`));
+        dirs.push(dirname(path), ocxHome);
+        process.env.CODEX_HOME = dirname(path);
+        process.env.OPENCODEX_HOME = ocxHome;
+        setCodexMultiAgentV2ToggleForTests(flip(path));
+        const reconcile = await prepareInjectedV1SurfaceReconcile({ multiAgentMode: mode }, {});
+        expect(reconcile).not.toBe(null);
+        expect(await reconcile!.admit()).toBe(true);
+        try {
+          const outcome = reconcile!.run();
+          expect(outcome.ok).toBe(true);
+        } finally {
+          reconcile!.release();
+        }
+        expect(isMultiAgentV2Enabled(path)).toBe(false);
+        expect(getAgentsMaxThreads(path)).toBe(16);
+        expect(getMaxConcurrentThreads(path)).toBe(mode === "v2-plaintext" ? 17 : null);
+      }
+    } finally {
+      setCodexMultiAgentV2ToggleForTests(undefined);
+      if (oldCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = oldCodexHome;
+      if (oldOcxHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = oldOcxHome;
+      for (const dir of dirs) removeTreeWithRetry(dir);
     }
   });
 

@@ -192,8 +192,8 @@ tests/responses/chat-inbound-developer-position.test.ts, which compares the fina
 on the native Chat route, a combo route and the Responses endpoint.
 
 The direct SSE relay accepts CR, LF and CRLF across arbitrary transport chunk boundaries while retaining at most
-one bounded event. EOF with an unterminated event and an event above the translator limit are typed
-upstream failures, never successful partial completions. Provider-controlled structured error
+one bounded event. At EOF a bare `data: [DONE]` line ends the stream normally. Any other unterminated event and an
+event above the translator limit are typed upstream failures, never successful partial completions. Provider-controlled structured error
 messages are redacted before either JSON or SSE reaches the client. The native path uses the same
 request-attempt logging, reset retry, same-key 429 replay, key rotation, usage extraction, and
 request-signal cancellation contracts as routed Responses transport. Native Combo children expose only

@@ -6,7 +6,7 @@ import {
 } from "./cli-update-inspection-context";
 import { codexCliUpdateIsCancelled, createWorkerCommitWindow } from "./cli-update-selection-gate";
 import { recoverWindowsCodexCliInstallations } from "./cli-update-windows-apply";
-import { WindowsCliToolchainCleanupError } from "./cli-update-job-store-windows";
+import { WindowsCliToolchainCleanupError } from "./cli-update-windows-toolchain";
 import { codexCliUpdateRecoveryBlocksAdmission, createCodexCliUpdateRecovery } from "./cli-update-recovery";
 
 export interface CodexCliUpdateWorkerRunMessage {

@@ -6,7 +6,13 @@ import { createCodexCliUpdatePlan, createNpmConfigIsolation } from "./cli-update
 import type { CodexCliUpdateCommitWindow } from "./cli-update-selection-gate";
 import { inspectCodexCliInstall, observeCodexCliSelectedCommand } from "./cli-install-provenance";
 import { holdWindowsCodexCliPlanToolchain, windowsCodexCliPlanEvidence, windowsCodexCliSelectionMatches } from "./cli-windows-plan-provenance";
-import { openWindowsCliApplyAuthority, WindowsCliToolchainCleanupError, type WindowsApplyAcquisition } from "./cli-update-job-store-windows";
+import { openWindowsCliApplyAuthority, type WindowsApplyAcquisition } from "./cli-update-job-store-windows";
+import { WindowsCliToolchainCleanupError } from "./cli-update-windows-toolchain";
+import {
+  measureWindowsUpdateStepAsync,
+  recordWindowsUpdateCount,
+  withWindowsCodexUpdateTiming,
+} from "./cli-update-windows-timing";
 import { windowsOwnerAclTimedOut, withWindowsOwnerAclTimeouts } from "../lib/windows-owner-acl";
 import { flushWindowsSecretAclReapsBeforeRemoval } from "../lib/windows-secret-acl";
 import { retainDesktopSelection } from "./cli-update-windows-desktop";
@@ -48,7 +54,7 @@ function npmArgs(args: readonly string[], isolation: ReturnType<typeof createNpm
  * The existing admission layer owns confirmed/planId and durable result persistence.
  */
 export async function applyWindowsCodexCliUpdate(planId: string, deps: CodexCliApplyDeps): Promise<CodexCliApplyResult> {
-  return withWindowsOwnerAclTimeouts(() => applyUpdate(planId, deps));
+  return withWindowsCodexUpdateTiming("apply", () => withWindowsOwnerAclTimeouts(() => applyUpdate(planId, deps)));
 }
 async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<CodexCliApplyResult> {
   const cancelled = () => deps.signal?.aborted === true || deps.isCancelled?.() === true;
@@ -324,26 +330,31 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
 }
 
 async function releaseOwner(owner: Owner, output: CodexCliApplyResult | undefined) {
-  const errors: CodexCliApplyCleanupError[] = [];
-  let resourcesReleased = true;
-  try {
-    await flushWindowsSecretAclReapsBeforeRemoval(owner.staging);
-    // Every attempt repeats all checks. One that could not finish on a busy computer must not leave a lasting lock.
-    for (let attempt = 1; ; attempt++) {
-      try { await owner.authority.removeStaging(); break; }
-      catch (error) {
-        if (attempt === STAGING_REMOVAL_ATTEMPTS) throw error;
-        await Bun.sleep(STAGING_REMOVAL_PAUSE_MS);
-      }
-    }
-  } catch { errors.push("staging_cleanup_failed"); resourcesReleased = false; }
-  try { if (owner.toolchain && !await owner.toolchain.release()) {
-    errors.push("lease_release_unverified"); resourcesReleased = false;
-  } }
-  catch { errors.push("lease_release_exception"); resourcesReleased = false; }
-  try { if (!await owner.authority.release()) errors.push("lease_release_unverified"); }
-  catch { errors.push("lease_release_exception"); }
-  resourcesReleased &&= owner.authority.resourcesReleased;
-  if (resourcesReleased) { retained.delete(owner); owner.retention?.release(); }
-  if (output) Object.assign(output, { cleanupErrors: errors, leaseRetained: !resourcesReleased });
+  await measureWindowsUpdateStepAsync("cleanup", async () => {
+    const errors: CodexCliApplyCleanupError[] = [];
+    let resourcesReleased = true;
+    try {
+      await measureWindowsUpdateStepAsync("staging_rm", async () => {
+        await flushWindowsSecretAclReapsBeforeRemoval(owner.staging);
+        // Every attempt repeats all checks. One that could not finish on a busy computer must not leave a lasting lock.
+        for (let attempt = 1; ; attempt++) {
+          try { await owner.authority.removeStaging(); break; }
+          catch (error) {
+            if (attempt === STAGING_REMOVAL_ATTEMPTS) throw error;
+            recordWindowsUpdateCount("staging_rm_retries");
+            await Bun.sleep(STAGING_REMOVAL_PAUSE_MS);
+          }
+        }
+      });
+    } catch { errors.push("staging_cleanup_failed"); resourcesReleased = false; }
+    try { if (owner.toolchain && !await measureWindowsUpdateStepAsync("toolchain_rel", () => owner.toolchain!.release())) {
+      errors.push("lease_release_unverified"); resourcesReleased = false;
+    } }
+    catch { errors.push("lease_release_exception"); resourcesReleased = false; }
+    try { if (!await measureWindowsUpdateStepAsync("authority_rel", () => owner.authority.release())) errors.push("lease_release_unverified"); }
+    catch { errors.push("lease_release_exception"); }
+    resourcesReleased &&= owner.authority.resourcesReleased;
+    if (resourcesReleased) { retained.delete(owner); owner.retention?.release(); }
+    if (output) Object.assign(output, { cleanupErrors: errors, leaseRetained: !resourcesReleased });
+  });
 }

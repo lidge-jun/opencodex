@@ -23,9 +23,13 @@ later live save can rewrite unrelated hand edits from its snapshot. Live saves m
 `claudeCode` and listener-binding fields where those paths have explicit conflict protection, but that
 protection does not cover every subtree.
 
-If the file cannot be parsed, opencodex backs it up as
-`config.json.invalid-<timestamp>`, warns on the console, and starts with defaults. A missing file also
-uses the fresh-install default: one `openai` forward provider.
+If the file cannot be parsed, opencodex backs it up as `config.json.invalid-<timestamp>`, warns on
+the console, and starts with defaults. The name gets a number at the end if it is already taken.
+When a running process later loads a different invalid version, it normally backs that up too, often
+without another warning. Backups are best effort. An edit that a save overwrites before it is loaded
+can be lost, a failed attempt may leave no copy, and read-only requests from a linked machine do not
+write one. Backups can contain API keys, so delete them when you no longer need them. A missing file
+also uses the fresh-install default: one `openai` forward provider.
 
 A file written by a newer opencodex is treated differently. Settings this version does not know are
 listed by name in a console warning and kept in the file when you change something else. An unknown

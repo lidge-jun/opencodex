@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Readable, Writable } from "node:stream";
+import { PassThrough, Readable, Writable } from "node:stream";
 import { spawn as realSpawn, type ChildProcess } from "node:child_process";
 import {
   buildArgs,
@@ -638,5 +638,57 @@ describe("6. Stable replay & multimodal image edge cases", () => {
     const text = lines.join("");
     expect(text).toContain("call_id: call_a");
     expect(text).toContain("[Tool call: read (call_id: call_a)");
+  });
+
+  test("buildArgs allows listed new reasoning levels and runTurn emits mappedReasoningLogForNewLevel once per physical send", async () => {
+    const { buildArgs, createClaudeCliAdapter } = await import("../../src/adapters/claude-cli/adapter");
+    const { CLAUDE_CLI_PROFILES } = await import("../../src/adapters/claude-cli/profiles");
+    const { createTranslatorBudget } = await import("../../src/lib/translator-budget");
+    const prov = {
+      adapter: "claude-cli" as const, baseUrl: CLAUDE_CLI_PROFILES[0]!.canonicalBaseUrl, apiKey: "",
+      modelReasoningEfforts: { "claude-opus-5": ["low", "future"], "claude-sonnet-5": ["low"] },
+      modelReasoningEffortMap: { "claude-mapped": { future: "high" } },
+    };
+    const listedArgs = buildArgs(CLAUDE_CLI_PROFILES[0]!, parsed({ modelId: "claude-opus-5", options: { reasoning: "future" } }), prov);
+    expect(listedArgs).toContain("--effort");
+    expect(listedArgs[listedArgs.indexOf("--effort") + 1]).toBe("future");
+
+    const runCase = async (modelId: string, reasoning: string) => {
+      const logs: unknown[] = [];
+      let sends = 0;
+      const adapter = createClaudeCliAdapter(prov, {
+        which: () => "/usr/bin/claude",
+        usageAdmission: async () => ({ state: "allowed" }),
+        delegationCheck: () => undefined,
+        spawn: () => {
+          const child = new EventEmitter() as EventEmitter & { stdin: PassThrough; stdout: PassThrough; stderr: PassThrough; pid: number; exitCode: number | null; killed: boolean; kill: () => boolean };
+          child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
+          child.pid = 9999; child.exitCode = null; child.killed = false; child.kill = () => true;
+          queueMicrotask(() => {
+            child.stdout.write(`${JSON.stringify({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "ok" } } })}\n`);
+            child.stdout.write(`${JSON.stringify({ type: "result", subtype: "success", is_error: false })}\n`);
+            child.stdout.end(); child.exitCode = 0; child.emit("close", 0);
+          });
+          return child as never;
+        },
+      });
+      const events: { type: string }[] = [];
+      await adapter.runTurn!(parsed({ modelId, options: { reasoning } }), {
+        headers: new Headers(), translatorBudget: createTranslatorBudget(),
+        onPhysicalSend: () => { sends++; },
+        onReasoningLog: log => logs.push(log),
+      }, event => { events.push(event); });
+      expect(events.some(event => event.type === "done")).toBe(true);
+      expect(events.some(event => event.type === "error")).toBe(false);
+      return { logs, sends };
+    };
+
+    expect(await runCase("claude-opus-5", "future")).toEqual({ logs: [undefined], sends: 1 });
+    expect(await runCase("claude-mapped", "future")).toEqual({
+      logs: [{ effectiveEffort: "high", wireField: "effort", wireValue: "high" }], sends: 1,
+    });
+    expect(await runCase("claude-sonnet-5", "future")).toEqual({
+      logs: [{ effectiveEffort: "default" }], sends: 1,
+    });
   });
 });

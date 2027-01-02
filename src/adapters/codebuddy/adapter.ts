@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AdapterRequest, ProviderAdapter } from "../base";
+import { mappedReasoningLogForNewLevel } from "../reasoning-controls";
 import { mapReasoningEffort } from "../../reasoning-effort";
 import { buildSystemPrompt } from "../coding-agent/protocol";
 import {
@@ -159,11 +160,22 @@ export function createCodeBuddyAdapter(provider: OcxProviderConfig, deps: CodeBu
       try {
         const turnAbort = new AbortController();
         const abortSignal = incoming.abortSignal ? AbortSignal.any([incoming.abortSignal, turnAbort.signal]) : turnAbort.signal;
+        const reasoningLog = mappedReasoningLogForNewLevel(
+          parsed.options.reasoning,
+          mapReasoningEffort(provider, parsed.modelId, parsed.options.reasoning),
+          "effort",
+        );
         await runCodingAgentTurn({
           profiles: CODEBUDDY_PROFILES,
           provider,
           parsed,
-          incoming: { ...incoming, abortSignal },
+          incoming: {
+            ...incoming,
+            abortSignal,
+            ...(incoming.onReasoningLog ? {
+              onPhysicalSend(send) { incoming.onReasoningLog?.(reasoningLog); incoming.onPhysicalSend?.(send); },
+            } : {}),
+          },
           emit: guardCodeBuddyScaffolding(emit, () => turnAbort.abort()),
           ...(bridgeInput ? { toolBridge: bridgeInput } : {}),
           buildArgs: (resolved, req, prov) => buildArgs(resolved as CodeBuddyProfile, req, prov, promptFile),

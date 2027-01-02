@@ -53,6 +53,7 @@ import { discardResponseBody } from "./recovery-attempt-primitives";
 import type { ResponsesSidecarAuth } from "./request-sidecar-auth";
 import type { ResponsesTransport } from "./request-transport";
 import { attachResponseToolOwnership } from "./response-tool-ownership";
+import { createRefusalTextMask } from "./terminal-error-redaction";
 import { isCodexWsUpstreamResponse } from "./ws-upstream";
 
 let relayPlatformForTests: NodeJS.Platform | undefined;
@@ -367,6 +368,7 @@ export async function deliverPassthroughResponse(
   const { logCtx, config, options, req } = requestContext;
   const { parsed, route, clientRequestedStream, translatorBudget } = requestState;
   const { upstream, codexSafetyBufferingOptions, providerExecutedCallTypes } = nativeExchange;
+  if (options.refusalMask) options.refusalMask.apply = createRefusalTextMask(request);
   const arrivalMainDispatch = liveMainQuotaDispatch(admissionState.authCtx, route.provider, nativeExchange.upstreamResponse);
   const estimateUsage = estimatesMissingUsage(route.provider, options);
   let usageInputEstimate: number | undefined;

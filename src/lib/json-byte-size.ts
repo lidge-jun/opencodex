@@ -57,21 +57,34 @@ function measureJson(
   const string = (text: string) => {
     // Every UTF-16 code unit needs at least one JSON UTF-8 byte; reject large inputs
     // before walking them. Escapes and unpaired surrogates are counted below.
-    if (text.length + 2 > limit - bytes) throw new TranslatorBudgetExceededError("request_copies", limit);
-    add(2);
-    for (let i = 0; i < text.length; i++) {
+    const remaining = limit - bytes;
+
+    if (text.length + 2 > remaining) throw new TranslatorBudgetExceededError("request_copies", limit);
+
+    // ASCII from space through DEL costs one byte except for double quotes and backslashes.
+    const asciiPrefix = /[\x20-\x21\x23-\x5b\x5d-\x7f]+/y;
+    const asciiBytes = text.length >= 256 && asciiPrefix.test(text) ? asciiPrefix.lastIndex : 0;
+    let size = 2 + asciiBytes;
+
+    for (let i = asciiBytes; i < text.length; i++) {
       const code = text.charCodeAt(i);
-      if (code === 0x22 || code === 0x5c || code === 8 || code === 9 || code === 10 || code === 12 || code === 13) add(2);
-      else if (code < 0x20) add(6);
-      else if (code < 0x80) add(1);
-      else if (code < 0x800) add(2);
+
+      if (code === 0x22 || code === 0x5c || code === 8 || code === 9 || code === 10 || code === 12 || code === 13) size += 2;
+      else if (code < 0x20) size += 6;
+      else if (code < 0x80) size += 1;
+      else if (code < 0x800) size += 2;
       else if (code >= 0xd800 && code <= 0xdbff) {
         const next = text.charCodeAt(i + 1);
-        if (next >= 0xdc00 && next <= 0xdfff) { add(4); i++; }
-        else add(6);
-      } else if (code >= 0xdc00 && code <= 0xdfff) add(6);
-      else add(3);
+
+        if (next >= 0xdc00 && next <= 0xdfff) { size += 4; i++; }
+        else size += 6;
+      } else if (code >= 0xdc00 && code <= 0xdfff) size += 6;
+      else size += 3;
+
+      if (size > remaining) throw new TranslatorBudgetExceededError("request_copies", limit);
     }
+
+    bytes += size;
   };
   // Iterative walk: caller-controlled data (tool schemas, request bodies) can nest deeper than
   // the call stack allows. One frame per open container keeps the recursive visit order, so

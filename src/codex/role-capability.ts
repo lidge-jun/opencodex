@@ -14,6 +14,7 @@
  * stands for the model, since a role can be given that setting. A candidate with no row is
  * unmeasured, never guessed.
  */
+import { readBoundedResponseBytes } from "../lib/bounded-body";
 import { resolveProviderApiKey } from "../providers/api-key-resolve";
 import type { OcxConfig } from "../types";
 import { SIZING_DOMAINS, type SizingDomain } from "./role-sizing";
@@ -85,30 +86,6 @@ export function capabilityTableFromArtificialAnalysis(body: unknown): Capability
   return { source: ARTIFICIAL_ANALYSIS_SOURCE, publishedAt: null, domains };
 }
 
-export async function readBoundedBytes(response: Response, maxBytes: number): Promise<ArrayBuffer> {
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  const reader = response.body?.getReader();
-  if (!reader) return new ArrayBuffer(0);
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (length + value.byteLength > maxBytes) {
-      await reader.cancel();
-      throw new Error("response exceeded byte bound");
-    }
-    chunks.push(value);
-    length += value.byteLength;
-  }
-  const out = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out.buffer;
-}
-
 /** A list past either bound fails whole, so family and price take over rather than tiering on part of it. */
 export async function fetchArtificialAnalysisTable(apiKey: string, fetchImpl: typeof fetch = fetch): Promise<CapabilityTable> {
   const rows: unknown[] = [];
@@ -122,7 +99,8 @@ export async function fetchArtificialAnalysisTable(apiKey: string, fetchImpl: ty
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const bytes = await readBoundedBytes(response, budget);
+    const { bytes, oversized } = await readBoundedResponseBytes(response, { maxBytes: budget });
+    if (oversized) throw new Error("response exceeded byte bound");
     budget -= bytes.byteLength;
     const body = JSON.parse(new TextDecoder().decode(bytes)) as { data?: unknown; pagination?: { has_more?: unknown } } | null;
     if (!Array.isArray(body?.data)) throw new Error("Artificial Analysis returned no model list");

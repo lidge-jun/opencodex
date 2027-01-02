@@ -1,3 +1,4 @@
+import { detachJson } from "../lib/detached-json";
 import { errorDestinationText, providerErrorDestinationLabel } from "../lib/error-destination";
 import type { OcxComboDefaultEffort, OcxComboDefaultEffortMode, OcxComboReasoningEffortMode, OcxComboTarget, OcxConfig } from "../types";
 import { isCodexReasoningEffort, isDeclaredReasoningEffort, isNewReasoningLevel, resolveEffortAtOrBelow } from "../reasoning-effort";
@@ -82,7 +83,7 @@ export function concreteComboRequestBody(
   reasoningEffortMode: OcxComboReasoningEffortMode = "strict",
   defaultEffortMode: OcxComboDefaultEffortMode = "fallback",
 ): Record<string, unknown> {
-  const clone = structuredClone(body) as Record<string, unknown>;
+  const clone = detachJson(body) as Record<string, unknown>;
   clone.model = `${target.provider}/${target.model}`;
   if (defaultEffortMode === "force" && (!defaultEffort || !isCodexReasoningEffort(defaultEffort))) {
     throw new Error("force combo default effort requires a valid defaultEffort");

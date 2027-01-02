@@ -29,10 +29,10 @@ function fixture(client: string, preview = false) {
       const url = new URL(String(input));
       calls.push({ path: url.pathname + url.search, method: init?.method ?? "GET", ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
       return Response.json(url.pathname === "/api/client-config"
-        ? { client, format: client === "hermes" ? "yaml" : "json", config: document, text }
+        ? { client, format: client === "hermes" ? "yaml" : "json", config: document, text, keylessInference: true }
         : url.pathname === "/api/models" ? [{ namespaced: "acme/vendor-model-x", provider: "acme", id: "vendor/model-x", disabled: false }]
         : preview ? { version: 1, clientId: client, operation: JSON.parse(String(init?.body)).operation, state: "absent", foreignEdit: "none", changes: [], fingerprint: token, canApply: true, willChange: false }
-          : { ok: true, clientId: client, state: "current", changed: true });
+          : { ok: true, clientId: client, state: "current", changed: true }, { headers: { "x-opencodex-inference": "127.0.0.1:10100" } });
     }) as typeof fetch,
   };
   return { deps, calls, document, text, probes: () => probes, configReads: () => configReads };

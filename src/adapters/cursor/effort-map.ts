@@ -85,6 +85,7 @@ const CURSOR_MODEL_EFFORT_TIERS: Record<string, readonly string[]> = {
   // 4.7 live ids have no cursor- prefix and Fast follows effortmd.
   "grok-4.7": ["low", "medium", "high", "xhigh"],
   "grok-4.7-fast": ["low", "medium", "high", "xhigh"],
+  "grok-5-beta": ["low", "medium", "high", "max"],
   "gpt-5.1": ["low", "high"],
   "gpt-5.1-codex-max": ["low", "medium", "high", "xhigh"],
   "gpt-5.1-codex-mini": ["low", "high"],

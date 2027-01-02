@@ -243,13 +243,13 @@ fn accumulate_usage(summary: &mut UsageSummary, entry: &RequestLogEntry) {
     if entry.usage_status == "reported" {
         summary.reported_requests = summary.reported_requests.saturating_add(1);
         summary.measured_requests = summary.measured_requests.saturating_add(1);
-        if let Some(usage) = &entry.usage {
-            summary.input_tokens = summary.input_tokens.saturating_add(usage.input_tokens);
-            summary.output_tokens = summary.output_tokens.saturating_add(usage.output_tokens);
-            summary.total_tokens = summary.total_tokens.saturating_add(usage.total_tokens);
-        }
     } else {
         summary.unreported_requests = summary.unreported_requests.saturating_add(1);
+    }
+    if let Some(usage) = &entry.usage {
+        summary.input_tokens = summary.input_tokens.saturating_add(usage.input_tokens);
+        summary.output_tokens = summary.output_tokens.saturating_add(usage.output_tokens);
+        summary.total_tokens = summary.total_tokens.saturating_add(usage.total_tokens);
     }
 }
 

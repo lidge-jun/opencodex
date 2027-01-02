@@ -39,9 +39,91 @@ pub(super) struct Failure {
     pub headers: Option<HeaderMap>,
     pub body: Bytes,
     pub code: Option<String>,
+    pub terminal_source: Option<&'static str>,
 }
 
 impl Failure {
+    pub(super) fn preflight(error: crate::sse_helpers::PreOutputSseError) -> Self {
+        match Self::preflight_body(&error) {
+            Ok(body) => Self {
+                status: StatusCode::from_u16(error.status).unwrap_or(StatusCode::BAD_GATEWAY),
+                content_type: "application/json".to_owned(),
+                headers: None,
+                body: Bytes::from(body),
+                code: error.code,
+                terminal_source: Some(if error.is_bare {
+                    "synthetic"
+                } else {
+                    "upstream"
+                }),
+            },
+            Err(err) => {
+                crate::diagnostics::emit(format!("Could not encode preflight failure: {err}"));
+                Self::transport("upstream_error", "Could not encode upstream error")
+            }
+        }
+    }
+
+    fn preflight_body(
+        error: &crate::sse_helpers::PreOutputSseError,
+    ) -> serde_json::Result<Vec<u8>> {
+        // TS preserves the field order of the provider error embedded in the client message.
+        #[derive(serde::Serialize)]
+        struct Envelope<T> {
+            error: T,
+        }
+        #[derive(serde::Serialize)]
+        struct ProviderBody<'a> {
+            error: &'a ProviderError<'a>,
+            response: Envelope<&'a ProviderError<'a>>,
+        }
+        #[derive(serde::Serialize)]
+        struct ProviderError<'a> {
+            r#type: &'a str,
+            code: &'a str,
+            message: &'a str,
+        }
+        #[derive(serde::Serialize)]
+        struct ClientError<'a> {
+            message: String,
+            r#type: &'a str,
+            code: &'a str,
+        }
+
+        let code = error.code.as_deref().unwrap_or("upstream_server_error");
+        let kind = if error.status == 429 {
+            "rate_limit_error"
+        } else {
+            "server_error"
+        };
+        let provider = ProviderError {
+            r#type: kind,
+            code,
+            message: error.detail.as_deref().unwrap_or("Upstream stream error"),
+        };
+        let detail = serde_json::to_string(&ProviderBody {
+            error: &provider,
+            response: Envelope { error: &provider },
+        })?;
+        serde_json::to_vec(&Envelope {
+            error: ClientError {
+                message: format!("Provider error {}: {detail}", error.status),
+                r#type: kind,
+                code,
+            },
+        })
+    }
+
+    pub(super) fn serialization() -> Self {
+        Self {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            ..Self::transport(
+                "request_serialization_error",
+                "Could not serialize upstream request",
+            )
+        }
+    }
+
     fn transport(code: &str, message: &str) -> Self {
         let body =
             json!({ "error": { "type": "upstream_error", "code": code, "message": message } });
@@ -51,6 +133,7 @@ impl Failure {
             headers: None,
             body: Bytes::from(body.to_string()),
             code: Some(code.to_owned()),
+            terminal_source: None,
         }
     }
 }
@@ -159,13 +242,23 @@ impl Attempt<'_> {
         cancel: &CancellationToken,
     ) -> Outcome {
         let status = upstream.status;
-        let content_type = header_content_type(&upstream);
+        let mut content_type = header_content_type(&upstream);
         let headers = upstream.headers.clone();
         let body = match upstream.collect_bytes(cancel).await {
             Ok(bytes) => bytes,
             Err(UpstreamError::Cancelled) => return Outcome::Complete(cancelled(self.request_id)),
             // Dropping a rejection body does not change the status's retry eligibility.
-            Err(_) if !status.is_success() => Bytes::new(),
+            Err(error) if !status.is_success() => {
+                crate::diagnostics::emit(format!(
+                    "Rejected upstream response ({status}) body read failed: {error}"
+                ));
+                let failure = Failure::transport(
+                    "upstream_body_read_error",
+                    "Could not read upstream rejection body",
+                );
+                content_type = failure.content_type;
+                failure.body
+            }
             Err(err) => {
                 let response = error_with_request_id(
                     StatusCode::BAD_GATEWAY,
@@ -255,6 +348,7 @@ impl Attempt<'_> {
                     status,
                     content_type,
                     headers: Some(headers),
+                    terminal_source: None,
                     body,
                     code,
                 });

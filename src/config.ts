@@ -121,7 +121,6 @@ export {
   modelPreferHostedToolsConfigError,
 } from "./config/schema/leaf-validators";
 export { hardenExistingSecret, retryOn429PolicyConfigError, retryOnResetPolicyConfigError } from "./config/load-degrade";
-export { backupInvalidConfig } from "./config/salvage";
 export { ConfigNewerVersionError } from "./config/newer-version";
 export { oneTimeConfigMigrationsAllowed } from "./config/migration-gate";
 export type { ConfigDiagnostics, ConfigAdmissionSnapshot } from "./config/diagnostics";
@@ -234,8 +233,9 @@ function loadConfigUnobserved(): OcxConfig {
   if (!existsSync(configPath)) {
     return withRefreshedCostOverlays(getDefaultConfig());
   }
+  let bytes: Buffer | undefined;
   try {
-    const bytes = readFileSync(configPath);
+    bytes = readFileSync(configPath);
     const parsed = JSON.parse(bytes.toString("utf-8").replace(/^\uFEFF/, ""));
     const newer = newerConfigVersion(parsed);
     if (newer) return newerConfigView(parsed, newer, configPath);
@@ -282,7 +282,7 @@ function loadConfigUnobserved(): OcxConfig {
     // into defaults can manufacture a valid config and bypass the invalid-file
     // backup.
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      warnAndBackupInvalidConfig(configPath, result.error);
+      warnAndBackupInvalidConfig(configPath, result.error, bytes);
       return getDefaultConfig();
     }
     // Schema validation failed — merge defaults into the raw object instead of
@@ -349,12 +349,12 @@ function loadConfigUnobserved(): OcxConfig {
       }
     }
     // Merge couldn't fix it — truly broken config
-    warnAndBackupInvalidConfig(configPath, result.error);
+    warnAndBackupInvalidConfig(configPath, result.error, bytes);
     return getDefaultConfig();
   } catch (error) {
     // A file from a later build is healthy. Defaults in its place would be saved over it.
     if (error instanceof ConfigNewerVersionError) throw error;
-    warnAndBackupInvalidConfig(configPath, error);
+    warnAndBackupInvalidConfig(configPath, error, bytes);
     return getDefaultConfig();
   }
 }

@@ -27,7 +27,8 @@ async function withCanonicalExclusionRoots<R>(roots: readonly string[], run: () 
   return observed.kind === "observed" ? result : null;
 }
 
-import { openWindowsCliToolchainAuthority, WindowsCliToolchainCleanupError, WindowsToolchainRefusedError } from "./cli-update-job-store-windows";
+import { openWindowsCliToolchainAuthority, WindowsCliToolchainCleanupError, WindowsToolchainRefusedError } from "./cli-update-windows-toolchain";
+import { measureWindowsUpdateStepAsync, recordWindowsUpdateDuration } from "./cli-update-windows-timing";
 
 /** Private plan evidence. Explicit `attest` observations never enter this map. */
 interface WindowsPlanEvidence { readonly desktopBinding?: string; readonly node: string; readonly npmCli: string; readonly arch: "x64" | "arm64";
@@ -78,50 +79,73 @@ export async function withWindowsCodexCliPlanToolchain<R>(report: CodexCliInstal
   run: () => R, refused?: (path: string) => void): Promise<Awaited<R> | null> {
   const toolchain = evidence.get(report);
   if (!toolchain) return null;
-  return withCanonicalExclusionRoots(toolchain.exclusionRoots, async () => {
-  let authority;
-  try { authority = await openWindowsCliToolchainAuthority(toolchain.node, win32.dirname(win32.dirname(toolchain.npmCli)), true); }
-  catch (error) {
-    if (error instanceof WindowsCliToolchainCleanupError) throw error;
-    if (error instanceof WindowsToolchainRefusedError) refused?.(error.path);
-    return null;
+  const totalStart = performance.now();
+  let runMs = 0;
+  try {
+    return await withCanonicalExclusionRoots(toolchain.exclusionRoots, async () => {
+      let authority;
+      try { authority = await openWindowsCliToolchainAuthority(toolchain.node, win32.dirname(win32.dirname(toolchain.npmCli)), true); }
+      catch (error) {
+        if (error instanceof WindowsCliToolchainCleanupError) throw error;
+        if (error instanceof WindowsToolchainRefusedError) refused?.(error.path);
+        return null;
+      }
+      let result: Awaited<R> | null = null;
+      try {
+        const recheckStart = performance.now();
+        let innerRunMs = 0;
+        let observed: WindowsInstallationFilesResult;
+        try {
+          observed = await inspectWindowsInstallationFiles([
+            { path: toolchain.node, maxBytes: 128 * 1024 * 1024, hashOnly: true },
+            { path: toolchain.npmCli, maxBytes: 256 * 1024 },
+          ], async files => {
+            if (id(files[0]!) !== toolchain.nodeEvidence || id(files[1]!) !== toolchain.npmEvidence) return false;
+            toolchainDigests.set(report, authority.digest);
+            const runStart = performance.now();
+            try { result = await run(); }
+            finally {
+              const elapsed = performance.now() - runStart;
+              innerRunMs += elapsed;
+              runMs += elapsed;
+            }
+            return true;
+          });
+        } finally {
+          recordWindowsUpdateDuration("toolchain_node_recheck", Math.max(0, performance.now() - recheckStart - innerRunMs));
+        }
+        return observed.kind === "observed" ? result : null;
+      } finally { if (!await authority.release()) throw new Error("toolchain_release_unverified"); }
+    });
+  } finally {
+    recordWindowsUpdateDuration("toolchain_total", Math.max(0, performance.now() - totalStart - runMs));
   }
-  let result: Awaited<R> | null = null;
-  try { const observed = await inspectWindowsInstallationFiles([
-    { path: toolchain.node, maxBytes: 128 * 1024 * 1024, hashOnly: true },
-    { path: toolchain.npmCli, maxBytes: 256 * 1024 },
-  ], async files => {
-    if (id(files[0]!) !== toolchain.nodeEvidence || id(files[1]!) !== toolchain.npmEvidence) return false;
-    toolchainDigests.set(report, authority.digest);
-    result = await run(); return true;
-  });
-  return observed.kind === "observed" ? result : null;
-  } finally { if (!await authority.release()) throw new Error("toolchain_release_unverified"); }
-  });
 }
 
 /** Transfer a held toolchain observation to a transaction, including unknown child lifetimes. */
 export async function holdWindowsCodexCliPlanToolchain(report: CodexCliInstallReport) {
-  const toolchain = evidence.get(report);
-  if (!toolchain) return null;
-  let authority;
-  try { authority = await openWindowsCliToolchainAuthority(toolchain.node, win32.dirname(win32.dirname(toolchain.npmCli)), true); }
-  catch (error) { if (error instanceof WindowsCliToolchainCleanupError) throw error; return null; }
-  const admitted = Promise.withResolvers<boolean>();
-  const release = Promise.withResolvers<void>();
-  const observing = withCanonicalExclusionRoots(toolchain.exclusionRoots, () => inspectWindowsInstallationFiles([
-    { path: toolchain.node, maxBytes: 128 * 1024 * 1024, hashOnly: true },
-    { path: toolchain.npmCli, maxBytes: 256 * 1024 },
-  ], async files => {
-    if (id(files[0]!) !== toolchain.nodeEvidence || id(files[1]!) !== toolchain.npmEvidence) return false;
-    admitted.resolve(true);
-    await release.promise;
-    return true;
-  }));
-  void observing.then(() => admitted.resolve(false), () => admitted.resolve(false));
-  if (!await admitted.promise) { await authority.release(); return null; }
-  return { async release() { release.resolve(); const observed = await observing;
-    return await authority.release() && observed?.kind === "observed"; } };
+  return measureWindowsUpdateStepAsync("hold_toolchain", async () => {
+    const toolchain = evidence.get(report);
+    if (!toolchain) return null;
+    let authority;
+    try { authority = await openWindowsCliToolchainAuthority(toolchain.node, win32.dirname(win32.dirname(toolchain.npmCli)), false); }
+    catch (error) { if (error instanceof WindowsCliToolchainCleanupError) throw error; return null; }
+    const admitted = Promise.withResolvers<boolean>();
+    const release = Promise.withResolvers<void>();
+    const observing = withCanonicalExclusionRoots(toolchain.exclusionRoots, () => inspectWindowsInstallationFiles([
+      { path: toolchain.node, maxBytes: 128 * 1024 * 1024, hashOnly: true },
+      { path: toolchain.npmCli, maxBytes: 256 * 1024 },
+    ], async files => {
+      if (id(files[0]!) !== toolchain.nodeEvidence || id(files[1]!) !== toolchain.npmEvidence) return false;
+      admitted.resolve(true);
+      await release.promise;
+      return true;
+    }));
+    void observing.then(() => admitted.resolve(false), () => admitted.resolve(false));
+    if (!await admitted.promise) { await authority.release(); return null; }
+    return { async release() { release.resolve(); const observed = await observing;
+      return await authority.release() && observed?.kind === "observed"; } };
+  });
 }
 const json = (file: File): Record<string, unknown> | null => {
   try { const item = JSON.parse(Buffer.from(file.bytes).toString("utf8"));
@@ -136,6 +160,22 @@ function peArch(bytes: Uint8Array): "x64" | "arm64" | null {
   const offset = b.readUInt32LE(60);
   if (offset > b.length - 6 || b.toString("ascii", offset, offset + 4) !== "PE\0\0") return null;
   return b.readUInt16LE(offset + 4) === 0x8664 ? "x64" : b.readUInt16LE(offset + 4) === 0xaa64 ? "arm64" : null;
+}
+
+async function findWindowsBackingManifest(
+  lanes: readonly string[],
+  pkg: string,
+  onRefusal: (reason: WindowsPlanRefusalReason) => void,
+): Promise<string | null> {
+  return measureWindowsUpdateStepAsync("inspect_backing", async () => {
+    for (const lane of lanes) {
+      const path = win32.join(lane, pkg, "package.json");
+      const probe = await inspectWindowsInstallationFiles([{ path, maxBytes: 0, metadataOnly: true }]);
+      if (probe.kind === "observed") return path;
+      if (probe.reason !== "not-found") { onRefusal(probe.reason); return null; }
+    }
+    return null;
+  });
 }
 
 // A separate toolchain therefore also requires the launcher arch anchor, keeping the backing lane
@@ -163,18 +203,17 @@ export async function inspectWindowsCodexCliPlanInstall(
     }
     return report ?? refuse("exclusion-roots", reason);
   }
-  // The bounded content read is opt-in: a bare ownership check holds the same
-  // reparse-refusing handles; only bounded ownership/header reads remain.
   const observe = deps.observeInstallContent === true;
   const prefix = win32.dirname(candidate);
   const localNodePath = win32.join(prefix, "node.exe");
-  const localNode = await inspectWindowsInstallationFiles([{ path: localNodePath, maxBytes: 0, metadataOnly: true }]);
+  const localNode = await measureWindowsUpdateStepAsync("inspect_local_node", () =>
+    inspectWindowsInstallationFiles([{ path: localNodePath, maxBytes: 0, metadataOnly: true }]));
   if (localNode.kind === "refused" && localNode.reason !== "not-found") return refuse("local-node", localNode.reason);
   const selectedPath = env.PATH;
   const selectedPathExt = env.PATHEXT;
-  const derivation = await deriveCodexCliInstallationInput({
+  const derivation = await measureWindowsUpdateStepAsync("inspect_derivation", () => deriveCodexCliInstallationInput({
     codexCliPath: candidate, path: selectedPath ?? null, pathExt: selectedPathExt ?? null,
-  }, { platform: "win32" });
+  }, { platform: "win32" }));
   if (derivation.kind !== "derived" || derivation.input.candidate !== candidate
     || derivation.input.npmPrefix !== prefix) return refuse("derivation", derivation.kind === "unavailable" ? derivation.reason : undefined);
   const node = derivation.input.node;
@@ -182,10 +221,6 @@ export async function inspectWindowsCodexCliPlanInstall(
   const npmCli = derivation.input.npmCli;
   const npmRoot = win32.dirname(win32.dirname(npmCli));
   const pathNode = !sameWindowsPath(node, localNodePath);
-  // A prefix-local node.exe is provably the shim's own interpreter; a PATH-resolved
-  // separate toolchain is bound as the updater's metadata vehicle only. Without the
-  // launcher arch the toolchain's arch cannot be tied to the selection at all, so a
-  // separate toolchain stays refused rather than claim an unanchored backing lane.
   if (pathNode && !deps.arch) return refuse("launcher-arch");
   const root = win32.join(prefix, "node_modules", "@openai", "codex");
   const manifest = win32.join(root, "package.json");
@@ -193,14 +228,12 @@ export async function inspectWindowsCodexCliPlanInstall(
   const bin = win32.join(root, "bin", "codex.js");
   const paths = [candidate, node, npmCli, root];
   if (prefix === win32.parse(prefix).root || paths.some(excluded)) return refuse("excluded-layout");
-  // Only already handle-observed files can pass the real resolver's existence
-  // predicate. The explicit override wins before saved-state/shim/PATH candidates.
   const selected = () => desktop ? heldDesktopSelection(deps) === desktop : selectedWindowsOverride(candidate, env, deps.configDir);
   try {
-    const first = await inspectWindowsInstallationFiles([
+    const first = await measureWindowsUpdateStepAsync("inspect_initial", () => inspectWindowsInstallationFiles([
       { path: manifest, maxBytes: 256 * 1024 }, { path: npmManifest, maxBytes: 256 * 1024 },
       { path: node, maxBytes: 4096, prefixOnly: true },
-    ]);
+    ]));
     if (first.kind !== "observed") return refuse("initial-observation", first.reason);
     const initial = new Map(first.files.map(file => [file.path, file]));
     const main = json(initial.get(manifest)!); const npm = json(initial.get(npmManifest)!);
@@ -211,29 +244,17 @@ export async function inspectWindowsCodexCliPlanInstall(
       || !arch || (deps.arch && deps.arch !== arch)) return refuse("initial-content");
     const pkg = `@openai/codex-win32-${arch}`;
     const triple = arch === "x64" ? "x86_64-pc-windows-msvc" : "aarch64-pc-windows-msvc";
-    // Node's nearest-first package lookup, bounded to this independent prefix.
     const lanes = [win32.join(root, "bin", "node_modules"), win32.join(root, "node_modules"),
       win32.join(prefix, "node_modules", "@openai", "node_modules"), win32.join(prefix, "node_modules")];
     let backingRefusal: WindowsPlanRefusalReason | undefined;
-    const backingSelection = async (): Promise<string | null> => {
-      for (const lane of lanes) {
-        const path = win32.join(lane, pkg, "package.json");
-        const probe = await inspectWindowsInstallationFiles([{ path, maxBytes: 0, metadataOnly: true }]);
-        if (probe.kind === "observed") return path;
-        if (probe.reason !== "not-found") { backingRefusal = probe.reason; return null; }
-      }
-      return null; // No global module lookup or vendor fallback adoption.
-    };
+    const backingSelection = () => findWindowsBackingManifest(lanes, pkg, reason => { backingRefusal = reason; });
     const backingManifest = await backingSelection();
     if (!backingManifest) return refuse("backing-selection", backingRefusal ?? "not-found");
     const native = win32.join(win32.dirname(backingManifest), "vendor", triple, "bin", "codex.exe");
-    // Ownership requires the manifests, shim and backing manifest bytes plus the
-    // bounded Node header read above; entrypoint, npm CLI, Node and native
-    // contents only feed the opt-in digest, so they stay metadata-held without it.
     const owned = (path: string) => ({ path, maxBytes: 256 * 1024 });
     const bound = (path: string) => observe ? { path, maxBytes: 256 * 1024 } : { path, maxBytes: 0, metadataOnly: true };
     const requests = [owned(manifest), owned(npmManifest), owned(candidate), bound(bin), bound(npmCli), owned(backingManifest)];
-    const final = await inspectWindowsInstallationFiles([...requests,
+    const final = await measureWindowsUpdateStepAsync("inspect_final", () => inspectWindowsInstallationFiles([...requests,
       observe
         ? { path: node, maxBytes: 128 * 1024 * 1024, hashOnly: true }
         : { path: node, maxBytes: 0, metadataOnly: true },
@@ -245,7 +266,7 @@ export async function inspectWindowsCodexCliPlanInstall(
         path: selectedPath ?? null, pathExt: selectedPathExt ?? null }, { platform: "win32" })
         .then(current => current.kind === "derived" && current.input.candidate === candidate
           && current.input.npmPrefix === prefix && current.input.node === node && current.input.npmCli === npmCli)
-      && await backingSelection() === backingManifest);
+      && await backingSelection() === backingManifest));
     if (final.kind !== "observed") return refuse("final-observation", backingRefusal ?? final.reason);
     const files = new Map(final.files.map(file => [file.path, file]));
     if (!npmCodexCommandShim(files.get(candidate)!.bytes)) return refuse("shim-content");

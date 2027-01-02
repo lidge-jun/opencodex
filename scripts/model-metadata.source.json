@@ -85359,6 +85359,36 @@
 				"maxLevel": "xhigh"
 			}
 		},
+		"grok-5-beta": {
+			"id": "grok-5-beta",
+			"name": "Grok 5 Beta",
+			"api": "openai-completions",
+			"provider": "xai",
+			"baseUrl": "https://api.x.ai/v1",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 1,
+				"output": 3,
+				"cacheRead": 0.1,
+				"cacheWrite": 0
+			},
+			"contextWindow": 576000,
+			"maxTokens": 128000,
+			"compat": {
+				"supportsImageDetailOriginal": false,
+				"supportsReasoningSummary": false,
+				"includeEncryptedReasoning": false
+			},
+			"thinking": {
+				"mode": "effort",
+				"minLevel": "low",
+				"maxLevel": "max"
+			}
+		},
 		"grok-beta": {
 			"id": "grok-beta",
 			"name": "Grok Beta",

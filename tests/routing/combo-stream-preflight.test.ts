@@ -6,6 +6,7 @@ import {
   deferProtocolSafeResetRecovery,
   preflightComboStreamResponse,
   replayBufferedResponse,
+  selectProtocolSafeResetResponse,
 } from "../../src/server/responses/combo-stream-preflight";
 import { stageCommitment, type RequestFailureStage } from "../../src/lib/request-failure-model";
 import type { RequestLogContext } from "../../src/server/request-log";
@@ -1678,30 +1679,17 @@ describe("combo stream preflight", () => {
   test("converts a zero-output incomplete with max_output_tokens into a retryable failure", async () => {
     const source = sse(
       { type: "response.created", response: { id: "r1", status: "in_progress" } },
-      {
-        type: "response.incomplete",
-        response: {
-          id: "r1",
-          status: "incomplete",
-          incomplete_details: { reason: "max_output_tokens" },
-          output: [],
-          usage: { input_tokens: 25, output_tokens: 0, total_tokens: 25 },
-        },
-      },
+      { type: "response.incomplete", response: {
+        id: "r1", status: "incomplete", incomplete_details: { reason: "max_output_tokens" },
+        output: [], usage: { input_tokens: 25, output_tokens: 0, total_tokens: 25 },
+      } },
     );
-
     const result = await preflightComboStreamResponse(source, { model: "m1", provider: "a" });
     expect(result.kind).toBe("failed");
     expect(result.response.status).toBe(502);
-    const body = await result.response.json();
-    expect(body).toMatchObject({
-      error: {
-        code: "zero_output_token_limit",
-        message: "Provider reached its output token limit before producing output",
-      },
-      response: {
-        usage: { input_tokens: 25, output_tokens: 0 },
-      },
+    expect(await result.response.json()).toMatchObject({
+      error: { code: "zero_output_token_limit", message: "Provider reached its output token limit before producing output" },
+      response: { usage: { input_tokens: 25, output_tokens: 0 } },
     });
   });
 
@@ -1709,16 +1697,8 @@ describe("combo stream preflight", () => {
     const source = sse(
       { type: "response.created", response: { id: "r1", status: "in_progress" } },
       { type: "response.output_text.delta", delta: "partial answer" },
-      {
-        type: "response.incomplete",
-        response: {
-          id: "r1",
-          status: "incomplete",
-          incomplete_details: { reason: "max_output_tokens" },
-        },
-      },
+      { type: "response.incomplete", response: { id: "r1", status: "incomplete", incomplete_details: { reason: "max_output_tokens" } } },
     );
-
     const expected = await source.clone().text();
     const result = await preflightComboStreamResponse(source, { model: "m1", provider: "a" });
     expect(result.kind).toBe("accepted");
@@ -1728,19 +1708,11 @@ describe("combo stream preflight", () => {
   test("does not replay an empty max_output_tokens incomplete with end_turn false", async () => {
     const source = sse(
       { type: "response.created", response: { id: "r1", status: "in_progress" } },
-      {
-        type: "response.incomplete",
-        response: {
-          id: "r1",
-          status: "incomplete",
-          end_turn: false,
-          incomplete_details: { reason: "max_output_tokens" },
-          output: [],
-          usage: { input_tokens: 25, output_tokens: 0, total_tokens: 25 },
-        },
-      },
+      { type: "response.incomplete", response: {
+        id: "r1", status: "incomplete", end_turn: false, incomplete_details: { reason: "max_output_tokens" },
+        output: [], usage: { input_tokens: 25, output_tokens: 0, total_tokens: 25 },
+      } },
     );
-
     const expected = await source.clone().text();
     const result = await preflightComboStreamResponse(source, { model: "m1", provider: "a" });
     expect(result.kind).toBe("accepted");
@@ -1797,36 +1769,20 @@ describe("combo stream preflight", () => {
     const source = sse(
       { type: "response.created", response: { id: "r1", status: "in_progress" } },
       { type: "response.output_text.delta", delta: "" },
-      {
-        type: "response.incomplete",
-        response: {
-          id: "r1",
-          status: "incomplete",
-          incomplete_details: { reason: "max_output_tokens" },
-          output: [],
-          usage: { input_tokens: 25, output_tokens: 0, total_tokens: 25 },
-        },
-      },
+      { type: "response.incomplete", response: {
+        id: "r1", status: "incomplete", incomplete_details: { reason: "max_output_tokens" },
+        output: [], usage: { input_tokens: 25, output_tokens: 0, total_tokens: 25 },
+      } },
     );
-
     const result = await preflightComboStreamResponse(source, { model: "m1", provider: "a" });
     expect(result.kind).toBe("failed");
     expect(result.response.status).toBe(502);
-    const body = await result.response.json();
-    expect(body).toMatchObject({
-      error: {
-        code: "zero_output_token_limit",
-        message: "Provider reached its output token limit before producing output",
-      },
-      response: {
-        usage: { input_tokens: 25, output_tokens: 0 },
-      },
+    expect(await result.response.json()).toMatchObject({
+      error: { code: "zero_output_token_limit", message: "Provider reached its output token limit before producing output" },
+      response: { usage: { input_tokens: 25, output_tokens: 0 } },
     });
   });
-
 });
-
-
 
 describe("combo preflight replay under a stalled reader (#8601)", () => {
   const encoder = new TextEncoder();
@@ -1879,4 +1835,39 @@ test("a named frame without data commits combo preflight before a retryable erro
   const result = await preflightComboStreamResponse(response, { model: "m", provider: "p" }, () => true);
   expect(result.kind).toBe("accepted");
   expect(await result.response.text()).toBe(wire);
+});
+
+test("selectProtocolSafeResetResponse releases recover closure once output commits behind an open held stream", async () => {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const upstream = new Response(new ReadableStream<Uint8Array>({ start(c) { controller = c; } }), {
+    headers: { "content-type": "text/event-stream" },
+  });
+  const startSelection = () => {
+    const captured = { payload: new Uint8Array(64 * 1024) };
+    const weak = new WeakRef(captured);
+    const selected = selectProtocolSafeResetResponse(upstream, { model: "m", provider: "p" }, async () => {
+      void captured.payload.byteLength;
+      return null;
+    }, { inspectionWindowMs: 15, maxSelectionMs: 500 });
+    return { weak, selected };
+  };
+  const { weak, selected } = startSelection();
+  const held = await selected;
+  const reader = held.body!.getReader();
+  const keepalive = await reader.read();
+  expect(new TextDecoder().decode(keepalive.value)).toContain("keepalive");
+  controller.enqueue(new TextEncoder().encode('data: {"type":"response.output_text.delta","delta":"hi"}\n\n'));
+  const first = await reader.read();
+  expect(new TextDecoder().decode(first.value)).toContain("hi");
+  let collected = false;
+  for (let i = 0; i < 8; i++) {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    Bun.gc(true);
+    if (weak.deref() === undefined) { collected = true; break; }
+  }
+  expect(collected).toBe(true);
+  controller.enqueue(new TextEncoder().encode('data: {"type":"response.completed"}\n\n'));
+  controller.close();
+  expect(new TextDecoder().decode((await reader.read()).value)).toContain("completed");
+  expect((await reader.read()).done).toBe(true);
 });

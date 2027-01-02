@@ -38,10 +38,12 @@ function digest(input: unknown): string {
  * have separate scopes even when they dial the same destination with identical credentials.
  */
 export function codexWsReuseIdentity(url: string, headers: Record<string, string>, frameText: string, proxy?: string,
-  dialUrl?: string, caller?: string, providerName?: string): CodexWsReuseIdentity | null {
+  dialUrl?: string, caller?: string, providerName?: string, parsedFrame?: unknown): CodexWsReuseIdentity | null {
   if (url !== CODEX_RESPONSES_HTTP_URL || (codexWsIncrementalUploadEnabled() && !caller)) return null;
-  let body: unknown;
-  try { body = JSON.parse(frameText); } catch { return null; }
+  let body: unknown = parsedFrame;
+  if (body === undefined) {
+    try { body = JSON.parse(frameText); } catch { return null; }
+  }
   if (!record(body) || !record(body.client_metadata)) return null;
   // Reuse complete HTTP creates only. Cache-dependent continuation, warmup and
   // named WS lanes need a different lifecycle/recovery contract.

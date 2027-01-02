@@ -276,6 +276,30 @@ pub fn failed_attempt(
     }
 }
 
+pub(crate) fn failed_preflight_attempt(
+    ordinal: usize,
+    target: &ResolvedTarget,
+    started_at: Instant,
+    error: &crate::sse_helpers::PreOutputSseError,
+    stream_aborted: bool,
+    usage: Option<UsageTotals>,
+) -> AttemptLog {
+    let mut attempt = failed_attempt(
+        ordinal,
+        target,
+        error.status,
+        started_at,
+        stream_aborted,
+        error.code.clone(),
+    );
+    if let Some(usage) = usage {
+        attempt.usage_status = "reported".to_owned();
+        attempt.total_tokens = Some(usage.total_tokens);
+        attempt.usage = Some(usage);
+    }
+    attempt
+}
+
 /// CR#16: Pre-connect policy rejections (SSRF default-deny, invalid URL,
 /// cleartext credential block) never reach upstream, so `send_count` is 0.
 pub fn policy_rejected_attempt(
@@ -370,10 +394,41 @@ pub fn max_attempts_for_target(target: &ResolvedTarget) -> u32 {
     }
 }
 
-pub fn rewrite_model_field(payload: &Value, target_model: &str) -> Bytes {
-    let mut cloned = payload.clone();
-    if let Some(obj) = cloned.as_object_mut() {
-        obj.insert("model".to_owned(), Value::String(target_model.to_owned()));
+pub(crate) fn target_body(
+    payload: &mut Value,
+    raw: &Bytes,
+    model: &str,
+) -> serde_json::Result<Bytes> {
+    if payload["model"].as_str() == Some(model) {
+        return Ok(raw.clone());
     }
-    Bytes::from(serde_json::to_vec(&cloned).unwrap_or_default())
+    let mut bytes = Vec::new();
+    rewrite_model_field(payload, model, &mut bytes)?;
+    Ok(Bytes::from(bytes))
+}
+
+fn rewrite_model_field(
+    payload: &mut Value,
+    target_model: &str,
+    dest: impl std::io::Write,
+) -> serde_json::Result<()> {
+    let original = std::mem::replace(
+        &mut payload["model"],
+        Value::String(target_model.to_owned()),
+    );
+    let result = serde_json::to_writer(dest, &*payload);
+    payload["model"] = original;
+    result
+}
+
+#[cfg(test)]
+mod payload_tests {
+    #[test]
+    fn failed_payload_write_is_reported() {
+        let mut short = [0u8; 1];
+        let mut payload = serde_json::json!({"model":"m"});
+        let error = super::rewrite_model_field(&mut payload, "target", &mut short[..]).unwrap_err();
+        assert!(error.is_io());
+        assert_eq!(payload["model"], "m");
+    }
 }

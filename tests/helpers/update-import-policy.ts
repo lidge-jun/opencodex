@@ -78,7 +78,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     'import { createNpmStateSnapshotIfAllowed, interruptedRestoreRefusal, markStateSnapshotSwapped, npmRollbackFailure, startAuthorizer } from "../src/update/npm-state-snapshot.mjs";',
     // Only waits before the launcher exits, and keeps the count of refused starts.
     "import { serviceRefusalStateFile, waitBeforeRefusedServiceExit } from \"../src/service/start-refusal-pacing.mjs\";",
-    "import { dashboardStopMarker, manualUpdateFailureGuidance, npmUpdateFailureGuidance, takeDashboardStopToken, updateAdmissionFailure } from \"../src/update/update-failure-guidance.mjs\";",
+    "import { dashboardFailureMarker, dashboardStopMarker, manualUpdateFailureGuidance, npmPhaseFailureReason, npmUpdateFailureGuidance, takeDashboardFailureToken, takeDashboardStopToken, updateAdmissionFailure } from \"../src/update/update-failure-guidance.mjs\";",
     "import { captureCodexCliTransportEnv, CODEX_CLI_TRANSPORT_ENV_KEYS, CODEX_CLI_VERSION_MANAGER_ROOT_ENV_SLOTS, codexCliInspectionLookupSeeds, carriesCodexCliUpdateInspectionContext, isCodexCliUpdateInspectionArgv, launchContextCarriesEnvNames, } from \"../src/update/codex-cli-update-launch-policy.mjs\";",
     "import { createLauncherServiceFlow, UPDATED_STATUS_PROBE_MS } from \"../src/update/launcher-service-flow.mjs\";"
   ],
@@ -233,7 +233,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { win32 } from \"node:path\";"
   ],
   "src/update/job-command-summary.ts": [
-    "import { isKnownNpmErrorCode, isKnownPosixSyscall } from \"./job-text\";"
+    "import { isKnownNpmErrorCode, isKnownPosixSyscall } from \"./job-text\";",
+    "import { DASHBOARD_FAILURE_ARG, DASHBOARD_STOP_ARG, dashboardFailureMessage, dashboardStopFailureMessage, GUI_UPDATE_FAILURE_NEXT_STEP, isDashboardDiagnosticReason, readDashboardFailure, readDashboardProxyDown, readDashboardProxyRestored, readDashboardStopReason, type DashboardFailure, } from \"./update-failure-guidance.mjs\";"
   ],
   "src/update/job-pinned-start.ts": [
     "import { guardedSpawn } from \"./mutation-guard.mjs\";",
@@ -301,7 +302,6 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { isNewer } from \"./notify\";",
     "import { isRealBunBinary } from \"../lib/bun-binary-validator.mjs\";",
     "import { planWindowsTrayUpdate } from \"./tray-update-plan.mjs\";",
-    "import { DASHBOARD_STOP_ARG, dashboardStopFailureMessage, GUI_UPDATE_FAILURE_NEXT_STEP, readDashboardProxyDown, readDashboardProxyRestored, readDashboardStopReason } from \"./update-failure-guidance.mjs\";",
     "import { npmCachePreflightFailureMessage, runNpmCachePreflight, type NpmCachePreflightReason, } from \"./npm-cache-preflight.mjs\";",
     "import { guiUpdateWorkerCommand } from \"./worker-launch\";",
     "import { prepareWorkerUpdateHome, packageOnlyUpdateSucceeded } from \"./job-update-home\";",
@@ -311,7 +311,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { withoutUpdateTeardownHandover, withUpdateTeardownHandover } from \"./teardown-handover\";",
     // #9626 moved persisted job text into a pure leaf; it opens no process, file or network capability.
     "import { RELEASE_NOTES_URL, sanitizePersistedUpdateJob, withheldSummary } from \"./job-text\";",
-    "import { summarizeCommandOutput } from \"./job-command-summary\";",
+    "import { prepareDashboardMutationCommand, readDashboardMutationOutcome, resolveDashboardCommandFailureMessage, summarizeCommandOutput } from \"./job-command-summary\";",
     "import { runMutationChild } from \"./timed-mutation-child\";"
   ],
   "src/update/timed-mutation-child.ts": [

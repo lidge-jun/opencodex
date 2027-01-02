@@ -4,9 +4,11 @@
 //! cannot cause stack overflow or unbounded allocation. Duplicate object keys
 //! are normalized on parse using JavaScript `JSON.parse` last-key-wins semantics.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use crate::json_cursor::JsonCursor;
+use crate::json_veto_scan::{VetoVerdict, scan_nested};
 use crate::sse_field_value;
 
 const MAX_JSON_DEPTH: usize = 64;
@@ -18,6 +20,9 @@ pub(crate) enum JsonValue {
     Null,
     Bool(bool),
     Number(f64),
+    Unsigned(u64),
+    Veto(VetoVerdict),
+    Opaque,
     String(String),
     Array(Vec<JsonValue>),
     Object(Vec<(String, JsonValue)>),
@@ -38,6 +43,13 @@ impl JsonValue {
         }
     }
 
+    pub(crate) fn as_u64(&self) -> Option<u64> {
+        match self {
+            Self::Unsigned(n) => Some(*n),
+            _ => None,
+        }
+    }
+
     pub(crate) fn as_str(&self) -> Option<&str> {
         match self {
             Self::String(s) => Some(s),
@@ -54,6 +66,7 @@ impl JsonValue {
 
     pub(crate) fn as_f64(&self) -> Option<f64> {
         match self {
+            Self::Unsigned(n) => Some(*n as f64),
             Self::Number(n) if n.is_finite() => Some(*n),
             _ => None,
         }
@@ -70,42 +83,155 @@ impl JsonValue {
 }
 
 pub(crate) fn parse_json(input: &str) -> Option<JsonValue> {
-    let mut parser = JsonParser {
-        cursor: JsonCursor::new(input),
-        nodes: 0,
-    };
-    let value = parser.parse_value(0)?;
+    let mut parser = JsonParser::new(input, false);
+    let value = parser.parse_value(0, Scope::Full)?;
     parser.cursor.skip_ws();
-    parser.cursor.is_eof().then_some(value)
+    (parser.cursor.is_eof() && !parser.over_budget()).then_some(value)
+}
+
+#[derive(Default)]
+pub(crate) struct Spans<'a> {
+    pub root: Vec<&'a str>,
+    pub response: Vec<&'a str>,
+}
+
+pub(crate) struct EventProjection<'a> {
+    pub value: JsonValue,
+    pub spans: Spans<'a>,
+    pub over_budget: bool,
+}
+
+pub(crate) fn project_event(input: &str) -> Option<EventProjection<'_>> {
+    let mut parser = JsonParser::new(input, true);
+    parser.cursor.skip_ws();
+    if parser.cursor.peek() != Some(b'{') {
+        return None;
+    }
+    let value = parser.parse_value(0, Scope::Root)?;
+    parser.cursor.skip_ws();
+    parser.cursor.is_eof().then(|| EventProjection {
+        over_budget: parser.over_budget(),
+        value,
+        spans: parser.spans,
+    })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Scope {
+    Full,
+    Root,
+    Response,
+    Carrier(usize),
+    Usage,
+    Scalar,
 }
 
 struct JsonParser<'a> {
     cursor: JsonCursor<'a>,
-    nodes: usize,
+    spans: Spans<'a>,
+    projecting: bool,
 }
 
-impl JsonParser<'_> {
-    fn bump_node(&mut self) -> Option<()> {
-        self.nodes += 1;
-        (self.nodes <= MAX_JSON_NODES).then_some(())
+impl<'a> JsonParser<'a> {
+    fn new(input: &'a str, projecting: bool) -> Self {
+        Self {
+            cursor: JsonCursor::new(input),
+            spans: Spans::default(),
+            projecting,
+        }
     }
 
-    fn parse_value(&mut self, depth: usize) -> Option<JsonValue> {
-        if depth > MAX_JSON_DEPTH {
-            return None;
-        }
-        self.bump_node()?;
+    fn over_budget(&self) -> bool {
+        self.cursor.nodes > MAX_JSON_NODES || self.cursor.max_depth > MAX_JSON_DEPTH
+    }
+
+    fn parse_value(&mut self, depth: usize, scope: Scope) -> Option<JsonValue> {
         self.cursor.skip_ws();
+        if scope == Scope::Full && (depth > MAX_JSON_DEPTH || self.cursor.nodes >= MAX_JSON_NODES) {
+            if !self.projecting {
+                return None;
+            }
+            self.cursor.skip_value(depth)?;
+            return Some(JsonValue::Null);
+        }
+        if scope == Scope::Scalar && matches!(self.cursor.peek(), Some(b'{' | b'[')) {
+            self.cursor.skip_value(depth)?;
+            return Some(JsonValue::Opaque);
+        }
+        if scope != Scope::Full && self.cursor.peek() == Some(b'[') {
+            self.cursor.skip_value(depth)?;
+            return Some(JsonValue::Array(vec![]));
+        }
+        self.cursor.count_value(depth);
         match self.cursor.peek()? {
             b'n' => self.parse_literal(b"null", JsonValue::Null),
             b't' => self.parse_literal(b"true", JsonValue::Bool(true)),
             b'f' => self.parse_literal(b"false", JsonValue::Bool(false)),
             b'"' => self.cursor.parse_string().map(JsonValue::String),
             b'[' => self.parse_array(depth + 1),
-            b'{' => self.parse_object(depth + 1),
-            b'-' | b'0'..=b'9' => self.cursor.parse_number().map(JsonValue::Number),
+            b'{' => self.parse_object(depth + 1, scope),
+            b'-' | b'0'..=b'9' => self.number(),
             _ => None,
         }
+    }
+
+    fn number(&mut self) -> Option<JsonValue> {
+        let start = self.cursor.pos();
+        self.cursor.skip_number()?;
+        let raw = self.cursor.since(start);
+        if let Ok(n) = raw.parse::<u64>() {
+            Some(JsonValue::Unsigned(n))
+        } else {
+            raw.parse().ok().map(JsonValue::Number)
+        }
+    }
+
+    fn field(&mut self, key: &str, depth: usize, parent: Scope) -> Option<JsonValue> {
+        use Scope::*;
+        if parent == Full {
+            return self.parse_value(depth, Full);
+        }
+        let scope = match (parent, key) {
+            (Root, "response") => {
+                self.spans.response.clear();
+                Response
+            }
+            (Root | Response, "usage") => Usage,
+            (Root | Response, "error" | "last_error" | "incomplete_details") => Carrier(depth),
+            (Carrier(1), "last_error") if depth == 2 => Carrier(1),
+            (Root | Response | Carrier(_), "cause" | "details") => {
+                let level = match parent {
+                    Carrier(level) => level,
+                    _ => depth - 1,
+                };
+                return scan_nested(&mut self.cursor, key, level, depth).map(JsonValue::Veto);
+            }
+            (Root | Response, "output") if self.cursor.peek() == Some(b'[') => {
+                let start = self.cursor.pos();
+                self.cursor.skip_value(depth)?;
+                let content = self.cursor.since(start);
+                let empty = content[1..content.len() - 1].trim().is_empty();
+                return Some(JsonValue::Array(if empty {
+                    vec![]
+                } else {
+                    vec![JsonValue::Null]
+                }));
+            }
+            (Root, "delta") if self.cursor.peek() == Some(b'"') => {
+                let start = self.cursor.pos();
+                self.cursor.count_value(depth);
+                self.cursor.skip_string()?;
+                return Some(if self.cursor.pos() == start + 2 {
+                    JsonValue::String(String::new())
+                } else {
+                    JsonValue::Opaque
+                });
+            }
+            (Response, "tools" | "metadata" | "text" | "prompt" | "tool_choice" | "reasoning")
+            | (Usage, "input_tokens_details" | "output_tokens_details") => Full,
+            _ => Scalar,
+        };
+        self.parse_value(depth, scope)
     }
 
     fn parse_literal(&mut self, lit: &[u8], val: JsonValue) -> Option<JsonValue> {
@@ -122,7 +248,10 @@ impl JsonParser<'_> {
             return Some(JsonValue::Array(items));
         }
         loop {
-            items.push(self.parse_value(depth)?);
+            let item = self.parse_value(depth, Scope::Full)?;
+            if !self.over_budget() {
+                items.push(item);
+            }
             self.cursor.skip_ws();
             match self.cursor.peek()? {
                 b',' => {
@@ -138,7 +267,7 @@ impl JsonParser<'_> {
         }
     }
 
-    fn parse_object(&mut self, depth: usize) -> Option<JsonValue> {
+    fn parse_object(&mut self, depth: usize, scope: Scope) -> Option<JsonValue> {
         self.cursor.advance();
         self.cursor.skip_ws();
         let mut entries: Vec<(String, JsonValue)> = Vec::new();
@@ -155,31 +284,46 @@ impl JsonParser<'_> {
                 return None;
             }
             self.cursor.advance();
-            let value = self.parse_value(depth)?;
+            self.cursor.skip_ws();
+            let start = self.cursor.pos();
+            let value = self.field(&key, depth, scope)?;
+            let raw = self.cursor.since(start);
+            let retain = scope != Scope::Full || !self.over_budget();
+            let spans = match scope {
+                Scope::Root => Some(&mut self.spans.root),
+                Scope::Response => Some(&mut self.spans.response),
+                _ => None,
+            };
 
             // Deduplicate keys using JS JSON.parse last-key-wins semantics without
             // quadratic scans on large objects.
-            if let Some(map) = index_map.as_mut() {
-                if let Some(&idx) = map.get(&key) {
-                    entries[idx].1 = value;
-                } else {
-                    let idx = entries.len();
-                    map.insert(key.clone(), idx);
-                    entries.push((key, value));
+            let index = match &index_map {
+                Some(map) => map.get(&key).copied(),
+                None => entries.iter().position(|(k, _)| *k == key),
+            };
+            if let Some(idx) = index {
+                entries[idx].1 = value;
+                if let Some(fields) = spans {
+                    fields[idx] = raw;
                 }
-            } else if let Some((_, existing)) = entries.iter_mut().find(|(k, _)| *k == key) {
-                *existing = value;
-            } else {
+            } else if retain {
+                if let Some(fields) = spans {
+                    fields.push(raw);
+                }
+                if let Some(map) = index_map.as_mut() {
+                    map.insert(key.clone(), entries.len());
+                }
                 entries.push((key, value));
-                if entries.len() >= SMALL_OBJECT_LINEAR_THRESHOLD {
-                    let mut map = HashMap::with_capacity(entries.len() * 2);
-                    for (idx, (k, _)) in entries.iter().enumerate() {
-                        map.insert(k.clone(), idx);
-                    }
-                    index_map = Some(map);
+                if entries.len() == SMALL_OBJECT_LINEAR_THRESHOLD {
+                    index_map = Some(
+                        entries
+                            .iter()
+                            .enumerate()
+                            .map(|(i, (k, _))| (k.clone(), i))
+                            .collect(),
+                    );
                 }
             }
-
             self.cursor.skip_ws();
             match self.cursor.peek()? {
                 b',' => self.cursor.advance(),
@@ -195,9 +339,13 @@ impl JsonParser<'_> {
 
 /// Extract joined `data:` field lines from one SSE block, matching `sseDataPayload` in TS.
 pub(crate) fn sse_data_payload(block: &str) -> Option<String> {
+    event_fields(block).1.map(Cow::into_owned)
+}
+
+pub(crate) fn event_fields(block: &str) -> (Option<&str>, Option<Cow<'_, str>>) {
+    let mut name = None;
     let bytes = block.as_bytes();
-    let mut result = String::new();
-    let mut found = false;
+    let mut result: Option<Cow<'_, str>> = None;
     let mut line_start = 0;
 
     while line_start < bytes.len() {
@@ -206,13 +354,15 @@ pub(crate) fn sse_data_payload(block: &str) -> Option<String> {
             line_end += 1;
         }
         let line = &block[line_start..line_end];
-        if let Some(value) = sse_field_value(line, "data") {
-            if found {
-                result.push('\n');
+        if let Some(value) = sse_field_value(line, "event") {
+            name = Some(value);
+        } else if let Some(value) = sse_field_value(line, "data") {
+            if let Some(data) = &mut result {
+                data.to_mut().push('\n');
+                data.to_mut().push_str(value);
             } else {
-                found = true;
+                result = Some(Cow::Borrowed(value));
             }
-            result.push_str(value);
         }
         line_start = line_end;
         if line_start < bytes.len() {
@@ -225,7 +375,7 @@ pub(crate) fn sse_data_payload(block: &str) -> Option<String> {
         }
     }
 
-    found.then_some(result)
+    (name, result)
 }
 
 #[cfg(test)]

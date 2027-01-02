@@ -63,6 +63,21 @@ describe("same-route compaction input shrink", () => {
     expect(JSON.stringify(input)).not.toContain("characters omitted");
   });
 
+  // The first length puts the head cut inside a pair, the second the tail cut.
+  test.each([20_002, 20_004])("never splits a surrogate pair at a trim boundary and reports the real omitted count (%d)", length => {
+    const original = "😀".repeat(length);
+    const input = [user("goal"), fnCall("c1"), fnOutput("c1", original), user("latest"), { type: "compaction_trigger" }];
+    const result = shrinkCompactionInputForOverflow(input, 0.5);
+    expect(result.trimmedOutputs).toBe(1);
+    const trimmed = (result.input.find((item): item is { output: string } => (item as { type?: string }).type === "function_call_output"))!.output;
+    expect(trimmed.isWellFormed()).toBe(true);
+    const marker = /\n\[\.\.\. (\d+) characters omitted .*\]\n/.exec(trimmed);
+    expect(marker).not.toBeNull();
+    const kept = trimmed.slice(0, marker!.index) + trimmed.slice(marker!.index + marker![0].length);
+    expect(Number(marker![1])).toBe(original.length - kept.length);
+    expect(result.omittedChars).toBe(Number(marker![1]));
+  });
+
   test("shares one cap across outputs instead of erasing only the largest", () => {
     const input = [user("goal"), fnCall("a"), fnOutput("a", randomish(60_000)), fnCall("b"), fnOutput("b", randomish(30_000)), { type: "compaction_trigger" }];
     const result = shrinkCompactionInputForOverflow(input, 0.4);

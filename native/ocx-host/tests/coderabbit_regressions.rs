@@ -16,7 +16,7 @@ use ocx_host::config::{
     HostConfig, ProviderConfig, TransientRetryConfig, load_or_create_admin_token,
     resolve_opencodex_home_from,
 };
-use ocx_host::upstream_http::{UpstreamError, build_responses_url, post_responses};
+use ocx_host::upstream_http::{UpstreamClient, UpstreamError, build_responses_url};
 use ocx_host::{HostState, start_server};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
@@ -514,6 +514,7 @@ async fn cr21_cr22_cr23_url_query_media_type_and_cleartext_credential_guard() {
                 "remote": {
                     "adapter": "openai-responses",
                     "baseUrl": "http://example.com/v1",
+                    "allowPrivateNetwork": true,
                     "apiKey": "sk-secret"
                 }
             }
@@ -525,17 +526,17 @@ async fn cr21_cr22_cr23_url_query_media_type_and_cleartext_credential_guard() {
     assert!(cfg_err.to_string().contains("cleartext HTTP"));
 
     let cancel = CancellationToken::new();
-    let send_err = post_responses(
-        "http://8.8.8.8:80/v1",
-        Some("sk-secret"),
-        Some(true),
-        Bytes::from_static(b"{}"),
-        false,
-        &cancel,
-    )
-    .await
-    .err()
-    .expect("must refuse credential over non-loopback cleartext HTTP");
+    let send_err = UpstreamClient::default()
+        .post_responses(
+            "http://192.0.2.1:80/v1",
+            Some("sk-secret"),
+            Some(true),
+            Bytes::from_static(b"{}"),
+            &cancel,
+        )
+        .await
+        .err()
+        .expect("must refuse credential over non-loopback cleartext HTTP");
     assert!(matches!(send_err, UpstreamError::InvalidUrl(_)));
 
     // CR#22: Parameter mentioning text/event-stream is NOT treated as SSE.

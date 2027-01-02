@@ -29,9 +29,7 @@ kontrol eder.
 
 Arayüzü kontrol paneli veya `ocx v2 status|on|off|mode <v1|default|v2|v2-plaintext>|keep-native-v1 <on|off>|threads
 <n>|mode-hint <text|--clear>` ile yönetin. Katalog sabitlemesi değişiklikleri yeni oturumlara uygulanır; düz metin derleyicisi mevcut ayarı, mevcut V2 oturumlarının sonraki uygun istekleri dahil uygun isteklerde izler. `maxConcurrentThreadsPerSession`, bir `config.json` anahtarı değil,
-bir `PUT /api/v2` alanıdır; `ocx v2 threads <n>`, v2 etkinleştirildikten sonra
-Codex'in `$CODEX_HOME/config.toml` dosyasındaki `[features.multi_agent_v2]`
-altına `max_concurrent_threads_per_session` yazar.
+bir `PUT /api/v2` alanıdır; genel v2 etkinken `ocx v2 threads <n>`, Codex'in `$CODEX_HOME/config.toml` dosyasındaki `[features.multi_agent_v2]` altına `max_concurrent_threads_per_session` yazar; genel bayrak kapalıyken katalog sabitlemeleri V2 seçtiğinde (`v2-plaintext`, hibrit `v2` veya model bazlı V2 sabitlemeleri) API ve CLI alt ajan birimini (`N`) koruyarak `[agents]` altına `N` ve `[features.multi_agent_v2]` (`enabled = false`) altına `N + 1` yansıtır, V2 dışı yüzeye dönüldüğünde yansıtmayı temizler.
 
 **Ultra modu** (Alt Ajanlar kontrol paneli anahtarı, `PUT /api/v2` alanı
 `multiAgentModeHintText` ve `ocx v2 mode-hint`), Codex'in

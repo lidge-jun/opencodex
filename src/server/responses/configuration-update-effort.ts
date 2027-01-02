@@ -1,4 +1,5 @@
 import type { AdapterRequest } from "../../adapters/base";
+import { isNewReasoningLevel } from "../../reasoning-effort";
 import {
   connectionReplayScopeForThread,
   connectionReplayScopeLive,
@@ -68,7 +69,7 @@ function validResponseId(value: unknown): string | undefined {
 export function normalizeConfigurationUpdateEffort(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const normalized = raw.trim().toLowerCase();
-  return DECLARED_REASONING_EFFORTS.has(normalized) ? normalized : undefined;
+  return DECLARED_REASONING_EFFORTS.has(normalized) || isNewReasoningLevel(normalized) ? normalized : undefined;
 }
 
 /**
