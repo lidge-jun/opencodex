@@ -27,3 +27,11 @@ A same-version commit difference that already exists when the page first asks co
 ## Automatic reloads
 
 The dashboard never reloads because of a mismatch. It reloads by itself in two cases, and never while `gui/src/unsaved-input.ts` reports input that could be lost: after an update started on the Dashboard page, and when a file under `/assets` is missing. `gui/src/lib/chunk-recovery.ts` allows the second at most once per server build and tab, recorded in `sessionStorage` before the reload and never cleared. Without an identified build or working storage it does not reload. Afterwards the page explains what is missing and offers the refresh. Remote Link still reloads after a join the user requested, because the page changes role.
+
+## Boot-failure handoff to `/recovery`
+
+`gui/index.html` installs a pre-React inline boot watchdog paired with `gui/src/boot-screen.tsx`, `gui/src/components/ErrorBoundary.tsx`, and `gui/src/components/chunk-load-notice.tsx` to cover all four dashboard boot failure modes:
+
+- **Main bundle 404** and **dynamic chunk 404** share the same U-23 `sessionStorage` marker (`ocx.chunk-refresh:<version>+<buildSha>`), queried from `/healthz` before React boots and from `gui/src/lib/chunk-recovery.ts` once React takes over, capping automatic reloads at once per server build and surfacing a direct `/recovery` link afterwards (or immediately when storage is unavailable or the build is unknown).
+- **Unhandled boot-time JS errors** never trigger an automatic reload loop; they immediately present a recovery alert with a direct `/recovery` link.
+- **Slow network (non-redirect invariant):** when loading is slow with no 404 or runtime error, the watchdog never auto-redirects to `/recovery`; it shows only a non-intrusive status link while visible and clears it when `BootedScreen` commits (`gui/tests/boot-recovery-handoff.test.tsx`). On `#/tray`, `/recovery` links open in a new tab (`target="_blank" rel="noreferrer"`) so the desktop tray popup routes them to the default browser.

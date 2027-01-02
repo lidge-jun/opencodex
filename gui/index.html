@@ -8,6 +8,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <title>opencodex · proxy dashboard</title>
+    <style>
+      #ocx-boot-fallback[hidden] { display: none; }
+      #ocx-boot-fallback { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #18181b; }
+      :root[data-theme="dark"] #ocx-boot-fallback { color: #f4f4f5; }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) #ocx-boot-fallback { color: #f4f4f5; }
+      }
+      .ocx-boot-card { position: relative; z-index: 9999; max-width: 34rem; margin: 4rem auto; padding: 1.5rem; border-radius: 12px; border: 1px solid rgba(128, 128, 128, 0.28); background: canvas; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); }
+      .ocx-boot-card h2 { margin: 0 0 0.5rem; font-size: 1.125rem; }
+      .ocx-boot-card p { margin: 0 0 0.75rem; font-size: 0.9rem; line-height: 1.5; overflow-wrap: anywhere; }
+      .ocx-boot-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: 1rem; }
+      .ocx-boot-btn { padding: 0.45rem 0.9rem; border-radius: 8px; border: 1px solid rgba(128, 128, 128, 0.35); background: transparent; color: inherit; font: inherit; font-size: 0.875rem; cursor: pointer; }
+      .ocx-boot-link { color: inherit; font-size: 0.875rem; text-decoration: underline; text-underline-offset: 2px; }
+      .ocx-boot-slow { position: fixed; right: 1rem; bottom: 1rem; z-index: 9999; display: flex; align-items: center; gap: 0.6rem; padding: 0.6rem 0.9rem; border-radius: 10px; border: 1px solid rgba(128, 128, 128, 0.3); background: canvas; color: inherit; font-size: 0.85rem; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); }
+    </style>
     <script>
       // FOWT guard: apply an explicit light/dark choice before first paint. "system" leaves the
       // attribute unset so color-scheme:light-dark follows the OS. Mirrors App.tsx.
@@ -39,6 +54,7 @@
           }
         }
         document.documentElement.lang = langMap[locale];
+        window.__OCX_BOOT_LOCALE__ = locale;
         // Clear the dashboard edition preference from older releases. The modern dashboard is
         // the only dashboard now, and the legacy route is handled by the server.
         try {
@@ -47,10 +63,371 @@
           // storage blocked: stay on this dashboard
         }
       })();
+      (function () {
+        var MARK_PREFIX = "ocx.chunk-refresh:";
+        var CHUNK_RE = /dynamically imported module|importing a module script failed|unable to preload css/i;
+        var SHA_RE = /^[0-9a-f]{40}$/;
+        var BOOT_COPY = {
+          en: ["Still loading dashboard…", "Open recovery", "Dashboard failed to start", "Refresh the page or open the standalone recovery page to inspect and recover opencodex.", "Refresh page", "A required dashboard bundle could not be loaded.", "A required dashboard stylesheet could not be loaded.", "A dashboard module failed to preload.", "Unexpected dashboard boot error.", "Unhandled startup rejection."],
+          ko: ["대시보드를 불러오는 중이에요…", "복구 페이지 열기", "대시보드를 시작하지 못했어요", "페이지를 새로 고치거나 독립 복구 페이지를 열어 opencodex를 점검하고 복구하세요.", "페이지 새로 고침", "필수 대시보드 번들을 불러오지 못했어요.", "필수 대시보드 스타일시트를 불러오지 못했어요.", "대시보드 모듈을 미리 불러오지 못했어요.", "예기치 않은 대시보드 시작 오류가 발생했어요.", "처리되지 않은 시작 오류가 발생했어요."],
+          de: ["Dashboard wird noch geladen…", "Wiederherstellung öffnen", "Dashboard konnte nicht gestartet werden", "Lade die Seite neu oder öffne die eigenständige Wiederherstellungsseite, um opencodex zu prüfen und wiederherzustellen.", "Seite neu laden", "Ein erforderliches Dashboard-Paket konnte nicht geladen werden.", "Ein erforderliches Dashboard-Stylesheet konnte nicht geladen werden.", "Ein Dashboard-Modul konnte nicht vorab geladen werden.", "Unerwarteter Fehler beim Starten des Dashboards.", "Unbehandelte Ablehnung beim Start."],
+          fr: ["Chargement du tableau de bord…", "Ouvrir la récupération", "Impossible de démarrer le tableau de bord", "Actualisez la page ou ouvrez la page de récupération autonome pour inspecter et réparer opencodex.", "Actualiser la page", "Un bundle requis du tableau de bord n’a pas pu être chargé.", "Une feuille de style requise du tableau de bord n’a pas pu être chargée.", "Un module du tableau de bord n’a pas pu être préchargé.", "Erreur inattendue au démarrage du tableau de bord.", "Rejet non géré au démarrage."],
+          zh: ["正在加载控制台…", "打开恢复页面", "控制台启动失败", "请刷新页面，或打开独立恢复页面以检查并恢复 opencodex。", "刷新页面", "无法加载必需的控制台文件。", "无法加载必需的控制台样式表。", "控制台模块预加载失败。", "控制台启动时发生意外错误。", "启动时发生未处理的异常。"],
+          "zh-TW": ["正在載入儀表板…", "開啟復原頁面", "儀表板啟動失敗", "請重新整理頁面，或開啟獨立復原頁面以檢查並復原 opencodex。", "重新整理頁面", "無法載入必要的儀表板檔案。", "無法載入必要的儀表板樣式表。", "儀表板模組預載失敗。", "儀表板啟動時發生未預期的錯誤。", "啟動時發生未處理的例外。"],
+          ru: ["Загрузка панели…", "Открыть восстановление", "Не удалось запустить панель", "Обновите страницу или откройте автономную страницу восстановления, чтобы проверить и восстановить opencodex.", "Обновить страницу", "Не удалось загрузить обязательный пакет панели.", "Не удалось загрузить обязательную таблицу стилей панели.", "Не удалось предзагрузить модуль панели.", "Непредвиденная ошибка запуска панели.", "Необработанный сбой при запуске."],
+          ja: ["ダッシュボードを読み込み中…", "リカバリを開く", "ダッシュボードを起動できませんでした", "ページを更新するか、独立したリカバリページを開いて opencodex を確認・復旧してください。", "ページを更新", "必要なダッシュボードバンドルを読み込めませんでした。", "必要なダッシュボードスタイルシートを読み込めませんでした。", "ダッシュボードモジュールの事前読み込みに失敗しました。", "ダッシュボードの起動中に予期しないエラーが発生しました。", "起動時に未処理の拒否が発生しました。"],
+          tr: ["Pano hâlâ yükleniyor…", "Kurtarmayı aç", "Pano başlatılamadı", "Sayfayı yenileyin veya opencodex’i inceleyip kurtarmak için bağımsız kurtarma sayfasını açın.", "Sayfayı yenile", "Gerekli pano paketi yüklenemedi.", "Gerekli pano stil dosyası yüklenemedi.", "Bir pano modülü önceden yüklenemedi.", "Pano başlatılırken beklenmeyen bir hata oluştu.", "Başlatma sırasında işlenmeyen bir hata oluştu."],
+          vi: ["Đang tải bảng điều khiển…", "Mở trang khôi phục", "Không thể khởi động bảng điều khiển", "Hãy tải lại trang hoặc mở trang khôi phục độc lập để kiểm tra và khôi phục opencodex.", "Tải lại trang", "Không thể tải gói bảng điều khiển bắt buộc.", "Không thể tải tệp kiểu bảng điều khiển bắt buộc.", "Không thể tải trước mô-đun bảng điều khiển.", "Lỗi khởi động bảng điều khiển không mong muốn.", "Lỗi khởi động chưa được xử lý."],
+          pt: ["Ainda carregando o painel…", "Abrir recuperação", "Falha ao iniciar o painel", "Atualize a página ou abra a página de recuperação independente para inspecionar e recuperar o opencodex.", "Atualizar página", "Não foi possível carregar um pacote obrigatório do painel.", "Não foi possível carregar uma folha de estilos obrigatória do painel.", "Falha ao pré-carregar um módulo do painel.", "Erro inesperado ao iniciar o painel.", "Rejeição não tratada na inicialização."],
+          es: ["Cargando el panel…", "Abrir recuperación", "No se pudo iniciar el panel", "Actualiza la página o abre la página de recuperación independiente para inspeccionar y recuperar opencodex.", "Actualizar página", "No se pudo cargar un paquete obligatorio del panel.", "No se pudo cargar una hoja de estilos obligatoria del panel.", "No se pudo precargar un módulo del panel.", "Error inesperado al iniciar el panel.", "Rechazo no controlado al iniciar."]
+        };
+        var localeKey = window.__OCX_BOOT_LOCALE__;
+        if (!localeKey || !Object.prototype.hasOwnProperty.call(BOOT_COPY, localeKey)) {
+          var docLang = document.documentElement.lang || "en";
+          localeKey = docLang === "zh-CN" ? "zh" : docLang === "pt-BR" ? "pt" : (Object.prototype.hasOwnProperty.call(BOOT_COPY, docLang) ? docLang : "en");
+        }
+        var copy = BOOT_COPY[localeKey] || BOOT_COPY.en;
+        var cfg = window.__OCX_BOOT_CONFIG__ || {};
+        var slowMs = typeof cfg.slowMs === "number" && cfg.slowMs > 0 ? cfg.slowMs : 8000;
+        var checkTimeoutMs = typeof cfg.checkTimeoutMs === "number" && cfg.checkTimeoutMs > 0 ? cfg.checkTimeoutMs : 5000;
+        var reloadGraceMs = typeof cfg.reloadGraceMs === "number" && cfg.reloadGraceMs > 0 ? cfg.reloadGraceMs : 10000;
+        var doReload = typeof cfg.reload === "function" ? cfg.reload : function () { window.location.reload(); };
+        var phase = "html";
+        var slowTimer = null;
+        var graceTimer = null;
+        var slowShown = false;
+        var reloadInFlight = false;
+        var stylesheetFailed = false;
+        var stylesheetAlertShown = false;
+        var pendingStylesheetDetail = null;
+        var bootStylesheetsSealed = false;
+        var bootStylesheets = [];
+
+        function sealBootStylesheets() {
+          if (bootStylesheetsSealed) return;
+          bootStylesheetsSealed = true;
+          var links = document.querySelectorAll ? document.querySelectorAll('link[rel="stylesheet"]') : [];
+          for (var i = 0; i < links.length; i++) {
+            if (isStylesheetElement(links[i])) bootStylesheets.push(links[i]);
+          }
+        }
+        function isTrackedBootStylesheet(el) {
+          if (!isStylesheetElement(el)) return false;
+          if (!bootStylesheetsSealed) return true;
+          return bootStylesheets.indexOf(el) !== -1;
+        }
+
+        function isTrayRoute() {
+          var hash = (window.location && window.location.hash) || "";
+          return hash.split("?")[0] === "#/tray";
+        }
+        function isHostHidden() {
+          if (document.visibilityState === "hidden") return true;
+          if (isTrayRoute()) {
+            if (window.__OPENCODEX_TRAY_VISIBLE__ === false) return true;
+          } else if (window.__OPENCODEX_HOST_VISIBLE__ === false) {
+            return true;
+          }
+          return document.documentElement.hasAttribute("data-host-hidden");
+        }
+        function clearBootTimers() {
+          if (slowTimer !== null) { clearTimeout(slowTimer); slowTimer = null; }
+          if (!stylesheetFailed && graceTimer !== null) { clearTimeout(graceTimer); graceTimer = null; }
+        }
+        function fallbackHost() {
+          var host = document.getElementById("ocx-boot-fallback");
+          if (!host && document.body) {
+            host = document.createElement("div");
+            host.id = "ocx-boot-fallback";
+            document.body.appendChild(host);
+          }
+          return host;
+        }
+        function hideFallback() {
+          var host = document.getElementById("ocx-boot-fallback");
+          if (!host) return;
+          host.replaceChildren();
+          host.hidden = true;
+        }
+        function createRecoveryLink() {
+          var link = document.createElement("a");
+          link.className = "ocx-boot-link";
+          link.href = "/recovery";
+          link.textContent = copy[1];
+          if (isTrayRoute()) {
+            link.target = "_blank";
+            link.rel = "noreferrer";
+          }
+          return link;
+        }
+        function mountWhenReady(renderFn) {
+          if (document.body) { renderFn(); return; }
+          document.addEventListener("DOMContentLoaded", renderFn, { once: true });
+        }
+        function showSlowNotice() {
+          if ((phase !== "html" && phase !== "react") || isHostHidden() || slowShown || stylesheetAlertShown) return;
+          mountWhenReady(function () {
+            if ((phase !== "html" && phase !== "react") || isHostHidden() || slowShown || stylesheetAlertShown) return;
+            var host = fallbackHost();
+            if (!host) return;
+            var bar = document.createElement("div");
+            bar.className = "ocx-boot-slow";
+            bar.setAttribute("role", "status");
+            bar.setAttribute("aria-live", "polite");
+            var text = document.createElement("span");
+            text.textContent = copy[0];
+            bar.appendChild(text);
+            bar.appendChild(createRecoveryLink());
+            host.replaceChildren(bar);
+            host.hidden = false;
+            slowShown = true;
+          });
+        }
+        function showBootError(detail, isStylesheet) {
+          if (!isStylesheet && phase === "ready") return;
+          if (slowTimer !== null) { clearTimeout(slowTimer); slowTimer = null; }
+          if (graceTimer !== null) { clearTimeout(graceTimer); graceTimer = null; }
+          if (isStylesheet) {
+            stylesheetAlertShown = true;
+          } else {
+            phase = "failed";
+          }
+          mountWhenReady(function () {
+            if (!isStylesheet && phase !== "failed") return;
+            var host = fallbackHost();
+            if (!host) return;
+            var card = document.createElement("section");
+            card.className = "ocx-boot-card";
+            card.setAttribute("role", "alert");
+            var heading = document.createElement("h2");
+            heading.textContent = copy[2];
+            var summary = document.createElement("p");
+            summary.textContent = copy[3];
+            card.appendChild(heading);
+            card.appendChild(summary);
+            if (detail) {
+              var detailEl = document.createElement("p");
+              detailEl.textContent = String(detail).slice(0, 300);
+              card.appendChild(detailEl);
+            }
+            var actions = document.createElement("div");
+            actions.className = "ocx-boot-actions";
+            var refreshBtn = document.createElement("button");
+            refreshBtn.type = "button";
+            refreshBtn.className = "ocx-boot-btn";
+            refreshBtn.textContent = copy[4];
+            refreshBtn.addEventListener("click", function () { doReload(); });
+            actions.appendChild(refreshBtn);
+            actions.appendChild(createRecoveryLink());
+            card.appendChild(actions);
+            host.replaceChildren(card);
+            host.hidden = false;
+          });
+        }
+        function isSameOriginUrl(rawUrl) {
+          if (!rawUrl) return false;
+          try {
+            return new URL(rawUrl, window.location.href).origin === window.location.origin;
+          } catch {
+            return false;
+          }
+        }
+        function isSameOriginAsset(rawUrl) {
+          if (!rawUrl) return false;
+          try {
+            var resolved = new URL(rawUrl, window.location.href);
+            if (resolved.origin !== window.location.origin) return false;
+            return /^\/(?:assets|src)\//.test(resolved.pathname);
+          } catch {
+            return false;
+          }
+        }
+        function isStylesheetElement(el) {
+          if (!el || el.nodeType !== 1) return false;
+          if (String(el.tagName || "").toUpperCase() !== "LINK") return false;
+          return String(el.getAttribute("rel") || "").toLowerCase() === "stylesheet"
+            && isSameOriginAsset(el.getAttribute("href"));
+        }
+        function isBundleElement(el) {
+          if (!el || el.nodeType !== 1) return false;
+          var tag = String(el.tagName || "").toUpperCase();
+          if (tag === "SCRIPT") {
+            var src = el.getAttribute("src");
+            if (!src) return false;
+            return (el.type === "module" && isSameOriginUrl(src)) || isSameOriginAsset(src);
+          }
+          if (tag === "LINK") {
+            var rel = String(el.getAttribute("rel") || "").toLowerCase();
+            var href = el.getAttribute("href");
+            if (!href) return false;
+            if (rel === "modulepreload") return isSameOriginUrl(href);
+          }
+          return false;
+        }
+        function readHealthBuild() {
+          if (typeof fetch !== "function") return Promise.resolve(null);
+          var ctrl = typeof AbortController === "function" ? new AbortController() : null;
+          var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, checkTimeoutMs) : null;
+          return fetch("/healthz", { cache: "no-store", signal: ctrl ? ctrl.signal : undefined })
+            .then(function (res) { return res && res.ok ? res.json().catch(function () { return null; }) : null; })
+            .then(function (body) {
+              if (!body || body.service !== "opencodex" || typeof body.version !== "string" || !body.version) return null;
+              var sha = typeof body.buildSha === "string" && SHA_RE.test(body.buildSha) ? body.buildSha : "";
+              return body.version + "+" + sha;
+            })
+            .catch(function () { return null; })
+            .finally(function () { if (timer !== null) clearTimeout(timer); });
+        }
+        function attemptSingleBuildReload(detail, isStylesheet) {
+          if (isStylesheet) {
+            stylesheetFailed = true;
+            pendingStylesheetDetail = detail;
+          }
+          if ((!isStylesheet && phase !== "html") || reloadInFlight) return;
+          reloadInFlight = true;
+          readHealthBuild().then(function (buildKey) {
+            var confirmedStyle = stylesheetFailed;
+            if (!confirmedStyle && phase !== "html") {
+              reloadInFlight = false;
+              return;
+            }
+            var activeDetail = confirmedStyle ? (pendingStylesheetDetail || detail) : detail;
+            if (!buildKey) { showBootError(activeDetail, confirmedStyle); return; }
+            var mark = MARK_PREFIX + buildKey;
+            try {
+              if (sessionStorage.getItem(mark) !== null) { showBootError(activeDetail, confirmedStyle); return; }
+              sessionStorage.setItem(mark, "1");
+              if (sessionStorage.getItem(mark) !== "1") { showBootError(activeDetail, confirmedStyle); return; }
+            } catch {
+              showBootError(activeDetail, confirmedStyle);
+              return;
+            }
+            doReload();
+            graceTimer = setTimeout(function () {
+              graceTimer = null;
+              if (stylesheetFailed || phase === "html") {
+                showBootError(stylesheetFailed ? (pendingStylesheetDetail || activeDetail) : activeDetail, stylesheetFailed);
+              }
+            }, reloadGraceMs);
+          });
+        }
+        function isChunkFailure(err, msg) {
+          return Boolean((err && err.name === "ChunkLoadError") || CHUNK_RE.test(msg));
+        }
+        function onStylesheetError(event) {
+          var target = event && event.target;
+          if (!target || target === window || !isTrackedBootStylesheet(target)) return;
+          attemptSingleBuildReload(copy[6], true);
+        }
+        function onError(event) {
+          if (phase === "ready" || phase === "failed") return;
+          var target = event && event.target;
+          if (target && target !== window && target.nodeType === 1) {
+            if (isStylesheetElement(target)) return;
+            if (phase === "html" && isBundleElement(target)) {
+              attemptSingleBuildReload(copy[5], false);
+            }
+            return;
+          }
+          var filename = event && event.filename;
+          if (filename && !isSameOriginUrl(filename)) return;
+          var err = event && event.error;
+          var msg = (err && err.message) || (event && event.message) || copy[8];
+          if (phase === "react" && isChunkFailure(err, msg)) return;
+          if (phase === "html" && isChunkFailure(err, msg)) {
+            attemptSingleBuildReload(msg, false);
+            return;
+          }
+          showBootError(msg, false);
+        }
+        function onRejection(event) {
+          if (phase === "ready" || phase === "failed") return;
+          var reason = event && event.reason;
+          var msg = reason instanceof Error ? reason.message : String(reason || copy[9]);
+          if (phase === "react" && isChunkFailure(reason, msg)) return;
+          if (phase === "html" && isChunkFailure(reason, msg)) {
+            attemptSingleBuildReload(msg, false);
+            return;
+          }
+          showBootError(msg, false);
+        }
+        function onPreloadError(event) {
+          if (phase !== "html") return;
+          if (event && typeof event.preventDefault === "function") event.preventDefault();
+          attemptSingleBuildReload(copy[7], false);
+        }
+        function syncSlowTimer() {
+          if (phase !== "html" && phase !== "react") {
+            if (slowTimer !== null) { clearTimeout(slowTimer); slowTimer = null; }
+            return;
+          }
+          if (isHostHidden()) {
+            if (slowTimer !== null) { clearTimeout(slowTimer); slowTimer = null; }
+            return;
+          }
+          if (slowShown || stylesheetAlertShown) return;
+          if (slowTimer === null) {
+            slowTimer = setTimeout(function () {
+              slowTimer = null;
+              showSlowNotice();
+            }, slowMs);
+          }
+        }
+        function onHostVisibility(event) {
+          if (event && typeof event.detail === "boolean") {
+            window.__OPENCODEX_HOST_VISIBLE__ = event.detail;
+          }
+          syncSlowTimer();
+        }
+        function onTrayVisibility(event) {
+          if (event && typeof event.detail === "boolean") {
+            window.__OPENCODEX_TRAY_VISIBLE__ = event.detail;
+          }
+          syncSlowTimer();
+        }
+        function cleanupBootListeners() {
+          clearBootTimers();
+          window.removeEventListener("error", onError, true);
+          window.removeEventListener("unhandledrejection", onRejection);
+          window.removeEventListener("vite:preloadError", onPreloadError);
+          document.removeEventListener("visibilitychange", syncSlowTimer);
+          window.removeEventListener("opencodex:host-visibility", onHostVisibility);
+          window.removeEventListener("opencodex:tray-visibility", onTrayVisibility);
+        }
+        window.__OCX_BOOT__ = {
+          handOffToReact: function () {
+            sealBootStylesheets();
+            if (phase === "html") phase = "react";
+          },
+          markFailed: function () {
+            sealBootStylesheets();
+            if (phase === "ready") return;
+            phase = "failed";
+            cleanupBootListeners();
+            if (!stylesheetAlertShown) hideFallback();
+          },
+          markReady: function () {
+            sealBootStylesheets();
+            phase = "ready";
+            cleanupBootListeners();
+            if (!stylesheetAlertShown) hideFallback();
+          },
+        };
+        document.addEventListener("DOMContentLoaded", sealBootStylesheets, { once: true });
+        window.addEventListener("error", onStylesheetError, true);
+        window.addEventListener("error", onError, true);
+        window.addEventListener("unhandledrejection", onRejection);
+        window.addEventListener("vite:preloadError", onPreloadError);
+        document.addEventListener("visibilitychange", syncSlowTimer);
+        window.addEventListener("opencodex:host-visibility", onHostVisibility);
+        window.addEventListener("opencodex:tray-visibility", onTrayVisibility);
+        syncSlowTimer();
+      })();
     </script>
   </head>
   <body>
     <div id="root"></div>
+    <div id="ocx-boot-fallback" hidden></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
