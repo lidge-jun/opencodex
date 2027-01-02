@@ -405,13 +405,26 @@ async function readBoundedRecoveryJson(req: Request): Promise<Record<string, unk
   if (!Number.isFinite(declared) || declared > MAX_RECOVERY_BODY_BYTES) {
     return recoveryJsonResponse({ error: "request body too large", code: "recovery_body_too_large" }, 413);
   }
-  const buffer = await req.arrayBuffer();
-  if (buffer.byteLength > MAX_RECOVERY_BODY_BYTES) {
-    return recoveryJsonResponse({ error: "request body too large", code: "recovery_body_too_large" }, 413);
-  }
-  if (buffer.byteLength === 0) return {};
+  if (!req.body) return {};
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (let next = await reader.read(); !next.done; next = await reader.read()) {
+      const value = next.value;
+      if (!value || value.byteLength === 0) continue;
+      if ((total += value.byteLength) > MAX_RECOVERY_BODY_BYTES) {
+        await reader.cancel().catch(() => {});
+        return recoveryJsonResponse({ error: "request body too large", code: "recovery_body_too_large" }, 413);
+      }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  if (total === 0) return {};
+  const buffer = new Uint8Array(total);
+  for (let i = 0, off = 0; i < chunks.length; off += chunks[i++]!.byteLength) buffer.set(chunks[i]!, off);
   let parsed: unknown;
-  try { parsed = JSON.parse(new TextDecoder().decode(buffer)); } catch {
+  try { parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffer)); } catch {
     return recoveryJsonResponse({ error: "invalid JSON body", code: "recovery_invalid_json" }, 400);
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
