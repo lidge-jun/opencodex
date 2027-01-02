@@ -56,7 +56,7 @@ function matchesWorkspacePattern(workspaceDir: string, dir: string, pattern: str
 
 function isWorkspaceMember(workspaceDir: string, workspace: Table, dir: string): boolean {
   if (!within(dir, workspaceDir) || dir === workspaceDir) return false;
-  if (stringList(workspace.exclude).some(pattern => matchesWorkspacePattern(workspaceDir, dir, pattern))) return false;
+  if (stringList(workspace.exclude).some(pattern => within(dir, posix.join(workspaceDir, pattern).replace(/\/+$/, "")) || matchesWorkspacePattern(workspaceDir, dir, pattern))) return false;
   return stringList(workspace.members).some(pattern => matchesWorkspacePattern(workspaceDir, dir, pattern));
 }
 

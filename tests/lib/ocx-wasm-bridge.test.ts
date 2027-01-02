@@ -345,7 +345,7 @@ describe("ocx-wasm-bridge: quota, pool, protocol, and shared golden vectors", ()
     expect(vectors.length).toBeGreaterThanOrEqual(20);
 
     const exeName = process.platform === "win32" ? "ocx-core-wasm-wasi.exe" : "ocx-core-wasm-wasi";
-    const rustBin = repoPath("native", "ocx-core-wasm", "target", "debug", exeName);
+    const rustBin = repoPath("native", "target", "debug", exeName);
     const hasRustBin = existsSync(rustBin);
 
     for (const vec of vectors) {
