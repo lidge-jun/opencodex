@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, jest, spyOn, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { readFileSync } from "node:fs";
 import { decorateReply } from "../../src/server/responses/reply-label-output";
@@ -682,6 +682,18 @@ describe("reply label stream rewrite", () => {
       if (read) expect(JSON.parse(await out.text())).toEqual(labeledBody);
       else await out.body!.cancel("client left");
       expect(logs).toEqual([read ? [200, "non_stream"] : [499, "client_cancel"]]);
+    }
+    jest.useFakeTimers();
+    try {
+      const paused = decorateReply(new Response(wire(), { headers: { "content-type": "text/event-stream", "openai-model": "target" } }), () => label);
+      const reader = paused.body!.getReader();
+      const chunks = [(await reader.read()).value!];
+      await new Promise(resolve => setImmediate(resolve));
+      jest.advanceTimersByTime(1_000);
+      for (let step = await reader.read(); !step.done; step = await reader.read()) chunks.push(step.value);
+      expect(parse(Buffer.concat(chunks).toString()).filter(e => e.delta === label)).toHaveLength(1);
+    } finally {
+      jest.useRealTimers();
     }
     const raw = Buffer.from(encode(numbered(replyStream([], copy)), "\r\n") + "data: [DONE]\r\n\r\n");
     for (const stride of [1, 2, 5, 29, 64, 8192]) {

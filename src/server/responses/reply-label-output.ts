@@ -51,6 +51,10 @@ class FrameStage implements Stage {
     this.timeout = undefined;
   }
 
+  holding() {
+    return this.tail.length > 0;
+  }
+
   private emit(c: Sink) {
     this.cancelTimeout();
     for (const f of this.tail) c.enqueue(f.raw);

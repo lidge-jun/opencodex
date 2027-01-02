@@ -4,6 +4,7 @@ export type Stage = {
   flush(c: Sink): void;
   release(c: Sink): void;
   stop(): void;
+  holding?(): boolean;
 };
 
 export function pump(source: ReadableStream<Uint8Array>, stage: Stage) {
@@ -19,7 +20,7 @@ export function pump(source: ReadableStream<Uint8Array>, stage: Stage) {
           c.enqueue(chunk);
         },
       };
-      while (!wrote) {
+      while (!wrote || stage.holding?.()) {
         let step;
         try {
           step = await reader.read();
