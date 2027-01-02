@@ -9,11 +9,12 @@ use std::collections::BTreeSet;
 use serde_json::{Map, Value};
 
 use crate::quota::wire::{
-    as_object, normalize_percent, normalize_reset_at, to_finite_number, utc_add_one_month_midnight,
+    as_object, checked_percent, normalize_percent, normalize_reset_at, to_finite_number,
+    utc_add_one_month_midnight,
 };
 use crate::quota::{
-    ParsedCursorPlanMetadata, ParsedQuotaWindow, ParsedVendorQuota, VendorQuotaOutcomeKind,
-    VendorQuotaParseError, VendorQuotaResponse,
+    ParsedCursorPlanMetadata, ParsedQuotaWindow, ParsedVendorQuota, VendorQuotaParseError,
+    VendorQuotaResponse,
 };
 
 const MAX_PLAN_FIELD_CHARS: usize = 80;
@@ -40,7 +41,11 @@ fn sanitize_plan_text(value: Option<&Value>, max_chars: usize) -> Option<String>
             cleaned.push(ch);
         }
     }
-    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let collapsed = cleaned
+        .split(|c: char| c.is_whitespace() || c == '\u{feff}')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
     if collapsed.is_empty() {
         return None;
     }
@@ -207,11 +212,9 @@ fn extract_period_metrics(body: &Map<String, Value>) -> Option<PeriodMetrics> {
     let total_percent = direct_total.or_else(|| {
         let l = limit?;
         let u = used?;
-        if l > 0.0 {
-            normalize_percent(&Value::from((u / l) * 100.0))
-        } else {
-            None
-        }
+        (l > 0.0)
+            .then(|| checked_percent((u / l) * 100.0))
+            .flatten()
     });
     let auto_percent = plan_usage
         .get("autoPercentUsed")
@@ -318,11 +321,9 @@ pub fn parse_cursor_usage_summary(
         .or_else(|| {
             let u = used?;
             let l = limit?;
-            if l > 0.0 {
-                normalize_percent(&Value::from((u / l) * 100.0))
-            } else {
-                None
-            }
+            (l > 0.0)
+                .then(|| checked_percent((u / l) * 100.0))
+                .flatten()
         })
         .ok_or(VendorQuotaParseError::NoQuotaWindows)?;
     let reset_at = body.get("billingCycleEnd").and_then(normalize_reset_at);
@@ -359,8 +360,8 @@ pub fn parse_cursor_auth_usage(
         })
         .ok_or(VendorQuotaParseError::NoQuotaWindows)?;
     let (used, limit) = pair;
-    let percent = normalize_percent(&Value::from((used / limit) * 100.0))
-        .ok_or(VendorQuotaParseError::NoQuotaWindows)?;
+    let percent =
+        checked_percent((used / limit) * 100.0).ok_or(VendorQuotaParseError::NoQuotaWindows)?;
     let start_of_month =
         first_non_null(body, &["startOfMonth", "billingCycleStart"]).and_then(normalize_reset_at);
     let monthly_reset_at = start_of_month.and_then(utc_add_one_month_midnight);
@@ -368,15 +369,5 @@ pub fn parse_cursor_auth_usage(
     let mut quota = ParsedVendorQuota::new(now_ms);
     quota.set_monthly(percent, monthly_reset_at);
     quota.finalize_windows();
-    Ok(VendorQuotaResponse {
-        outcome: VendorQuotaOutcomeKind::Ok,
-        source: Some("cursor:auth-usage".to_string()),
-        quota: Some(quota),
-        inference_quota: None,
-        reverse_engineered: true,
-        display_only: false,
-        family_enumeration: None,
-        inactive_session_percent: None,
-        retire_monthly_fallback: false,
-    })
+    Ok(VendorQuotaResponse::ok("cursor:auth-usage", quota, true))
 }

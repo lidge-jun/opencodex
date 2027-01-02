@@ -181,9 +181,12 @@ async function fetchCursorPeriodUsage(
     ...(legacySuperGrokBody ? { tertiaryPayload: legacySuperGrokBody } : {}),
     nowMs: Date.now(),
   });
-  if (brainRes && brainRes.outcome === "ok" && brainRes.quota) {
-    const built = report(provider, "cursor:period-usage", parsedVendorQuotaToProviderQuota(brainRes.quota));
-    return built ? { ...built, reverseEngineered: true } : null;
+  if (brainRes !== undefined) {
+    if (brainRes && brainRes.outcome === "ok" && brainRes.quota) {
+      const built = report(provider, "cursor:period-usage", parsedVendorQuotaToProviderQuota(brainRes.quota));
+      return built ? { ...built, reverseEngineered: true } : null;
+    }
+    return null;
   }
   const planInfo = parseCursorPlanInfo(planInfoBody);
   const legacySuperGrok = parseCursorLegacySuperGrokPlan(legacySuperGrokBody);

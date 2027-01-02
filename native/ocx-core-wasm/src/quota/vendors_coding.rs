@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use crate::quota::wire::{
-    as_object, clamp_percent, norm_zero, normalize_percent, normalize_reset_at, percent_to_ratio,
+    as_object, checked_percent, norm_zero, normalize_percent, normalize_reset_at, percent_to_ratio,
     quota_reset_at, to_finite_number,
 };
 use crate::quota::{
@@ -18,7 +18,7 @@ fn parse_command_code_window(val: Option<&Value>) -> Option<(f64, Option<u64>)> 
     if cap <= 0.0 || used < 0.0 {
         return None;
     }
-    let pct = clamp_percent((used / cap) * 100.0);
+    let pct = checked_percent((used / cap) * 100.0)?;
     Some((pct, quota_reset_at(row)))
 }
 
@@ -67,29 +67,33 @@ pub fn parse_command_code_credits(
         {
             let remaining: f64 = pools.iter().map(|v| v.max(0.0)).sum();
             let limit = u + remaining;
-            let pct = clamp_percent(if limit > 0.0 {
-                (u / limit) * 100.0
-            } else {
-                0.0
-            });
-            let purchased = c
-                .get("purchasedCredits")
-                .and_then(to_finite_number)
-                .unwrap_or(0.0);
-            let expires = if purchased <= 0.0 {
-                sub.get("currentPeriodEnd").and_then(normalize_reset_at)
-            } else {
-                None
-            };
-            quota.credits_usd = Some(ParsedCreditsUsd {
-                used: norm_zero(u),
-                limit: norm_zero(limit),
-                remaining: norm_zero(remaining),
-                percent: pct,
-                utilization_ratio: percent_to_ratio(pct),
-                expires_at_ms: expires,
-                unlimited: None,
-            });
+            if remaining.is_finite()
+                && limit.is_finite()
+                && let Some(pct) = checked_percent(if limit > 0.0 {
+                    (u / limit) * 100.0
+                } else {
+                    0.0
+                })
+            {
+                let purchased = c
+                    .get("purchasedCredits")
+                    .and_then(to_finite_number)
+                    .unwrap_or(0.0);
+                let expires = if purchased <= 0.0 {
+                    sub.get("currentPeriodEnd").and_then(normalize_reset_at)
+                } else {
+                    None
+                };
+                quota.credits_usd = Some(ParsedCreditsUsd {
+                    used: norm_zero(u),
+                    limit: norm_zero(limit),
+                    remaining: norm_zero(remaining),
+                    percent: pct,
+                    utilization_ratio: percent_to_ratio(pct),
+                    expires_at_ms: expires,
+                    unlimited: None,
+                });
+            }
         }
     }
     if !quota.has_rows() {
@@ -184,8 +188,8 @@ pub fn parse_minimax_remains(
         .get("base_resp")
         .and_then(as_object)
         .and_then(|r| r.get("status_code"))
-        .and_then(Value::as_i64);
-    if status_code != Some(0) {
+        .and_then(Value::as_f64);
+    if status_code != Some(0.0) {
         return Err(VendorQuotaParseError::UnrecognizedResponse);
     }
     let rows = body
@@ -202,17 +206,17 @@ pub fn parse_minimax_remains(
     if let Some(rem) = general
         .get("current_interval_remaining_percent")
         .and_then(to_finite_number)
+        && let Some(pct) = checked_percent(100.0 - rem)
     {
-        let pct = clamp_percent(100.0 - rem);
         let reset = general.get("end_time").and_then(normalize_reset_at);
         quota.push_custom(ParsedQuotaWindow::new("Coding Plan 5-hour", pct, reset));
     }
-    if general.get("current_weekly_status").and_then(Value::as_i64) == Some(1)
+    if general.get("current_weekly_status").and_then(Value::as_f64) == Some(1.0)
         && let Some(rem) = general
             .get("current_weekly_remaining_percent")
             .and_then(to_finite_number)
+        && let Some(pct) = checked_percent(100.0 - rem)
     {
-        let pct = clamp_percent(100.0 - rem);
         let reset = general.get("weekly_end_time").and_then(normalize_reset_at);
         quota.push_custom(ParsedQuotaWindow::new("Coding Plan weekly", pct, reset));
     }
@@ -234,7 +238,7 @@ fn synthetic_counter_window(label: &str, val: Option<&Value>) -> Option<ParsedQu
     if limit <= 0.0 || requests < 0.0 {
         return None;
     }
-    let pct = clamp_percent(((100.0 * requests) / limit).min(100.0));
+    let pct = checked_percent((100.0 * requests) / limit)?;
     let reset = counter.get("renewsAt").and_then(normalize_reset_at);
     Some(ParsedQuotaWindow::new(label, pct, reset))
 }

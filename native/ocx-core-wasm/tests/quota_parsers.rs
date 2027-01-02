@@ -124,6 +124,32 @@ fn cursor_period_summary_and_auth_enforce_ratios_resets_and_sanitization() {
     assert_eq!(aq.monthly_reset_at_ms, Some(1_740_960_000_000));
 }
 
+fn pooled_win(
+    id: &str,
+    kind: QuotaPoolWindowKind,
+    label: &str,
+    used_percent: f64,
+    resets_at: Option<&str>,
+    observed_at: &str,
+    exhausted: bool,
+) -> PooledWindowInput {
+    PooledWindowInput {
+        id: id.to_string(),
+        kind,
+        label: label.to_string(),
+        used_percent: Some(used_percent),
+        used: None,
+        limit: None,
+        unit: None,
+        resets_at: resets_at.map(str::to_string),
+        window_seconds: None,
+        scope_model: None,
+        source: QuotaPoolSource::Measured,
+        observed_at: observed_at.to_string(),
+        exhausted: Some(exhausted),
+    }
+}
+
 #[test]
 fn pooled_quota_normalizes_weights_filters_past_resets_and_computes_availability() {
     let obs_fresh = "2027-01-15T07:50:00.000Z";
@@ -131,7 +157,29 @@ fn pooled_quota_normalizes_weights_filters_past_resets_and_computes_availability
     let future_reset_a = "2027-01-15T09:00:00.000Z";
     let future_reset_b = "2027-01-15T10:00:00.000Z";
     let past_reset = "2027-01-15T07:59:59.000Z";
-    // NOW_MS = 1_800_000_000_000 => 2027-01-15T08:00:00.000Z
+
+    let mut w5h_a = pooled_win(
+        "5h",
+        QuotaPoolWindowKind::Burst5h,
+        "5-hour",
+        0.0,
+        Some(future_reset_a),
+        obs_fresh,
+        false,
+    );
+    w5h_a.unit = Some(QuotaPoolUnit::Requests);
+    w5h_a.window_seconds = Some(18_000.0);
+    let mut w5h_b = pooled_win(
+        "5h",
+        QuotaPoolWindowKind::Burst5h,
+        "5-hour",
+        100.0,
+        Some(future_reset_b),
+        obs_fresh,
+        true,
+    );
+    w5h_b.unit = Some(QuotaPoolUnit::Requests);
+    w5h_b.window_seconds = Some(18_000.0);
 
     let req = PooledQuotaRequest {
         now_ms: NOW_MS,
@@ -140,92 +188,46 @@ fn pooled_quota_normalizes_weights_filters_past_resets_and_computes_availability
                 eligible: true,
                 weight: 1.0,
                 windows: vec![
-                    PooledWindowInput {
-                        id: "5h".to_string(),
-                        kind: QuotaPoolWindowKind::Burst5h,
-                        label: "5-hour".to_string(),
-                        used_percent: Some(0.0),
-                        used: None,
-                        limit: None,
-                        unit: Some(QuotaPoolUnit::Requests),
-                        resets_at: Some(future_reset_a.to_string()),
-                        window_seconds: Some(18_000.0),
-                        scope_model: None,
-                        source: QuotaPoolSource::Measured,
-                        observed_at: obs_fresh.to_string(),
-                        exhausted: Some(false),
-                    },
-                    PooledWindowInput {
-                        id: "expired".to_string(),
-                        kind: QuotaPoolWindowKind::Daily,
-                        label: "Expired".to_string(),
-                        used_percent: Some(100.0),
-                        used: None,
-                        limit: None,
-                        unit: None,
-                        resets_at: Some(past_reset.to_string()),
-                        window_seconds: None,
-                        scope_model: None,
-                        source: QuotaPoolSource::Measured,
-                        observed_at: obs_fresh.to_string(),
-                        exhausted: Some(true),
-                    },
+                    w5h_a,
+                    pooled_win(
+                        "expired",
+                        QuotaPoolWindowKind::Daily,
+                        "Expired",
+                        100.0,
+                        Some(past_reset),
+                        obs_fresh,
+                        true,
+                    ),
                 ],
             },
             PooledAccountInput {
                 eligible: true,
                 weight: 3.0,
                 windows: vec![
-                    PooledWindowInput {
-                        id: "5h".to_string(),
-                        kind: QuotaPoolWindowKind::Burst5h,
-                        label: "5-hour".to_string(),
-                        used_percent: Some(100.0),
-                        used: None,
-                        limit: None,
-                        unit: Some(QuotaPoolUnit::Requests),
-                        resets_at: Some(future_reset_b.to_string()),
-                        window_seconds: Some(18_000.0),
-                        scope_model: None,
-                        source: QuotaPoolSource::Measured,
-                        observed_at: obs_fresh.to_string(),
-                        exhausted: Some(true),
-                    },
-                    PooledWindowInput {
-                        id: "stale".to_string(),
-                        kind: QuotaPoolWindowKind::Weekly,
-                        label: "Stale".to_string(),
-                        used_percent: Some(90.0),
-                        used: None,
-                        limit: None,
-                        unit: None,
-                        resets_at: Some(future_reset_b.to_string()),
-                        window_seconds: None,
-                        scope_model: None,
-                        source: QuotaPoolSource::Measured,
-                        observed_at: obs_stale.to_string(),
-                        exhausted: Some(false),
-                    },
+                    w5h_b,
+                    pooled_win(
+                        "stale",
+                        QuotaPoolWindowKind::Weekly,
+                        "Stale",
+                        90.0,
+                        Some(future_reset_b),
+                        obs_stale,
+                        false,
+                    ),
                 ],
             },
             PooledAccountInput {
                 eligible: false,
                 weight: 100.0,
-                windows: vec![PooledWindowInput {
-                    id: "5h".to_string(),
-                    kind: QuotaPoolWindowKind::Burst5h,
-                    label: "5-hour".to_string(),
-                    used_percent: Some(0.0),
-                    used: None,
-                    limit: None,
-                    unit: None,
-                    resets_at: Some(future_reset_a.to_string()),
-                    window_seconds: None,
-                    scope_model: None,
-                    source: QuotaPoolSource::Measured,
-                    observed_at: obs_fresh.to_string(),
-                    exhausted: Some(false),
-                }],
+                windows: vec![pooled_win(
+                    "5h",
+                    QuotaPoolWindowKind::Burst5h,
+                    "5-hour",
+                    0.0,
+                    Some(future_reset_a),
+                    obs_fresh,
+                    false,
+                )],
             },
         ],
     };
@@ -240,47 +242,34 @@ fn pooled_quota_normalizes_weights_filters_past_resets_and_computes_availability
     assert_eq!(w.resets_at.as_deref(), Some(future_reset_a));
     assert_eq!(w.reset_at_ms, Some(1_800_003_600_000));
 
-    // When every eligible account is blocked on different windows, emit `availability` with earliest recovery.
     let blocked_req = PooledQuotaRequest {
         now_ms: NOW_MS,
         accounts: vec![
             PooledAccountInput {
                 eligible: true,
                 weight: 1.0,
-                windows: vec![PooledWindowInput {
-                    id: "5h".to_string(),
-                    kind: QuotaPoolWindowKind::Burst5h,
-                    label: "5h".to_string(),
-                    used_percent: Some(100.0),
-                    used: None,
-                    limit: None,
-                    unit: None,
-                    resets_at: Some(future_reset_a.to_string()),
-                    window_seconds: None,
-                    scope_model: None,
-                    source: QuotaPoolSource::Measured,
-                    observed_at: obs_fresh.to_string(),
-                    exhausted: Some(true),
-                }],
+                windows: vec![pooled_win(
+                    "5h",
+                    QuotaPoolWindowKind::Burst5h,
+                    "5h",
+                    100.0,
+                    Some(future_reset_a),
+                    obs_fresh,
+                    true,
+                )],
             },
             PooledAccountInput {
                 eligible: true,
                 weight: 1.0,
-                windows: vec![PooledWindowInput {
-                    id: "weekly".to_string(),
-                    kind: QuotaPoolWindowKind::Weekly,
-                    label: "Weekly".to_string(),
-                    used_percent: Some(100.0),
-                    used: None,
-                    limit: None,
-                    unit: None,
-                    resets_at: Some(future_reset_b.to_string()),
-                    window_seconds: None,
-                    scope_model: None,
-                    source: QuotaPoolSource::Measured,
-                    observed_at: obs_fresh.to_string(),
-                    exhausted: Some(true),
-                }],
+                windows: vec![pooled_win(
+                    "weekly",
+                    QuotaPoolWindowKind::Weekly,
+                    "Weekly",
+                    100.0,
+                    Some(future_reset_b),
+                    obs_fresh,
+                    true,
+                )],
             },
         ],
     };

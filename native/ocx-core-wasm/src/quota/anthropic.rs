@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value};
 
 use crate::quota::wire::{
-    as_object, clamp_percent, normalize_percent, normalize_reset_at, to_finite_number,
+    as_object, checked_percent, normalize_percent, normalize_reset_at, to_finite_number,
 };
 use crate::quota::{
     ParsedQuotaWindow, ParsedVendorQuota, VendorQuotaParseError, VendorQuotaResponse,
@@ -95,8 +95,13 @@ fn parse_anthropic_extra_usage(value: Option<&Value>) -> Option<(&'static str, O
     let limit = extra.get("monthly_limit").and_then(to_finite_number);
     let monthly_percent = match (used, limit) {
         (Some(u), Some(l)) if l > 0.0 => {
+            let ratio = (u / l) * 100.0;
             let base = reported.unwrap_or(0.0);
-            Some(clamp_percent(base.max((u / l) * 100.0).min(100.0)))
+            if ratio.is_finite() {
+                checked_percent(base.max(ratio).min(100.0))
+            } else {
+                reported
+            }
         }
         _ => reported,
     };

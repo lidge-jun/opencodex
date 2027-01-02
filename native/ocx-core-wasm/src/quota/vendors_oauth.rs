@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value};
 
 use crate::quota::wire::{
-    as_object, normalize_percent, normalize_reset_at, to_finite_number, used_percent_from_fraction,
+    as_object, checked_percent, normalize_percent, normalize_reset_at, to_finite_number,
+    used_percent_from_fraction,
 };
 use crate::quota::{
     ParsedQuotaWindow, ParsedVendorQuota, VendorQuotaParseError, VendorQuotaResponse,
@@ -291,6 +292,7 @@ pub fn parse_antigravity_available_models(
             let reset_at = qi.get("resetTime").and_then(normalize_reset_at);
             let tier_str = tier_override
                 .as_deref()
+                .filter(|s| !s.is_empty())
                 .or_else(|| qi.get("tier").and_then(Value::as_str))
                 .unwrap_or("");
             let family = if is_argon_identity(&format!("{model_id} {display_name}")) {
@@ -315,9 +317,10 @@ pub fn parse_antigravity_available_models(
                     .entry(fam)
                     .or_insert_with(|| ParsedQuotaWindow::new(fam, percent, reset_at));
             }
-            if !model_id.trim().is_empty() && model_id.len() <= 128 && model_windows.len() < 256 {
-                let tier_trimmed = if tier_str.len() <= 64 {
-                    let budget = 125usize.saturating_sub(model_id.len());
+            let mid_u16_len = model_id.encode_utf16().count();
+            if !model_id.trim().is_empty() && mid_u16_len <= 128 && model_windows.len() < 256 {
+                let tier_trimmed = if tier_str.encode_utf16().count() <= 64 {
+                    let budget = 125usize.saturating_sub(mid_u16_len);
                     tier_str.trim().chars().take(budget).collect::<String>()
                 } else {
                     String::new()
@@ -421,7 +424,7 @@ pub fn parse_xai_legacy_billing(
         .and_then(|o| o.get("val"))
         .and_then(to_finite_number)
         .ok_or(VendorQuotaParseError::NoQuotaWindows)?;
-    let percent = normalize_percent(&Value::from((used_cents * 100.0) / limit_cents))
+    let percent = checked_percent((used_cents * 100.0) / limit_cents)
         .ok_or(VendorQuotaParseError::NoQuotaWindows)?;
     let reset_at = config.get("billingPeriodEnd").and_then(normalize_reset_at);
     let mut quota = ParsedVendorQuota::new(now_ms);

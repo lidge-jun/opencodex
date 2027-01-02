@@ -14,7 +14,8 @@ const QUOTA_EXHAUSTED_USED_PERCENT = 99.5;
 const MAX_BELOW_EXHAUSTED_USED_PERCENT = 99.499_999_999_999_99;
 
 export const normZero = (v: number): number => (v === 0 ? 0 : v);
-export const clampPct = (v: number): number => normZero(Math.max(0, Math.min(100, v)));
+const clampPct = (v: number): number => (Number.isFinite(v) ? normZero(Math.max(0, Math.min(100, v))) : 0);
+export const checkedPct = (v: number): number | undefined => (Number.isFinite(v) ? clampPct(v) : undefined);
 export const pctToRatio = (pct: number): number => normalizeFraction(pct / 100);
 export const asRec = (v: unknown): Record<string, unknown> | null => (isPlainObject(v) ? v : null);
 
@@ -40,13 +41,48 @@ function epochMs(value: number): number | undefined {
   return truncated > 0 && truncated <= MAX_SAFE_JS_INTEGER ? truncated : undefined;
 }
 
+function daysInMonth(year: number, month: number): number {
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  return [0, 31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month] ?? 0;
+}
+
+const ISO_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|z|[+-]\d{2}:?\d{2}))?$/;
+
+/** Deterministic ISO-8601 / date-only parser returning signed epoch ms (no local-TZ or numeric-string coercion). */
+export function parseIsoTimestampMs(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const m = ISO_RE.exec(trimmed);
+  if (!m) return undefined;
+  const year = Number(m[1]), month = Number(m[2]), day = Number(m[3]);
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) return undefined;
+  if (m[4] === undefined) {
+    const ms = Date.UTC(year, month - 1, day);
+    return Number.isFinite(ms) && Math.abs(ms) <= MAX_JS_DATE_MS ? ms : undefined;
+  }
+  const hour = Number(m[4]), min = Number(m[5]), sec = m[6] !== undefined ? Number(m[6]) : 0;
+  if (hour > 23 || min > 59 || sec > 59) return undefined;
+  const fracMs = m[7] !== undefined ? Number(m[7].padEnd(3, "0").slice(0, 3)) : 0;
+  const tz = m[8]!;
+  let tzOffsetMs = 0;
+  if (tz !== "Z" && tz !== "z") {
+    const sign = tz[0] === "-" ? -1 : 1;
+    const digits = tz.slice(1).replace(":", "");
+    const tzH = Number(digits.slice(0, 2)), tzM = Number(digits.slice(2, 4));
+    if (tzH > 23 || tzM > 59) return undefined;
+    tzOffsetMs = sign * (tzH * 3600 + tzM * 60) * 1000;
+  }
+  const ms = Date.UTC(year, month - 1, day, hour, min, sec, fracMs) - tzOffsetMs;
+  return Number.isFinite(ms) && Math.abs(ms) <= MAX_JS_DATE_MS ? ms : undefined;
+}
+
 export function normReset(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isFinite(value)) return epochMs(value);
   if (typeof value === "string" && value.trim()) {
     const trimmed = value.trim();
     if (/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) return epochMs(Number(trimmed));
-    const parsed = Date.parse(trimmed);
-    return Number.isFinite(parsed) && parsed > 0 && parsed <= MAX_JS_DATE_MS ? parsed : undefined;
+    const parsed = parseIsoTimestampMs(trimmed);
+    return parsed !== undefined && parsed > 0 && parsed <= MAX_JS_DATE_MS ? parsed : undefined;
   }
   return undefined;
 }
@@ -251,10 +287,13 @@ function parseCursorAuth(payload: unknown, nowMs: number): AbiResponse<VendorQuo
     }
   }
   if (!pair) return parseErr("no_quota_windows", "upstream quota payload contained no readable quota windows");
+  const pct = checkedPct((pair[0] / pair[1]) * 100);
+  if (pct === undefined) return parseErr("no_quota_windows", "upstream quota payload contained no readable quota windows");
   const start = normReset(body.startOfMonth ?? body.billingCycleStart);
-  const reset = start !== undefined ? (() => { const d = new Date(start); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()); })() : undefined;
+  const rawReset = start !== undefined ? (() => { const d = new Date(start); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()); })() : undefined;
+  const reset = rawReset !== undefined && Number.isFinite(rawReset) && rawReset > 0 && rawReset <= MAX_JS_DATE_MS ? rawReset : undefined;
   const q: ParsedVendorQuota = { updatedAtMs: nowMs };
-  setWindow(q, "monthly", (pair[0] / pair[1]) * 100, reset);
+  setWindow(q, "monthly", pct, reset);
   return okQuota("cursor:auth-usage", q, { reverseEngineered: true });
 }
 
@@ -270,7 +309,10 @@ function parseVolcAfp(payload: unknown, nowMs: number): AbiResponse<VendorQuotaR
     if (!w || lim === undefined || lim <= 0) return undefined;
     const used = w.Used === undefined ? 0 : toFin(w.Used);
     if (used === undefined || used < 0) return undefined;
-    return { pct: clampPct((used / lim) * 100), reset: normReset(w.ResetTime ?? w.ResetTimestamp), rem: Math.max(0, lim - used), lim };
+    const pct = checkedPct((used / lim) * 100);
+    const rem = Math.max(0, lim - used);
+    if (pct === undefined || !Number.isFinite(rem)) return undefined;
+    return { pct, reset: normReset(w.ResetTime ?? w.ResetTimestamp), rem, lim };
   };
   const f = rw("AFPFiveHour"), d = rw("AFPDaily"), wk = rw("AFPWeekly"), mo = rw("AFPMonthly");
   if (f) setWindow(q, "fiveHour", f.pct, f.reset);
@@ -309,10 +351,10 @@ function parseOllamaBal(payload: unknown, nowMs: number): AbiResponse<VendorQuot
   const readPct = (r: Record<string, unknown>) => {
     if (r.remaining_percent !== undefined) {
       const rem = toFin(r.remaining_percent);
-      return rem === undefined ? undefined : clampPct(Math.round((100 - rem) * 100) / 100);
+      return rem === undefined ? undefined : checkedPct(Math.round((100 - rem) * 100) / 100);
     }
     const u = toFin(r.usage);
-    return u === undefined || u < 0 ? undefined : clampPct(Math.round(u * 10000) / 100);
+    return u === undefined || u < 0 ? undefined : checkedPct(Math.round(u * 10000) / 100);
   };
   for (const [k, slot] of [["session", "fiveHour"], ["weekly", "weekly"], ["monthly", "monthly"]] as const) {
     const row = asRec(inc[k]);
@@ -321,9 +363,12 @@ function parseOllamaBal(payload: unknown, nowMs: number): AbiResponse<VendorQuot
   }
   const allow = toFin(inc.allowance_usd), bal = toFin(inc.balance_usd);
   if (allow !== undefined && allow > 0 && bal !== undefined) {
-    const used = normZero(Math.max(0, allow - bal)), pct = clampPct(Math.round((used / allow) * 10000) / 100);
-    const exp = normReset(asRec(inc.period)?.until);
-    q.creditsUsd = { used, limit: allow, remaining: bal, percent: pct, utilizationRatio: pctToRatio(pct), ...(exp !== undefined ? { expiresAtMs: exp } : {}) };
+    const used = normZero(Math.max(0, allow - bal));
+    const pct = Number.isFinite(used) ? checkedPct(Math.round((used / allow) * 10000) / 100) : undefined;
+    if (pct !== undefined) {
+      const exp = normReset(asRec(inc.period)?.until);
+      q.creditsUsd = { used, limit: allow, remaining: bal, percent: pct, utilizationRatio: pctToRatio(pct), ...(exp !== undefined ? { expiresAtMs: exp } : {}) };
+    }
   }
   if (!hasRows(q)) return parseErr("no_quota_windows", "upstream quota payload contained no readable quota windows");
   const finalized = finalizeQuota(q);
@@ -341,7 +386,8 @@ function parseOllamaUse(payload: unknown, nowMs: number): AbiResponse<VendorQuot
   const q: ParsedVendorQuota = { updatedAtMs: nowMs };
   for (const [k, slot] of [["session", "fiveHour"], ["weekly", "weekly"], ["monthly", "monthly"]] as const) {
     const u = toFin(asRec(lim[k])?.usage);
-    if (u !== undefined && u >= 0) setWindow(q, slot, Math.round(u * 10000) / 100);
+    const pct = u !== undefined && u >= 0 ? checkedPct(Math.round(u * 10000) / 100) : undefined;
+    if (pct !== undefined) setWindow(q, slot, pct);
   }
   return hasRows(q) ? okQuota("ollama-cloud:usage", q) : parseErr("no_quota_windows", "upstream quota payload contained no readable quota windows");
 }
@@ -359,7 +405,7 @@ function parseZai(payload: unknown, nowMs: number, legacyMode: boolean): AbiResp
       let pct = normPct(r.percentage);
       if (pct === undefined) {
         const u = toFin(r.currentValue), t = toFin(r.usage);
-        if (u !== undefined && t !== undefined && t > 0) pct = clampPct((u / t) * 100);
+        if (u !== undefined && t !== undefined && t > 0) pct = checkedPct((u / t) * 100);
       }
       if (pct === undefined) continue;
       const reset = normReset(r.nextResetTime), unit = toFin(r.unit), num = toFin(r.number);
@@ -392,8 +438,9 @@ function parseOpenRouter(payload: unknown, nowMs: number): AbiResponse<VendorQuo
   if (limit === undefined || limit <= 0) return termFail();
   const rem = toFin(data.limit_remaining), usage = toFin(data.usage);
   const used = rem !== undefined ? Math.max(0, limit - rem) : usage !== undefined && usage >= 0 ? usage : undefined;
-  if (used === undefined) return parseErr("no_quota_windows", "upstream quota payload contained no readable quota windows");
-  const pct = clampPct((used / limit) * 100), left = Math.max(0, limit - used);
+  if (used === undefined || !Number.isFinite(used)) return parseErr("no_quota_windows", "upstream quota payload contained no readable quota windows");
+  const pct = checkedPct((used / limit) * 100), left = Math.max(0, limit - used);
+  if (pct === undefined || !Number.isFinite(left)) return parseErr("no_quota_windows", "upstream quota payload contained no readable quota windows");
   return okQuota("openrouter:key-info", { updatedAtMs: nowMs, customWindows: [makeWindow(`API credits ($${left.toFixed(2)} of $${limit.toFixed(2)} remaining)`, pct)] });
 }
 
@@ -404,8 +451,9 @@ function parseAbliteration(payload: unknown, nowMs: number): AbiResponse<VendorQ
   const total = toFin(data.total_credits), used = toFin(data.total_usage);
   if (total === undefined || used === undefined || total < 0 || used < 0) return parseErr("malformed_response", "upstream quota payload is malformed");
   if (total === 0) return authEmpty();
-  const pct = clampPct((used / total) * 100);
-  return okQuota("abliteration:credits", { updatedAtMs: nowMs, creditsUsd: { used, limit: total, remaining: normZero(Math.max(0, total - used)), percent: pct, utilizationRatio: pctToRatio(pct) } });
+  const pct = checkedPct((used / total) * 100), remaining = normZero(Math.max(0, total - used));
+  if (pct === undefined || !Number.isFinite(remaining)) return parseErr("malformed_response", "upstream quota payload is malformed");
+  return okQuota("abliteration:credits", { updatedAtMs: nowMs, creditsUsd: { used, limit: total, remaining, percent: pct, utilizationRatio: pctToRatio(pct) } });
 }
 
 function parseXai(payload: unknown, nowMs: number, legacy: boolean): AbiResponse<VendorQuotaResponse> {
@@ -427,7 +475,9 @@ function parseXai(payload: unknown, nowMs: number, legacy: boolean): AbiResponse
   }
   const lim = toFin(asRec(cfg.monthlyLimit)?.val), used = toFin(asRec(cfg.used)?.val);
   if (lim === undefined || used === undefined || lim <= 0) return parseErr("no_quota_windows", "upstream quota payload contained no readable quota windows");
-  setWindow(q, "monthly", (used * 100) / lim, normReset(cfg.billingPeriodEnd));
+  const pct = checkedPct((used * 100) / lim);
+  if (pct === undefined) return parseErr("no_quota_windows", "upstream quota payload contained no readable quota windows");
+  setWindow(q, "monthly", pct, normReset(cfg.billingPeriodEnd));
   return okQuota("xai:grok-billing", q);
 }
 

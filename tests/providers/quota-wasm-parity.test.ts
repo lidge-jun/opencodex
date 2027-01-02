@@ -675,4 +675,125 @@ describe("unified quota response parsers WASM bridge and Rust parity", () => {
       { label: "Concurrency (1/2)", percent: 50 },
     ]);
   });
+
+  test("overflow, rounding, timestamp, epoch-0 pooled, and kimi boundary regressions match across TS and Rust", () => {
+    const bridge = createOcxCoreFallbackBridge();
+    const vendorCases: Array<{ name: string; req: VendorQuotaRequest; expectOk: boolean }> = [
+      {
+        name: "vercel 1e308 granted overflow omits monthly without null/NaN",
+        req: { vendor: "vercel_ai_gateway_credits", nowMs: NOW_MS, payload: { token_pass: { remaining: 10, window: { limit: 1e308, used: 0, started_at: null, resets_at: null } } } },
+        expectOk: true,
+      },
+      {
+        name: "a6api usdPerUnit overflow -> terminal_failure",
+        req: { vendor: "a6api_billing", nowMs: NOW_MS, payload: { hard_limit_usd: 1e308 }, secondaryPayload: { total_granted: 1e-308, total_used: 0, total_available: 1e-308 } },
+        expectOk: true,
+      },
+      {
+        name: "command code remaining overflow omits creditsUsd",
+        req: { vendor: "command_code_credits", nowMs: NOW_MS, payload: { credits: { monthlyCredits: 1e308, purchasedCredits: 1e308, freeCredits: 0 } }, secondaryPayload: { currentPeriodStart: "2026-12-01T00:00:00Z" }, tertiaryPayload: { totalCost: 10 } },
+        expectOk: false,
+      },
+      {
+        name: "ollama balance overflow skips creditsUsd",
+        req: { vendor: "ollama_cloud_balance", nowMs: NOW_MS, payload: { included: { allowance_usd: 1e308, balance_usd: -1e308 } } },
+        expectOk: false,
+      },
+      {
+        name: "deepseek toFixed(2) parity on 1.005 and 1e40",
+        req: { vendor: "deepseek_balance", nowMs: NOW_MS, payload: { balance_infos: [{ currency: "USD", total_balance: 1.005 }, { currency: "EUR", total_balance: 1e40 }] } },
+        expectOk: true,
+      },
+      {
+        name: "venice negative sub-cent -0.001 formats as $-0.00",
+        req: { vendor: "venice_balance", nowMs: NOW_MS, payload: { balances: { USD: -0.001 } } },
+        expectOk: true,
+      },
+      {
+        name: "volcengine afp 1e307 formats as 1e+307",
+        req: { vendor: "volcengine_afp", nowMs: NOW_MS, payload: { Result: { AFPDaily: { Quota: 1e307, Used: 0 } } } },
+        expectOk: true,
+      },
+      {
+        name: "cursor auth max-date rollover omits resetAtMs cleanly",
+        req: { vendor: "cursor_auth_usage", nowMs: NOW_MS, payload: { startOfMonth: 8_640_000_000_000_000, "gpt-4": { numRequests: 1, maxRequestUsage: 10 } } },
+        expectOk: true,
+      },
+      {
+        name: "cursor auth ratio overflow rejected cleanly",
+        req: { vendor: "cursor_auth_usage", nowMs: NOW_MS, payload: { "gpt-4": { numRequests: 1e308, maxRequestUsage: 1 } } },
+        expectOk: false,
+      },
+      {
+        name: "xai legacy billing ratio overflow rejected cleanly",
+        req: { vendor: "xai_legacy_billing", nowMs: NOW_MS, payload: { config: { monthlyLimit: { val: 1 }, used: { val: 1e307 } } } },
+        expectOk: false,
+      },
+      {
+        name: "kimi null window fallback + 17day weekly match",
+        req: { vendor: "kimi_usage", nowMs: NOW_MS, payload: { limits: [{ duration: 5, timeUnit: "HOUR", window: { duration: null, timeUnit: null }, detail: { percent: 50 } }, { name: "17day window", detail: { percent: 40 } }] } },
+        expectOk: true,
+      },
+      {
+        name: "kimi underscore limit_5h rejected",
+        req: { vendor: "kimi_usage", nowMs: NOW_MS, payload: { limits: [{ name: "limit_5h", detail: { percent: 40 } }] } },
+        expectOk: false,
+      },
+      {
+        name: "antigravity summary empty displayName stays empty string",
+        req: { vendor: "antigravity_quota_summary", nowMs: NOW_MS, payload: { groups: [{ displayName: "", buckets: [{ window: "5h", remainingFraction: 0.5 }] }] } },
+        expectOk: true,
+      },
+      {
+        name: "leap second :60 and TZ-less ISO rejected as reset timestamps",
+        req: { vendor: "opencode_go_usage", nowMs: NOW_MS, payload: { usage: { rolling: { percent: 25, resetsAt: "2030-01-01T00:00:60Z" }, weekly: { percent: 50, resetsAt: "2030-01-01T00:00:00" } } } },
+        expectOk: true,
+      },
+    ];
+
+    for (const tc of vendorCases) {
+      const tsRes = bridge.parseVendorQuota(tc.req);
+      expect(tsRes.ok, tc.name).toBe(tc.expectOk);
+      if (tsRes.ok && tsRes.data) assertNormalizedRatios(tsRes.data, tc.name);
+      const rustRes = runRustAbi("parse_vendor_quota", tc.req);
+      if (rustRes) {
+        expect(rustRes.ok, `rust ${tc.name}`).toBe(tc.expectOk);
+        if (tc.expectOk) expect(rustRes.data, `rust parity ${tc.name}`).toEqual(tsRes.data);
+        else expect((rustRes.error as { code?: string })?.code, `rust err ${tc.name}`).toBe(tsRes.error?.code);
+      }
+    }
+
+    // Pooled epoch-0/pre-1970 resets dropped, numeric observedAt dropped, huge weights stay finite 50%.
+    const pooledReq: PooledQuotaRequest = {
+      nowMs: NOW_MS,
+      accounts: [
+        {
+          eligible: true,
+          weight: 1e308,
+          windows: [
+            { id: "5h", kind: "burst_5h", label: "5h", usedPercent: 50, resetsAt: FUTURE_RESET_ISO, source: "measured", observedAt: "2027-01-15T07:50:00.000Z", exhausted: false },
+            { id: "e0", kind: "daily", label: "E0", usedPercent: 80, resetsAt: "1970-01-01T00:00:00.000Z", source: "measured", observedAt: "2027-01-15T07:50:00.000Z", exhausted: false },
+            { id: "num", kind: "daily", label: "Num", usedPercent: 80, source: "measured", observedAt: "1800000000", exhausted: false },
+          ],
+        },
+        {
+          eligible: true,
+          weight: 1e308,
+          windows: [
+            { id: "5h", kind: "burst_5h", label: "5h", usedPercent: 50, resetsAt: FUTURE_RESET_ISO, source: "measured", observedAt: "2027-01-15T07:50:00.000Z", exhausted: false },
+          ],
+        },
+      ],
+    };
+    const tsPooled = bridge.normalizePooledQuota(pooledReq);
+    expect(tsPooled.ok).toBe(true);
+    expect(tsPooled.data?.windows).toHaveLength(1);
+    expect(tsPooled.data?.windows[0]?.usedPercent).toBe(50);
+    expect(tsPooled.data?.windows[0]?.utilizationRatio).toBe(0.5);
+    const rustPooled = runRustAbi("normalize_pooled_quota", pooledReq);
+    if (rustPooled) {
+      expect(rustPooled.ok).toBe(true);
+      expect(rustPooled.data).toEqual(tsPooled.data);
+    }
+  });
 });

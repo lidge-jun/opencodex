@@ -146,7 +146,6 @@ export interface VendorQuotaResponse {
   displayOnly?: boolean;
   familyEnumeration?: boolean;
   inactiveSessionPercent?: number;
-  retireMonthlyFallback?: boolean;
 }
 
 export type WasmQuotaPoolWindowKind = "burst_5h" | "daily" | "weekly" | "monthly" | "credits" | "custom";

@@ -1,7 +1,7 @@
 import type { AbiResponse } from "./ocx-wasm-contract";
 import type { ParsedQuotaWindow, ParsedVendorQuota, VendorQuotaResponse, VendorQuotaVendor } from "./ocx-wasm-quota-contract";
 import {
-  FIVE_HOURS_MS, asRec, authEmpty, clampPct, finalizeQuota, hasRows, makeWindow, normPct,
+  FIVE_HOURS_MS, asRec, authEmpty, checkedPct, finalizeQuota, hasRows, makeWindow, normPct,
   normReset, normZero, okQuota, parseErr, pctToRatio, setWindow, termFail, toFin,
 } from "./ocx-wasm-quota-vendors";
 
@@ -41,10 +41,12 @@ function parseMinimax(body: Record<string, unknown>, nowMs: number): AbiResponse
   if (!gen) return parseErr("no_quota_windows", "upstream quota payload contained no readable quota windows");
   const cw: ParsedQuotaWindow[] = [];
   const fh = toFin(gen.current_interval_remaining_percent);
-  if (fh !== undefined) cw.push(makeWindow("Coding Plan 5-hour", 100 - fh, normReset(gen.end_time)));
+  const fhPct = fh !== undefined ? checkedPct(100 - fh) : undefined;
+  if (fhPct !== undefined) cw.push(makeWindow("Coding Plan 5-hour", fhPct, normReset(gen.end_time)));
   if (gen.current_weekly_status === 1) {
     const wk = toFin(gen.current_weekly_remaining_percent);
-    if (wk !== undefined) cw.push(makeWindow("Coding Plan weekly", 100 - wk, normReset(gen.weekly_end_time)));
+    const wkPct = wk !== undefined ? checkedPct(100 - wk) : undefined;
+    if (wkPct !== undefined) cw.push(makeWindow("Coding Plan weekly", wkPct, normReset(gen.weekly_end_time)));
   }
   return cw.length ? okQuota("minimax:token-plan-remains", { updatedAtMs: nowMs, customWindows: cw })
     : parseErr("no_quota_windows", "upstream quota payload contained no readable quota windows");
@@ -66,7 +68,8 @@ function parseBf16(body: Record<string, unknown>, nowMs: number): AbiResponse<Ve
   const cw = [makeWindow(`USD balance ($${avail.toFixed(2)})`, 0)];
   const conc = asRec(body.concurrency), u = toFin(conc?.in_use), l = toFin(conc?.limit);
   if (u !== undefined && Number.isSafeInteger(u) && u >= 0 && l !== undefined && Number.isSafeInteger(l) && l > 0) {
-    cw.push(makeWindow(`Concurrency (${u}/${l})`, (u / l) * 100));
+    const pct = checkedPct((u / l) * 100);
+    if (pct !== undefined) cw.push(makeWindow(`Concurrency (${u}/${l})`, pct));
   }
   return okQuota("bf16:account-me", { updatedAtMs: nowMs, customWindows: cw }, { displayOnly: true });
 }
@@ -76,7 +79,9 @@ function parseCommandCode(data: Record<string, unknown>, secondary: unknown, ter
   if (!cr && !lims) return parseErr("unrecognized_response", "upstream quota payload has an unrecognized schema");
   const cw = (v: unknown) => {
     const r = asRec(v), c = toFin(r?.cap), u = toFin(r?.used);
-    return r && c !== undefined && c > 0 && u !== undefined && u >= 0 ? [clampPct((u / c) * 100), qReset(r)] as const : null;
+    if (!r || c === undefined || c <= 0 || u === undefined || u < 0) return null;
+    const pct = checkedPct((u / c) * 100);
+    return pct !== undefined ? [pct, qReset(r)] as const : null;
   };
   const q: ParsedVendorQuota = { updatedAtMs: nowMs };
   const f = cw(lims?.fiveHour), w = cw(lims?.weekly);
@@ -87,9 +92,12 @@ function parseCommandCode(data: Record<string, unknown>, secondary: unknown, ter
   const used = toFin(sum?.totalCost) ?? toFin(sum?.totalMonthlyCredits);
   const pools = cr ? [cr.monthlyCredits, cr.purchasedCredits, cr.freeCredits].map(toFin).filter((x): x is number => x !== undefined) : [];
   if (cr && pStart && used !== undefined && used >= 0 && pools.length > 0) {
-    const rem = pools.reduce((a, b) => a + Math.max(0, b), 0), lim = used + rem, pct = clampPct(lim > 0 ? (used / lim) * 100 : 0);
-    const purch = toFin(cr.purchasedCredits) ?? 0, exp = purch <= 0 ? normReset(sub?.currentPeriodEnd) : undefined;
-    q.creditsUsd = { used, limit: normZero(lim), remaining: normZero(rem), percent: pct, utilizationRatio: pctToRatio(pct), ...(exp !== undefined ? { expiresAtMs: exp } : {}) };
+    const rem = pools.reduce((a, b) => a + Math.max(0, b), 0), lim = used + rem;
+    const pct = Number.isFinite(rem) && Number.isFinite(lim) ? checkedPct(lim > 0 ? (used / lim) * 100 : 0) : undefined;
+    if (pct !== undefined) {
+      const purch = toFin(cr.purchasedCredits) ?? 0, exp = purch <= 0 ? normReset(sub?.currentPeriodEnd) : undefined;
+      q.creditsUsd = { used, limit: normZero(lim), remaining: normZero(rem), percent: pct, utilizationRatio: pctToRatio(pct), ...(exp !== undefined ? { expiresAtMs: exp } : {}) };
+    }
   }
   return hasRows(q) ? okQuota("command-code:credits", q) : parseErr("no_quota_windows", "upstream quota payload contained no readable quota windows");
 }
@@ -98,7 +106,9 @@ function parseSynthetic(data: Record<string, unknown>, nowMs: number): AbiRespon
   const pAt = (k: string) => normPct(data[k]) ?? normPct((asRec(data.quota) ?? asRec(data.quotas))?.[k]);
   const sc = (lbl: string, v: unknown) => {
     const r = asRec(v), l = toFin(r?.limit), rq = toFin(r?.requests);
-    return r && l !== undefined && l > 0 && rq !== undefined && rq >= 0 ? makeWindow(lbl, Math.min(100, (100 * rq) / l), normReset(r.renewsAt)) : null;
+    if (!r || l === undefined || l <= 0 || rq === undefined || rq < 0) return null;
+    const pct = checkedPct((100 * rq) / l);
+    return pct !== undefined ? makeWindow(lbl, pct, normReset(r.renewsAt)) : null;
   };
   const q: ParsedVendorQuota = { updatedAtMs: nowMs };
   const fh = pAt("rollingFiveHourLimit"), wr = normPct(asRec(data.planWeeklyLimit)?.percentRemaining);
@@ -145,7 +155,12 @@ function parseVenice(data: Record<string, unknown>, nowMs: number): AbiResponse<
   const u = toFin(data.balance_usd) ?? toFin(bs?.USD) ?? toFin(bs?.usd);
   if (d === undefined && u === undefined) return parseErr("no_quota_windows", "upstream quota payload contained no readable quota windows");
   const eu = toFin(data.diem_epoch_used), ea = toFin(data.diem_epoch_allocated);
-  const dp = ea !== undefined && ea > 0 && eu !== undefined ? clampPct((eu / ea) * 100) : 0;
+  let dp = 0;
+  if (ea !== undefined && ea > 0 && eu !== undefined) {
+    const n = checkedPct((eu / ea) * 100);
+    if (n === undefined) return parseErr("no_quota_windows", "upstream quota payload contained no readable quota windows");
+    dp = n;
+  }
   const cw: ParsedQuotaWindow[] = [];
   if (d !== undefined) cw.push(makeWindow(`DIEM balance (${d.toFixed(2)})`, dp));
   if (u !== undefined) cw.push(makeWindow(`USD balance ($${u.toFixed(2)})`, 0));
@@ -156,38 +171,55 @@ function parseDeepinfra(data: Record<string, unknown>, nowMs: number): AbiRespon
   const sb = toFin(data.stripe_balance);
   if (sb === undefined) return parseErr("no_quota_windows", "upstream quota payload contained no readable quota windows");
   const sl = toFin(data.spending_limit), td = toFin(data.total_amount_due), avail = sb < 0 ? -sb : 0;
-  const cw = sl !== undefined && sl > 0
-    ? (() => {
-        const spent = td !== undefined && td > 0 ? td : Math.max(0, sl - avail);
-        return [makeWindow(`Billing cycle spend ($${spent.toFixed(2)} of $${sl.toFixed(2)})`, (spent / sl) * 100)];
-      })()
-    : [makeWindow(`Prepaid balance ($${avail.toFixed(2)})`, 0)];
-  return okQuota("deepinfra:billing-checklist", { updatedAtMs: nowMs, customWindows: cw });
+  if (sl !== undefined && sl > 0) {
+    const spent = td !== undefined && td > 0 ? td : Math.max(0, sl - avail);
+    const pct = Number.isFinite(spent) ? checkedPct((spent / sl) * 100) : undefined;
+    if (pct === undefined) return parseErr("no_quota_windows", "upstream quota payload contained no readable quota windows");
+    return okQuota("deepinfra:billing-checklist", { updatedAtMs: nowMs, customWindows: [makeWindow(`Billing cycle spend ($${spent.toFixed(2)} of $${sl.toFixed(2)})`, pct)] });
+  }
+  return okQuota("deepinfra:billing-checklist", { updatedAtMs: nowMs, customWindows: [makeWindow(`Prepaid balance ($${avail.toFixed(2)})`, 0)] });
 }
 
 function parseNeuralwatt(data: Record<string, unknown>, nowMs: number): AbiResponse<VendorQuotaResponse> {
   const q: ParsedVendorQuota = { updatedAtMs: nowMs };
   const sub = asRec(data.subscription), ku = toFin(sub?.kwh_used), ki = toFin(sub?.kwh_included);
-  if (ku !== undefined && ki !== undefined && ki > 0) setWindow(q, "fiveHour", (ku / ki) * 100, normReset(sub?.current_period_end));
+  if (ku !== undefined && ki !== undefined && ki > 0) {
+    const pct = checkedPct((ku / ki) * 100);
+    if (pct !== undefined) setWindow(q, "fiveHour", pct, normReset(sub?.current_period_end));
+  }
   const bal = asRec(data.balance), tc = toFin(bal?.total_credits_usd), rc = toFin(bal?.credits_remaining_usd);
-  if (tc !== undefined && tc > 0 && rc !== undefined) q.customWindows = [makeWindow("Prepaid credits", (Math.max(0, tc - rc) / tc) * 100)];
+  if (tc !== undefined && tc > 0 && rc !== undefined) {
+    const used = Math.max(0, tc - rc), pct = Number.isFinite(used) ? checkedPct((used / tc) * 100) : undefined;
+    if (pct !== undefined) q.customWindows = [makeWindow("Prepaid credits", pct)];
+  }
   return hasRows(q) ? okQuota("neuralwatt:quota", q) : parseErr("no_quota_windows", "upstream quota payload contained no readable quota windows");
 }
 
+function vercelUsd(v: unknown): number | undefined {
+  return typeof v === "string" && !/^[+-]?\d+(?:\.\d+)?$/.test(v.trim()) ? undefined : toFin(v);
+}
+
+function parseVercelPassWindow(pass: Record<string, unknown> | null) {
+  const pw = asRec(pass?.window), lim = vercelUsd(pw?.limit), u = vercelUsd(pw?.used);
+  const pwPct = pw && lim !== undefined && lim > 0 && u !== undefined ? checkedPct((u / lim) * 100) : undefined;
+  if (!pw || lim === undefined || pwPct === undefined) return null;
+  const pRst = normReset(pw.resets_at), pStart = normReset(pw.started_at);
+  const fh = (pw.started_at === null && pw.resets_at === null)
+    || (pRst !== undefined && pStart !== undefined && pRst - pStart === FIVE_HOURS_MS);
+  return { pct: pwPct, lim, rst: pRst, fh };
+}
+
 function parseVercelAiGateway(body: Record<string, unknown>, nowMs: number): AbiResponse<VendorQuotaResponse> {
-  const usd = (v: unknown) => (typeof v === "string" && !/^[+-]?\d+(?:\.\d+)?$/.test(v.trim()) ? undefined : toFin(v));
-  const bal = usd(body.balance);
+  const bal = vercelUsd(body.balance);
   if (body.token_pass === null && bal !== undefined && bal <= 0) return authEmpty();
   const q: ParsedVendorQuota = { updatedAtMs: nowMs };
-  const pass = asRec(body.token_pass), pw = asRec(pass?.window), lim = usd(pw?.limit), u = usd(pw?.used);
-  const pRst = normReset(pw?.resets_at), pStart = normReset(pw?.started_at);
-  const pwin = pw && lim !== undefined && lim > 0 && u !== undefined ? {
-    pct: clampPct((u / lim) * 100), lim, rst: pRst,
-    fh: (pw.started_at === null && pw.resets_at === null) || (pRst !== undefined && pStart !== undefined && pRst - pStart === FIVE_HOURS_MS),
-  } : null;
-  const gr = pass?.granted === undefined && pwin?.fh ? pwin.lim / 0.2 : usd(pass?.granted), rem = usd(pass?.remaining);
+  const pass = asRec(body.token_pass);
+  const pwin = parseVercelPassWindow(pass);
+  const rawGr = pass?.granted === undefined && pwin?.fh ? pwin.lim / 0.2 : vercelUsd(pass?.granted);
+  const gr = rawGr !== undefined && Number.isFinite(rawGr) ? rawGr : undefined;
+  const rem = vercelUsd(pass?.remaining);
   if (pass && rem !== undefined) {
-    const rst = normReset(pass.resets_at), mp = gr !== undefined && gr > 0 ? clampPct(((gr - rem) / gr) * 100) : undefined;
+    const rst = normReset(pass.resets_at), mp = gr !== undefined && gr > 0 ? checkedPct(((gr - rem) / gr) * 100) : undefined;
     if (mp !== undefined) setWindow(q, "monthly", mp, rst);
     else if (pass.window === null) q.unknownBudgetWindows = [{ label: `Monthly Token Pass ($${rem.toFixed(2)} left)`, ...(rst !== undefined ? { resetAtMs: rst } : {}) }];
   }
@@ -229,7 +261,10 @@ function parseA6api(data: Record<string, unknown>, secondary: unknown, nowMs: nu
   }
   const limU = toFin(data.hard_limit_usd), gr = toFin(tok.total_granted), us = toFin(tok.total_used), av = toFin(tok.total_available);
   if (limU === undefined || gr === undefined || us === undefined || av === undefined || limU <= 0 || gr <= 0 || us < 0 || av < 0 || Math.abs((us + av) - gr) > Math.abs(gr) * 1e-9) return termFail();
-  const ppu = limU / gr, uUsd = normZero(us * ppu), rUsd = normZero(Math.max(0, av * ppu)), pct = clampPct((uUsd / limU) * 100);
+  const ppu = limU / gr, uUsd = normZero(us * ppu), rUsd = normZero(Math.max(0, av * ppu));
+  if (!Number.isFinite(ppu) || !Number.isFinite(uUsd) || !Number.isFinite(rUsd)) return termFail();
+  const pct = checkedPct((uUsd / limU) * 100);
+  if (pct === undefined) return termFail();
   q.creditsUsd = { used: uUsd, limit: normZero(limU), remaining: rUsd, percent: pct, utilizationRatio: pctToRatio(pct), ...(exp !== undefined ? { expiresAtMs: exp } : {}) };
   q.customWindows = [makeWindow(`API credits ($${rUsd.toFixed(2)} of $${limU.toFixed(2)} remaining)`, pct)];
   return okQuota("a6api:billing", q);

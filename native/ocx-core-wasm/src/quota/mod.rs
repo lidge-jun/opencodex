@@ -11,6 +11,7 @@ pub mod cursor;
 pub mod pooled;
 pub mod vendors_balance;
 pub mod vendors_coding;
+pub mod vendors_gateway;
 pub mod vendors_oauth;
 pub mod vendors_sub;
 pub mod wire;
@@ -334,8 +335,6 @@ pub struct VendorQuotaResponse {
     pub family_enumeration: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inactive_session_percent: Option<f64>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub retire_monthly_fallback: bool,
 }
 
 impl VendorQuotaResponse {
@@ -353,7 +352,6 @@ impl VendorQuotaResponse {
             display_only: false,
             family_enumeration: None,
             inactive_session_percent: None,
-            retire_monthly_fallback: false,
         }
     }
 
@@ -367,7 +365,6 @@ impl VendorQuotaResponse {
             display_only: false,
             family_enumeration: None,
             inactive_session_percent: None,
-            retire_monthly_fallback: false,
         }
     }
 
@@ -381,7 +378,6 @@ impl VendorQuotaResponse {
             display_only: false,
             family_enumeration: None,
             inactive_session_percent: None,
-            retire_monthly_fallback: false,
         }
     }
 }
@@ -511,13 +507,13 @@ pub fn parse_vendor_quota(
             vendors_balance::parse_bf16_account_me(&req.payload, req.now_ms)
         }
         VendorQuotaVendor::VercelAiGatewayCredits => {
-            vendors_balance::parse_vercel_ai_gateway_credits(&req.payload, req.now_ms)
+            vendors_gateway::parse_vercel_ai_gateway_credits(&req.payload, req.now_ms)
         }
         VendorQuotaVendor::MistralBudget => {
-            vendors_balance::parse_mistral_budget(&req.payload, secondary, req.now_ms)
+            vendors_gateway::parse_mistral_budget(&req.payload, secondary, req.now_ms)
         }
         VendorQuotaVendor::A6apiBilling => {
-            vendors_balance::parse_a6api_billing(&req.payload, secondary, req.now_ms)
+            vendors_gateway::parse_a6api_billing(&req.payload, secondary, req.now_ms)
         }
     }
 }

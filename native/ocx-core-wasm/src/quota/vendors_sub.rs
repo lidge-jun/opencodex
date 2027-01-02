@@ -3,7 +3,7 @@
 use serde_json::{Map, Value};
 
 use crate::quota::wire::{
-    as_object, clamp_percent, format_afp_amount, js_round, norm_zero, normalize_percent,
+    as_object, checked_percent, format_afp_amount, js_round, norm_zero, normalize_percent,
     normalize_reset_at, percent_to_ratio, quota_reset_at, to_finite_number,
 };
 use crate::quota::{
@@ -36,13 +36,17 @@ pub fn parse_volcengine_afp(
         if used < 0.0 {
             return None;
         }
-        let pct = clamp_percent((used / limit) * 100.0);
+        let pct = checked_percent((used / limit) * 100.0)?;
+        let remaining = (limit - used).max(0.0);
+        if !remaining.is_finite() {
+            return None;
+        }
         let reset = win
             .get("ResetTime")
             .filter(|v| !v.is_null())
             .or_else(|| win.get("ResetTimestamp"))
             .and_then(normalize_reset_at);
-        Some((pct, reset, (limit - used).max(0.0), limit))
+        Some((pct, reset, remaining, limit))
     };
 
     if let Some((pct, reset, _, _)) = read_window("AFPFiveHour") {
@@ -145,13 +149,13 @@ fn ollama_usage_percent(val: Option<&Value>) -> Option<f64> {
     if usage < 0.0 {
         return None;
     }
-    Some(clamp_percent(js_round(usage * 10_000.0) / 100.0))
+    checked_percent(js_round(usage * 10_000.0) / 100.0)
 }
 
 fn ollama_used_percent(row: &Map<String, Value>) -> Option<f64> {
     if let Some(rem_val) = row.get("remaining_percent") {
         let rem = to_finite_number(rem_val)?;
-        return Some(clamp_percent(js_round((100.0 - rem) * 100.0) / 100.0));
+        return checked_percent(js_round((100.0 - rem) * 100.0) / 100.0);
     }
     ollama_usage_percent(row.get("usage"))
 }
@@ -191,22 +195,25 @@ pub fn parse_ollama_cloud_balance(
         && a > 0.0
     {
         let used = norm_zero((a - b).max(0.0));
-        let pct = clamp_percent(js_round((used / a) * 10_000.0) / 100.0);
-        let expires_at_ms = included
-            .get("period")
-            .and_then(as_object)
-            .and_then(|p| p.get("until"))
-            .and_then(normalize_reset_at);
-        quota.credits_usd = Some(ParsedCreditsUsd {
-            used,
-            limit: a,
-            remaining: b,
-            percent: pct,
-            utilization_ratio: percent_to_ratio(pct),
-            expires_at_ms,
-            unlimited: None,
-        });
-        count += 1;
+        if used.is_finite()
+            && let Some(pct) = checked_percent(js_round((used / a) * 10_000.0) / 100.0)
+        {
+            let expires_at_ms = included
+                .get("period")
+                .and_then(as_object)
+                .and_then(|p| p.get("until"))
+                .and_then(normalize_reset_at);
+            quota.credits_usd = Some(ParsedCreditsUsd {
+                used,
+                limit: a,
+                remaining: b,
+                percent: pct,
+                utilization_ratio: percent_to_ratio(pct),
+                expires_at_ms,
+                unlimited: None,
+            });
+            count += 1;
+        }
     }
 
     if count == 0 {
@@ -309,7 +316,9 @@ pub fn parse_zai_quota_limits(
             .or_else(|| {
                 let used = row.get("currentValue").and_then(to_finite_number)?;
                 let total = row.get("usage").and_then(to_finite_number)?;
-                (total > 0.0).then(|| clamp_percent((used / total) * 100.0))
+                (total > 0.0)
+                    .then(|| checked_percent((used / total) * 100.0))
+                    .flatten()
             });
         let Some(pct) = pct else {
             continue;
@@ -412,8 +421,10 @@ fn parse_kimi_row(
 ) -> Option<(f64, Option<u64>)> {
     let row = as_object(val?)?;
     let reset = quota_reset_at(row).or_else(|| reset_fallback.and_then(quota_reset_at));
-    if let Some(cp) = kimi_counter_percent(row) {
-        return Some((clamp_percent(cp), reset));
+    if let Some(cp) = kimi_counter_percent(row)
+        && let Some(pct) = checked_percent(cp)
+    {
+        return Some((pct, reset));
     }
     let ratio = row
         .get("used_ratio")
@@ -422,8 +433,9 @@ fn parse_kimi_row(
         .and_then(to_finite_number);
     if let Some(r) = ratio
         && (0.0..=1.0).contains(&r)
+        && let Some(pct) = checked_percent(r * 100.0)
     {
-        return Some((clamp_percent(r * 100.0), reset));
+        return Some((pct, reset));
     }
     let direct = ["utilization", "percent", "usedPercent", "used_percent"]
         .iter()
@@ -448,20 +460,24 @@ fn kimi_limit_label(item: &Map<String, Value>, detail: &Map<String, Value>) -> S
     .to_ascii_lowercase()
 }
 
+fn kimi_first_non_null<'a>(
+    win: &'a Map<String, Value>,
+    item: &'a Map<String, Value>,
+    detail: &'a Map<String, Value>,
+    key: &str,
+) -> Option<&'a Value> {
+    [win, item, detail]
+        .into_iter()
+        .find_map(|m| m.get(key).filter(|v| !v.is_null()))
+}
+
 fn kimi_is_5h(
     item: &Map<String, Value>,
     detail: &Map<String, Value>,
     win: &Map<String, Value>,
 ) -> bool {
-    let dur = win
-        .get("duration")
-        .or_else(|| item.get("duration"))
-        .or_else(|| detail.get("duration"))
-        .and_then(to_finite_number);
-    let unit = win
-        .get("timeUnit")
-        .or_else(|| item.get("timeUnit"))
-        .or_else(|| detail.get("timeUnit"))
+    let dur = kimi_first_non_null(win, item, detail, "duration").and_then(to_finite_number);
+    let unit = kimi_first_non_null(win, item, detail, "timeUnit")
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_ascii_uppercase();
@@ -470,7 +486,7 @@ fn kimi_is_5h(
     {
         return true;
     }
-    matches_number_unit_token(&kimi_limit_label(item, detail), "5", &["h", "hour"])
+    matches_number_unit_token(&kimi_limit_label(item, detail), "5", &["h", "hour"], true)
 }
 
 fn kimi_is_weekly(
@@ -478,15 +494,8 @@ fn kimi_is_weekly(
     detail: &Map<String, Value>,
     win: &Map<String, Value>,
 ) -> bool {
-    let dur = win
-        .get("duration")
-        .or_else(|| item.get("duration"))
-        .or_else(|| detail.get("duration"))
-        .and_then(to_finite_number);
-    let unit = win
-        .get("timeUnit")
-        .or_else(|| item.get("timeUnit"))
-        .or_else(|| detail.get("timeUnit"))
+    let dur = kimi_first_non_null(win, item, detail, "duration").and_then(to_finite_number);
+    let unit = kimi_first_non_null(win, item, detail, "timeUnit")
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_ascii_uppercase();
@@ -494,13 +503,21 @@ fn kimi_is_weekly(
         return true;
     }
     let label = kimi_limit_label(item, detail);
-    label.contains("weekly") || matches_number_unit_token(&label, "7", &["d", "day"])
+    label.contains("weekly") || matches_number_unit_token(&label, "7", &["d", "day"], false)
 }
 
-fn matches_number_unit_token(text: &str, digit: &str, suffixes: &[&str]) -> bool {
+fn matches_number_unit_token(
+    text: &str,
+    digit: &str,
+    suffixes: &[&str],
+    require_word_boundary: bool,
+) -> bool {
     let bytes = text.as_bytes();
     for (idx, _) in text.match_indices(digit) {
-        if idx > 0 && bytes[idx - 1].is_ascii_alphanumeric() {
+        if require_word_boundary
+            && idx > 0
+            && (bytes[idx - 1].is_ascii_alphanumeric() || bytes[idx - 1] == b'_')
+        {
             continue;
         }
         let rest = text[idx + digit.len()..].trim_start();

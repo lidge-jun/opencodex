@@ -13,7 +13,8 @@ multi-account pool selection, and a sans-IO circuit breaker.
   `serde` and `serde_json` only. The library target performs no filesystem,
   network, environment, randomness, or wall-clock I/O.
 - `native/ocx-core-wasm/src/quota/mod.rs` (with `agy.rs`, `wire.rs`, `cursor.rs`, `pooled.rs`,
-  `anthropic.rs`, `vendors_oauth.rs`, `vendors_sub.rs`, `vendors_coding.rs`, and `vendors_balance.rs`)
+  `anthropic.rs`, `vendors_oauth.rs`, `vendors_sub.rs`, `vendors_coding.rs`, `vendors_balance.rs`,
+  and `vendors_gateway.rs`)
   parses official `agy` usage JSON payloads with strict UTC ISO-8601 timestamps, finite-float
   clamping (`-0.0 -> 0.0`), and privacy-safe failure classification (`not_eligible`, `needs_login`,
   `error`), plus unified pure vendor quota response parsers (Cursor, Anthropic, Antigravity, xAI,

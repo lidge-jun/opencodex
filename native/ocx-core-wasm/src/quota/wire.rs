@@ -7,6 +7,7 @@ use crate::quota::agy::{MAX_SAFE_JS_INTEGER, normalize_fraction};
 
 /// Maximum valid JavaScript Date epoch millisecond (`8.64e15`).
 pub const MAX_JS_DATE_MS: f64 = 8_640_000_000_000_000.0;
+const MAX_JS_DATE_MS_I64: i64 = 8_640_000_000_000_000;
 
 /// Threshold separating Unix seconds (`<= 1e10`) from Unix milliseconds (`> 1e10`).
 const EPOCH_MS_THRESHOLD: f64 = 10_000_000_000.0;
@@ -121,12 +122,20 @@ pub(crate) fn is_plain_decimal(s: &str) -> bool {
     }
 }
 
+/// Validate a finite computed percentage and clamp into `[0.0, 100.0]`, returning `None` on NaN/Inf.
+pub(crate) fn checked_percent(value: f64) -> Option<f64> {
+    value.is_finite().then(|| clamp_percent(value))
+}
+
 /// Clamp a finite numeric value into `[0.0, 100.0]`, matching `normalizePercent`.
 pub fn normalize_percent(value: &Value) -> Option<f64> {
-    to_finite_number(value).map(clamp_percent)
+    to_finite_number(value).and_then(checked_percent)
 }
 
 pub(crate) fn clamp_percent(value: f64) -> f64 {
+    if !value.is_finite() {
+        return 0.0;
+    }
     norm_zero(value.clamp(0.0, 100.0))
 }
 
@@ -141,36 +150,81 @@ pub(crate) fn js_round(x: f64) -> f64 {
     norm_zero((x + 0.5).floor())
 }
 
-/// JavaScript `Number.prototype.toFixed(2)` rounding (half away from zero).
+/// Format a finite `f64` matching ECMA-262 `Number.prototype.toString()` for scientific range (`|x| >= 1e21`).
+pub(crate) fn format_js_scientific(x: f64) -> String {
+    let raw = format!("{x:e}");
+    let Some((mantissa, exp_str)) = raw.split_once('e') else {
+        return raw;
+    };
+    let Ok(exp) = exp_str.parse::<i32>() else {
+        return raw;
+    };
+    if exp >= 0 {
+        format!("{mantissa}e+{exp}")
+    } else {
+        format!("{mantissa}e{exp}")
+    }
+}
+
+/// Exact ECMA-262 `Number.prototype.toFixed(2)` formatting (half away from zero on exact binary64 value).
 pub(crate) fn format_js_fixed_2(x: f64) -> String {
     if !x.is_finite() {
         return "0.00".to_string();
     }
+    if x.abs() >= 1e21 {
+        return format_js_scientific(x);
+    }
     let negative = x < 0.0;
     let abs = x.abs();
-    let scaled = (abs * 100.0 + 0.5 + 1e-12).floor();
-    if scaled == 0.0 {
-        return "0.00".to_string();
-    }
-    let cents = scaled as u128;
-    let whole = cents / 100;
-    let frac = cents % 100;
-    if negative {
-        format!("-{whole}.{frac:02}")
+    let bits = abs.to_bits();
+    let exp_bits = ((bits >> 52) & 0x7ff) as i32;
+    let frac = bits & ((1u64 << 52) - 1);
+    let (m, e): (u64, i32) = if exp_bits == 0 {
+        (frac, -1074)
     } else {
-        format!("{whole}.{frac:02}")
+        ((1u64 << 52) | frac, exp_bits - 1075)
+    };
+    let cents: u128 = if m == 0 {
+        0
+    } else if e >= 0 {
+        (u128::from(m) * 100) << (e as u32)
+    } else {
+        let shift = (-e) as u32;
+        if shift >= 128 {
+            0
+        } else {
+            let num = u128::from(m) * 100;
+            let half = 1u128 << (shift - 1);
+            (num + half) >> shift
+        }
+    };
+    let whole = cents / 100;
+    let rem = cents % 100;
+    if negative {
+        format!("-{whole}.{rem:02}")
+    } else {
+        format!("{whole}.{rem:02}")
     }
 }
 
 /// Match `formatAfpAmount` in `src/providers/quota/volcengine.ts`.
 pub(crate) fn format_afp_amount(value: f64) -> String {
     let v = norm_zero(value);
-    if v.fract() == 0.0 && v.abs() <= MAX_SAFE_JS_INTEGER as f64 {
-        format!("{}", v as i64)
+    if !v.is_finite() {
+        return "0".to_string();
+    }
+    if v.abs() >= 1e21 {
+        return format_js_scientific(v);
+    }
+    if v.fract() == 0.0 {
+        return format!("{v:.0}");
+    }
+    let scaled = v * 100.0;
+    if scaled.is_finite() {
+        let rounded = js_round(scaled) / 100.0;
+        format!("{rounded}")
     } else {
-        let rounded = js_round(v * 100.0) / 100.0;
-        let text = format!("{rounded}");
-        text
+        format_js_scientific(v)
     }
 }
 
@@ -225,51 +279,70 @@ pub(crate) fn normalize_reset_at_str(raw: &str) -> Option<u64> {
     if is_plain_decimal(trimmed) {
         return trimmed.parse::<f64>().ok().and_then(epoch_millis);
     }
-    parse_iso_or_date_ms(trimmed)
-        .filter(|&ms| ms > 0 && (ms as f64) <= MAX_JS_DATE_MS)
+    parse_iso_timestamp_i64(trimmed)
+        .filter(|&ms| ms > 0 && ms <= MAX_JS_DATE_MS_I64)
         .and_then(|ms| u64::try_from(ms).ok())
 }
 
-/// Parse RFC3339, space-separated UTC/offset ISO timestamps, or `YYYY-MM-DD` date strings.
-pub(crate) fn parse_iso_or_date_ms(trimmed: &str) -> Option<i64> {
-    if let Some(ms) = parse_rfc3339_ms(trimmed) {
-        return Some(ms);
+fn has_leap_second_or_hour_24(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() >= 19 && b[16] == b':' && &b[17..19] == b"60" {
+        return true;
     }
-    if let Some(ms) = parse_compact_offset_or_space_iso(trimmed) {
-        return Some(ms);
+    if b.len() >= 13 && &b[11..13] == b"24" {
+        return true;
     }
-    if trimmed.len() == 10 && trimmed.as_bytes()[4] == b'-' && trimmed.as_bytes()[7] == b'-' {
-        let with_time = format!("{trimmed}T00:00:00Z");
-        return parse_rfc3339_ms(&with_time);
-    }
-    None
+    false
 }
 
-fn parse_compact_offset_or_space_iso(trimmed: &str) -> Option<i64> {
-    let bytes = trimmed.as_bytes();
-    if bytes.len() < 16 || bytes[4] != b'-' || bytes[7] != b'-' {
+/// Deterministic ISO-8601 / date-only parser returning signed epoch ms (no numeric-string coercion,
+/// no local-TZ ambiguity, rejects leap second `:60` and hour `24`, preserves epoch `<= 0`).
+pub(crate) fn parse_iso_timestamp_i64(raw: &str) -> Option<i64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || !trimmed.is_ascii() {
         return None;
     }
-    let mut normalized = trimmed.to_string();
-    if bytes[10] == b' ' {
-        normalized.replace_range(10..11, "T");
-    }
-    let nb = normalized.as_bytes();
-    // Normalize `+0000` / `-0800` compact timezone offsets to `+00:00` / `-08:00`.
-    if nb.len() >= 21 {
-        let tail_start = nb.len() - 5;
-        if matches!(nb[tail_start], b'+' | b'-')
-            && nb[tail_start + 1..].iter().all(|b| b.is_ascii_digit())
-        {
-            let colon_pos = nb.len() - 2;
-            normalized.insert(colon_pos, ':');
-        }
-    }
-    parse_rfc3339_ms(&normalized)
+    let ms =
+        if trimmed.len() == 10 && trimmed.as_bytes()[4] == b'-' && trimmed.as_bytes()[7] == b'-' {
+            let with_time = format!("{trimmed}T00:00:00Z");
+            parse_rfc3339_ms(&with_time)?
+        } else {
+            let mut normalized = trimmed.to_string();
+            let bytes = normalized.as_bytes();
+            if bytes.len() < 16 || bytes[4] != b'-' || bytes[7] != b'-' {
+                return None;
+            }
+            if bytes[10] == b' ' {
+                normalized.replace_range(10..11, "T");
+            }
+            let nb = normalized.as_bytes();
+            if nb.len() >= 21 {
+                let tail_start = nb.len() - 5;
+                if matches!(nb[tail_start], b'+' | b'-')
+                    && nb[tail_start + 1..].iter().all(|b| b.is_ascii_digit())
+                {
+                    let colon_pos = nb.len() - 2;
+                    normalized.insert(colon_pos, ':');
+                }
+            }
+            if has_leap_second_or_hour_24(&normalized) {
+                return None;
+            }
+            parse_rfc3339_ms(&normalized)?
+        };
+    (-MAX_JS_DATE_MS_I64..=MAX_JS_DATE_MS_I64)
+        .contains(&ms)
+        .then_some(ms)
 }
 
 pub(crate) fn format_iso_ms(ms: u64) -> String {
-    rfc3339_ms(ms as i64)
+    let text = rfc3339_ms(ms as i64);
+    if let Some(dash) = text.find('-')
+        && dash > 4
+    {
+        return format!("+{:0>6}{}", &text[..dash], &text[dash..]);
+    }
+    text
 }
 
 /// Exact parity with `Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, start.getUTCDate())`.
@@ -283,7 +356,7 @@ pub(crate) fn utc_add_one_month_midnight(ms: u64) -> Option<u64> {
     };
     let next_days = days_from_civil(next_year, next_month, 1) + (day - 1);
     let next_ms = next_days.checked_mul(86_400_000)?;
-    if next_ms <= 0 || (next_ms as f64) > MAX_JS_DATE_MS {
+    if next_ms <= 0 || next_ms > MAX_JS_DATE_MS_I64 {
         return None;
     }
     u64::try_from(next_ms).ok()

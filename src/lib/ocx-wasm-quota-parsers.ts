@@ -10,8 +10,8 @@ import {
   type WasmQuotaPoolSource, type WasmQuotaPoolUnit, type WasmQuotaPoolWindowKind,
 } from "./ocx-wasm-quota-contract";
 import {
-  asRec, clampPct, dispatchSimpleOrCoreVendor, hasRows, makeWindow, normPct, normReset, normZero,
-  okQuota, parseErr, pctToRatio, setWindow, toFin, usedPercentFromFrac,
+  asRec, checkedPct, dispatchSimpleOrCoreVendor, hasRows, makeWindow, normPct, normReset, normZero,
+  okQuota, parseErr, parseIsoTimestampMs, pctToRatio, setWindow, toFin, usedPercentFromFrac,
 } from "./ocx-wasm-quota-vendors";
 
 const CODEX_CAPACITY_MAX_QUOTA_AGE_MS = 30 * 60 * 1000;
@@ -135,7 +135,8 @@ function parseAnthropicFallback(payload: unknown, nowMs: number, includeExtra: b
     if (!ex.is_enabled) { if (includeExtra) q.claudeExtraUsage = "disabled"; }
     else {
       const rep = normPct(ex.utilization), u = toFin(ex.used_credits), l = toFin(ex.monthly_limit);
-      const mp = u !== undefined && l !== undefined && l > 0 ? clampPct(Math.min(100, Math.max(rep ?? 0, (u / l) * 100))) : rep;
+      const ratio = u !== undefined && l !== undefined && l > 0 ? (u / l) * 100 : undefined;
+      const mp = ratio !== undefined && Number.isFinite(ratio) ? checkedPct(Math.min(100, Math.max(rep ?? 0, ratio))) : rep;
       if (includeExtra) q.claudeExtraUsage = l === 0 || mp === 100 ? "exhausted" : "enabled";
       if (represented.size === 0 && mp !== undefined) setWindow(q, "monthly", mp);
     }
@@ -157,7 +158,7 @@ function recordAgSummaryBucket(
   map: Map<string, ParsedQuotaWindow>,
   b: Record<string, unknown>,
   gf: "argon" | "gem" | "cla" | undefined,
-  gd: string,
+  groupDisplayName: string | undefined,
   knownOnly: boolean,
 ): void {
   const p = agPct(b);
@@ -172,7 +173,7 @@ function recordAgSummaryBucket(
   if (f === "argon") { const l = is5 ? "Argon" : isW ? "Argon (Weekly)" : ""; if (l && !map.has(l)) map.set(l, { ...makeWindow(l, p, r), modelId: "gemini-4-argon" }); }
   else if (f === "gem") { const l = is5 ? "Gem" : isW ? "Gem (Weekly)" : ""; if (l && !map.has(l)) map.set(l, makeWindow(l, p, r)); }
   else if (f === "cla") { const l = is5 ? "Cla" : isW ? "Cla (Weekly)" : ""; if (l && !map.has(l)) map.set(l, makeWindow(l, p, r)); }
-  else if (!knownOnly) { const base = gd || "Other", l = isW ? `${base} (Weekly)` : base; if (!map.has(l)) map.set(l, makeWindow(l, p, r)); }
+  else if (!knownOnly) { const base = groupDisplayName ?? "Other", l = isW ? `${base} (Weekly)` : base; if (!map.has(l)) map.set(l, makeWindow(l, p, r)); }
 }
 
 function parseAntigravitySummary(payload: unknown, nowMs: number, knownOnly: boolean): AbiResponse<VendorQuotaResponse> {
@@ -183,12 +184,13 @@ function parseAntigravitySummary(payload: unknown, nowMs: number, knownOnly: boo
   for (const rg of body.groups) {
     const g = asRec(rg);
     if (!g) continue;
-    const gd = typeof g.displayName === "string" ? g.displayName : "";
+    const rawGd = typeof g.displayName === "string" ? g.displayName : undefined;
+    const gd = rawGd ?? "";
     const gn = `${gd} ${typeof g.description === "string" ? g.description : ""}`.toLowerCase();
     const gf = isArgon(gd) ? "argon" : gn.includes("gemini") ? "gem" : gn.includes("claude") || gn.includes("3p") || gn.includes("gpt") ? "cla" : undefined;
     for (const rb of Array.isArray(g.buckets) ? g.buckets : []) {
       const b = asRec(rb);
-      if (b) recordAgSummaryBucket(map, b, gf, gd, knownOnly);
+      if (b) recordAgSummaryBucket(map, b, gf, rawGd, knownOnly);
     }
   }
   const pref = ["Gem", "Gem (Weekly)", "Cla", "Cla (Weekly)", "Argon", "Argon (Weekly)"];
@@ -252,12 +254,12 @@ function readKimiRow(val: unknown, fb?: Record<string, unknown>): [number, numbe
   if (lim !== undefined && lim > 0) {
     if ((u !== undefined && u >= lim) || (rem !== undefined && rem <= 0)) return [100, rst];
     if (!((u !== undefined && u < 0) || (rem !== undefined && rem > lim))) {
-      if (u !== undefined) return [clampPct((u / lim) * 100), rst];
-      if (rem !== undefined) return [clampPct(Math.min(((lim - rem) / lim) * 100, 99.999)), rst];
+      if (u !== undefined) { const p = checkedPct((u / lim) * 100); if (p !== undefined) return [p, rst]; }
+      if (rem !== undefined) { const p = checkedPct(Math.min(((lim - rem) / lim) * 100, 99.999)); if (p !== undefined) return [p, rst]; }
     }
   }
   const rat = toFin(r.used_ratio ?? r.usedRatio);
-  if (rat !== undefined && rat >= 0 && rat <= 1) return [clampPct(rat * 100), rst];
+  if (rat !== undefined && rat >= 0 && rat <= 1) { const p = checkedPct(rat * 100); if (p !== undefined) return [p, rst]; }
   const dir = normPct(r.utilization ?? r.percent ?? r.usedPercent ?? r.used_percent);
   return dir === undefined ? null : [dir, rst];
 }
@@ -375,13 +377,12 @@ type CurWin = { raw: WasmPooledWindowInput; obsMs: number; rstMs?: number };
 type LiveAcc = { weight: number; windows: CurWin[] };
 
 function averagePooled(live: LiveAcc[]): WasmPooledWindowOutput[] {
-  const groups = new Map<string, { first: WasmPooledWindowInput; tw: number; cw: number; obs: number; rst?: number; ws: Set<number | undefined>; u: Set<WasmQuotaPoolUnit | undefined> }>();
+  const groups = new Map<string, { first: WasmPooledWindowInput; entries: Array<[number, number]>; obs: number; rst?: number; ws: Set<number | undefined>; u: Set<WasmQuotaPoolUnit | undefined> }>();
   for (const acc of live) {
     for (const w of acc.windows) {
-      if (w.raw.usedPercent === undefined) continue;
-      const g = groups.get(w.raw.id) ?? { first: w.raw, tw: 0, cw: 0, obs: Infinity, ws: new Set(), u: new Set() };
-      g.tw += acc.weight;
-      g.cw += acc.weight * w.raw.usedPercent;
+      if (w.raw.usedPercent === undefined || !Number.isFinite(w.raw.usedPercent)) continue;
+      const g = groups.get(w.raw.id) ?? { first: w.raw, entries: [], obs: Infinity, ws: new Set(), u: new Set() };
+      g.entries.push([acc.weight, w.raw.usedPercent]);
       g.obs = Math.min(g.obs, w.obsMs);
       if (w.rstMs !== undefined) g.rst = Math.min(g.rst ?? w.rstMs, w.rstMs);
       g.ws.add(w.raw.windowSeconds !== undefined ? normZero(w.raw.windowSeconds) : undefined);
@@ -389,11 +390,17 @@ function averagePooled(live: LiveAcc[]): WasmPooledWindowOutput[] {
       groups.set(w.raw.id, g);
     }
   }
-  return [...groups].map(([id, g]) => {
-    const avg = clampPct(Math.min(100, g.cw / g.tw));
+  const out: WasmPooledWindowOutput[] = [];
+  for (const [id, g] of groups) {
+    const maxW = g.entries.reduce((m, [w]) => Math.max(m, w), 0);
+    if (!Number.isFinite(maxW) || maxW <= 0 || g.obs < 0) continue;
+    let tw = 0, cw = 0;
+    for (const [w, pct] of g.entries) { const sw = w / maxW; tw += sw; cw += sw * pct; }
+    const avg = checkedPct(Math.min(100, cw / tw));
+    if (avg === undefined) continue;
     const unit = g.u.size === 1 ? g.u.values().next().value : undefined;
     const ws = g.ws.size === 1 ? g.ws.values().next().value : undefined;
-    return {
+    out.push({
       id, kind: g.first.kind, label: g.first.label, usedPercent: avg, utilizationRatio: pctToRatio(avg),
       ...(unit !== undefined ? { unit } : {}),
       ...(g.rst !== undefined ? { resetsAt: new Date(g.rst).toISOString(), resetAtMs: g.rst } : {}),
@@ -401,8 +408,9 @@ function averagePooled(live: LiveAcc[]): WasmPooledWindowOutput[] {
       ...(g.first.scopeModel !== undefined ? { scopeModel: g.first.scopeModel } : {}),
       source: "estimated", observedAt: new Date(g.obs).toISOString(), observedAtMs: g.obs,
       exhausted: live.every(a => a.windows.some(w => w.raw.id === id && w.raw.exhausted === true)),
-    };
-  });
+    });
+  }
+  return out;
 }
 
 function pooledAvailability(live: LiveAcc[], scope: string | undefined, label: string): WasmPooledWindowOutput | null {
@@ -414,6 +422,7 @@ function pooledAvailability(live: LiveAcc[], scope: string | undefined, label: s
     for (const b of blocks) { obs = Math.min(obs, b.obsMs); ar = Math.max(ar, b.rstMs ?? Infinity); }
     rec = Math.min(rec, ar);
   }
+  if (!Number.isFinite(obs) || obs < 0) return null;
   return {
     id: scope === undefined ? "availability" : `availability:${scope}`, kind: "custom", label,
     ...(Number.isFinite(rec) ? { resetsAt: new Date(rec).toISOString(), resetAtMs: rec } : {}),
@@ -430,11 +439,11 @@ export function dispatchNormalizePooledQuotaFallback(rawPayload: unknown): AbiRe
   const live: LiveAcc[] = accounts.filter(a => a.eligible && Number.isFinite(a.weight) && a.weight > 0).map(a => ({
     weight: a.weight,
     windows: a.windows.flatMap<CurWin>(w => {
-      const obsMs = normReset(w.observedAt);
-      if (obsMs === undefined || (nowMs >= obsMs && nowMs - obsMs > CODEX_CAPACITY_MAX_QUOTA_AGE_MS)) return [];
-      const rstMs = w.resetsAt === undefined ? undefined : normReset(w.resetsAt);
-      if (rstMs !== undefined && rstMs <= nowMs) return [];
-      return [{ raw: w, obsMs, ...(rstMs !== undefined ? { rstMs } : {}) }];
+      const obsMs = parseIsoTimestampMs(w.observedAt);
+      if (obsMs === undefined || nowMs - obsMs > CODEX_CAPACITY_MAX_QUOTA_AGE_MS) return [];
+      const parsedRst = w.resetsAt === undefined ? undefined : parseIsoTimestampMs(w.resetsAt);
+      if (parsedRst !== undefined && parsedRst <= nowMs) return [];
+      return [{ raw: w, obsMs, ...(parsedRst !== undefined && parsedRst > 0 ? { rstMs: parsedRst } : {}) }];
     }),
   }));
   if (live.length === 0) return okEnvelope({ windows: [] });

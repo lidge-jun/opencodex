@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::quota::agy::MAX_SAFE_JS_INTEGER;
 use crate::quota::wire::{
-    clamp_percent, format_iso_ms, norm_zero, normalize_reset_at_str, percent_to_ratio,
+    checked_percent, format_iso_ms, norm_zero, parse_iso_timestamp_i64, percent_to_ratio,
 };
 
 /// 30-minute freshness window shared with `CODEX_CAPACITY_MAX_QUOTA_AGE_MS`.
@@ -137,7 +137,7 @@ impl std::error::Error for PooledQuotaError {}
 
 struct CurrentWindow<'a> {
     raw: &'a PooledWindowInput,
-    observed_ms: u64,
+    observed_ms: i64,
     reset_ms: Option<u64>,
 }
 
@@ -148,9 +148,8 @@ struct LiveAccount<'a> {
 
 struct Group<'a> {
     first: &'a PooledWindowInput,
-    total_weight: f64,
-    consumed_weight: f64,
-    oldest_observed_ms: u64,
+    entries: Vec<(f64, f64)>,
+    oldest_observed_ms: i64,
     earliest_reset_ms: Option<u64>,
     window_seconds: Vec<Option<u64>>,
     units: BTreeSet<Option<u8>>,
@@ -165,25 +164,22 @@ fn unit_tag(unit: Option<QuotaPoolUnit>) -> Option<u8> {
     })
 }
 
-fn parse_window_time(value: Option<&str>) -> Option<u64> {
-    normalize_reset_at_str(value?)
-}
-
 fn is_current(window: &PooledWindowInput, now_ms: u64) -> Option<CurrentWindow<'_>> {
-    let observed_ms = parse_window_time(Some(window.observed_at.as_str()))?;
-    if now_ms.saturating_sub(observed_ms) > CODEX_CAPACITY_MAX_QUOTA_AGE_MS && now_ms >= observed_ms
-    {
+    let observed_ms = parse_iso_timestamp_i64(window.observed_at.as_str())?;
+    let now_i64 = now_ms as i64;
+    if now_i64 - observed_ms > CODEX_CAPACITY_MAX_QUOTA_AGE_MS as i64 {
         return None;
     }
     let reset_ms = match window.resets_at.as_deref() {
         Some(raw) => {
-            let parsed = parse_window_time(Some(raw));
-            if let Some(r) = parsed
-                && r <= now_ms
-            {
-                return None;
+            if let Some(parsed) = parse_iso_timestamp_i64(raw) {
+                if parsed <= now_i64 {
+                    return None;
+                }
+                u64::try_from(parsed).ok()
+            } else {
+                None
             }
-            parsed
         }
         None => None,
     };
@@ -216,16 +212,14 @@ fn averaged(live: &[LiveAccount<'_>]) -> Vec<PooledWindowOutput> {
                 order.push(win.raw.id.clone());
                 Group {
                     first: win.raw,
-                    total_weight: 0.0,
-                    consumed_weight: 0.0,
-                    oldest_observed_ms: u64::MAX,
+                    entries: Vec::new(),
+                    oldest_observed_ms: i64::MAX,
                     earliest_reset_ms: None,
                     window_seconds: Vec::new(),
                     units: BTreeSet::new(),
                 }
             });
-            entry.total_weight += account.weight;
-            entry.consumed_weight += account.weight * used_pct;
+            entry.entries.push((account.weight, used_pct));
             entry.oldest_observed_ms = entry.oldest_observed_ms.min(win.observed_ms);
             if let Some(reset) = win.reset_ms {
                 entry.earliest_reset_ms = Some(
@@ -248,7 +242,23 @@ fn averaged(live: &[LiveAccount<'_>]) -> Vec<PooledWindowOutput> {
         .into_iter()
         .filter_map(|id| {
             let group = groups.remove(&id)?;
-            let avg = clamp_percent((group.consumed_weight / group.total_weight).min(100.0));
+            let max_w = group
+                .entries
+                .iter()
+                .map(|(w, _)| *w)
+                .fold(0.0_f64, f64::max);
+            if !max_w.is_finite() || max_w <= 0.0 {
+                return None;
+            }
+            let mut total_w = 0.0;
+            let mut consumed_w = 0.0;
+            for &(w, pct) in &group.entries {
+                let sw = w / max_w;
+                total_w += sw;
+                consumed_w += sw * pct;
+            }
+            let avg = checked_percent((consumed_w / total_w).min(100.0))?;
+            let obs_u64 = u64::try_from(group.oldest_observed_ms).ok()?;
             let unit = if group.units.len() == 1 {
                 group.first.unit
             } else {
@@ -273,8 +283,8 @@ fn averaged(live: &[LiveAccount<'_>]) -> Vec<PooledWindowOutput> {
                 window_seconds,
                 scope_model: group.first.scope_model.clone(),
                 source: QuotaPoolSource::Estimated,
-                observed_at: format_iso_ms(group.oldest_observed_ms),
-                observed_at_ms: group.oldest_observed_ms,
+                observed_at: format_iso_ms(obs_u64),
+                observed_at_ms: obs_u64,
                 exhausted: Some(exhausted),
             })
         })
@@ -286,9 +296,8 @@ fn availability(
     scope: Option<&str>,
     label: String,
 ) -> Option<PooledWindowOutput> {
-    let mut oldest_observed_ms = u64::MAX;
+    let mut oldest_observed_ms = i64::MAX;
     let mut recovery_ms: Option<u64> = None;
-    let mut all_accounts_have_known_recovery = false;
 
     for account in live {
         let blocks: Vec<&CurrentWindow<'_>> = account
@@ -311,16 +320,11 @@ fn availability(
             };
         }
         if let Some(acc_rec) = account_recovery {
-            all_accounts_have_known_recovery = true;
             recovery_ms = Some(recovery_ms.map_or(acc_rec, |prev| prev.min(acc_rec)));
         }
     }
 
-    let final_reset = if all_accounts_have_known_recovery {
-        recovery_ms
-    } else {
-        None
-    };
+    let obs_u64 = u64::try_from(oldest_observed_ms).ok()?;
     Some(PooledWindowOutput {
         id: match scope {
             None => "availability".to_string(),
@@ -331,13 +335,13 @@ fn availability(
         used_percent: None,
         utilization_ratio: None,
         unit: None,
-        resets_at: final_reset.map(format_iso_ms),
-        reset_at_ms: final_reset,
+        resets_at: recovery_ms.map(format_iso_ms),
+        reset_at_ms: recovery_ms,
         window_seconds: None,
         scope_model: scope.map(str::to_string),
         source: QuotaPoolSource::Estimated,
-        observed_at: format_iso_ms(oldest_observed_ms),
-        observed_at_ms: oldest_observed_ms,
+        observed_at: format_iso_ms(obs_u64),
+        observed_at_ms: obs_u64,
         exhausted: Some(true),
     })
 }

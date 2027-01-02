@@ -71,7 +71,9 @@ export function parsedVendorQuotaToProviderQuota(parsed: ParsedVendorQuota): Pro
   };
 }
 
-/** Opt-in WASM-backed vendor quota parser. Returns `undefined` when WASM brain is off. */
+const DOMAIN_PARSE_ERROR_CODES = new Set(["malformed_response", "unrecognized_response", "no_quota_windows"]);
+
+/** Opt-in WASM-backed vendor quota parser. Returns `undefined` when WASM brain is off or hits an ABI fault. */
 export function parseVendorQuotaWithBrain(
   request: VendorQuotaRequest,
   env: NodeJS.ProcessEnv = process.env,
@@ -80,8 +82,10 @@ export function parseVendorQuotaWithBrain(
   if (!Number.isSafeInteger(request.nowMs) || request.nowMs < 0) return undefined;
   try {
     const res = getOcxCoreBrain(env).parseVendorQuota(request);
-    if (!res.ok || !res.data) return null;
-    return res.data;
+    if (!res.ok) {
+      return res.error && DOMAIN_PARSE_ERROR_CODES.has(res.error.code) ? null : undefined;
+    }
+    return res.data ?? undefined;
   } catch {
     return undefined;
   }
