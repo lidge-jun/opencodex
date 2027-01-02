@@ -25,6 +25,7 @@ import {
   decodeEvaluateTurnRequest, decodeSseChunksFallback, evaluateTurnSequenceImpl, inspectBodyReplayVetoFallback,
 } from "./ocx-wasm-protocol";
 import { dispatchCalculateUsageCostFallback, dispatchSumProviderCostsFallback } from "./ocx-wasm-cost";
+import { dispatchCatalogOpFallback } from "./ocx-wasm-catalog";
 
 export {
   MAX_SAFE_JS_INTEGER, OCX_CORE_ABI_VERSION, createDefaultCircuitConfig, createDefaultCircuitSnapshot, type AbiResponse,
@@ -136,8 +137,10 @@ function dispatchCoreOp(op: string, payload: unknown): AbiResponse<unknown> {
       return dispatchCalculateUsageCostFallback(payload);
     case "sum_provider_costs":
       return dispatchSumProviderCostsFallback(payload);
-    default:
-      return errEnvelope("unknown_op", "unsupported ABI operation");
+    default: {
+      const catalogResult = dispatchCatalogOpFallback(op, payload);
+      return catalogResult ?? errEnvelope("unknown_op", "unsupported ABI operation");
+    }
   }
 }
 
@@ -367,6 +370,13 @@ function buildBridge(backend: OcxCoreBackend, rawDispatch: (rawJson: string) => 
     evaluateTurn: request => callOp("protocol_evaluate_turn", request),
     calculateUsageCost: request => callOp("calculate_usage_cost", request),
     sumProviderCosts: request => callOp("sum_provider_costs", request),
+    catalogDeriveEntry: request => callOp("catalog_derive_entry", request),
+    catalogBuildEntries: request => callOp("catalog_build_entries", request),
+    catalogMergeEntries: request => callOp("catalog_merge_entries", request),
+    catalogResolveEffort: request => callOp("catalog_resolve_effort", request),
+    catalogFilterVisibility: request => callOp("catalog_filter_visibility", request),
+    catalogOrderPriority: request => callOp("catalog_order_priority", request),
+    catalogNativeMetadata: request => callOp("catalog_native_metadata", request),
   };
 }
 
