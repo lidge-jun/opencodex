@@ -29,10 +29,14 @@ pub use hash::{
     credential_generation, credential_grant, credential_identity, is_credential_grant,
     new_account_id, refresh_grant_fingerprint, used_token_digest,
 };
-pub use lock::{BundleLock, DEFAULT_LOCK_TIMEOUT, acquire_bundle_lock, try_acquire_bundle_lock};
+pub use lock::{
+    BundleLock, DEFAULT_LOCK_TIMEOUT, DEFAULT_STORE_LOCK_TIMEOUT, StoreLock, acquire_bundle_lock,
+    acquire_store_lock, try_acquire_bundle_lock,
+};
 pub use ownership::{
-    CREDENTIAL_ENGINE_FILENAME, EngineKind, OwnershipClaim, OwnershipProof,
-    initialize_or_claim_ownership, read_current_owner, verify_shared_ownership,
+    CREDENTIAL_ENGINE_FILENAME, EngineKind, HeldOwnershipGuard, OwnershipClaim, OwnershipProof,
+    hold_shared_ownership, initialize_or_claim_ownership, read_current_owner,
+    verify_shared_ownership,
 };
 pub use protocol::{
     BundleLocked, CleanupStep, CommitReadyStep, CommitStatus, CommitSummary, DiskVerified,

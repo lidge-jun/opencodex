@@ -7,42 +7,63 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
+const SQLITE_SIDECAR_SUFFIXES: &[&str] = &["-journal", "-wal", "-shm"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathPresence {
+    Absent,
+    RegularFile,
+}
+
 pub fn ensure_private_dir(dir: &Path) -> Result<(), CredentialError> {
-    if let Ok(meta) = fs::symlink_metadata(dir) {
-        if meta.file_type().is_symlink() {
+    match fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(CredentialError::Io(format!(
+                    "refusing symlink directory: {}",
+                    dir.display()
+                )));
+            }
+            if !meta.is_dir() {
+                return Err(CredentialError::Io(format!(
+                    "path is not a directory: {}",
+                    dir.display()
+                )));
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(dir).map_err(|create_err| {
+                CredentialError::Io(format!("create_dir_all {}: {create_err}", dir.display()))
+            })?;
+        }
+        Err(err) => {
             return Err(CredentialError::Io(format!(
-                "refusing symlink directory: {}",
+                "lstat dir {}: {err}",
                 dir.display()
             )));
         }
-        if !meta.is_dir() {
-            return Err(CredentialError::Io(format!(
-                "path is not a directory: {}",
-                dir.display()
-            )));
-        }
-    } else {
-        fs::create_dir_all(dir).map_err(|err| {
-            CredentialError::Io(format!("create_dir_all {}: {err}", dir.display()))
-        })?;
     }
     #[cfg(unix)]
     {
-        let perms = fs::Permissions::from_mode(0o700);
-        fs::set_permissions(dir, perms)
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
             .map_err(|err| CredentialError::Io(format!("chmod 0700 {}: {err}", dir.display())))?;
     }
     Ok(())
 }
 
-pub fn assert_not_symlink(path: &Path) -> Result<(), CredentialError> {
+/// Inspects `path` via `lstat` without following symlinks. Only `NotFound` is treated as absent.
+pub fn inspect_private_file(path: &Path) -> Result<PathPresence, CredentialError> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => Err(CredentialError::Io(format!(
             "refusing symlink path: {}",
             path.display()
         ))),
-        Ok(_) => Ok(()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Ok(meta) if !meta.file_type().is_file() => Err(CredentialError::Io(format!(
+            "refusing non-regular file path: {}",
+            path.display()
+        ))),
+        Ok(_) => Ok(PathPresence::RegularFile),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(PathPresence::Absent),
         Err(err) => Err(CredentialError::Io(format!(
             "lstat {}: {err}",
             path.display()
@@ -50,19 +71,43 @@ pub fn assert_not_symlink(path: &Path) -> Result<(), CredentialError> {
     }
 }
 
+pub fn assert_not_symlink(path: &Path) -> Result<(), CredentialError> {
+    let _ = inspect_private_file(path)?;
+    Ok(())
+}
+
+pub fn assert_private_sqlite_path(path: &Path) -> Result<PathPresence, CredentialError> {
+    let presence = inspect_private_file(path)?;
+    let raw = path.as_os_str();
+    for suffix in SQLITE_SIDECAR_SUFFIXES {
+        let mut sidecar = raw.to_os_string();
+        sidecar.push(suffix);
+        let _ = inspect_private_file(Path::new(&sidecar))?;
+    }
+    Ok(presence)
+}
+
 pub fn harden_file_0600(path: &Path) -> Result<(), CredentialError> {
-    assert_not_symlink(path)?;
-    #[cfg(unix)]
-    {
-        if path.exists() {
+    if inspect_private_file(path)? == PathPresence::RegularFile {
+        #[cfg(unix)]
+        {
             fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|err| {
                 CredentialError::Io(format!("chmod 0600 {}: {err}", path.display()))
             })?;
         }
     }
+    Ok(())
+}
+
+pub fn harden_open_file_0600(file: &File, path: &Path) -> Result<(), CredentialError> {
+    #[cfg(unix)]
+    {
+        file.set_permissions(fs::Permissions::from_mode(0o600))
+            .map_err(|err| CredentialError::Io(format!("fchmod 0600 {}: {err}", path.display())))?;
+    }
     #[cfg(not(unix))]
     {
-        let _ = path;
+        let _ = (file, path);
     }
     Ok(())
 }
@@ -100,7 +145,7 @@ pub fn open_private_rw_file(path: &Path) -> Result<File, CredentialError> {
     let file = opts
         .open(path)
         .map_err(|err| CredentialError::Io(format!("open {}: {err}", path.display())))?;
-    harden_file_0600(path)?;
+    harden_open_file_0600(&file, path)?;
     Ok(file)
 }
 
@@ -130,6 +175,7 @@ pub fn atomic_write_0600_durable(path: &Path, bytes: &[u8]) -> Result<(), Creden
         .map_err(|err| CredentialError::Io(format!("create temp {}: {err}", tmp_path.display())))?;
 
     let write_res = (|| -> Result<(), CredentialError> {
+        harden_open_file_0600(&tmp, &tmp_path)?;
         tmp.write_all(bytes).map_err(|err| {
             CredentialError::Io(format!("write temp {}: {err}", tmp_path.display()))
         })?;
@@ -143,17 +189,6 @@ pub fn atomic_write_0600_durable(path: &Path, bytes: &[u8]) -> Result<(), Creden
     if let Err(err) = write_res {
         let _ = fs::remove_file(&tmp_path);
         return Err(err);
-    }
-
-    #[cfg(unix)]
-    {
-        if let Err(err) = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600)) {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(CredentialError::Io(format!(
-                "chmod 0600 temp {}: {err}",
-                tmp_path.display()
-            )));
-        }
     }
 
     if let Err(err) = fs::rename(&tmp_path, path) {

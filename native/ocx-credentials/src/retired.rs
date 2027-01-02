@@ -1,5 +1,7 @@
 use crate::error::CredentialError;
-use crate::fs_atomic::{assert_not_symlink, ensure_private_dir, harden_file_0600, sync_parent_dir};
+use crate::fs_atomic::{
+    PathPresence, assert_private_sqlite_path, ensure_private_dir, harden_file_0600, sync_parent_dir,
+};
 use crate::hash::is_credential_grant;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::collections::HashSet;
@@ -27,8 +29,7 @@ fn with_retired_db<T>(
 ) -> Result<T, CredentialError> {
     ensure_private_dir(home)?;
     let path = retired_list_path(home);
-    assert_not_symlink(&path)?;
-    let created = !path.exists();
+    let created = assert_private_sqlite_path(&path)? == PathPresence::Absent;
     let conn = Connection::open_with_flags(
         &path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
@@ -124,7 +125,7 @@ pub fn is_grant_retired(home: &Path, grant: &str) -> Result<bool, CredentialErro
             "invalid credential grant".to_owned(),
         ));
     }
-    if !retired_list_path(home).exists() {
+    if assert_private_sqlite_path(&retired_list_path(home))? == PathPresence::Absent {
         return Ok(false);
     }
     with_retired_db(home, |conn| Ok(lookup_successor(conn, grant)?.is_some()))
@@ -136,7 +137,7 @@ pub fn grant_successor(home: &Path, grant: &str) -> Result<Option<String>, Crede
             "invalid credential grant".to_owned(),
         ));
     }
-    if !retired_list_path(home).exists() {
+    if assert_private_sqlite_path(&retired_list_path(home))? == PathPresence::Absent {
         return Ok(None);
     }
     with_retired_db(home, |conn| {

@@ -26,6 +26,18 @@ pub struct ProviderPolicy {
     pub issuer: String,
     pub omitted_refresh: OmittedRefreshBehavior,
     pub rate_limited: RateLimitedBehavior,
+    pub refused_statuses: &'static [u16],
+    pub terminal_codes: &'static [&'static str],
+}
+
+impl ProviderPolicy {
+    pub fn is_terminal_code(&self, code: &str) -> bool {
+        is_terminal_oauth_code(code) || self.terminal_codes.contains(&code)
+    }
+
+    pub fn is_refused_status(&self, status: u16) -> bool {
+        self.refused_statuses.contains(&status)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +86,8 @@ fn rotating(issuer: &str) -> ProviderPolicy {
         issuer: issuer.to_owned(),
         omitted_refresh: OmittedRefreshBehavior::Reusable,
         rate_limited: RateLimitedBehavior::Refused,
+        refused_statuses: &[],
+        terminal_codes: &[],
     }
 }
 
@@ -83,6 +97,8 @@ fn durable(id: &str) -> ProviderPolicy {
         issuer: format!("provider:{id}"),
         omitted_refresh: OmittedRefreshBehavior::Reusable,
         rate_limited: RateLimitedBehavior::Refused,
+        refused_statuses: &[],
+        terminal_codes: &[],
     }
 }
 
@@ -95,9 +111,18 @@ pub fn provider_policy(provider: &str) -> ProviderPolicy {
             issuer: "https://portal.nousresearch.com".to_owned(),
             omitted_refresh: OmittedRefreshBehavior::Rejected,
             rate_limited: RateLimitedBehavior::Uncertain,
+            refused_statuses: &[],
+            terminal_codes: &[],
         },
         "xai" | "grok-legacy-oauth" => rotating(XAI_ISSUER),
-        "kiro" => rotating("https://auth.desktop.kiro.dev"),
+        "kiro" => ProviderPolicy {
+            class: ProviderClass::NeverReplay,
+            issuer: "https://auth.desktop.kiro.dev".to_owned(),
+            omitted_refresh: OmittedRefreshBehavior::Reusable,
+            rate_limited: RateLimitedBehavior::Refused,
+            refused_statuses: &[400],
+            terminal_codes: &["bad_credentials"],
+        },
         "kimi" => rotating("https://auth.kimi.com"),
         "cursor" => rotating("https://api2.cursor.sh"),
         "google-antigravity" => rotating("https://oauth2.googleapis.com"),

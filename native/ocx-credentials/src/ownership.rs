@@ -1,5 +1,7 @@
 use crate::error::CredentialError;
-use crate::fs_atomic::{assert_not_symlink, ensure_private_dir, harden_file_0600, sync_parent_dir};
+use crate::fs_atomic::{
+    PathPresence, assert_private_sqlite_path, ensure_private_dir, harden_file_0600, sync_parent_dir,
+};
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -73,6 +75,35 @@ impl OwnershipProof {
     }
 }
 
+/// Keeps SQLite shared read locks held on `credential-engine.sqlite` (and `config-mutation.sqlite`
+/// when `expected_writer_epoch` is set) across an atomic store rename so no engine takeover can
+/// commit concurrently.
+#[derive(Debug)]
+pub struct HeldOwnershipGuard {
+    proof: OwnershipProof,
+    engine_conn: Option<Connection>,
+    fence_conn: Option<Connection>,
+}
+
+impl HeldOwnershipGuard {
+    pub fn proof(&self) -> &OwnershipProof {
+        &self.proof
+    }
+}
+
+impl Drop for HeldOwnershipGuard {
+    fn drop(&mut self) {
+        if let Some(conn) = self.fence_conn.take() {
+            let _ = conn.execute_batch("ROLLBACK");
+            drop(conn);
+        }
+        if let Some(conn) = self.engine_conn.take() {
+            let _ = conn.execute_batch("ROLLBACK");
+            drop(conn);
+        }
+    }
+}
+
 pub fn credential_engine_path(home: &Path) -> PathBuf {
     home.join(CREDENTIAL_ENGINE_FILENAME)
 }
@@ -118,8 +149,7 @@ pub fn initialize_or_claim_ownership(
     }
     ensure_private_dir(home)?;
     let path = credential_engine_path(home);
-    assert_not_symlink(&path)?;
-    let existed = path.exists();
+    let existed = assert_private_sqlite_path(&path)? == PathPresence::RegularFile;
     let conn = Connection::open_with_flags(
         &path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
@@ -141,8 +171,30 @@ pub fn initialize_or_claim_ownership(
     .map_err(|err| CredentialError::Sqlite(format!("init {CREDENTIAL_ENGINE_FILENAME}: {err}")))?;
 
     let generation_i64 = i64::try_from(generation).map_err(|_| {
+        let _ = conn.execute_batch("ROLLBACK");
         CredentialError::InvalidInput("ownership generation overflows i64".to_owned())
     })?;
+
+    let existing_gen: Option<i64> = conn
+        .query_row(
+            "SELECT generation FROM engine_ownership WHERE singleton = 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|err| {
+            let _ = conn.execute_batch("ROLLBACK");
+            CredentialError::Sqlite(format!("read current generation: {err}"))
+        })?;
+    if let Some(prev) = existing_gen
+        && generation_i64 < prev
+    {
+        let _ = conn.execute_batch("ROLLBACK");
+        return Err(CredentialError::InvalidInput(format!(
+            "ownership generation must not regress ({generation_i64} < {prev})"
+        )));
+    }
+
     conn.execute(
         "INSERT INTO engine_ownership (singleton, engine, generation, updated_at) \
          VALUES (1, ?1, ?2, ?3) \
@@ -167,10 +219,9 @@ pub fn initialize_or_claim_ownership(
 
 pub fn read_current_owner(home: &Path) -> Result<Option<OwnershipClaim>, CredentialError> {
     let path = credential_engine_path(home);
-    if !path.exists() {
+    if assert_private_sqlite_path(&path)? == PathPresence::Absent {
         return Ok(None);
     }
-    assert_not_symlink(&path)?;
     let conn =
         Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|err| {
             CredentialError::Sqlite(format!("open {CREDENTIAL_ENGINE_FILENAME}: {err}"))
@@ -189,7 +240,10 @@ pub fn read_current_owner(home: &Path) -> Result<Option<OwnershipClaim>, Credent
             |row| row.get(0),
         )
         .optional()
-        .map_err(|err| CredentialError::Sqlite(format!("inspect ownership table: {err}")))?;
+        .map_err(|err| {
+            let _ = conn.execute_batch("ROLLBACK");
+            CredentialError::Sqlite(format!("inspect ownership table: {err}"))
+        })?;
 
     if has_table.is_none() {
         let _ = conn.execute_batch("ROLLBACK");
@@ -203,7 +257,10 @@ pub fn read_current_owner(home: &Path) -> Result<Option<OwnershipClaim>, Credent
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
-        .map_err(|err| CredentialError::Sqlite(format!("query ownership row: {err}")))?;
+        .map_err(|err| {
+            let _ = conn.execute_batch("ROLLBACK");
+            CredentialError::Sqlite(format!("query ownership row: {err}"))
+        })?;
     let _ = conn.execute_batch("ROLLBACK");
 
     match row {
@@ -219,20 +276,31 @@ pub fn read_current_owner(home: &Path) -> Result<Option<OwnershipClaim>, Credent
     }
 }
 
-pub fn verify_shared_ownership(
+pub fn hold_shared_ownership(
     home: &Path,
     expected: &OwnershipClaim,
-) -> Result<OwnershipProof, CredentialError> {
+) -> Result<HeldOwnershipGuard, CredentialError> {
     let path = credential_engine_path(home);
-    if !path.exists() {
-        return Err(read_only_err(
-            expected,
-            None,
-            None,
-            "credential-engine.sqlite does not exist",
-        ));
+    match assert_private_sqlite_path(&path) {
+        Ok(PathPresence::Absent) => {
+            return Err(read_only_err(
+                expected,
+                None,
+                None,
+                "credential-engine.sqlite does not exist",
+            ));
+        }
+        Ok(PathPresence::RegularFile) => {}
+        Err(err) => {
+            return Err(read_only_err(
+                expected,
+                None,
+                None,
+                format!("unsafe ownership database path: {err}"),
+            ));
+        }
     }
-    assert_not_symlink(&path)?;
+
     let conn =
         Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|err| {
             read_only_err(
@@ -258,14 +326,14 @@ pub fn verify_shared_ownership(
         ));
     }
 
-    let table_exists = conn
+    let has_table = match conn
         .query_row(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'engine_ownership'",
             [],
             |row| row.get::<_, i64>(0),
         )
-        .optional();
-    let has_table = match table_exists {
+        .optional()
+    {
         Ok(found) => found.is_some(),
         Err(err) => {
             let _ = conn.execute_batch("ROLLBACK");
@@ -299,11 +367,11 @@ pub fn verify_shared_ownership(
             |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
         )
         .optional();
-    let _ = conn.execute_batch("ROLLBACK");
 
     let (actual_engine, actual_gen_i64) = match row {
         Ok(Some(pair)) => pair,
         Ok(None) => {
+            let _ = conn.execute_batch("ROLLBACK");
             return Err(read_only_err(
                 expected,
                 None,
@@ -312,17 +380,23 @@ pub fn verify_shared_ownership(
             ));
         }
         Err(err) => {
+            let _ = conn.execute_batch("ROLLBACK");
             return Err(read_only_err(
                 expected,
                 None,
                 None,
-                format!("failed to query ownership row: {err}"),
+                if is_sqlite_busy(&err) {
+                    "ownership lease database is busy".to_owned()
+                } else {
+                    format!("failed to query ownership row: {err}")
+                },
             ));
         }
     };
 
     let actual_generation = u64::try_from(actual_gen_i64).ok();
     if actual_engine != expected.engine || actual_generation != Some(expected.generation) {
+        let _ = conn.execute_batch("ROLLBACK");
         return Err(read_only_err(
             expected,
             Some(actual_engine),
@@ -331,26 +405,54 @@ pub fn verify_shared_ownership(
         ));
     }
 
-    if let Some(expected_epoch) = expected.expected_writer_epoch {
-        verify_writer_epoch_fence(home, expected, expected_epoch)?;
-    }
+    let fence_conn = match expected.expected_writer_epoch {
+        Some(expected_epoch) => match hold_writer_epoch_fence(home, expected, expected_epoch) {
+            Ok(conn_opt) => conn_opt,
+            Err(err) => {
+                let _ = conn.execute_batch("ROLLBACK");
+                return Err(err);
+            }
+        },
+        None => None,
+    };
 
-    Ok(OwnershipProof {
-        engine: expected.engine.clone(),
-        generation: expected.generation,
+    Ok(HeldOwnershipGuard {
+        proof: OwnershipProof {
+            engine: expected.engine.clone(),
+            generation: expected.generation,
+        },
+        engine_conn: Some(conn),
+        fence_conn,
     })
 }
 
-fn verify_writer_epoch_fence(
+pub fn verify_shared_ownership(
+    home: &Path,
+    expected: &OwnershipClaim,
+) -> Result<OwnershipProof, CredentialError> {
+    let guard = hold_shared_ownership(home, expected)?;
+    Ok(guard.proof().clone())
+}
+
+fn hold_writer_epoch_fence(
     home: &Path,
     expected: &OwnershipClaim,
     expected_epoch: u64,
-) -> Result<(), CredentialError> {
+) -> Result<Option<Connection>, CredentialError> {
     let fence_path = home.join(FENCE_DATABASE_FILENAME);
-    if !fence_path.exists() {
-        return Ok(());
+    match assert_private_sqlite_path(&fence_path) {
+        Ok(PathPresence::Absent) => return Ok(None),
+        Ok(PathPresence::RegularFile) => {}
+        Err(err) => {
+            return Err(read_only_err(
+                expected,
+                Some(expected.engine.clone()),
+                Some(expected.generation),
+                format!("writer epoch fence path invalid: {err}"),
+            ));
+        }
     }
-    assert_not_symlink(&fence_path)?;
+
     let conn = Connection::open_with_flags(&fence_path, OpenFlags::SQLITE_OPEN_READ_WRITE)
         .map_err(|err| {
             read_only_err(
@@ -367,22 +469,42 @@ fn verify_writer_epoch_fence(
             expected,
             Some(expected.engine.clone()),
             Some(expected.generation),
-            format!("writer epoch fence busy: {err}"),
+            if is_sqlite_busy(&err) {
+                "writer epoch fence is busy".to_owned()
+            } else {
+                format!("writer epoch fence begin failed: {err}")
+            },
         ));
     }
-    let has_table = conn
+
+    let has_table = match conn
         .query_row(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'home_writer_epoch'",
             [],
             |row| row.get::<_, i64>(0),
         )
         .optional()
-        .unwrap_or(None)
-        .is_some();
+    {
+        Ok(found) => found.is_some(),
+        Err(err) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(read_only_err(
+                expected,
+                Some(expected.engine.clone()),
+                Some(expected.generation),
+                if is_sqlite_busy(&err) {
+                    "writer epoch fence is busy".to_owned()
+                } else {
+                    format!("writer epoch fence unreadable: {err}")
+                },
+            ));
+        }
+    };
+
     if !has_table {
-        let _ = conn.execute_batch("ROLLBACK");
-        return Ok(());
+        return Ok(Some(conn));
     }
+
     let published: Option<i64> = conn
         .query_row(
             "SELECT value FROM home_writer_epoch WHERE singleton = 1",
@@ -396,13 +518,17 @@ fn verify_writer_epoch_fence(
                 expected,
                 Some(expected.engine.clone()),
                 Some(expected.generation),
-                format!("writer epoch query failed: {err}"),
+                if is_sqlite_busy(&err) {
+                    "writer epoch fence is busy".to_owned()
+                } else {
+                    format!("writer epoch query failed: {err}")
+                },
             )
         })?;
-    let _ = conn.execute_batch("ROLLBACK");
     if let Some(value) = published
         && u64::try_from(value).is_ok_and(|published_u64| published_u64 > expected_epoch)
     {
+        let _ = conn.execute_batch("ROLLBACK");
         return Err(read_only_err(
             expected,
             Some(expected.engine.clone()),
@@ -410,5 +536,5 @@ fn verify_writer_epoch_fence(
             format!("writer epoch superseded ({value} > {expected_epoch})"),
         ));
     }
-    Ok(())
+    Ok(Some(conn))
 }

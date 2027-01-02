@@ -1,6 +1,10 @@
 use crate::error::CredentialError;
-use crate::fs_atomic::{assert_not_symlink, atomic_write_0600_durable, harden_file_0600};
-use crate::hash::refresh_grant_fingerprint;
+use crate::fs_atomic::{
+    PathPresence, atomic_write_0600_durable, harden_file_0600, inspect_private_file,
+};
+use crate::hash::{credential_grant, refresh_grant_fingerprint};
+use crate::lock::{DEFAULT_STORE_LOCK_TIMEOUT, acquire_store_lock};
+use crate::ownership::{OwnershipClaim, hold_shared_ownership};
 use crate::redaction::REDACTED_LITERAL;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -207,13 +211,21 @@ fn parse_codex_record(id: &str, value: &Value) -> Option<CodexAccountRecord> {
 
 pub fn read_codex_accounts(home: &Path) -> Result<CodexStoreSnapshot, CredentialError> {
     let path = codex_accounts_path(home);
-    if !path.exists() {
-        return Ok(CodexStoreSnapshot {
-            raw: Map::new(),
-            records: BTreeMap::new(),
-        });
+    match inspect_private_file(&path) {
+        Ok(PathPresence::Absent) => {
+            return Ok(CodexStoreSnapshot {
+                raw: Map::new(),
+                records: BTreeMap::new(),
+            });
+        }
+        Ok(PathPresence::RegularFile) => {}
+        Err(err) => {
+            return Err(CredentialError::StoreUnreadable {
+                path: path.display().to_string(),
+                message: err.to_string(),
+            });
+        }
     }
-    assert_not_symlink(&path)?;
     let _ = harden_file_0600(&path);
     let raw_bytes = fs::read(&path).map_err(|err| CredentialError::StoreUnreadable {
         path: path.display().to_string(),
@@ -265,16 +277,21 @@ pub fn write_codex_accounts_atomic(
 pub struct CodexCasUpdate<'a> {
     pub account_id: &'a str,
     pub expected_generation: u64,
+    /// Optional `(issuer, base_grant)` allowing safe CAS retry if metadata generation moved
+    /// while this account still holds the base refresh token.
+    pub expected_base_grant: Option<(&'a str, &'a str)>,
     pub new_access_token: &'a str,
     pub new_refresh_token: &'a str,
     pub new_expires_at: i64,
     pub needs_login: bool,
+    pub ownership: Option<&'a OwnershipClaim>,
 }
 
 pub fn cas_update_codex_account(
     home: &Path,
     update: &CodexCasUpdate<'_>,
 ) -> Result<CodexCasOutcome, CredentialError> {
+    let _store_lock = acquire_store_lock(home, "codex", DEFAULT_STORE_LOCK_TIMEOUT)?;
     let mut snapshot = read_codex_accounts(home)?;
     let Some(entry_val) = snapshot.raw.get_mut(update.account_id) else {
         return Ok(CodexCasOutcome::AccountMissing);
@@ -295,19 +312,27 @@ pub fn cas_update_codex_account(
     let already_applied = parsed.generation == update.expected_generation.saturating_add(1)
         && current_cred.refresh_token == update.new_refresh_token
         && current_cred.access_token == update.new_access_token
-        && current_cred.expires_at == update.new_expires_at;
+        && current_cred.expires_at == update.new_expires_at
+        && (!update.needs_login || parsed.needs_reauth);
     if already_applied {
         return Ok(CodexCasOutcome::AlreadyApplied {
             generation: parsed.generation,
         });
     }
-    if parsed.generation != update.expected_generation {
+    let holds_base = update.expected_base_grant.is_some_and(|(issuer, base)| {
+        !current_cred.refresh_token.is_empty()
+            && credential_grant(issuer, &current_cred.refresh_token)
+                .ok()
+                .as_deref()
+                == Some(base)
+    });
+    if parsed.generation != update.expected_generation && !holds_base {
         return Ok(CodexCasOutcome::GenerationMismatch {
             current_generation: parsed.generation,
         });
     }
 
-    let new_generation = update.expected_generation.checked_add(1).ok_or_else(|| {
+    let new_generation = parsed.generation.checked_add(1).ok_or_else(|| {
         CredentialError::InvalidInput("codex account generation overflow".to_owned())
     })?;
     let new_fingerprint = refresh_grant_fingerprint(update.new_refresh_token);
@@ -375,6 +400,10 @@ pub fn cas_update_codex_account(
         }
     }
 
+    let _ownership_guard = match update.ownership {
+        Some(claim) => Some(hold_shared_ownership(home, claim)?),
+        None => None,
+    };
     write_codex_accounts_atomic(home, &snapshot.raw)?;
     Ok(CodexCasOutcome::Applied { new_generation })
 }
@@ -384,7 +413,9 @@ pub fn mark_codex_account_needs_reauth(
     account_id: &str,
     expected_generation: u64,
     reason: &str,
+    ownership: Option<&OwnershipClaim>,
 ) -> Result<bool, CredentialError> {
+    let _store_lock = acquire_store_lock(home, "codex", DEFAULT_STORE_LOCK_TIMEOUT)?;
     let mut snapshot = read_codex_accounts(home)?;
     let Some(entry_val) = snapshot.raw.get_mut(account_id) else {
         return Ok(false);
@@ -397,6 +428,22 @@ pub fn mark_codex_account_needs_reauth(
         || parsed.generation != expected_generation
     {
         return Ok(false);
+    }
+    let Some(entry_obj) = entry_val.as_object_mut() else {
+        return Ok(false);
+    };
+    if entry_obj.get("credential").is_none() {
+        let legacy_cred = entry_obj.clone();
+        let mut wrapped = Map::new();
+        wrapped.insert("credential".to_owned(), Value::Object(legacy_cred));
+        wrapped.insert("generation".to_owned(), Value::from(parsed.generation));
+        if let Some(fp) = parsed.refresh_grant_fingerprint.as_ref() {
+            wrapped.insert(
+                "refreshGrantFingerprint".to_owned(),
+                Value::String(fp.clone()),
+            );
+        }
+        *entry_val = Value::Object(wrapped);
     }
     let Some(entry_obj) = entry_val.as_object_mut() else {
         return Ok(false);
@@ -416,6 +463,10 @@ pub fn mark_codex_account_needs_reauth(
             Value::String(fp),
         );
     }
+    let _ownership_guard = match ownership {
+        Some(claim) => Some(hold_shared_ownership(home, claim)?),
+        None => None,
+    };
     write_codex_accounts_atomic(home, &snapshot.raw)?;
     Ok(true)
 }

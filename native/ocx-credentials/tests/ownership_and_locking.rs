@@ -1,13 +1,19 @@
 #![forbid(unsafe_code)]
 
+use ocx_credentials::auth_store::{read_auth_store, write_auth_store_atomic};
+use ocx_credentials::codex_store::{read_codex_accounts, write_codex_accounts_atomic};
 use ocx_credentials::lock::credential_bundle_lock_path;
 use ocx_credentials::ownership::credential_engine_path;
 use ocx_credentials::{
-    CredentialError, OwnershipClaim, RefreshProtocol, RefreshTarget, acquire_bundle_lock,
+    CommitStatus, CredentialError, OwnershipClaim, RecoveryStepOutcome, RefreshProtocol,
+    RefreshTarget, ReloadOutcome, SendOnceOutcome, TokenExchangeOutput, acquire_bundle_lock,
     credential_grant, initialize_or_claim_ownership, provider_policy, read_current_owner,
-    try_acquire_bundle_lock, verify_shared_ownership,
+    recover_all_wal_records, try_acquire_bundle_lock, verify_shared_ownership,
 };
 use rusqlite::{Connection, OpenFlags};
+use serde_json::{Map, json};
+use std::sync::{Arc, Barrier};
+use std::thread;
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -97,6 +103,218 @@ fn step_1_respects_writer_epoch_fence_superseded() {
 
     let fresh = OwnershipClaim::new("rust", 3).with_writer_epoch(10);
     verify_shared_ownership(home, &fresh).expect("matching epoch succeeds");
+
+    // Holding an exclusive write lock on config-mutation.sqlite MUST fail closed with ReadOnly 503.
+    let writer = Connection::open(home.join("config-mutation.sqlite")).expect("open writer");
+    writer
+        .execute_batch("BEGIN EXCLUSIVE;")
+        .expect("begin exclusive");
+    let busy_err = verify_shared_ownership(home, &fresh)
+        .expect_err("busy writer-epoch fence must fail closed, never open");
+    assert!(busy_err.is_read_only());
+    assert_eq!(busy_err.http_status(), Some(503));
+    writer.execute_batch("ROLLBACK;").expect("rollback");
+
+    // Ownership generation must never regress.
+    let reg_err = initialize_or_claim_ownership(home, "ts", 2)
+        .expect_err("generation regression must be rejected");
+    assert!(matches!(reg_err, CredentialError::InvalidInput(_)));
+
+    // recover_all_wal_records without valid ownership must return ReadOnly 503.
+    let rec_err = recover_all_wal_records(home, &OwnershipClaim::new("ts", 3))
+        .expect_err("non-owner recovery must be refused");
+    assert!(rec_err.is_read_only());
+    assert_eq!(rec_err.http_status(), Some(503));
+}
+
+#[test]
+fn concurrent_refreshes_on_two_accounts_never_clobber_each_other() {
+    let tmp = TempDir::new().expect("tempdir");
+    let home = tmp.path().to_path_buf();
+    initialize_or_claim_ownership(&home, "rust", 1).expect("claim");
+
+    let mut auth_root = Map::new();
+    auth_root.insert(
+        "kimi".to_owned(),
+        json!({
+            "activeAccountId": "acc-a",
+            "accounts": [
+                {
+                    "id": "acc-a",
+                    "loginId": "la",
+                    "credential": { "refresh": "rt-a-1", "access": "at-a-1", "expires": 1000 }
+                },
+                {
+                    "id": "acc-b",
+                    "loginId": "lb",
+                    "credential": { "refresh": "rt-b-1", "access": "at-b-1", "expires": 1000 }
+                }
+            ]
+        }),
+    );
+    write_auth_store_atomic(&home, &auth_root).expect("seed auth");
+
+    let mut codex_root = Map::new();
+    codex_root.insert(
+        "pool-a".to_owned(),
+        json!({
+            "generation": 1,
+            "credential": {
+                "accessToken": "cat-a-1",
+                "refreshToken": "crt-a-1",
+                "expiresAt": 1000,
+                "chatgptAccountId": "org-a"
+            }
+        }),
+    );
+    codex_root.insert(
+        "pool-b".to_owned(),
+        json!({
+            "generation": 1,
+            "credential": {
+                "accessToken": "cat-b-1",
+                "refreshToken": "crt-b-1",
+                "expiresAt": 1000,
+                "chatgptAccountId": "org-b"
+            }
+        }),
+    );
+    write_codex_accounts_atomic(&home, &codex_root).expect("seed codex");
+
+    let barrier = Arc::new(Barrier::new(4));
+    let mut handles = Vec::new();
+    for (acc, old_rt, new_rt, new_at) in [
+        ("acc-a", "rt-a-1", "rt-a-2", "at-a-2"),
+        ("acc-b", "rt-b-1", "rt-b-2", "at-b-2"),
+    ] {
+        let h = home.clone();
+        let b = Arc::clone(&barrier);
+        handles.push(thread::spawn(move || {
+            let proto = RefreshProtocol::new(&h, OwnershipClaim::new("rust", 1));
+            let RecoveryStepOutcome::Clean(c) = proto
+                .check_ownership(RefreshTarget::auth("kimi", acc, old_rt))
+                .unwrap()
+                .acquire_lock()
+                .unwrap()
+                .recover_wal()
+                .unwrap()
+            else {
+                panic!("clean");
+            };
+            let ReloadOutcome::Ready(r) = c.reload_from_disk().unwrap() else {
+                panic!("ready");
+            };
+            let p = r.persist_dispatched_wal().unwrap();
+            let SendOnceOutcome::Rotated(rot) = p
+                .send_once(|_| {
+                    Ok(TokenExchangeOutput {
+                        refresh_token: Some(new_rt.to_owned()),
+                        access_token: new_at.to_owned(),
+                        expires_at: 2000,
+                        partial: false,
+                        unverified: None,
+                        needs_login: None,
+                        extra: None,
+                    })
+                })
+                .unwrap()
+            else {
+                panic!("rotated");
+            };
+            let commit_ready = rot.persist_rotated_wal().unwrap();
+            b.wait();
+            let summary = commit_ready.commit_cas().unwrap().finish();
+            assert_eq!(summary.status, CommitStatus::Committed);
+        }));
+    }
+    for (acc, old_rt, new_rt, new_at) in [
+        ("pool-a", "crt-a-1", "crt-a-2", "cat-a-2"),
+        ("pool-b", "crt-b-1", "crt-b-2", "cat-b-2"),
+    ] {
+        let h = home.clone();
+        let b = Arc::clone(&barrier);
+        handles.push(thread::spawn(move || {
+            let proto = RefreshProtocol::new(&h, OwnershipClaim::new("rust", 1));
+            let RecoveryStepOutcome::Clean(c) = proto
+                .check_ownership(RefreshTarget::codex(acc, old_rt))
+                .unwrap()
+                .acquire_lock()
+                .unwrap()
+                .recover_wal()
+                .unwrap()
+            else {
+                panic!("clean");
+            };
+            let ReloadOutcome::Ready(r) = c.reload_from_disk().unwrap() else {
+                panic!("ready");
+            };
+            let p = r.persist_dispatched_wal().unwrap();
+            let SendOnceOutcome::Rotated(rot) = p
+                .send_once(|_| {
+                    Ok(TokenExchangeOutput {
+                        refresh_token: Some(new_rt.to_owned()),
+                        access_token: new_at.to_owned(),
+                        expires_at: 2000,
+                        partial: false,
+                        unverified: None,
+                        needs_login: None,
+                        extra: None,
+                    })
+                })
+                .unwrap()
+            else {
+                panic!("rotated");
+            };
+            let commit_ready = rot.persist_rotated_wal().unwrap();
+            b.wait();
+            let summary = commit_ready.commit_cas().unwrap().finish();
+            assert_eq!(summary.status, CommitStatus::Committed);
+        }));
+    }
+
+    for handle in handles {
+        handle.join().expect("worker joined");
+    }
+
+    let auth_after = read_auth_store(&home).unwrap();
+    assert_eq!(
+        auth_after
+            .find_account("kimi", "acc-a")
+            .unwrap()
+            .credential
+            .refresh,
+        "rt-a-2"
+    );
+    assert_eq!(
+        auth_after
+            .find_account("kimi", "acc-b")
+            .unwrap()
+            .credential
+            .refresh,
+        "rt-b-2"
+    );
+
+    let codex_after = read_codex_accounts(&home).unwrap();
+    assert_eq!(
+        codex_after
+            .live_record("pool-a")
+            .unwrap()
+            .credential
+            .as_ref()
+            .unwrap()
+            .refresh_token,
+        "crt-a-2"
+    );
+    assert_eq!(
+        codex_after
+            .live_record("pool-b")
+            .unwrap()
+            .credential
+            .as_ref()
+            .unwrap()
+            .refresh_token,
+        "crt-b-2"
+    );
 }
 
 #[test]

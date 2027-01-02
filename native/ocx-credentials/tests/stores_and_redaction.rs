@@ -119,10 +119,19 @@ fn secret_redaction_strips_all_tokens_and_debug_never_leaks() {
 
     assert!(is_forbidden_secret_key("accessToken"));
     assert!(is_forbidden_secret_key("refreshToken"));
+    assert!(is_forbidden_secret_key("IDToken"));
+    assert!(is_forbidden_secret_key("apiKey"));
+    assert!(is_forbidden_secret_key("headers"));
+    assert!(is_forbidden_secret_key("password"));
+    assert!(is_forbidden_secret_key("bearer"));
     assert!(is_forbidden_secret_key("clientSecret"));
     assert!(is_forbidden_secret_key("device_auth_id"));
     assert!(!is_forbidden_secret_key("chatgptAccountId"));
     assert!(!is_forbidden_secret_key("generation"));
+
+    let target = ocx_credentials::RefreshTarget::auth("kimi", "acc-1", "rt-must-never-leak-dbg");
+    assert!(!format!("{target:?}").contains("rt-must-never-leak-dbg"));
+    assert!(format!("{target:?}").contains("[REDACTED]"));
 }
 
 #[test]
@@ -162,12 +171,15 @@ fn cas_rejects_stale_generation_and_preserves_unknown_fields_for_both_stores() {
             account_id: "a1",
             expected_login_id: Some("login-1"),
             expected_generation: "0000000000000000000000000000000000000000000000000000000000000000",
+            expected_base_grant: None,
             new_refresh: "rt-2",
             new_access: "at-2",
             new_expires: 2000,
             partial: false,
+            clear_mark: true,
             needs_login: false,
             extra: None,
+            ownership: None,
         },
     )
     .unwrap();
@@ -184,12 +196,15 @@ fn cas_rejects_stale_generation_and_preserves_unknown_fields_for_both_stores() {
             account_id: "a1",
             expected_login_id: Some("login-1"),
             expected_generation: &gen1,
+            expected_base_grant: None,
             new_refresh: "rt-2",
             new_access: "at-2",
             new_expires: 2000,
             partial: false,
+            clear_mark: true,
             needs_login: false,
             extra: None,
+            ownership: None,
         },
     )
     .unwrap();
@@ -227,10 +242,12 @@ fn cas_rejects_stale_generation_and_preserves_unknown_fields_for_both_stores() {
         &CodexCasUpdate {
             account_id: "c1",
             expected_generation: 6,
+            expected_base_grant: None,
             new_access_token: "cat-8",
             new_refresh_token: "crt-8",
             new_expires_at: 8000,
             needs_login: false,
+            ownership: None,
         },
     )
     .unwrap();
@@ -246,10 +263,12 @@ fn cas_rejects_stale_generation_and_preserves_unknown_fields_for_both_stores() {
         &CodexCasUpdate {
             account_id: "c1",
             expected_generation: 7,
+            expected_base_grant: None,
             new_access_token: "cat-8",
             new_refresh_token: "crt-8",
             new_expires_at: 8000,
             needs_login: false,
+            ownership: None,
         },
     )
     .unwrap();

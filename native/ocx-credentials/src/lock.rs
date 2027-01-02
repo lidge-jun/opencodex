@@ -1,6 +1,6 @@
 use crate::error::CredentialError;
 use crate::fs_atomic::{
-    assert_not_symlink, ensure_private_dir, harden_file_0600, open_private_rw_file,
+    assert_private_sqlite_path, ensure_private_dir, harden_file_0600, open_private_rw_file,
 };
 use crate::hash::is_credential_grant;
 use rusqlite::{Connection, ErrorCode, OpenFlags};
@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_LOCK_TIMEOUT: Duration = Duration::from_secs(60);
+pub const DEFAULT_STORE_LOCK_TIMEOUT: Duration = Duration::from_secs(30);
 const LEASE_DIRECTORY: &str = "credential-lease";
 const POLL_MIN_MS: u64 = 15;
 const POLL_MAX_MS: u64 = 75;
@@ -30,6 +31,11 @@ pub fn credential_bundle_lock_path(home: &Path, grant: &str) -> Result<PathBuf, 
         ));
     }
     Ok(home.join(LEASE_DIRECTORY).join(format!("{grant}.lock")))
+}
+
+fn store_lock_path(home: &Path, store_name: &str) -> PathBuf {
+    home.join(LEASE_DIRECTORY)
+        .join(format!("store-{store_name}.lock"))
 }
 
 #[derive(Debug)]
@@ -67,6 +73,63 @@ impl Drop for BundleLock {
     }
 }
 
+/// OS-released exclusive store lock serializing read-modify-write mutations on `auth.json`
+/// or `codex-accounts.json` across concurrent grants and processes.
+#[derive(Debug)]
+pub struct StoreLock {
+    os_file: Option<File>,
+}
+
+impl Drop for StoreLock {
+    fn drop(&mut self) {
+        if let Some(file) = self.os_file.take() {
+            let _ = file.unlock();
+            drop(file);
+        }
+    }
+}
+
+pub fn acquire_store_lock(
+    home: &Path,
+    store_name: &str,
+    timeout: Duration,
+) -> Result<StoreLock, CredentialError> {
+    ensure_private_dir(&home.join(LEASE_DIRECTORY))?;
+    let path = store_lock_path(home, store_name);
+    let started = Instant::now();
+    let mut poll_ms = POLL_MIN_MS;
+    loop {
+        let file = open_private_rw_file(&path)?;
+        match file.try_lock() {
+            Ok(()) => {
+                return Ok(StoreLock {
+                    os_file: Some(file),
+                });
+            }
+            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Error(err)) => {
+                return Err(CredentialError::Io(format!(
+                    "store lock {}: {err}",
+                    path.display()
+                )));
+            }
+        }
+        let elapsed = started.elapsed();
+        if elapsed >= timeout {
+            return Err(CredentialError::Retryable {
+                code: "CREDENTIAL_STORE_LOCK_BUSY",
+                message: format!(
+                    "store lock for {store_name} timed out after {}ms",
+                    elapsed.as_millis()
+                ),
+            });
+        }
+        let remaining = timeout.saturating_sub(elapsed);
+        thread::sleep(remaining.min(Duration::from_millis(poll_ms)));
+        poll_ms = (poll_ms + 10).min(POLL_MAX_MS);
+    }
+}
+
 fn is_sqlite_busy(err: &rusqlite::Error) -> bool {
     matches!(
         err.sqlite_error_code(),
@@ -92,7 +155,10 @@ fn try_acquire_once(home: &Path, grant: &str) -> Result<Option<BundleLock>, Cred
     }
 
     let sqlite_path = credential_lease_sqlite_path(home, grant)?;
-    assert_not_symlink(&sqlite_path)?;
+    if let Err(err) = assert_private_sqlite_path(&sqlite_path) {
+        let _ = os_file.unlock();
+        return Err(err);
+    }
     let conn = match Connection::open_with_flags(
         &sqlite_path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,

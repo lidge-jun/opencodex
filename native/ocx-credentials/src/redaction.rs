@@ -10,6 +10,7 @@ const FORBIDDEN_EXACT: &[&str] = &[
     "access",
     "refresh",
     "authorization",
+    "bearer",
     "code",
     "token",
     "access_token",
@@ -22,6 +23,12 @@ const FORBIDDEN_EXACT: &[&str] = &[
     "device_auth_id",
     "cookie",
     "oauth_access_token",
+    "api_key",
+    "apikey",
+    "headers",
+    "password",
+    "passwd",
+    "secret",
 ];
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
@@ -86,21 +93,26 @@ pub fn redact_with_fingerprint(token: &str) -> String {
 }
 
 fn normalize_field_key(key: &str) -> String {
+    let chars: Vec<char> = key.chars().collect();
     let mut out = String::with_capacity(key.len() + 4);
-    let mut prev_alnum_lower_or_digit = false;
-    for ch in key.chars() {
+    for (idx, &ch) in chars.iter().enumerate() {
         if ch == '-' {
             out.push('_');
-            prev_alnum_lower_or_digit = false;
-        } else if ch.is_ascii_uppercase() {
-            if prev_alnum_lower_or_digit {
+            continue;
+        }
+        if ch.is_ascii_uppercase() {
+            let prev = idx.checked_sub(1).map(|i| chars[i]);
+            let next = chars.get(idx + 1).copied();
+            let boundary_from_lower =
+                prev.is_some_and(|p| p.is_ascii_lowercase() || p.is_ascii_digit());
+            let acronym_end = prev.is_some_and(|p| p.is_ascii_uppercase())
+                && next.is_some_and(|n| n.is_ascii_lowercase());
+            if boundary_from_lower || acronym_end {
                 out.push('_');
             }
             out.push(ch.to_ascii_lowercase());
-            prev_alnum_lower_or_digit = false;
         } else {
             out.push(ch.to_ascii_lowercase());
-            prev_alnum_lower_or_digit = ch.is_ascii_lowercase() || ch.is_ascii_digit();
         }
     }
     out
@@ -112,6 +124,8 @@ pub fn is_forbidden_secret_key(key: &str) -> bool {
         || normalized.ends_with("_token")
         || normalized.ends_with("_secret")
         || normalized.ends_with("_code")
+        || normalized.ends_with("_password")
+        || normalized.ends_with("_api_key")
 }
 
 pub fn redact_json_value(value: &Value) -> Value {

@@ -75,17 +75,17 @@ pub fn credential_generation(cred: &OAuthCredentials) -> Result<String, Credenti
     out.push(',');
     out.push_str(&cred.expires.to_string());
 
-    if let Some(workbuddy) = cred.workbuddy.as_ref() {
+    if let Some(workbuddy) = cred.workbuddy.as_ref().and_then(Value::as_object) {
         out.push(',');
-        push_ordered_object(
+        push_owned_object_exact(
             &mut out,
             workbuddy,
             &["uid", "domain", "enterpriseId", "refreshExpiresAt"],
         )?;
     }
-    if let Some(m365) = cred.m365.as_ref() {
+    if let Some(m365) = cred.m365.as_ref().and_then(Value::as_object) {
         out.push(',');
-        push_ordered_object(&mut out, m365, &["cookie", "accountId", "roster"])?;
+        push_m365_normalized(&mut out, m365)?;
     }
     if let Some(host) = cred.github_copilot_host.as_deref() {
         out.push(',');
@@ -102,28 +102,37 @@ fn push_json_string(out: &mut String, s: &str) -> Result<(), CredentialError> {
     Ok(())
 }
 
-fn push_ordered_object(
-    out: &mut String,
-    value: &Value,
-    preferred_order: &[&str],
-) -> Result<(), CredentialError> {
-    let Some(map) = value.as_object() else {
-        let encoded = serde_json::to_string(value)
-            .map_err(|err| CredentialError::InvalidInput(format!("json encode failed: {err}")))?;
-        out.push_str(&encoded);
-        return Ok(());
-    };
-    push_ordered_map(out, map, preferred_order)
-}
-
-fn push_ordered_map(
+fn push_owned_object_exact(
     out: &mut String,
     map: &Map<String, Value>,
-    preferred_order: &[&str],
+    owned_order: &[&str],
 ) -> Result<(), CredentialError> {
     out.push('{');
     let mut first = true;
-    for &key in preferred_order {
+    for &key in owned_order {
+        if let Some(val) = map.get(key)
+            && !val.is_null()
+        {
+            if !first {
+                out.push(',');
+            }
+            first = false;
+            push_json_string(out, key)?;
+            out.push(':');
+            let encoded = serde_json::to_string(val).map_err(|err| {
+                CredentialError::InvalidInput(format!("json encode failed: {err}"))
+            })?;
+            out.push_str(&encoded);
+        }
+    }
+    out.push('}');
+    Ok(())
+}
+
+fn push_m365_normalized(out: &mut String, map: &Map<String, Value>) -> Result<(), CredentialError> {
+    out.push('{');
+    let mut first = true;
+    for &key in &["cookie", "accountId"] {
         if let Some(val) = map.get(key) {
             if !first {
                 out.push(',');
@@ -137,19 +146,32 @@ fn push_ordered_map(
             out.push_str(&encoded);
         }
     }
-    for (key, val) in map {
-        if preferred_order.contains(&key.as_str()) {
-            continue;
-        }
+    if let Some(roster) = map.get("roster").and_then(Value::as_array)
+        && !roster.is_empty()
+    {
         if !first {
             out.push(',');
         }
-        first = false;
-        push_json_string(out, key)?;
-        out.push(':');
-        let encoded = serde_json::to_string(val)
-            .map_err(|err| CredentialError::InvalidInput(format!("json encode failed: {err}")))?;
-        out.push_str(&encoded);
+        push_json_string(out, "roster")?;
+        out.push_str(":[");
+        for (idx, item) in roster.iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            if let Some(item_obj) = item.as_object() {
+                push_owned_object_exact(
+                    out,
+                    item_obj,
+                    &["id", "name", "input_modalities", "m365_disabled"],
+                )?;
+            } else {
+                let encoded = serde_json::to_string(item).map_err(|err| {
+                    CredentialError::InvalidInput(format!("json encode failed: {err}"))
+                })?;
+                out.push_str(&encoded);
+            }
+        }
+        out.push(']');
     }
     out.push('}');
     Ok(())

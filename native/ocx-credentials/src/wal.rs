@@ -1,16 +1,55 @@
 use crate::error::CredentialError;
 use crate::fs_atomic::{
-    assert_not_symlink, atomic_write_0600_durable, ensure_private_dir, harden_file_0600,
+    PathPresence, assert_not_symlink, atomic_write_0600_durable, ensure_private_dir,
+    harden_file_0600, inspect_private_file,
 };
 use crate::hash::{credential_grant, is_credential_grant};
 use crate::redaction::REDACTED_LITERAL;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const WAL_DIRECTORY: &str = "credential-wal";
+
+fn deserialize_js_i64<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let val = Value::deserialize(deserializer)?;
+    if let Some(n) = val.as_i64() {
+        return Ok(n);
+    }
+    if let Some(f) = val.as_f64()
+        && f.is_finite()
+        && f >= (i64::MIN as f64)
+        && f <= (i64::MAX as f64)
+    {
+        return Ok(f.trunc() as i64);
+    }
+    Err(serde::de::Error::custom("expected finite number"))
+}
+
+fn deserialize_js_u64<'de, D>(deserializer: D) -> Result<u64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let val = Value::deserialize(deserializer)?;
+    if let Some(n) = val.as_u64() {
+        return Ok(n);
+    }
+    if let Some(f) = val.as_f64()
+        && f.is_finite()
+        && f >= 0.0
+        && f <= (u64::MAX as f64)
+    {
+        return Ok(f.trunc() as u64);
+    }
+    Err(serde::de::Error::custom(
+        "expected finite non-negative number",
+    ))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -66,6 +105,7 @@ pub struct CredentialRecordTarget {
 pub struct CredentialRecordNext {
     pub refresh: String,
     pub access: String,
+    #[serde(deserialize_with = "deserialize_js_i64")]
     pub expires: i64,
     pub partial: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -100,11 +140,12 @@ pub struct CredentialRecord {
     pub issuer: String,
     #[serde(rename = "baseGrant")]
     pub base_grant: String,
-    #[serde(rename = "startedAt")]
+    #[serde(rename = "startedAt", deserialize_with = "deserialize_js_u64")]
     pub started_at: u64,
     pub targets: Vec<CredentialRecordTarget>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    #[serde(default)]
     pub next: Option<CredentialRecordNext>,
 }
 
@@ -170,6 +211,7 @@ fn validate_target(target: &CredentialRecordTarget) -> bool {
         && target.login_id.as_deref().is_none_or(|s| !s.is_empty())
         && target.held_grant.as_deref().is_none_or(is_credential_grant)
         && target.identity.as_deref().is_none_or(|s| !s.is_empty())
+        && target.marked.is_none_or(|flag| flag)
         && match &target.base_gen {
             BaseGeneration::String(s) => !s.is_empty(),
             BaseGeneration::Number(_) => true,
@@ -188,6 +230,10 @@ fn validate_record(record: &CredentialRecord, grant: &str) -> bool {
         && !record.engine.is_empty()
         && !record.issuer.is_empty()
         && record.base_grant == grant
+        && record
+            .origin
+            .as_deref()
+            .is_none_or(|origin| origin == "cli" || origin == "import")
         && record.targets.iter().all(validate_target)
         && match record.state {
             WalState::Rotated => record.next.as_ref().is_some_and(validate_next),
@@ -210,8 +256,8 @@ fn parse_wal_bytes(grant: &str, bytes: &[u8]) -> WalRead {
             reason: WalBlockReason::Unreadable,
         };
     };
-    if let Some(version) = obj.get("v").and_then(Value::as_u64)
-        && version > 1
+    if let Some(version) = obj.get("v").and_then(Value::as_f64)
+        && version > 1.0
     {
         return WalRead::Blocked {
             grant: grant.to_owned(),
@@ -235,13 +281,15 @@ fn parse_wal_bytes(grant: &str, bytes: &[u8]) -> WalRead {
 
 pub fn read_wal_record(home: &Path, grant: &str) -> Result<WalRead, CredentialError> {
     let path = wal_path(home, grant)?;
-    if let Ok(meta) = fs::symlink_metadata(&path)
-        && meta.file_type().is_symlink()
-    {
-        return Ok(WalRead::Blocked {
-            grant: grant.to_owned(),
-            reason: WalBlockReason::Unreadable,
-        });
+    match inspect_private_file(&path) {
+        Ok(PathPresence::Absent) => return Ok(WalRead::Absent),
+        Ok(PathPresence::RegularFile) => {}
+        Err(_) => {
+            return Ok(WalRead::Blocked {
+                grant: grant.to_owned(),
+                reason: WalBlockReason::Unreadable,
+            });
+        }
     }
     let _ = harden_file_0600(&path);
     match fs::read(&path) {

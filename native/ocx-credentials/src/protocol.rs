@@ -1,6 +1,6 @@
 use crate::auth_store::{
-    AuthCasOutcome, AuthCasUpdate, cas_update_auth_account, mark_auth_account_needs_reauth,
-    read_auth_store,
+    AuthCasOutcome, AuthCasUpdate, OAuthCredentials, cas_update_auth_account,
+    mark_auth_account_needs_reauth, read_auth_store,
 };
 use crate::codex_store::{
     CodexCasOutcome, CodexCasUpdate, cas_update_codex_account, mark_codex_account_needs_reauth,
@@ -10,9 +10,11 @@ use crate::error::CredentialError;
 use crate::hash::{credential_grant, credential_identity, uuid_v4};
 use crate::lock::{BundleLock, DEFAULT_LOCK_TIMEOUT, acquire_bundle_lock};
 use crate::ownership::{OwnershipClaim, OwnershipProof, verify_shared_ownership};
-use crate::provider::{ProviderPolicy, RateLimitedBehavior, TransportError, provider_policy};
+use crate::provider::{
+    OmittedRefreshBehavior, ProviderPolicy, RateLimitedBehavior, TransportError, provider_policy,
+};
 use crate::recovery::{RecoveryAction, settle_wal_record};
-use crate::redaction::REDACTED_LITERAL;
+use crate::redaction::{REDACTED_LITERAL, SecretString};
 use crate::retired::{is_grant_retired, retire_grant};
 use crate::wal::{
     BaseGeneration, CredentialRecord, CredentialRecordNext, CredentialRecordTarget,
@@ -24,12 +26,23 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RefreshTarget {
     pub store: CredentialStoreKind,
     pub provider: String,
     pub account_id: String,
-    pub stale_refresh_token: String,
+    stale_refresh_token: SecretString,
+}
+
+impl fmt::Debug for RefreshTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RefreshTarget")
+            .field("store", &self.store)
+            .field("provider", &self.provider)
+            .field("account_id", &self.account_id)
+            .field("stale_refresh_token", &REDACTED_LITERAL)
+            .finish()
+    }
 }
 
 impl RefreshTarget {
@@ -42,7 +55,7 @@ impl RefreshTarget {
             store: CredentialStoreKind::Auth,
             provider: provider.into(),
             account_id: account_id.into(),
-            stale_refresh_token: stale_refresh_token.into(),
+            stale_refresh_token: SecretString::new(stale_refresh_token),
         }
     }
 
@@ -51,8 +64,12 @@ impl RefreshTarget {
             store: CredentialStoreKind::Codex,
             provider: "chatgpt".to_owned(),
             account_id: account_id.into(),
-            stale_refresh_token: stale_refresh_token.into(),
+            stale_refresh_token: SecretString::new(stale_refresh_token),
         }
+    }
+
+    pub fn stale_refresh_token(&self) -> &str {
+        self.stale_refresh_token.expose()
     }
 }
 
@@ -92,7 +109,7 @@ impl RefreshProtocol {
     ) -> Result<OwnershipChecked, CredentialError> {
         let proof = verify_shared_ownership(&self.home, &self.ownership)?;
         let policy = provider_policy(&target.provider);
-        let grant = credential_grant(&policy.issuer, &target.stale_refresh_token)?;
+        let grant = credential_grant(&policy.issuer, target.stale_refresh_token())?;
         Ok(OwnershipChecked {
             home: self.home.clone(),
             ownership: self.ownership.clone(),
@@ -161,8 +178,9 @@ impl BundleLocked {
         &self.grant
     }
 
-    /// Step 3: Recover any interrupted WAL record for this grant before reading or sending.
+    /// Step 3: Re-verify ownership after waiting for the lock, then recover any interrupted WAL record.
     pub fn recover_wal(self) -> Result<RecoveryStepOutcome, CredentialError> {
+        verify_shared_ownership(&self.home, &self.ownership)?;
         match read_wal_record(&self.home, &self.grant)? {
             WalRead::Absent => Ok(RecoveryStepOutcome::Clean(Box::new(WalRecovered {
                 home: self.home,
@@ -175,14 +193,20 @@ impl BundleLocked {
             WalRead::Blocked { grant, reason } => {
                 Err(CredentialError::WalBlocked { grant, reason })
             }
-            WalRead::Record(existing) => match settle_wal_record(&self.home, &existing)? {
-                action @ (RecoveryAction::RecoveredRotated { .. }
-                | RecoveryAction::CleanedUpOrphaned) => Ok(RecoveryStepOutcome::Recovered(action)),
-                action @ (RecoveryAction::BlockedUncertain { .. }
-                | RecoveryAction::HeldUnverified) => {
-                    Ok(RecoveryStepOutcome::BlockedUncertain(action))
+            WalRead::Record(existing) => {
+                match settle_wal_record(&self.home, &existing, &self.ownership)? {
+                    action @ (RecoveryAction::RecoveredRotated { .. }
+                    | RecoveryAction::CleanedUpOrphaned) => {
+                        Ok(RecoveryStepOutcome::Recovered(action))
+                    }
+                    action @ (RecoveryAction::BlockedUncertain { .. }
+                    | RecoveryAction::HeldUnverified
+                    | RecoveryAction::HeldNativeTarget
+                    | RecoveryAction::HeldUnsettled) => {
+                        Ok(RecoveryStepOutcome::BlockedUncertain(action))
+                    }
                 }
-            },
+            }
         }
     }
 }
@@ -221,7 +245,21 @@ pub enum ReloadOutcome {
     Ready(Box<DiskVerified>),
     AlreadyRefreshed(FreshDiskCredential),
     AccountLoggedOut,
+    SkippedLinkedAccount,
     HeldRetired,
+}
+
+fn auth_account_identity(issuer: &str, provider: &str, cred: &OAuthCredentials) -> Option<String> {
+    let raw_account = if matches!(provider, "anthropic" | "anthropic2") {
+        cred.anthropic_identity
+            .as_ref()
+            .and_then(|obj| obj.get("accountUuid"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    } else {
+        cred.account_id.as_deref().filter(|s| !s.is_empty())
+    };
+    raw_account.map(|id| credential_identity(issuer, id))
 }
 
 impl WalRecovered {
@@ -250,11 +288,11 @@ impl WalRecovered {
                         generation: BaseGeneration::String(acc.generation.clone()),
                     }));
                 }
-                let identity = acc
-                    .credential
-                    .account_id
-                    .as_deref()
-                    .map(|id| credential_identity(&self.policy.issuer, id));
+                let identity = auth_account_identity(
+                    &self.policy.issuer,
+                    &self.target.provider,
+                    &acc.credential,
+                );
                 let record_target = CredentialRecordTarget {
                     store: CredentialStoreKind::Auth,
                     provider: self.target.provider.clone(),
@@ -269,7 +307,7 @@ impl WalRecovered {
                     home: self.home,
                     ownership: self.ownership,
                     policy: self.policy,
-                    disk_refresh_token: acc.credential.refresh.clone(),
+                    disk_refresh_token: SecretString::new(acc.credential.refresh.clone()),
                     grant: self.grant,
                     record_target,
                     lock: self.lock,
@@ -283,6 +321,9 @@ impl WalRecovered {
                 let Some(cred) = rec.credential.as_ref() else {
                     return Ok(ReloadOutcome::AccountLoggedOut);
                 };
+                if cred.source_auth_path.is_some() {
+                    return Ok(ReloadOutcome::SkippedLinkedAccount);
+                }
                 if cred.refresh_token.is_empty() {
                     return Ok(ReloadOutcome::AccountLoggedOut);
                 }
@@ -312,7 +353,7 @@ impl WalRecovered {
                     home: self.home,
                     ownership: self.ownership,
                     policy: self.policy,
-                    disk_refresh_token: cred.refresh_token.clone(),
+                    disk_refresh_token: SecretString::new(cred.refresh_token.clone()),
                     grant: self.grant,
                     record_target,
                     lock: self.lock,
@@ -329,7 +370,7 @@ pub struct DiskVerified {
     home: PathBuf,
     ownership: OwnershipClaim,
     policy: ProviderPolicy,
-    disk_refresh_token: String,
+    disk_refresh_token: SecretString,
     grant: String,
     record_target: CredentialRecordTarget,
     lock: BundleLock,
@@ -353,7 +394,7 @@ fn now_epoch_ms_u64() -> u64 {
 
 impl DiskVerified {
     pub fn disk_refresh_token(&self) -> &str {
-        &self.disk_refresh_token
+        self.disk_refresh_token.expose()
     }
 
     pub fn base_generation(&self) -> &BaseGeneration {
@@ -459,7 +500,7 @@ pub struct SendOncePermit {
     home: PathBuf,
     ownership: OwnershipClaim,
     policy: ProviderPolicy,
-    disk_refresh_token: String,
+    disk_refresh_token: SecretString,
     record: CredentialRecord,
     lock: BundleLock,
 }
@@ -492,7 +533,7 @@ impl SendOncePermit {
             issuer: &self.policy.issuer,
             provider: &target.provider,
             account_id: &target.account,
-            refresh_token: &self.disk_refresh_token,
+            refresh_token: self.disk_refresh_token.expose(),
             attempt_id: &self.record.attempt,
         };
 
@@ -501,10 +542,10 @@ impl SendOncePermit {
                 let effective_refresh = match output.refresh_token {
                     Some(token) if !token.is_empty() => token,
                     _ => match self.policy.omitted_refresh {
-                        crate::provider::OmittedRefreshBehavior::Reusable => {
-                            self.disk_refresh_token.clone()
+                        OmittedRefreshBehavior::Reusable => {
+                            self.disk_refresh_token.expose().to_owned()
                         }
-                        crate::provider::OmittedRefreshBehavior::Rejected => {
+                        OmittedRefreshBehavior::Rejected => {
                             return self.fail_uncertain(
                                 "provider omitted refresh token on single-use policy",
                             );
@@ -512,6 +553,25 @@ impl SendOncePermit {
                     },
                 };
                 if output.access_token.is_empty() && !output.partial {
+                    if effective_refresh != self.disk_refresh_token.expose() {
+                        // Preserve newly rotated refresh token even when access token is unusable.
+                        let next = CredentialRecordNext {
+                            refresh: effective_refresh,
+                            access: String::new(),
+                            expires: 0,
+                            partial: true,
+                            unverified: output.unverified,
+                            needs_login: Some(true),
+                            extra: output.extra,
+                        };
+                        return Ok(SendOnceOutcome::Rotated(Box::new(RotatedStep {
+                            home: self.home,
+                            ownership: self.ownership,
+                            record: self.record,
+                            next,
+                            lock: self.lock,
+                        })));
+                    }
                     return self.fail_uncertain("provider returned an empty access token");
                 }
                 let next = CredentialRecordNext {
@@ -551,6 +611,12 @@ impl SendOncePermit {
                 oauth_error,
                 message,
             }) => {
+                if oauth_error
+                    .as_deref()
+                    .is_some_and(|code| self.policy.is_terminal_code(code))
+                {
+                    return self.handle_terminal_oauth(oauth_error, message);
+                }
                 let _ = delete_wal_record(&self.home, &self.record.base_grant);
                 drop(self.lock);
                 Err(CredentialError::Retryable {
@@ -562,19 +628,16 @@ impl SendOncePermit {
                 oauth_error,
                 message,
                 ..
-            }) => {
-                let target = &self.record.targets[0];
-                let _ = mark_target_needs_reauth(&self.home, target, &message);
-                let _ = retire_grant(&self.home, &self.record.base_grant, None);
-                let _ = delete_wal_record(&self.home, &self.record.base_grant);
-                drop(self.lock);
-                Err(CredentialError::TerminalRefusal {
-                    grant: self.record.base_grant,
-                    oauth_error,
-                    message,
-                })
-            }
+            }) => self.handle_terminal_oauth(oauth_error, message),
             Err(TransportError::Uncertain { status, message }) => {
+                if status.is_some_and(|code| self.policy.is_refused_status(code)) {
+                    let _ = delete_wal_record(&self.home, &self.record.base_grant);
+                    drop(self.lock);
+                    return Err(CredentialError::Retryable {
+                        code: "CREDENTIAL_REQUEST_REFUSED",
+                        message: format!("HTTP {:?}: {message}", status),
+                    });
+                }
                 let detail = match status {
                     Some(code) => format!("HTTP {code}: {message}"),
                     None => message,
@@ -582,6 +645,31 @@ impl SendOncePermit {
                 self.fail_uncertain(&detail)
             }
         }
+    }
+
+    fn handle_terminal_oauth(
+        self,
+        oauth_error: Option<String>,
+        message: String,
+    ) -> Result<SendOnceOutcome, CredentialError> {
+        let target = &self.record.targets[0];
+        let mark_res =
+            mark_target_needs_reauth(&self.home, target, &message, Some(&self.ownership));
+        let retire_res = retire_grant(&self.home, &self.record.base_grant, None);
+        if mark_res.is_ok() && retire_res.is_ok() {
+            let _ = delete_wal_record(&self.home, &self.record.base_grant);
+        } else {
+            // Keep WAL as replay barrier whenever marking or retiring failed.
+            let mut unknown = self.record.clone();
+            unknown.state = WalState::Unknown;
+            let _ = replace_wal_record(&self.home, &unknown);
+        }
+        drop(self.lock);
+        Err(CredentialError::TerminalRefusal {
+            grant: self.record.base_grant,
+            oauth_error,
+            message,
+        })
     }
 
     fn fail_uncertain(self, message: &str) -> Result<SendOnceOutcome, CredentialError> {
@@ -601,6 +689,7 @@ fn mark_target_needs_reauth(
     home: &Path,
     target: &CredentialRecordTarget,
     reason: &str,
+    ownership: Option<&OwnershipClaim>,
 ) -> Result<bool, CredentialError> {
     match (&target.store, &target.base_gen) {
         (CredentialStoreKind::Auth, BaseGeneration::String(gen_str)) => {
@@ -610,10 +699,11 @@ fn mark_target_needs_reauth(
                 &target.account,
                 target.login_id.as_deref(),
                 gen_str,
+                ownership,
             )
         }
         (CredentialStoreKind::Codex, BaseGeneration::Number(gen_num)) => {
-            mark_codex_account_needs_reauth(home, &target.account, *gen_num, reason)
+            mark_codex_account_needs_reauth(home, &target.account, *gen_num, reason, ownership)
         }
         _ => Ok(false),
     }
@@ -703,12 +793,28 @@ impl CommitReadyStep {
         Ok(self)
     }
 
+    /// Marks an unverified rotated token as verified after account proof succeeds.
+    pub fn mark_verified(mut self) -> Result<Self, CredentialError> {
+        if let Some(next) = self.record.next.as_mut() {
+            next.unverified = None;
+        }
+        replace_wal_record(&self.home, &self.record)?;
+        Ok(self)
+    }
+
     /// Step 8: Generation-checked CAS atomic 0600 write to `auth.json` or `codex-accounts.json`.
     pub fn commit_cas(self) -> Result<CleanupStep, CredentialError> {
         verify_shared_ownership(&self.home, &self.ownership)?;
         let next = self.record.next.as_ref().ok_or_else(|| {
             CredentialError::InvalidInput("rotated WAL missing next credential".to_owned())
         })?;
+        if next.unverified == Some(true) {
+            return Err(CredentialError::Retryable {
+                code: "CREDENTIAL_UNVERIFIED",
+                message: "rotated credential must be verified before committing to store"
+                    .to_owned(),
+            });
+        }
         let target = &self.record.targets[0];
 
         let status = match (&target.store, &target.base_gen) {
@@ -718,12 +824,15 @@ impl CommitReadyStep {
                     account_id: &target.account,
                     expected_login_id: target.login_id.as_deref(),
                     expected_generation: expected_gen,
+                    expected_base_grant: Some((&self.record.issuer, &self.record.base_grant)),
                     new_refresh: &next.refresh,
                     new_access: &next.access,
                     new_expires: next.expires,
                     partial: next.partial,
+                    clear_mark: true,
                     needs_login: next.needs_login == Some(true),
                     extra: next.extra.as_ref(),
+                    ownership: Some(&self.ownership),
                 };
                 match cas_update_auth_account(&self.home, &update)? {
                     AuthCasOutcome::Applied { .. } => CommitStatus::Committed,
@@ -736,10 +845,12 @@ impl CommitReadyStep {
                 let update = CodexCasUpdate {
                     account_id: &target.account,
                     expected_generation: *expected_gen,
+                    expected_base_grant: Some((&self.record.issuer, &self.record.base_grant)),
                     new_access_token: &next.access,
                     new_refresh_token: &next.refresh,
                     new_expires_at: next.expires,
                     needs_login: next.needs_login == Some(true),
+                    ownership: Some(&self.ownership),
                 };
                 match cas_update_codex_account(&self.home, &update)? {
                     CodexCasOutcome::Applied { .. } => CommitStatus::Committed,

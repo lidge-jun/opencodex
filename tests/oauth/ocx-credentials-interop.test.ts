@@ -91,7 +91,11 @@ describe.skipIf(skipped)("ocx-credentials TS <-> Rust cross-engine interop and c
     expect(rustSimple.authGeneration).toBe(credentialGeneration({ refresh, access, expires }));
 
     const workbuddy = { uid: "u1", domain: "corp.example", enterpriseId: "ent-1", refreshExpiresAt: 1_800_000_000_000 };
-    const m365 = { cookie: "OhpAuth=tok", accountId: "11111111-1111-1111-1111-111111111111@22222222-2222-2222-2222-222222222222" };
+    const m365 = {
+      cookie: "OhpAuth=tok",
+      accountId: "11111111-1111-1111-1111-111111111111@22222222-2222-2222-2222-222222222222",
+      roster: [{ id: "GPT_5", name: "GPT 5", input_modalities: ["text", "image"], m365_disabled: false }],
+    };
     const rustComplex = runRust({
       cmd: "hashes",
       issuer,
@@ -99,8 +103,8 @@ describe.skipIf(skipped)("ocx-credentials TS <-> Rust cross-engine interop and c
       access,
       expires,
       account,
-      workbuddy,
-      m365,
+      workbuddy: { ...workbuddy, unknownExtraKey: "must-be-ignored" },
+      m365: { ...m365, unknownM365Key: 123 },
       githubCopilotHost: "github.com",
     });
     expect(rustComplex.authGeneration).toBe(credentialGeneration({
@@ -171,7 +175,8 @@ describe.skipIf(skipped)("ocx-credentials TS <-> Rust cross-engine interop and c
       next: { refresh: "crt-ts-2", access: "cat-ts-2", expires: 2_500_000_000_000, partial: false },
     }, home);
 
-    const summary = runRust({ cmd: "recover_all", home });
+    runRust({ cmd: "claim_ownership", home, engine: "rust", generation: 1 });
+    const summary = runRust({ cmd: "recover_all", home, engine: "rust", generation: 1 });
     expect(summary).toEqual({ settled: 2, held: 0, blocked: 0, busy: 0 });
 
     const recoveredKimi = listAccounts("kimi")[0]!;
@@ -308,7 +313,7 @@ describe.skipIf(skipped)("ocx-credentials TS <-> Rust cross-engine interop and c
     await removeAccount("kimi", acc.id);
     removeCodexAccountCredential("pool-del");
 
-    const summary = runRust({ cmd: "recover_all", home });
+    const summary = runRust({ cmd: "recover_all", home, engine: "rust", generation: 1 });
     expect(summary).toEqual({ settled: 2, held: 0, blocked: 0, busy: 0 });
     expect(listAccounts("kimi")).toHaveLength(0);
     expect(readCodexAccountRecord("pool-del")?.deletedAt).toBeDefined();
@@ -342,16 +347,17 @@ describe.skipIf(skipped)("ocx-credentials TS <-> Rust cross-engine interop and c
       next: { refresh: "rt-busy-2", access: "at-2", expires: 6_000_000_000_000, partial: false },
     }, home);
 
+    runRust({ cmd: "claim_ownership", home, engine: "rust", generation: 1 });
     const lease = await acquireCredentialLease(grant, { home, waitMs: 0 });
     try {
-      const busySummary = runRust({ cmd: "recover_all", home });
+      const busySummary = runRust({ cmd: "recover_all", home, engine: "rust", generation: 1 });
       expect(busySummary).toEqual({ settled: 0, held: 0, blocked: 0, busy: 1 });
       expect(listAccounts("kimi")[0]!.credential.refresh).toBe("rt-busy-1");
     } finally {
       lease.release();
     }
 
-    const settledSummary = runRust({ cmd: "recover_all", home });
+    const settledSummary = runRust({ cmd: "recover_all", home, engine: "rust", generation: 1 });
     expect(settledSummary).toEqual({ settled: 1, held: 0, blocked: 0, busy: 0 });
     expect(listAccounts("kimi")[0]!.credential.refresh).toBe("rt-busy-2");
   });

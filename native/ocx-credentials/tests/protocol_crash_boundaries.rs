@@ -277,7 +277,8 @@ fn crash_after_step_7_rotated_recovers_token_without_losing_it() {
         "rt-codex-3"
     );
 
-    let summary = recover_all_wal_records(home).expect("recover all");
+    let summary =
+        recover_all_wal_records(home, &OwnershipClaim::new("rust", 1)).expect("recover all");
     assert_eq!(summary.settled, 1);
     assert_eq!(summary.blocked, 0);
     assert_eq!(
@@ -398,7 +399,7 @@ fn crash_after_step_7_never_resurrects_logged_out_auth_or_tombstoned_codex_accou
     );
     write_codex_accounts_atomic(home, &tombstoned).expect("tombstone codex account");
 
-    let summary = recover_all_wal_records(home).expect("recover");
+    let summary = recover_all_wal_records(home, &OwnershipClaim::new("rust", 1)).expect("recover");
     assert_eq!(summary.settled, 2);
     assert_eq!(read_wal_record(home, &auth_grant).unwrap(), WalRead::Absent);
     assert_eq!(
@@ -829,7 +830,7 @@ fn ownership_loss_after_step_7_preserves_rotated_wal_for_new_owner_and_recovery_
     ));
 
     // New owner recovers the rotated WAL with zero lost tokens.
-    let summary = recover_all_wal_records(home).unwrap();
+    let summary = recover_all_wal_records(home, &OwnershipClaim::new("ts", 2)).unwrap();
     assert_eq!(summary.settled, 1);
     let after = read_auth_store(home).unwrap();
     assert_eq!(
@@ -885,7 +886,7 @@ fn ownership_loss_after_step_7_preserves_rotated_wal_for_new_owner_and_recovery_
         "at-fresh-relogin",
         8_000_000_000_000,
     );
-    let summary2 = recover_all_wal_records(home).unwrap();
+    let summary2 = recover_all_wal_records(home, &OwnershipClaim::new("rust", 3)).unwrap();
     assert_eq!(summary2.settled, 1);
     assert_eq!(read_wal_record(home, &g2).unwrap(), WalRead::Absent);
     let after2 = read_auth_store(home).unwrap();

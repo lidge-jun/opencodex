@@ -1,6 +1,10 @@
 use crate::error::CredentialError;
-use crate::fs_atomic::{assert_not_symlink, atomic_write_0600_durable, harden_file_0600};
-use crate::hash::{credential_generation, new_account_id};
+use crate::fs_atomic::{
+    PathPresence, atomic_write_0600_durable, harden_file_0600, inspect_private_file,
+};
+use crate::hash::{credential_generation, credential_grant, new_account_id, used_token_digest};
+use crate::lock::{DEFAULT_STORE_LOCK_TIMEOUT, acquire_store_lock};
+use crate::ownership::{OwnershipClaim, hold_shared_ownership};
 use crate::redaction::REDACTED_LITERAL;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -193,6 +197,22 @@ fn parse_credential(value: &Value) -> Option<OAuthCredentials> {
     })
 }
 
+fn parse_used_token_pause(rev: &str) -> Option<(&str, bool, bool, &str)> {
+    let rest = rev.strip_prefix("ocx-used-token:")?;
+    let mut parts = rest.splitn(3, ':');
+    let digest = parts.next()?;
+    let flags = parts.next()?;
+    let orig = parts.next()?;
+    if digest.len() != 64
+        || !digest
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return None;
+    }
+    Some((digest, flags.contains('l'), flags.contains('p'), orig))
+}
+
 fn parse_account_entry(entry: &Value) -> Result<Option<AuthAccount>, CredentialError> {
     let Some(obj) = entry.as_object() else {
         return Ok(None);
@@ -216,7 +236,7 @@ fn parse_account_entry(entry: &Value) -> Result<Option<AuthAccount>, CredentialE
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned);
-    let needs_reauth = obj
+    let mut needs_reauth = obj
         .get("needsReauth")
         .and_then(Value::as_bool)
         .unwrap_or(false);
@@ -224,7 +244,20 @@ fn parse_account_entry(entry: &Value) -> Result<Option<AuthAccount>, CredentialE
         .get("needsReauthReason")
         .and_then(Value::as_str)
         .is_some_and(|r| r == "verify_account");
-    let paused = obj.get("paused").and_then(Value::as_bool).unwrap_or(false);
+    let mut paused = obj.get("paused").and_then(Value::as_bool).unwrap_or(false);
+
+    // Strip synthetic used-token pause shim written for pre-OCP1 releases (withoutUsedTokenPause).
+    if let Some(rev) = obj.get("pauseRevision").and_then(Value::as_str)
+        && let Some((digest, real_needs_login, by_user, _orig)) = parse_used_token_pause(rev)
+    {
+        if !by_user {
+            paused = false;
+        }
+        if digest == used_token_digest(&credential.refresh) && !real_needs_login {
+            needs_reauth = false;
+        }
+    }
+
     Ok(Some(AuthAccount {
         id: id.to_owned(),
         login_id,
@@ -238,13 +271,21 @@ fn parse_account_entry(entry: &Value) -> Result<Option<AuthAccount>, CredentialE
 
 pub fn read_auth_store(home: &Path) -> Result<AuthStoreSnapshot, CredentialError> {
     let path = auth_store_path(home);
-    if !path.exists() {
-        return Ok(AuthStoreSnapshot {
-            raw: Map::new(),
-            providers: BTreeMap::new(),
-        });
+    match inspect_private_file(&path) {
+        Ok(PathPresence::Absent) => {
+            return Ok(AuthStoreSnapshot {
+                raw: Map::new(),
+                providers: BTreeMap::new(),
+            });
+        }
+        Ok(PathPresence::RegularFile) => {}
+        Err(err) => {
+            return Err(CredentialError::StoreUnreadable {
+                path: path.display().to_string(),
+                message: err.to_string(),
+            });
+        }
     }
-    assert_not_symlink(&path)?;
     let _ = harden_file_0600(&path);
     let raw_bytes = fs::read(&path).map_err(|err| CredentialError::StoreUnreadable {
         path: path.display().to_string(),
@@ -341,22 +382,29 @@ pub struct AuthCasUpdate<'a> {
     pub account_id: &'a str,
     pub expected_login_id: Option<&'a str>,
     pub expected_generation: &'a str,
+    /// Optional `(issuer, base_grant)` allowing safe CAS retry if another hashed field changed
+    /// while the same login still holds the base refresh token.
+    pub expected_base_grant: Option<(&'a str, &'a str)>,
     pub new_refresh: &'a str,
     pub new_access: &'a str,
     pub new_expires: i64,
     pub partial: bool,
+    pub clear_mark: bool,
     pub needs_login: bool,
     pub extra: Option<&'a Map<String, Value>>,
+    pub ownership: Option<&'a OwnershipClaim>,
 }
 
 pub fn cas_update_auth_account(
     home: &Path,
     update: &AuthCasUpdate<'_>,
 ) -> Result<AuthCasOutcome, CredentialError> {
+    let _store_lock = acquire_store_lock(home, "auth", DEFAULT_STORE_LOCK_TIMEOUT)?;
     let mut snapshot = read_auth_store(home)?;
     let Some(provider_val) = snapshot.raw.get_mut(update.provider) else {
         return Ok(AuthCasOutcome::AccountMissing);
     };
+
     if provider_val
         .as_object()
         .is_some_and(|obj| obj.get("accounts").is_none())
@@ -379,7 +427,14 @@ pub fn cas_update_auth_account(
                 generation: current_gen,
             });
         }
-        if current_gen != update.expected_generation {
+        let holds_base = update.expected_base_grant.is_some_and(|(issuer, base)| {
+            !current_cred.refresh.is_empty()
+                && credential_grant(issuer, &current_cred.refresh)
+                    .ok()
+                    .as_deref()
+                    == Some(base)
+        });
+        if current_gen != update.expected_generation && !holds_base {
             return Ok(AuthCasOutcome::GenerationMismatch {
                 current_generation: current_gen,
             });
@@ -407,6 +462,10 @@ pub fn cas_update_auth_account(
             CredentialError::InvalidInput("updated legacy auth credential is invalid".to_owned())
         })?;
         let new_generation = credential_generation(&updated_cred)?;
+        let _ownership_guard = match update.ownership {
+            Some(claim) => Some(hold_shared_ownership(home, claim)?),
+            None => None,
+        };
         write_auth_store_atomic(home, &snapshot.raw)?;
         return Ok(AuthCasOutcome::Applied { new_generation });
     }
@@ -468,7 +527,14 @@ pub fn cas_update_auth_account(
             generation: current_gen,
         });
     }
-    if current_gen != update.expected_generation {
+    let holds_base = update.expected_base_grant.is_some_and(|(issuer, base)| {
+        !current_cred.refresh.is_empty()
+            && credential_grant(issuer, &current_cred.refresh)
+                .ok()
+                .as_deref()
+                == Some(base)
+    });
+    if current_gen != update.expected_generation && !holds_base {
         return Ok(AuthCasOutcome::GenerationMismatch {
             current_generation: current_gen,
         });
@@ -503,13 +569,18 @@ pub fn cas_update_auth_account(
     clear_synthetic_used_token_pause(account_obj);
     if update.needs_login {
         account_obj.insert("needsReauth".to_owned(), Value::Bool(true));
-    } else if !update.partial
+    } else if update.clear_mark
+        && !update.partial
         && account_obj.get("needsReauthReason").and_then(Value::as_str) != Some("verify_account")
     {
         account_obj.remove("needsReauth");
         account_obj.remove("needsReauthReason");
     }
 
+    let _ownership_guard = match update.ownership {
+        Some(claim) => Some(hold_shared_ownership(home, claim)?),
+        None => None,
+    };
     write_auth_store_atomic(home, &snapshot.raw)?;
     Ok(AuthCasOutcome::Applied { new_generation })
 }
@@ -519,23 +590,13 @@ fn clear_synthetic_used_token_pause(account_obj: &mut Map<String, Value>) {
     let Some(rev) = account_obj
         .get("pauseRevision")
         .and_then(Value::as_str)
-        .and_then(|s| s.strip_prefix("ocx-used-token:"))
+        .map(ToOwned::to_owned)
     else {
         return;
     };
-    let mut parts = rev.splitn(3, ':');
-    let (Some(digest), Some(flags), Some(orig_rev)) = (parts.next(), parts.next(), parts.next())
-    else {
+    let Some((_digest, _needs_login, by_user, orig_rev)) = parse_used_token_pause(&rev) else {
         return;
     };
-    if digest.len() != 64
-        || !digest
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    {
-        return;
-    }
-    let by_user = flags.contains('p');
     if orig_rev.is_empty() {
         account_obj.remove("pauseRevision");
     } else {
@@ -557,7 +618,9 @@ pub fn mark_auth_account_needs_reauth(
     account_id: &str,
     expected_login_id: Option<&str>,
     expected_generation: &str,
+    ownership: Option<&OwnershipClaim>,
 ) -> Result<bool, CredentialError> {
+    let _store_lock = acquire_store_lock(home, "auth", DEFAULT_STORE_LOCK_TIMEOUT)?;
     let mut snapshot = read_auth_store(home)?;
     let Some(accounts) = snapshot
         .raw
@@ -588,6 +651,10 @@ pub fn mark_auth_account_needs_reauth(
         return Ok(false);
     }
     account_obj.insert("needsReauth".to_owned(), Value::Bool(true));
+    let _ownership_guard = match ownership {
+        Some(claim) => Some(hold_shared_ownership(home, claim)?),
+        None => None,
+    };
     write_auth_store_atomic(home, &snapshot.raw)?;
     Ok(true)
 }

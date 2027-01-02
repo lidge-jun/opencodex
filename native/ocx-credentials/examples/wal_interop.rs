@@ -110,7 +110,10 @@ fn dispatch(req: &Value) -> Result<Value, String> {
         }
         "recover_all" => {
             let home = Path::new(str_field(req, "home")?);
-            let summary = recover_all_wal_records(home).map_err(|e| e.to_string())?;
+            let engine = req.get("engine").and_then(Value::as_str).unwrap_or("rust");
+            let generation = req.get("generation").and_then(Value::as_u64).unwrap_or(1);
+            let summary = recover_all_wal_records(home, &OwnershipClaim::new(engine, generation))
+                .map_err(|e| e.to_string())?;
             Ok(json!({
                 "settled": summary.settled,
                 "held": summary.held,

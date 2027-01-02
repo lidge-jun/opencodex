@@ -1,0 +1,324 @@
+#![forbid(unsafe_code)]
+
+use ocx_credentials::auth_store::{AUTH_STORE_FILENAME, read_auth_store, write_auth_store_atomic};
+use ocx_credentials::codex_store::{
+    CODEX_ACCOUNTS_FILENAME, read_codex_accounts, write_codex_accounts_atomic,
+};
+use ocx_credentials::{
+    BaseGeneration, CREDENTIAL_RETIRED_FILENAME, CommitStatus, CredentialError, CredentialRecord,
+    CredentialRecordNext, CredentialRecordTarget, CredentialStoreKind, OwnershipClaim,
+    RecoveryStepOutcome, RefreshProtocol, RefreshTarget, ReloadOutcome, SendOnceOutcome,
+    TokenExchangeOutput, TransportError, WalBlockReason, WalRead, WalState, create_wal_record,
+    credential_grant, initialize_or_claim_ownership, is_grant_retired, provider_policy,
+    read_wal_record, recover_all_wal_records, wal_path,
+};
+use serde_json::{Map, json};
+use std::fs;
+use std::path::Path;
+use tempfile::TempDir;
+
+fn seed_auth_kimi(home: &Path, account_id: &str, refresh: &str, access: &str, expires: i64) {
+    let mut root = Map::new();
+    root.insert(
+        "kimi".to_owned(),
+        json!({
+            "activeAccountId": account_id,
+            "accounts": [{
+                "id": account_id,
+                "loginId": "login-kimi-1",
+                "credential": {
+                    "refresh": refresh,
+                    "access": access,
+                    "expires": expires,
+                    "accountId": "acct-kimi-42"
+                }
+            }]
+        }),
+    );
+    write_auth_store_atomic(home, &root).expect("seed auth.json");
+}
+
+#[test]
+fn recovery_keeps_native_and_empty_target_wals_and_handles_v2_float_and_dangling_symlinks() {
+    let tmp = TempDir::new().expect("tempdir");
+    let home = tmp.path();
+    initialize_or_claim_ownership(home, "rust", 1).expect("claim");
+    let claim = OwnershipClaim::new("rust", 1);
+
+    let native_grant = credential_grant("https://auth.openai.com", "rt-native-1").unwrap();
+    create_wal_record(
+        home,
+        &CredentialRecord {
+            v: 1,
+            state: WalState::Rotated,
+            attempt: "att-native-1".to_owned(),
+            engine: "ts".to_owned(),
+            epoch: 1,
+            issuer: "https://auth.openai.com".to_owned(),
+            base_grant: native_grant.clone(),
+            started_at: 1_700_000_000_000,
+            targets: vec![CredentialRecordTarget {
+                store: CredentialStoreKind::Native,
+                provider: "chatgpt".to_owned(),
+                account: "/tmp/codex/auth.json".to_owned(),
+                login_id: None,
+                base_gen: BaseGeneration::String("gen-native".to_owned()),
+                held_grant: None,
+                identity: None,
+                marked: None,
+            }],
+            origin: None,
+            next: Some(CredentialRecordNext {
+                refresh: "rt-native-2".to_owned(),
+                access: "at-native-2".to_owned(),
+                expires: 2_000_000_000_000,
+                partial: false,
+                unverified: None,
+                needs_login: None,
+                extra: None,
+            }),
+        },
+    )
+    .unwrap();
+
+    let cli_grant = credential_grant("https://auth.kimi.com", "rt-cli-1").unwrap();
+    create_wal_record(
+        home,
+        &CredentialRecord {
+            v: 1,
+            state: WalState::Rotated,
+            attempt: "att-cli-1".to_owned(),
+            engine: "ts".to_owned(),
+            epoch: 1,
+            issuer: "https://auth.kimi.com".to_owned(),
+            base_grant: cli_grant.clone(),
+            started_at: 1_700_000_000_000,
+            targets: vec![],
+            origin: Some("cli".to_owned()),
+            next: Some(CredentialRecordNext {
+                refresh: "rt-cli-2".to_owned(),
+                access: "at-cli-2".to_owned(),
+                expires: 2_000_000_000_000,
+                partial: false,
+                unverified: None,
+                needs_login: None,
+                extra: None,
+            }),
+        },
+    )
+    .unwrap();
+
+    let summary = recover_all_wal_records(home, &claim).unwrap();
+    assert_eq!(summary.settled, 0);
+    assert_eq!(summary.held, 2);
+    assert!(matches!(
+        read_wal_record(home, &native_grant).unwrap(),
+        WalRead::Record(_)
+    ));
+    assert!(matches!(
+        read_wal_record(home, &cli_grant).unwrap(),
+        WalRead::Record(_)
+    ));
+
+    let float_grant = credential_grant("https://auth.kimi.com", "rt-float-v2").unwrap();
+    fs::write(
+        wal_path(home, &float_grant).unwrap(),
+        br#"{"v":2.0,"state":"dispatched"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        read_wal_record(home, &float_grant).unwrap(),
+        WalRead::Blocked {
+            grant: float_grant,
+            reason: WalBlockReason::NewerVersion,
+        }
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let sym_tmp = TempDir::new().unwrap();
+        let shome = sym_tmp.path();
+        symlink(shome.join("missing"), shome.join(AUTH_STORE_FILENAME)).unwrap();
+        symlink(shome.join("missing"), shome.join(CODEX_ACCOUNTS_FILENAME)).unwrap();
+        symlink(
+            shome.join("missing"),
+            shome.join(CREDENTIAL_RETIRED_FILENAME),
+        )
+        .unwrap();
+
+        assert!(read_auth_store(shome).is_err());
+        assert!(read_codex_accounts(shome).is_err());
+        assert!(is_grant_retired(shome, &cli_grant).is_err());
+    }
+}
+
+#[test]
+fn step_4_skips_linked_codex_and_step_8_handles_drift_unverified_and_terminal_retire_failure() {
+    let tmp = TempDir::new().expect("tempdir");
+    let home = tmp.path();
+    initialize_or_claim_ownership(home, "rust", 1).expect("claim");
+    let protocol = RefreshProtocol::new(home, OwnershipClaim::new("rust", 1));
+
+    let mut codex_root = Map::new();
+    codex_root.insert(
+        "linked-1".to_owned(),
+        json!({
+            "generation": 1,
+            "credential": {
+                "accessToken": "at-linked",
+                "refreshToken": "rt-linked-1",
+                "expiresAt": 1000,
+                "chatgptAccountId": "org-linked",
+                "sourceAuthPath": "/tmp/external-cli/auth.json",
+                "sourceSubject": "sub-1"
+            }
+        }),
+    );
+    write_codex_accounts_atomic(home, &codex_root).unwrap();
+    let RecoveryStepOutcome::Clean(c_linked) = protocol
+        .check_ownership(RefreshTarget::codex("linked-1", "rt-linked-1"))
+        .unwrap()
+        .acquire_lock()
+        .unwrap()
+        .recover_wal()
+        .unwrap()
+    else {
+        panic!("expected clean");
+    };
+    assert!(matches!(
+        c_linked.reload_from_disk().unwrap(),
+        ReloadOutcome::SkippedLinkedAccount
+    ));
+
+    // Unverified rotated token MUST be refused by commit_cas until verified.
+    seed_auth_kimi(home, "acc-1", "rt-unv-1", "at-unv-1", 1000);
+    let RecoveryStepOutcome::Clean(c_unv) = protocol
+        .check_ownership(RefreshTarget::auth("kimi", "acc-1", "rt-unv-1"))
+        .unwrap()
+        .acquire_lock()
+        .unwrap()
+        .recover_wal()
+        .unwrap()
+    else {
+        panic!("expected clean");
+    };
+    let ReloadOutcome::Ready(r_unv) = c_unv.reload_from_disk().unwrap() else {
+        panic!("expected ready");
+    };
+    let p_unv = r_unv.persist_dispatched_wal().unwrap();
+    let SendOnceOutcome::Rotated(rot_unv) = p_unv
+        .send_once(|_| {
+            Ok(TokenExchangeOutput {
+                refresh_token: Some("rt-unv-2".to_owned()),
+                access_token: "at-unv-2".to_owned(),
+                expires_at: 5000,
+                partial: false,
+                unverified: Some(true),
+                needs_login: None,
+                extra: None,
+            })
+        })
+        .unwrap()
+    else {
+        panic!("expected rotated");
+    };
+    let err_unv = rot_unv
+        .persist_rotated_wal()
+        .unwrap()
+        .commit_cas()
+        .expect_err("unverified token must not commit");
+    assert!(err_unv.is_retryable());
+
+    // Step 8 commits rotated auth token even if expires changed while same login holds base_grant.
+    seed_auth_kimi(home, "acc-2", "rt-drift-b1", "at-drift-b1", 1000);
+    let RecoveryStepOutcome::Clean(c_b) = protocol
+        .check_ownership(RefreshTarget::auth("kimi", "acc-2", "rt-drift-b1"))
+        .unwrap()
+        .acquire_lock()
+        .unwrap()
+        .recover_wal()
+        .unwrap()
+    else {
+        panic!("expected clean");
+    };
+    let ReloadOutcome::Ready(r_b) = c_b.reload_from_disk().unwrap() else {
+        panic!("expected ready");
+    };
+    let p_b = r_b.persist_dispatched_wal().unwrap();
+    let SendOnceOutcome::Rotated(rot_b) = p_b
+        .send_once(|_| {
+            seed_auth_kimi(home, "acc-2", "rt-drift-b1", "at-drift-b1", 1500);
+            Ok(TokenExchangeOutput {
+                refresh_token: Some("rt-drift-b2".to_owned()),
+                access_token: "at-drift-b2".to_owned(),
+                expires_at: 6000,
+                partial: false,
+                unverified: None,
+                needs_login: None,
+                extra: None,
+            })
+        })
+        .unwrap()
+    else {
+        panic!("expected rotated");
+    };
+    let summary_b = rot_b
+        .persist_rotated_wal()
+        .unwrap()
+        .commit_cas()
+        .unwrap()
+        .finish();
+    assert_eq!(summary_b.status, CommitStatus::Committed);
+    assert_eq!(
+        read_auth_store(home)
+            .unwrap()
+            .find_account("kimi", "acc-2")
+            .unwrap()
+            .credential
+            .refresh,
+        "rt-drift-b2"
+    );
+
+    // Kiro policy parity checks.
+    let kiro = provider_policy("kiro");
+    assert!(kiro.is_terminal_code("bad_credentials"));
+    assert!(kiro.is_refused_status(400));
+
+    // TerminalOAuth MUST keep WAL on disk if credential-retired.sqlite cannot be updated.
+    let tmp2 = TempDir::new().unwrap();
+    let home2 = tmp2.path();
+    initialize_or_claim_ownership(home2, "rust", 1).unwrap();
+    seed_auth_kimi(home2, "acc-t", "rt-term-keep-wal", "at-t", 1000);
+    let proto2 = RefreshProtocol::new(home2, OwnershipClaim::new("rust", 1));
+    let RecoveryStepOutcome::Clean(c_t) = proto2
+        .check_ownership(RefreshTarget::auth("kimi", "acc-t", "rt-term-keep-wal"))
+        .unwrap()
+        .acquire_lock()
+        .unwrap()
+        .recover_wal()
+        .unwrap()
+    else {
+        panic!("expected clean");
+    };
+    let ReloadOutcome::Ready(r_t) = c_t.reload_from_disk().unwrap() else {
+        panic!("expected ready");
+    };
+    let p_t = r_t.persist_dispatched_wal().unwrap();
+    let term_grant = p_t.base_grant().to_owned();
+    fs::create_dir(home2.join(CREDENTIAL_RETIRED_FILENAME)).unwrap();
+    let err_t = p_t
+        .send_once(|_| {
+            Err(TransportError::TerminalOAuth {
+                status: 400,
+                oauth_error: Some("invalid_grant".to_owned()),
+                message: "revoked".to_owned(),
+            })
+        })
+        .expect_err("terminal refusal");
+    assert!(matches!(err_t, CredentialError::TerminalRefusal { .. }));
+    assert!(matches!(
+        read_wal_record(home2, &term_grant).unwrap(),
+        WalRead::Record(rec) if rec.state == WalState::Unknown
+    ));
+}
