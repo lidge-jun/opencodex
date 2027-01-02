@@ -1,4 +1,13 @@
 import { CORE_WASM_ABI, type NativeSetSource } from "./native-set";
+import type {
+  CatalogBuildEntriesRequest,
+  CatalogDeriveEntryRequest,
+  CatalogEffortRequest,
+  CatalogMergeEntriesRequest,
+  CatalogNativeMetadataRequest,
+  CatalogPriorityRequest,
+  CatalogVisibilityRequest,
+} from "./ocx-wasm-catalog";
 
 export const OCX_CORE_ABI_VERSION = CORE_WASM_ABI;
 export const MAX_SAFE_JS_INTEGER = Number.MAX_SAFE_INTEGER;
@@ -110,6 +119,13 @@ export interface OcxCoreBridge {
   decodeSse(request: ProtocolDecodeSseRequest): AbiResponse<ProtocolDecodeSseResponse>;
   inspectBodyReplayVeto(payload: string): AbiResponse<{ veto: boolean }>;
   evaluateTurn(request: ProtocolEvaluateTurnRequest): AbiResponse<ProtocolEvaluateTurnResponse>;
+  catalogDeriveEntry(request: CatalogDeriveEntryRequest): AbiResponse<{ entry: Record<string, unknown> }>;
+  catalogBuildEntries(request: CatalogBuildEntriesRequest): AbiResponse<{ entries: Record<string, unknown>[] }>;
+  catalogMergeEntries(request: CatalogMergeEntriesRequest): AbiResponse<{ entries: Record<string, unknown>[] }>;
+  catalogResolveEffort(request: CatalogEffortRequest): AbiResponse<Record<string, unknown>>;
+  catalogFilterVisibility(request: CatalogVisibilityRequest): AbiResponse<Record<string, unknown>>;
+  catalogOrderPriority(request: CatalogPriorityRequest): AbiResponse<Record<string, unknown>>;
+  catalogNativeMetadata(request: CatalogNativeMetadataRequest): AbiResponse<Record<string, unknown>>;
 }
 
 export const utf8Encoder = new TextEncoder();

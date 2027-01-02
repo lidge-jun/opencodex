@@ -43,6 +43,15 @@ multi-account pool selection, and a sans-IO circuit breaker.
   Each patcher preserves comments, sibling key order, indentation, quoting, BOM, and line endings,
   guarantees 0-byte round-trip restoration when removing owned entries (with SHA-256 absent-EOF-newline
   provenance), and fails closed without corruption on duplicate keys, comment conflicts, or malformed syntax.
+- `native/ocx-core-wasm/src/catalog/` provides pure, zero-I/O, deterministic model-catalog calculation
+  (`mod.rs`, `types.rs`, `metadata.rs`, `effort.rs`, `visibility.rs`, `priority.rs`, `derive.rs`,
+  `build.rs`, `merge.rs`, and focused internal submodules) embedding the built-in pinned snapshots from
+  `src/codex/data/upstream-models.json` and `src/codex/data/roster-pinned-models.json`. It exposes
+  seven versioned JSON ABI operations on `abiVersion: 1` (`catalog_derive_entry`,
+  `catalog_build_entries`, `catalog_merge_entries`, `catalog_resolve_effort`,
+  `catalog_filter_visibility`, `catalog_order_priority`, and `catalog_native_metadata`), paired with
+  the typed TypeScript bridge/fallback helper `src/lib/ocx-wasm-catalog.ts` while keeping Bun TS as
+  the default shipping runtime.
 - `native/ocx-core-wasm/src/input.rs` reads ABI requests as the TypeScript mirror does: every number is
   a double, and objects and enum strings are not accepted in any other form.
 - `native/ocx-core-wasm/src/abi.rs` exposes versioned JSON-in / JSON-out operations
@@ -173,8 +182,10 @@ tests/e2e-style/parity-harness-recorder.test.ts checks the real HTTP exchange an
   the same files, and a change to a vector alone runs both suites in CI. The Bun test also compares
   the account vectors with the live selector, and the quota vectors with the live parser in
   `src/adapters/agy-acp/usage.ts`. It lists the quota answers that still differ.
-- tests/lib/ocx-wasm-bridge.test.ts and tests/lib/ocx-wasm-core-brain.test.ts cover WASM loading,
+- tests/lib/ocx-wasm-bridge.test.ts, tests/lib/ocx-wasm-core-brain.test.ts, and
+  tests/lib/ocx-wasm-catalog-parity.test.ts cover WASM loading,
   fail-closed `requireWasm`, in-process WASI `WebAssembly.Module` execution (`fd_read`,
   `random_get`, `fd_write`, OOB `EFAULT`, nonzero exit, post-load `wasm_trap`), structured JSON
-  parity against the shared golden vectors, live runtime fallback/health/circuit/replay-veto
+  parity against the shared golden vectors, byte-identical Rust <-> TS model-catalog parity
+  (`native/ocx-core-wasm/tests/catalog.rs`), live runtime fallback/health/circuit/replay-veto
   wiring, and production entrypoint reachability.

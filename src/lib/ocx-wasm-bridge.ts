@@ -24,6 +24,7 @@ import { decodePoolRequest, failOverPoolAfter429, selectNormalizedPoolAccount } 
 import {
   decodeEvaluateTurnRequest, decodeSseChunksFallback, evaluateTurnSequenceImpl, inspectBodyReplayVetoFallback,
 } from "./ocx-wasm-protocol";
+import { dispatchCatalogOpFallback } from "./ocx-wasm-catalog";
 
 export {
   MAX_SAFE_JS_INTEGER, OCX_CORE_ABI_VERSION, createDefaultCircuitConfig, createDefaultCircuitSnapshot, type AbiResponse,
@@ -131,8 +132,10 @@ function dispatchCoreOp(op: string, payload: unknown): AbiResponse<unknown> {
       const dec = decodeEvaluateTurnRequest(payload);
       return dec.ok ? okEnvelope(evaluateTurnSequenceImpl(dec.value)) : errFrom(dec.error);
     }
-    default:
-      return errEnvelope("unknown_op", "unsupported ABI operation");
+    default: {
+      const catalogResult = dispatchCatalogOpFallback(op, payload);
+      return catalogResult ?? errEnvelope("unknown_op", "unsupported ABI operation");
+    }
   }
 }
 
@@ -360,6 +363,13 @@ function buildBridge(backend: OcxCoreBackend, rawDispatch: (rawJson: string) => 
     decodeSse: request => callOp("protocol_decode_sse", request),
     inspectBodyReplayVeto: payload => callOp("protocol_inspect_body_veto", { payload }),
     evaluateTurn: request => callOp("protocol_evaluate_turn", request),
+    catalogDeriveEntry: request => callOp("catalog_derive_entry", request),
+    catalogBuildEntries: request => callOp("catalog_build_entries", request),
+    catalogMergeEntries: request => callOp("catalog_merge_entries", request),
+    catalogResolveEffort: request => callOp("catalog_resolve_effort", request),
+    catalogFilterVisibility: request => callOp("catalog_filter_visibility", request),
+    catalogOrderPriority: request => callOp("catalog_order_priority", request),
+    catalogNativeMetadata: request => callOp("catalog_native_metadata", request),
   };
 }
 

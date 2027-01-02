@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod abi;
+pub mod catalog;
 pub mod circuit_breaker;
 pub mod client_patch;
 pub mod credential;
@@ -18,10 +19,12 @@ pub mod quota;
 pub use ocx_protocol;
 
 pub use abi::{
-    ABI_VERSION, AbiError, AbiResponse, circuit_breaker_admit_json, circuit_breaker_record_json,
-    classify_usage_failure_json, client_patch_dotenv_json, client_patch_jsonc_json,
-    client_patch_toml_json, dispatch_json, fail_over_after_429_json, parse_quota_json,
-    protocol_decode_sse_json, protocol_evaluate_turn_json, select_account_json,
+    ABI_VERSION, AbiError, AbiResponse, catalog_build_entries_json, catalog_derive_entry_json,
+    catalog_filter_visibility_json, catalog_merge_entries_json, catalog_native_metadata_json,
+    catalog_order_priority_json, catalog_resolve_effort_json, circuit_breaker_admit_json,
+    circuit_breaker_record_json, classify_usage_failure_json, client_patch_dotenv_json,
+    client_patch_jsonc_json, client_patch_toml_json, dispatch_json, fail_over_after_429_json,
+    parse_quota_json, protocol_decode_sse_json, protocol_evaluate_turn_json, select_account_json,
 };
 pub use circuit_breaker::{
     CircuitAdmissionDecision, CircuitAvailability, CircuitBreakerConfig, CircuitBreakerError,
