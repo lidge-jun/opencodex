@@ -97,6 +97,10 @@ function envelopeKey(body: Obj): string {
   if (record(value.client_metadata)) {
     const metadata = { ...value.client_metadata };
     for (const key of ['turn_id', 'x-codex-turn-state', 'x-codex-turn-metadata', 'x-client-request-id']) delete metadata[key];
+    // Codex stamps each stream attempt separately, including tool rounds in one turn.
+    // Normalize only the comparison copy. The outgoing frame retains the current timestamp.
+    const started = metadata['x-codex-ws-stream-request-start-ms'];
+    if (typeof started === 'string' && /^\d{13}$/.test(started)) delete metadata['x-codex-ws-stream-request-start-ms'];
     value.client_metadata = metadata;
   }
   return stable(value);
