@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { atomicWriteFile } from "../../config/atomic-write";
 import { getConfigDir } from "../../config/paths";
 import { assertNotRealHomeUnderTest } from "../../lib/test-home-guard";
+import { getCacheStorePhase, readCacheStoreJson, writeCacheStoreJson } from "../../state/db/dao/cache-phase";
 import { isEligibleConfiguredNativeOpenAiModel, setDiscoveredNativeOpenAiModels } from "./native-models";
 
 export const DISCOVERED_NATIVE_MAX_ROWS = 32;
@@ -79,19 +80,33 @@ function boundedModels(entries: DiscoveredNativeModel[], now: number): Discovere
     .slice(0, DISCOVERED_NATIVE_MAX_ROWS);
 }
 
-function readModels(path: string, now: number): DiscoveredNativeModel[] {
-  return readModelsWithCount(path, now).models;
+function readLegacyDiscoveredFile(path: string): { version?: unknown; models?: unknown } | null {
+  try {
+    if (statSync(path).size > DISCOVERED_NATIVE_MAX_FILE_BYTES) return null;
+    const bytes = readFileSync(path, "utf8");
+    if (Buffer.byteLength(bytes, "utf8") > DISCOVERED_NATIVE_MAX_FILE_BYTES) return null;
+    return JSON.parse(bytes) as { version?: unknown; models?: unknown };
+  } catch {
+    return null;
+  }
+}
+
+function readModels(dir: string, path: string, now: number): DiscoveredNativeModel[] {
+  return readModelsWithCount(dir, path, now).models;
 }
 
 /** `storedCount` is the raw entry count, so a caller can tell pruning from an unchanged store. */
-function readModelsWithCount(path: string, now: number): { models: DiscoveredNativeModel[]; storedCount: number } {
+function readModelsWithCount(dir: string, path: string, now: number): { models: DiscoveredNativeModel[]; storedCount: number } {
   const empty = { models: [], storedCount: 0 };
   try {
-    if (statSync(path).size > DISCOVERED_NATIVE_MAX_FILE_BYTES) return empty;
-    const bytes = readFileSync(path, "utf8");
-    if (Buffer.byteLength(bytes, "utf8") > DISCOVERED_NATIVE_MAX_FILE_BYTES) return empty;
-    const data = JSON.parse(bytes) as { version?: unknown; models?: unknown };
-    if (data.version !== 1 || !Array.isArray(data.models) || data.models.length > DISCOVERED_NATIVE_MAX_ROWS) return empty;
+    const data = readCacheStoreJson<{ version?: unknown; models?: unknown }>({
+      store: "codex-discovered-models",
+      docKey: "discovered-natives",
+      configDir: dir,
+      includeExpired: true,
+      readLegacy: () => readLegacyDiscoveredFile(path),
+    });
+    if (!data || data.version !== 1 || !Array.isArray(data.models) || data.models.length > DISCOVERED_NATIVE_MAX_ROWS) return empty;
     const valid = new Map<string, DiscoveredNativeModel>();
     for (const entry of data.models) {
       if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
@@ -120,9 +135,10 @@ function publish(entries: DiscoveredNativeModel[]): void {
 
 /** Load on config activation; switching OpenCodex homes never carries the previous home's rows. */
 export function loadDiscoveredNativeModels(now = Date.now()): void {
-  const path = join(getConfigDir(), FILE_NAME);
+  const dir = getConfigDir();
+  const path = join(dir, FILE_NAME);
   loadedPath = path;
-  publish(readModels(path, now));
+  publish(readModels(dir, path, now));
 }
 
 /** Monotonic process-local catalog evidence generation, independent of account identity. */
@@ -139,7 +155,7 @@ export function recordDiscoveredNativeModels(rows: unknown, clientVersion: strin
     // Re-read the store rather than trusting this process's snapshot: another OpenCodex process
     // sharing the home may have recorded a model since, and merging onto a stale copy would drop
     // it at the replace below. The write is atomic, not locked, so only a same-instant race remains.
-    const { models: onDisk, storedCount } = readModelsWithCount(path, now);
+    const { models: onDisk, storedCount } = readModelsWithCount(dir, path, now);
     const merged = new Map(loadedPath === path ? models.map(entry => [entry.slug, entry]) : []);
     for (const entry of onDisk) {
       const known = merged.get(entry.slug);
@@ -155,15 +171,29 @@ export function recordDiscoveredNativeModels(rows: unknown, clientVersion: strin
       merged.set(slug, { slug, row, firstSeenAt: previous?.firstSeenAt ?? now, lastSeenAt: now, clientVersion });
     }
     const next = boundedModels([...merged.values()], now);
-    const serialized = JSON.stringify({ version: 1, models: next });
+    const payload = { version: 1, models: next };
+    const serialized = JSON.stringify(payload);
     if (Buffer.byteLength(serialized, "utf8") > DISCOVERED_NATIVE_MAX_FILE_BYTES) return;
     publish(next);
     // Nothing new to say: skip the write (and, for empty rosters, never create the file).
     if (storedCount === onDisk.length && serialized === JSON.stringify({ version: 1, models: onDisk })) return;
-    if (next.length === 0 && !existsSync(path)) return;
+    const phase = getCacheStorePhase("codex-discovered-models", dir);
+    const hasPersistedStore = phase === "sqlite_only" ? storedCount > 0 : storedCount > 0 || existsSync(path);
+    if (next.length === 0 && !hasPersistedStore) return;
     assertNotRealHomeUnderTest(dir);
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    atomicWriteFile(path, serialized + "\n");
+    const maxSeenAt = next.reduce((max, entry) => Math.max(max, entry.lastSeenAt), 0);
+    writeCacheStoreJson({
+      store: "codex-discovered-models",
+      docKey: "discovered-natives",
+      configDir: dir,
+      value: payload,
+      expiresAtMs: maxSeenAt > 0 ? maxSeenAt + DISCOVERED_NATIVE_RETENTION_MS : null,
+      updatedAtMs: maxSeenAt > 0 ? maxSeenAt : now,
+      writeLegacy: () => {
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        atomicWriteFile(path, serialized + "\n");
+      },
+    });
   } catch { /* Discovery is optional; current in-memory metadata survives a disk write failure. */ }
 }
 

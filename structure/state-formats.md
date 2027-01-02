@@ -222,4 +222,15 @@ and holds zero secrets.
   aborts with zero migration statements run.
 - All write transactions use `BEGIN IMMEDIATE`. All live stores remain on the `legacy` phase until
   per-store cutover work begins.
-- Covered by `tests/state/ocx-db-foundation.test.ts` and `native/ocx-store/tests/store_foundation.rs`.
+- `src/state/db/import.ts` and `src/state/db/import-cache-parsers.ts` provide the read-only,
+  idempotent legacy JSON importer and dry-run preview framework targeting `cache_doc` and
+  `state_doc`, refusing credential stores and isolating corrupted entries without mutating source
+  files.
+- `src/state/db/dao/cache.ts` and `src/state/db/dao/cache-phase.ts` provide the 3-layer Cache DAO
+  and phase-gated storage adapters (`legacy` default, `shadow`, `dual_write`, `sqlite_primary`,
+  `sqlite_only`/`db`) for the 6 derived cache stores (`price-catalog`, `reasoning-metadata`,
+  `azure-model-metadata`, `kiro-model-catalog`, `antigravity-wire-snapshot`,
+  `codex-discovered-models`), with zero SQL outside `src/state/db/` and corrupt-DB fallback to
+  refetch.
+- Covered by `tests/state/ocx-db-foundation.test.ts`, `tests/state/ocx-db-legacy-import.test.ts`,
+  `tests/state/ocx-db-cache-dao.test.ts`, and `native/ocx-store/tests/store_foundation.rs`.

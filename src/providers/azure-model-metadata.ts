@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { atomicWriteFile } from "../config/atomic-write";
 import { getConfigDir } from "../config/paths";
 import { readBoundedResponseBytes } from "../lib/bounded-body";
+import { readCacheStoreJson, writeCacheStoreJson } from "../state/db/dao/cache-phase";
 
 const SOURCE_URL = "https://models.dev/api.json";
 const FILENAME = "azure-model-metadata-cache.json";
@@ -65,7 +66,19 @@ function loadSnapshot(configDir: string, state: CacheState): Snapshot | null {
   if (state.snapshot !== undefined) return state.snapshot;
   state.snapshot = null;
   try {
-    const raw = record(JSON.parse(readFileSync(join(configDir, FILENAME), "utf8")));
+    const raw = readCacheStoreJson<Record<string, unknown>>({
+      store: "azure-model-metadata",
+      docKey: "models",
+      configDir,
+      includeExpired: true,
+      readLegacy: () => {
+        try {
+          return record(JSON.parse(readFileSync(join(configDir, FILENAME), "utf8"))) ?? null;
+        } catch {
+          return null;
+        }
+      },
+    });
     if (raw?.version === 1 && positiveInteger(raw.fetchedAt) !== undefined && record(raw.models)) {
       state.snapshot = { version: 1, fetchedAt: raw.fetchedAt as number, models: parseModels(raw.models, false) };
     }
@@ -103,7 +116,17 @@ export async function refreshAzureModelMetadata(baseUrl: string | undefined, con
       const models = parseModels(record(raw?.azure)?.models, true);
       if (!Object.keys(models).length) return;
       state.snapshot = { version: 1, fetchedAt: Date.now(), models };
-      try { atomicWriteFile(path, JSON.stringify(state.snapshot) + "\n"); } catch { /* Memory still serves discovery. */ }
+      writeCacheStoreJson({
+        store: "azure-model-metadata",
+        docKey: "models",
+        configDir,
+        value: state.snapshot,
+        expiresAtMs: state.snapshot.fetchedAt + TTL_MS,
+        updatedAtMs: state.snapshot.fetchedAt,
+        writeLegacy: () => {
+          try { atomicWriteFile(path, JSON.stringify(state.snapshot) + "\n"); } catch { /* Memory still serves discovery. */ }
+        },
+      });
     } catch { /* A public metadata outage must not fail provider discovery. */ }
     finally { state.retryAfter = Date.now() + 60_000; }
   })().finally(() => { state.inFlight = undefined; });

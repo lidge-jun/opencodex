@@ -6,6 +6,7 @@ import { getConfigDir } from "../config/paths";
 import { readBoundedResponseBytes } from "../lib/bounded-body";
 import { trackBackgroundWork } from "../lib/background-work";
 import { isPassiveRead } from "../lib/passive-read";
+import { readCacheStoreNamespace, writeCacheStoreBatch, type OcxCacheBatchWriteItem } from "../state/db/dao/cache-phase";
 import type { Cost4 } from "./expected-prices";
 import { bumpPriceCatalogVersion } from "./price-catalog-version";
 import { validCost4 } from "./user-cost-validation";
@@ -152,9 +153,38 @@ function validEpochMs(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(new Date(value).getTime());
 }
 
+function readLegacyCatalogFile(dir: string): Record<string, unknown> | null {
+  try {
+    return record(JSON.parse(readFileSync(join(dir, FILENAME), "utf8"))) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function loadFile(dir: string, s: State): void {
   try {
-    const file = record(JSON.parse(readFileSync(join(dir, FILENAME), "utf8")));
+    const file = readCacheStoreNamespace<Record<string, unknown>>({
+      store: "price-catalog",
+      configDir: dir,
+      includeExpired: true,
+      readLegacy: () => readLegacyCatalogFile(dir),
+      fromEntries: entries => {
+        const sources: Record<string, unknown> = Object.create(null);
+        let missCooldown: Record<string, unknown> | undefined;
+        for (const entry of entries) {
+          if (entry.docKey.startsWith("source:")) {
+            const sourceId = entry.docKey.slice("source:".length);
+            const raw = record(entry.value);
+            if (raw) sources[sourceId] = { fetchedAt: raw.fetchedAt, prices: raw.prices };
+          } else if (entry.docKey === "miss-cooldown") {
+            const raw = record(entry.value);
+            const cooldown = record(raw?.missCooldown);
+            if (cooldown) missCooldown = cooldown;
+          }
+        }
+        return { version: 1, sources, ...(missCooldown ? { missCooldown } : {}) };
+      },
+    });
     if (file?.version !== 1) return;
     for (const def of SOURCES) {
       const src = record(record(file.sources)?.[def.id]);
@@ -191,11 +221,41 @@ function stateFor(dir: string): State {
 
 function persist(dir: string, s: State): void {
   const file: CatalogFile = { version: 1, sources: {} };
-  for (const [id, snap] of s.snapshots) file.sources[id] = { fetchedAt: snap.fetchedAt, prices: Object.fromEntries(snap.prices) };
+  const batchPut: OcxCacheBatchWriteItem[] = [];
+  for (const [id, snap] of s.snapshots) {
+    const prices = Object.fromEntries(snap.prices);
+    file.sources[id] = { fetchedAt: snap.fetchedAt, prices };
+    batchPut.push({
+      docKey: `source:${id}`,
+      value: { version: 1, fetchedAt: snap.fetchedAt, prices },
+      expiresAtMs: snap.fetchedAt + PRICE_CATALOG_TTL_MS,
+      updatedAtMs: snap.fetchedAt,
+    });
+  }
   const now = Date.now();
   const live = [...s.cooldown].filter(([, until]) => until > now).slice(-500);
-  if (live.length) file.missCooldown = Object.fromEntries(live);
-  try { atomicWriteFile(join(dir, FILENAME), JSON.stringify(file) + "\n"); } catch { /* Memory still serves lookups. */ }
+  const deleteKeys: string[] = [];
+  if (live.length) {
+    const missCooldown = Object.fromEntries(live);
+    file.missCooldown = missCooldown;
+    batchPut.push({
+      docKey: "miss-cooldown",
+      value: { version: 1, missCooldown },
+      expiresAtMs: Math.max(...live.map(([, until]) => until)),
+      updatedAtMs: now,
+    });
+  } else {
+    deleteKeys.push("miss-cooldown");
+  }
+  writeCacheStoreBatch({
+    store: "price-catalog",
+    configDir: dir,
+    put: batchPut,
+    deleteKeys,
+    writeLegacy: () => {
+      try { atomicWriteFile(join(dir, FILENAME), JSON.stringify(file) + "\n"); } catch { /* Memory still serves lookups. */ }
+    },
+  });
 }
 
 /** Synchronous lookup: the first source in registry order that holds the key and matches any claimed vendor. */

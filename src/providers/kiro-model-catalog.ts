@@ -12,6 +12,7 @@ import { normalizeKiroModelId, KIRO_MODEL_CONTEXT_WINDOWS } from "./kiro-models"
 import { kiroManagementHost, kiroUsageContextForAccount } from "./kiro-usage";
 import { isValidModelDiscoveryModelId, MODEL_DISCOVERY_MAX_MODELS } from "./model-discovery-limits";
 import { asRecord, QUOTA_JSON_READ_FAILURE, readQuotaJson, REQUEST_TIMEOUT_MS } from "./quota-wire";
+import { readCacheStoreJson, writeCacheStoreJson } from "../state/db/dao/cache-phase";
 
 const TARGET = "KiroControlPlaneBearerService.ListAvailableModels";
 export const KIRO_MODEL_CATALOG_TTL_MS = 60 * 60_000;
@@ -82,8 +83,23 @@ function evidencePath(identity: string): string {
 function restoreEvidence(account: ProviderAccount): void {
   if (validRow(account)) return;
   const identity = kiroEvidenceIdentity(account);
+  const configDir = getConfigDir();
   try {
-    const data = asRecord(JSON.parse(readBoundedRegularFileSync(evidencePath(identity), 512 * 1024).toString("utf8")));
+    const data = asRecord(
+      readCacheStoreJson<unknown>({
+        store: "kiro-model-catalog",
+        docKey: identity,
+        configDir,
+        includeExpired: true,
+        readLegacy: () => {
+          try {
+            return asRecord(JSON.parse(readBoundedRegularFileSync(evidencePath(identity), 512 * 1024).toString("utf8"))) ?? null;
+          } catch {
+            return null;
+          }
+        },
+      }),
+    );
     const at = data?.observedAt;
     if (typeof at !== "number" || !Number.isSafeInteger(at) || at > Date.now() || Date.now() - at >= LAST_GOOD_MS) return;
     const models = parseModels(data);
@@ -165,11 +181,23 @@ export function refreshKiroAccountModelsDetached(
       rows.set(account.id, { identity, models: fresh, observedAt: now,
         nextRefreshAt: now + (providerConfig.liveModels ? KIRO_LIVE_REFRESH_MS : KIRO_MODEL_CATALOG_TTL_MS) });
       if (providerConfig.liveModels === true) {
-        try {
-          atomicWriteFileNoFollow(evidencePath(identity), JSON.stringify({ observedAt: now,
-            models: fresh.map(({ modelId, contextWindow }) => ({ modelId, tokenLimits: { maxInputTokens: contextWindow } })),
-          }));
-        } catch { /* Read-only homes still have the in-memory cache. */ }
+        const payload = {
+          observedAt: now,
+          models: fresh.map(({ modelId, contextWindow }) => ({ modelId, tokenLimits: { maxInputTokens: contextWindow } })),
+        };
+        writeCacheStoreJson({
+          store: "kiro-model-catalog",
+          docKey: identity,
+          configDir: getConfigDir(),
+          value: payload,
+          expiresAtMs: now + LAST_GOOD_MS,
+          updatedAtMs: now,
+          writeLegacy: () => {
+            try {
+              atomicWriteFileNoFollow(evidencePath(identity), JSON.stringify(payload));
+            } catch { /* Read-only homes still have the in-memory cache. */ }
+          },
+        });
       }
       failedUntil.delete(account.id);
     } else if (old) rows.set(account.id, { ...old, failed: true, nextRefreshAt: now + FAILURE_RETRY_MS });
