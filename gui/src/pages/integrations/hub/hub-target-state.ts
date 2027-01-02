@@ -79,7 +79,10 @@ export function focusableElementsIn(container: HTMLElement | null): HTMLElement[
 export function trapDialogTabKey(event: { key: string; shiftKey: boolean; preventDefault: () => void }, container: HTMLElement | null): void {
   if (event.key !== "Tab") return;
   const focusables = focusableElementsIn(container);
-  if (focusables.length === 0) return;
+  if (focusables.length === 0) {
+    event.preventDefault();
+    return;
+  }
   const first = focusables[0]!;
   const last = focusables[focusables.length - 1]!;
   const active = document.activeElement as HTMLElement | null;

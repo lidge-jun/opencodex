@@ -494,3 +494,52 @@ test("delete surfaces 409 blocking targets and client discovery previews read-on
   expect(allImports).toHaveLength(2);
   expect(allImports[1]!.body).toEqual({ dryRun: false, onCollision: "skip", enabled: false });
 });
+
+test("plan dialog redacts raw hubsec_* refs and blocks Apply when a recover target coexists with a writable target", async () => {
+  const secretRef = "hubsec_abcdef0123456789abcdef0123456789";
+  planHandler = () => json({
+    planFingerprint: "fp_blocked_recover_9999",
+    items: [
+      {
+        itemId: "hub_mcp_1",
+        clientId: "codex",
+        profileId: "default",
+        targetPath: "/home/user/.codex/config.toml",
+        targetKey: "postgres-mcp",
+        previousState: "recovering",
+        classifiedState: "recovering",
+        action: "recover",
+        reason: "recovery-pending",
+        shadowedByPath: null,
+        missingSecretRefs: [secretRef],
+      },
+      {
+        itemId: "hub_mcp_1",
+        clientId: "cursor",
+        profileId: "default",
+        targetPath: "/home/user/.cursor/mcp.json",
+        targetKey: "postgres-mcp",
+        previousState: null,
+        classifiedState: "absent",
+        action: "create",
+        reason: "create-missing-entry",
+        shadowedByPath: null,
+        missingSecretRefs: [],
+      },
+    ],
+  });
+
+  const { default: HubWorkspace } = await import("../src/pages/integrations/hub/HubWorkspace");
+  await render(
+    <HubWorkspace apiBase={apiBase} active kind="mcp" onKindChange={() => {}} onOpenImport={() => {}} />,
+  );
+
+  await act(async () => { buttonByText("Plan & enable…").click(); });
+  await settle();
+
+  const dialog = container.querySelector("dialog[open]")!;
+  expect(dialog.textContent).toContain("1 required secret reference(s) are missing");
+  expect(dialog.textContent).toContain("target is recovering");
+  expect(dialog.textContent).not.toContain(secretRef);
+  expect(buttonByText("Apply confirmed plan", dialog).disabled).toBe(true);
+});

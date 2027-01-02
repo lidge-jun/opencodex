@@ -211,6 +211,40 @@ const VALID_ACTIONS: ReadonlySet<string> = new Set([
 
 const HUB_SECRET_REF_RE = /hubsec_[0-9a-f]{32}/i;
 
+const SAFE_DIFF_FIELDS: ReadonlySet<string> = new Set([
+  "transport",
+  "command",
+  "args",
+  "cwd",
+  "url",
+  "format",
+  "filename",
+  "content",
+  "envKeys",
+  "headerKeys",
+  "description",
+]);
+
+const FORBIDDEN_LINK_SPEC_KEYS: ReadonlySet<string> = new Set([
+  "secretrefs",
+  "secret_refs",
+  "envsecretrefs",
+  "headersecretrefs",
+  "http_headers",
+  "secrets",
+  "secret",
+]);
+
+function isSafeDiffScalarOrList(value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  if (typeof value === "boolean" || typeof value === "number") return true;
+  if (typeof value === "string") return !HUB_SECRET_REF_RE.test(value);
+  if (Array.isArray(value)) {
+    return value.every(entry => typeof entry === "string" && !HUB_SECRET_REF_RE.test(entry));
+  }
+  return false;
+}
+
 export function isHubRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -293,10 +327,12 @@ export function parseHubItemView(raw: unknown): HubItemView | null {
   const revision = asHubNumber(raw.revision);
   if (!id || !kind || !name || !contentSha256 || revision === null) return null;
   const targets: HubTargetView[] = [];
-  if (Array.isArray(raw.targets)) {
+  if (raw.targets !== undefined) {
+    if (!Array.isArray(raw.targets)) return null;
     for (const entry of raw.targets) {
       const parsed = parseTargetView(entry);
-      if (parsed) targets.push(parsed);
+      if (!parsed) return null;
+      targets.push(parsed);
     }
   }
   return {
@@ -330,7 +366,12 @@ export function parseHubPlanItem(raw: unknown): HubPlanItemView | null {
   if (!itemId || !clientId || !profileId || !targetPath || !targetKey || !classifiedState || !action || !reason) {
     return null;
   }
-  const previousState = raw.previousState === null ? null : asTargetState(raw.previousState);
+  let previousState: HubTargetState | null = null;
+  if (raw.previousState !== null && raw.previousState !== undefined) {
+    const parsedPrev = asTargetState(raw.previousState);
+    if (!parsedPrev) return null;
+    previousState = parsedPrev;
+  }
   const missingSecretRefs = Array.isArray(raw.missingSecretRefs)
     ? raw.missingSecretRefs.filter((v): v is string => typeof v === "string")
     : [];
@@ -356,11 +397,16 @@ export function parseHubPreviewEntry(raw: unknown): HubImportPreviewEntryView | 
   const status = raw.status === "new" || raw.status === "identical" || raw.status === "collision" ? raw.status : null;
   if (!kind || !name || !status) return null;
   const diff: HubImportFieldDiffView[] = [];
-  if (Array.isArray(raw.diff)) {
+  if (raw.diff !== undefined) {
+    if (!Array.isArray(raw.diff)) return null;
     for (const d of raw.diff) {
-      if (isHubRecord(d) && typeof d.field === "string") {
-        diff.push({ field: d.field, existing: d.existing, incoming: d.incoming });
+      if (!isHubRecord(d) || typeof d.field !== "string" || !SAFE_DIFF_FIELDS.has(d.field)) {
+        return null;
       }
+      if (!isSafeDiffScalarOrList(d.existing) || !isSafeDiffScalarOrList(d.incoming)) {
+        return null;
+      }
+      diff.push({ field: d.field, existing: d.existing, incoming: d.incoming });
     }
   }
   return {
@@ -386,18 +432,34 @@ export function parseHubLinkItem(raw: unknown): HubLinkItemView | null {
   const name = asHubString(raw.name);
   if (!kind || !name || !isHubRecord(raw.spec)) return null;
   const s = raw.spec;
+  for (const key of Object.keys(s)) {
+    if (FORBIDDEN_LINK_SPEC_KEYS.has(key.toLowerCase())) return null;
+  }
   const spec: Record<string, unknown> = {};
   for (const key of ["transport", "command", "cwd", "url", "format", "filename", "content"] as const) {
+    if (s[key] === undefined) continue;
     const val = asHubString(s[key]);
-    if (val !== null && !HUB_SECRET_REF_RE.test(val)) spec[key] = val;
+    if (val === null || HUB_SECRET_REF_RE.test(val)) return null;
+    spec[key] = val;
   }
-  if (Array.isArray(s.args)) {
-    spec.args = s.args.filter((v): v is string => typeof v === "string" && !HUB_SECRET_REF_RE.test(v));
+  if (s.args !== undefined) {
+    if (!Array.isArray(s.args) || !s.args.every(v => typeof v === "string" && !HUB_SECRET_REF_RE.test(v))) {
+      return null;
+    }
+    spec.args = [...(s.args as string[])];
   }
-  const env = asStringList(s.env);
-  if (env.length > 0) spec.env = env;
-  const headers = asStringList(s.headers);
-  if (headers.length > 0) spec.headers = headers;
+  for (const key of ["env", "headers"] as const) {
+    if (s[key] === undefined) continue;
+    if (!Array.isArray(s[key])) return null;
+    const names: string[] = [];
+    for (const entry of s[key] as unknown[]) {
+      if (typeof entry !== "string" || entry.trim().length === 0 || entry.includes("=") || entry.includes(":") || HUB_SECRET_REF_RE.test(entry)) {
+        return null;
+      }
+      names.push(entry.trim());
+    }
+    if (names.length > 0) spec[key] = names;
+  }
   return {
     kind,
     name,

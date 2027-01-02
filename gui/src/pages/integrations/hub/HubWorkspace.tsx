@@ -117,6 +117,9 @@ export default function HubWorkspace({
   const t = useT();
   const headingId = useId();
   const abortRef = useRef<AbortController | null>(null);
+  const shareAbortRef = useRef<AbortController | null>(null);
+  const shareGenRef = useRef(0);
+  const mountedRef = useRef(true);
 
   const [items, setItems] = useState<HubItemView[]>([]);
   const [loading, setLoading] = useState(true);
@@ -157,12 +160,30 @@ export default function HubWorkspace({
     };
   }, [active, refreshNonce, reloadItems]);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      shareGenRef.current += 1;
+      shareAbortRef.current?.abort();
+      shareAbortRef.current = null;
+    };
+  }, []);
+
   const handleShare = async (item: HubItemView) => {
+    if (sharingId !== null) return;
+    const controller = new AbortController();
+    const generation = shareGenRef.current + 1;
+    shareGenRef.current = generation;
+    shareAbortRef.current?.abort();
+    shareAbortRef.current = controller;
     setSharingId(item.id);
     setFeedback(null);
     try {
-      const exported = await shareHubItemApi(apiBase, item.id);
+      const exported = await shareHubItemApi(apiBase, item.id, controller.signal);
+      if (controller.signal.aborted || !mountedRef.current || generation !== shareGenRef.current) return;
       const copied = await writeClipboardText(exported.link);
+      if (!mountedRef.current || generation !== shareGenRef.current) return;
       if (!copied) {
         setFeedback({ tone: "err", text: t("clientHub.shareFailed") });
       } else if (exported.strippedSecretCount > 0) {
@@ -174,9 +195,13 @@ export default function HubWorkspace({
         setFeedback({ tone: "ok", text: t("clientHub.shareCopied", { name: item.name }) });
       }
     } catch (error) {
+      if (controller.signal.aborted || !mountedRef.current || generation !== shareGenRef.current) return;
       setFeedback({ tone: "err", text: error instanceof HubApiError ? error.message : t("clientHub.shareFailed") });
     } finally {
-      setSharingId(null);
+      if (mountedRef.current && generation === shareGenRef.current) {
+        shareAbortRef.current = null;
+        setSharingId(null);
+      }
     }
   };
 
@@ -265,7 +290,7 @@ export default function HubWorkspace({
               <HubItemCard
                 key={item.id}
                 item={item}
-                sharing={sharingId === item.id}
+                sharing={sharingId !== null}
                 onPlanToggle={(targetItem, desiredEnabled) => setPlanTarget({ item: targetItem, desiredEnabled })}
                 onShare={targetItem => void handleShare(targetItem)}
                 onDelete={targetItem => setDeleteTarget(targetItem)}

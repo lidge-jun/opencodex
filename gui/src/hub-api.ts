@@ -208,12 +208,26 @@ export async function importHubClientsApi(
   if (!isHubRecord(raw) || !isHubRecord(raw.preview) || !Array.isArray(raw.preview.entries)) {
     throw new HubApiError("Unexpected Hub import payload", 502, "HUB_INVALID_RESPONSE");
   }
-  const entries = raw.preview.entries
-    .map(parseHubPreviewEntry)
-    .filter((v): v is HubImportPreviewEntryView => v !== null);
-  const collisions = Array.isArray(raw.collisions)
-    ? raw.collisions.map(parseHubPreviewEntry).filter((v): v is HubImportPreviewEntryView => v !== null)
-    : entries.filter(entry => entry.collision);
+  const entries: HubImportPreviewEntryView[] = [];
+  for (const rawEntry of raw.preview.entries) {
+    const parsed = parseHubPreviewEntry(rawEntry);
+    if (!parsed) throw new HubApiError("Invalid Hub import preview entry", 502, "HUB_INVALID_RESPONSE");
+    entries.push(parsed);
+  }
+  let collisions: HubImportPreviewEntryView[];
+  if (raw.collisions !== undefined) {
+    if (!Array.isArray(raw.collisions)) {
+      throw new HubApiError("Invalid Hub import collisions payload", 502, "HUB_INVALID_RESPONSE");
+    }
+    collisions = [];
+    for (const rawCollision of raw.collisions) {
+      const parsed = parseHubPreviewEntry(rawCollision);
+      if (!parsed) throw new HubApiError("Invalid Hub import collision entry", 502, "HUB_INVALID_RESPONSE");
+      collisions.push(parsed);
+    }
+  } else {
+    collisions = entries.filter(entry => entry.collision);
+  }
   return {
     dryRun: raw.dryRun === true,
     importedCount: Array.isArray(raw.imported) ? raw.imported.length : 0,
@@ -267,9 +281,17 @@ export async function previewHubLinkApi(
     if (!parsed) throw new HubApiError("Invalid Hub link item in preview", 502, "HUB_INVALID_RESPONSE");
     items.push(parsed);
   }
-  const collisions = Array.isArray(raw.collisions)
-    ? raw.collisions.map(parseHubPreviewEntry).filter((v): v is HubImportPreviewEntryView => v !== null)
-    : [];
+  const collisions: HubImportPreviewEntryView[] = [];
+  if (raw.collisions !== undefined) {
+    if (!Array.isArray(raw.collisions)) {
+      throw new HubApiError("Invalid Hub link collisions payload", 502, "HUB_INVALID_RESPONSE");
+    }
+    for (const rawCollision of raw.collisions) {
+      const parsed = parseHubPreviewEntry(rawCollision);
+      if (!parsed) throw new HubApiError("Invalid Hub link collision entry", 502, "HUB_INVALID_RESPONSE");
+      collisions.push(parsed);
+    }
+  }
   return {
     draftId: raw.draftId,
     schema: 1,

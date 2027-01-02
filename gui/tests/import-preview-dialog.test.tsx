@@ -299,3 +299,98 @@ test("desktop handoff event opens ImportPreviewDialog inside Integrations in pre
   expect(requests.some(r => r.url.endsWith("/api/hub/link/preview"))).toBe(true);
   expect(requests.some(r => r.url.endsWith("/api/hub/link/confirm"))).toBe(false);
 });
+
+test("hostile collision diff fails closed without leaking secrets, and skill content renders for review", async () => {
+  const canarySecret = "super-secret-leak-canary-8812";
+  previewHandler = () => json(samplePreview({
+    collisions: [
+      {
+        kind: "mcp",
+        name: "github-mcp",
+        description: null,
+        sourceClient: null,
+        sourcePath: null,
+        status: "collision",
+        collision: true,
+        existingItemId: "hub_existing_1",
+        secretEnvKeys: ["GITHUB_TOKEN"],
+        secretHeaderKeys: [],
+        redactedSpec: { command: "npx" },
+        existingRedactedSpec: { command: "uvx" },
+        diff: [{ field: "env", existing: { GITHUB_TOKEN: canarySecret }, incoming: {} }],
+      },
+    ],
+  }));
+
+  const { default: ImportPreviewDialog } = await import("../src/pages/integrations/hub/ImportPreviewDialog");
+  await render(
+    <ImportPreviewDialog
+      apiBase={apiBase}
+      initialLink="ocx://v1/import?data=eyJzY2hlbWEiOjF9"
+      onConfirmed={() => {}}
+      onClose={() => {}}
+    />,
+  );
+
+  const dialog = container.querySelector("dialog[open]")!;
+  expect(dialog.textContent).not.toContain(canarySecret);
+  expect(buttonByText("Confirm import (disabled)", dialog).disabled).toBe(true);
+  await dom.unmount();
+
+  previewHandler = () => json(samplePreview({
+    items: [
+      {
+        kind: "skill",
+        name: "security-audit",
+        description: "Audit checklist",
+        spec: { filename: "SKILL.md", content: "# Audit\nAlways review commands before confirming." },
+      },
+    ],
+    collisions: [],
+  }));
+  await render(
+    <ImportPreviewDialog
+      apiBase={apiBase}
+      initialLink="ocx://v1/import?data=eyJzY2hlbWEiOjF9"
+      onConfirmed={() => {}}
+      onClose={() => {}}
+    />,
+  );
+  const skillDialog = container.querySelector("dialog[open]")!;
+  expect(skillDialog.textContent).toContain("Always review commands before confirming.");
+});
+
+test("Escape on open collision policy Select closes only the listbox, and 404 draft resets preview", async () => {
+  let closeCount = 0;
+  confirmHandler = () => json({ error: "not found", code: "HUB_LINK_DRAFT_NOT_FOUND" }, 404);
+  const { default: ImportPreviewDialog } = await import("../src/pages/integrations/hub/ImportPreviewDialog");
+  await render(
+    <ImportPreviewDialog
+      apiBase={apiBase}
+      initialLink="ocx://v1/import?data=eyJzY2hlbWEiOjF9"
+      onConfirmed={() => {}}
+      onClose={() => { closeCount += 1; }}
+    />,
+  );
+
+  const dialog = container.querySelector<HTMLDialogElement>("dialog[open]")!;
+  const combo = dialog.querySelector<HTMLButtonElement>('[role="combobox"]')!;
+  await act(async () => { combo.click(); });
+  expect(combo.getAttribute("aria-expanded")).toBe("true");
+
+  // Escape on open combobox closes listbox only; dialog stays open and draft is NOT discarded.
+  await act(async () => {
+    combo.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+  await settle();
+  expect(combo.getAttribute("aria-expanded")).toBe("false");
+  expect(closeCount).toBe(0);
+  expect(requests.filter(r => r.url.endsWith("/api/hub/link/draft") && r.method === "DELETE")).toHaveLength(0);
+
+  // 404 HUB_LINK_DRAFT_NOT_FOUND clears stale preview and re-exposes the paste form.
+  await act(async () => { buttonByText("Confirm import (disabled)", dialog).click(); });
+  await settle();
+  expect(dialog.textContent).toContain("preview expired");
+  expect(dialog.querySelector("textarea")).not.toBeNull();
+  expect(buttonByText("Confirm import (disabled)", dialog).disabled).toBe(true);
+});

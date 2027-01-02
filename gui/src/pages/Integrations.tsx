@@ -211,7 +211,10 @@ export default function Integrations({ apiBase, machineApiBase = apiBase, connec
   };
 
   useEffect(() => {
-    const syncFromHash = () => activateTab(readIntegrationTab());
+    const syncFromHash = () => {
+      setHubKind(readHistoryHubState().kind);
+      activateTab(readIntegrationTab());
+    };
     window.addEventListener("hashchange", syncFromHash);
     window.addEventListener("popstate", syncFromHash);
     return () => {
@@ -226,6 +229,8 @@ export default function Integrations({ apiBase, machineApiBase = apiBase, connec
 
   useEffect(() => {
     const openHandoff = (link: string) => {
+      writeHistoryHubState("hub", hubKindRef.current);
+      navigateHash("integrations");
       writeHistoryHubState("hub", hubKindRef.current);
       activateTab("hub");
       setImportModal({ open: true, initialLink: link });
@@ -244,8 +249,9 @@ export default function Integrations({ apiBase, machineApiBase = apiBase, connec
   const selectTab = (next: IntegrationTab, moveFocus: boolean) => {
     const definition = TABS.find(candidate => candidate.id === next);
     if (!definition) return;
+    writeHistoryHubState(next, hubKindRef.current);
     navigateHash(definition.hash);
-    writeHistoryHubState(next, hubKind);
+    writeHistoryHubState(next, hubKindRef.current);
     activateTab(next);
     if (moveFocus) {
       window.requestAnimationFrame(() => {

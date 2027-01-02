@@ -20,6 +20,8 @@ const rows = {
   diffField: ["Field", "필드", "Feld", "Champ", "字段", "欄位", "Поле", "フィールド", "Alan", "Trường", "Campo", "Campo"],
   diffExisting: ["Existing", "기존 값", "Vorhanden", "Existant", "当前值", "現有值", "Текущее", "既存", "Mevcut", "Hiện có", "Existente", "Existente"],
   diffIncoming: ["Incoming", "가져올 값", "Eingehend", "Entrant", "传入值", "傳入值", "Входящее", "新規", "Gelen", "Sắp nhập", "Recebido", "Entrante"],
+  contentLabel: ["Content preview", "내용 미리 보기", "Inhaltsvorschau", "Aperçu du contenu", "内容预览", "內容預覽", "Предпросмотр содержимого", "内容プレビュー", "İçerik önizlemesi", "Xem trước nội dung", "Prévia do conteúdo", "Vista previa del contenido"],
+  diffTableLabel: ["Collision field differences for {name}", "{name} 충돌 필드 차이", "Konfliktfeld-Unterschiede für {name}", "Différences de champs en conflit pour {name}", "{name} 的冲突字段差异", "{name} 的衝突欄位差異", "Различия конфликтующих полей для {name}", "{name} の競合フィールド差分", "{name} için çakışma alan farkları", "Khác biệt trường xung đột cho {name}", "Diferenças de campos em conflito para {name}", "Diferencias de campos en conflicto para {name}"],
   statusNew: ["New", "신규", "Neu", "Nouveau", "新增", "新增", "Новый", "新規", "Yeni", "Mới", "Novo", "Nuevo"],
   statusIdentical: ["Identical", "동일함", "Identisch", "Identique", "完全一致", "完全一致", "Совпадает", "同一", "Aynı", "Trùng khớp", "Idêntico", "Idéntico"],
   statusCollision: ["Collision", "충돌", "Konflikt", "Conflit", "冲突", "衝突", "Конфликт", "競合", "Çakışma", "Xung đột", "Conflito", "Conflicto"],

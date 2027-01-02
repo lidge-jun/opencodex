@@ -82,6 +82,7 @@ export default function HubDiscoverDialog({
   }, [submitting]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
+    if (event.defaultPrevented) return;
     if (event.key === "Escape") {
       event.preventDefault();
       dismiss();
@@ -139,8 +140,9 @@ export default function HubDiscoverDialog({
         <div role="status" aria-live="polite" aria-atomic="true">
           {loading && <p className="m-0 text-[13px] text-fg-muted">{t("clientHubPlan.discoverLoading")}</p>}
           {submitting && <p className="m-0 text-[13px] text-fg-muted">{t("clientHubPlan.discoverImporting")}</p>}
-          {errorText && <Notice tone="err" role="alert">{errorText}</Notice>}
         </div>
+
+        {errorText && <Notice tone="err" role="alert">{errorText}</Notice>}
 
         {preview && !loading && (
           preview.entries.length === 0 ? (
@@ -148,9 +150,9 @@ export default function HubDiscoverDialog({
           ) : (
             <div className="flex flex-col gap-3">
               <ul className="m-0 flex max-h-64 list-none flex-col gap-2 overflow-y-auto p-0">
-                {preview.entries.map(entry => (
+                {preview.entries.map((entry, index) => (
                   <li
-                    key={`${entry.kind}:${entry.name}:${entry.sourceClient ?? "local"}`}
+                    key={`${entry.kind}:${entry.name}:${entry.sourceClient ?? "local"}:${entry.sourcePath ?? index}`}
                     className="flex flex-col gap-1 rounded-[10px] bg-surface p-3 ring-1 ring-inset ring-line"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -167,8 +169,11 @@ export default function HubDiscoverDialog({
                     )}
                     {(entry.secretEnvKeys.length > 0 || entry.secretHeaderKeys.length > 0) && (
                       <div className="flex flex-wrap gap-1.5 text-[11px] text-fg-muted">
-                        {[...entry.secretEnvKeys, ...entry.secretHeaderKeys].map(keyName => (
-                          <code key={keyName} className="rounded bg-raised px-1.5 py-0.5 font-mono ring-1 ring-inset ring-line">{keyName}</code>
+                        {entry.secretEnvKeys.map(keyName => (
+                          <code key={`env:${keyName}`} className="rounded bg-raised px-1.5 py-0.5 font-mono ring-1 ring-inset ring-line">{keyName}</code>
+                        ))}
+                        {entry.secretHeaderKeys.map(keyName => (
+                          <code key={`header:${keyName}`} className="rounded bg-raised px-1.5 py-0.5 font-mono ring-1 ring-inset ring-line">{keyName}</code>
                         ))}
                       </div>
                     )}

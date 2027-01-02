@@ -39,6 +39,7 @@ export default function HubDeleteDialog({
   }, [pending]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
+    if (event.defaultPrevented) return;
     if (event.key === "Escape") {
       event.preventDefault();
       dismiss();
