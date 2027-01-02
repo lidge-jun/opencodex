@@ -439,6 +439,10 @@
     "leadTimeMinutes": 30
   },
   "responseStatePersistence": "disk",
+  "routedReplyLabels": {
+    "enabled": true,
+    "locale": "zh-TW"
+  },
   "routedCatalogDefaults": {
     "defaultVerbosity": "medium",
     "includeAppsUsageInstructions": true,
