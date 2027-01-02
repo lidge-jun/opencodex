@@ -1,13 +1,6 @@
 /**
- * Fails when a production module cannot be reached from a production entrypoint.
- *
- * The graph starts at `scripts/arch/entrypoints.json` and follows imports (type imports included),
- * `new URL("./x", import.meta.url)`, `new Worker("./x")`, `import.meta.resolve("./x")` and
- * `join(import.meta.dir, "x")`. A path built any other way needs a `loadedByPath` entry. Tests and
- * `gui/classic/` are never read, so a module that only they use counts as unreachable. A module that
- * is staged for a later cutover needs an entry in `scripts/arch/exceptions.json`, which stops
- * working after its date.
- *
+ * Fails when a production module is unreachable from `scripts/arch/entrypoints.json`.
+ * Tests are never read; dated exceptions live in `scripts/arch/exceptions.json`.
  * Usage: bun scripts/check-arch.ts [--json]
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -38,7 +31,7 @@ export interface ArchReport { failures: string[]; production: number; reachable:
 
 const MODULE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const PRODUCTION = /^(?:src|gui\/src)\/.+\.(?:[cm]?[jt]s|[jt]sx|css|json)$/;
-const NOT_PRODUCTION = /^(?:tests|gui\/tests|gui\/classic)\/|\.test\.[jt]sx?$/;
+const NOT_PRODUCTION = /^(?:tests|gui\/tests)\/|\.test\.[jt]sx?$/;
 const SUFFIXES = ["", ".ts", ".tsx", ".mts", ".js", ".mjs", ".cjs", ".json", "/index.ts", "/index.tsx"];
 
 const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\bnew\s+(?:URL|Worker)\s*\(\s*|\bimport\.meta\.resolve\s*\(\s*)(["'])/g;
@@ -121,7 +114,7 @@ function checkEntrypoints(tree: Tree, { roots, loadedByPath }: Entrypoints): str
     if (seen.has(path)) failures.push(`${label} is listed twice`);
     seen.add(path);
     if (!tree.paths.has(path)) { failures.push(`${label} does not exist`); continue; }
-    if (NOT_PRODUCTION.test(path)) failures.push(`${label} is test or classic code, which cannot be an entrypoint`);
+    if (NOT_PRODUCTION.test(path)) failures.push(`${label} is test code, which cannot be an entrypoint`);
     if (NOT_PRODUCTION.test(by) || by.endsWith(".md") || !tree.paths.has(by)) {
       failures.push(`${label} must name a tracked production, build or workflow file that starts it, not ${by}`);
     } else if (!(MODULE.test(by) ? stripComments(tree.read(by)) : tree.read(by)).includes(text ?? posix.basename(path))) {

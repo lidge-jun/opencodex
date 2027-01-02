@@ -66,7 +66,7 @@ test("the sidebar is quiet: flat rows, no raised plate on the current page", asy
   const bridge = await read("../src/design/bridge.css");
   expect(bridge).toMatch(/\.nav-item \{\s*min-height: 32px;/);
   expect(bridge).toMatch(/\.nav-item\.active \{[^}]*box-shadow: none;/);
-  expect(bridge).toMatch(/\.nav-tier-label \{[^}]*text-transform: none;/);
+  expect(bridge).toMatch(/\.nav-section-label \{[^}]*text-transform: none;/);
   const proxy = await read("../src/components/ui-v2/proxy-controls.tsx");
   expect(proxy).not.toContain("ocx-beam");
   expect(proxy).not.toContain("animate-ping");

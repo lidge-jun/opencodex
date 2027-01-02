@@ -197,7 +197,7 @@ export const shell: Record<keyof typeof source, string> = {
   "time.expiredOn": "已於 {date} 過期",
   "nav.codexAuth": "Codex 認證",
   "nav.codexSet": "Codex",
-  "nav.connect": "路由",
+  "nav.connect": "用戶端與同步",
   "nav.usageLogs": "用量與日誌",
   "nav.sectionNavigation": "分區頁面",
   "nav.api": "API",

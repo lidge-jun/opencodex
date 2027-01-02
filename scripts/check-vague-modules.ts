@@ -10,7 +10,7 @@ import { matchingClose, tokenizeSource, type Token } from "./lib/ts-lexer";
 export const BASELINE_REL = "tests/fixtures/vague-modules-baseline.json";
 
 const PRODUCTION_MODULE_RE = /^(?:src|gui\/src)\/.+\.(?:[cm]?[jt]s|[jt]sx)$/;
-const NOT_PRODUCTION_RE = /^(?:tests|gui\/tests|gui\/classic|gui\/dist)\/|\.test\.[cm]?[jt]sx?$/;
+const NOT_PRODUCTION_RE = /^(?:tests|gui\/tests|gui\/dist)\/|\.test\.[cm]?[jt]sx?$/;
 const DECLARATION_RE = /\.d\.[cm]?ts$/;
 const EXT_STRIP_RE = /(?:\.d)?\.[cm]?[jt]sx?$/;
 

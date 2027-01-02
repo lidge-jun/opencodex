@@ -163,7 +163,7 @@ describe("#engine routing and navigation", () => {
     expect(readPageFromHash("#engine")).toBe("engine");
     expect(hashBelongsToPage("engine", "engine")).toBe(true);
     expect(resolveAppHashChange("engine")).toEqual({ page: "engine", replaceTo: null });
-    expect(groupForPage("engine")?.tier).toBe("advanced");
+    expect(groupForPage("engine")?.section).toBe("system");
     expect(resolveAppHashChange("dashboard")).toEqual({ page: "dashboard", replaceTo: null });
     expect(resolveAppHashChange("storage")).toEqual({ page: "storage", replaceTo: null });
     expect(resolveAppHashChange("remote")).toEqual({ page: "remote", replaceTo: null });

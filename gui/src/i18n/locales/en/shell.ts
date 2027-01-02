@@ -197,7 +197,7 @@ export const shell = {
   "time.expiredOn": "Expired {date}",
   "nav.codexAuth": "Codex Auth",
   "nav.codexSet": "Codex",
-  "nav.connect": "Route",
+  "nav.connect": "Clients & Sync",
   "nav.usageLogs": "Usage & Logs",
   "nav.sectionNavigation": "Section pages",
   "nav.api": "API",

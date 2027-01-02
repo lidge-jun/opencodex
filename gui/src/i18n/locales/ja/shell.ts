@@ -199,7 +199,7 @@ export const shell: Record<keyof typeof source, string> = {
   "time.expiredOn": "{date} に失効済み",
   "nav.codexAuth": "Codex 認証",
   "nav.codexSet": "Codex",
-  "nav.connect": "ルート",
+  "nav.connect": "クライアントと同期",
   "nav.usageLogs": "使用量とログ",
   "nav.sectionNavigation": "セクションのページ",
   "nav.api": "API",
