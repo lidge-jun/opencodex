@@ -23,6 +23,9 @@ key list, from `.strict()`, from zod's default strip mode, or from a hand-writte
   go. The rest of the config loads, but that route loads as `{ unreadable: <the block> }`, and
   `resolveProviderEgress` refuses every send with it. Every write and `ocx config export` put the block itself back,
   `ocx config import` reads it the same way, and `config show` does not print it.
+- **Persistent grants.** An unknown condition on a model or its target disables the provider's
+  whole `modelPersistent` map. Preserve the original map on unrelated writes, including header
+  maps with arbitrary names.
 - **Messages.** One warning per distinct set names the key paths. Values are never logged, and names shaped
   like a secret, a UUID or an email address are redacted. A list row is named by its position. A map row shows as
   `*` unless its map is in `PRINTABLE_ROW_NAMES` of `src/config/schema/unknown-field-shapes.ts`, which holds only maps named

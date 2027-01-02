@@ -1,6 +1,7 @@
 import * as readline from "node:readline";
 import { modelSelectionGuidance } from "../cli/model-selection-guidance";
 import { initializeProviderModelSelection } from "../providers/initial-model-selection";
+import { samePersistentDestination } from "../config/provider-persistent";
 import { openUrl } from "../lib/open-url";
 import { createBrowserLaunchReport } from "../lib/browser-launch-notice";
 import { isAgyAcpProvider } from "../config/schema/agy-acp-references";
@@ -379,6 +380,9 @@ export function keyLoginRowForCommit(
       carryUserReasoningLadders(merged, {}, existing);
     }
   }
+  if (existing?.modelPersistent && samePersistentDestination(merged, existing)) {
+    merged.modelPersistent = structuredClone(existing.modelPersistent);
+  } else delete merged.modelPersistent;
   return merged;
 }
 

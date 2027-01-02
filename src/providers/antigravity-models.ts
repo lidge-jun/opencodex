@@ -137,7 +137,7 @@ export const ANTIGRAVITY_MODEL_EFFORTS: Record<string, string[]> = {
 };
 
 // ── Effort → wire model map for Gemini base models ──
-const ANTIGRAVITY_EFFORT_WIRE_MAP: Record<string, Record<string, string>> = {
+export const ANTIGRAVITY_EFFORT_WIRE_MAP: Record<string, Record<string, string>> = {
   // 3.8 publishes one wire id per tier and no `-tiered` row, so its efforts ride the suffix.
   // This is the 3.6 shape, not the 3.7 one. Argon has the same shape.
   [GEMINI_ARGON]: {

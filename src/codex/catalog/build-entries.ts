@@ -1,6 +1,5 @@
 import { isCodexControlPlaneModel } from "../control-plane-models";
 import { withCodexControlPlaneRows } from "./control-plane";
-import { CODEX_REASONING_LEVELS, type CodexReasoningLevel } from "../../reasoning-effort";
 import { clearModelCache } from "../model-cache";
 import { routedSlug, slugEquivalenceKey } from "../../providers/slug-codec";
 import { COMBO_NAMESPACE } from "../../combos";
@@ -29,7 +28,7 @@ import {
 } from "./metadata";
 import { resetBundledCatalogCacheForTests } from "./bundled";
 import { isMultiAgentV2Enabled } from "../features";
-import { clampedDefaultEffort, ensureUltraReasoningLevel, isGpt56NativeSlug } from "./effort";
+import { ensureUltraReasoningLevel, isGpt56NativeSlug } from "./effort";
 import { clearGatherRoutedModelsInflight } from "./routed-gather";
 import { lastDropWarnSignature } from "./model-visibility";
 import {
@@ -49,6 +48,8 @@ import { accountBoundNativeDisplayName, CODEX_ACCOUNT_BOUND_CATALOG_KIND, truste
 import { NATIVE_RESERVE_MODEL } from "./native-models";
 import { isReserveCatalogProjection, type ReserveCatalogProjection } from "./reserve";
 import { deriveEntry, finishUpstreamNativeEntry, isExactComboCatalogEntry } from "./derive-entry";
+import { clearProviderPersistentLevel } from "./persistent-reasoning";
+import { applySyntheticMaxLevel } from "./synthetic-max-level";
 import { PICKER_ORDER_PRIORITY_BASE, routedNaturalPriority, SPAWN_PRIORITY_FIELD } from "./subagent-roster";
 import { resolveModelPickerPreset, type ModelPickerPreset } from "./picker-order-policy";
 import { applyConfiguredUltraFast, clearComboServiceTiers, configuredUltraFastSlugs } from "./configured-tiers";
@@ -844,10 +845,9 @@ export function mergeCatalogEntriesFromObservedState({
       reapplyRetainedComboDescription(entry, comboDescriptions.get(slug));
     }
     if (!isOcxAuthoredRoutedEntry(entry)) continue;
-    // The builder no longer copies a template's comp_hash onto routed rows (#5796), but a row
-    // kept from disk may still carry one. Custom rows, Codex-forward aliases included, never
-    // reach this loop: they are rebuilt from config.
-    // Clear the former synthetic "opencodex" marker as well: it is not upstream evidence.
+    clearProviderPersistentLevel(entry);
+    // A row kept from disk may still carry a template's comp_hash or the former synthetic "opencodex" marker,
+    // which is no upstream evidence (#5796). Custom rows never reach this loop.
     entry.comp_hash = null;
     if (isNativeAliasCatalogEntry(entry)) continue;
     const featuredRank = featuredRankOf(slug);
@@ -961,10 +961,8 @@ export function mergeCatalogEntriesFromObservedState({
     const normalized = reserveProjection ? m : normalizeServiceTiers(m);
     if (!reserveProjection && !isNativeAliasCatalogEntry(normalized)) applyNativeOpenAiContextOverride(normalized, openaiContextCap);
     const exactCombo = isExactComboCatalogEntry(m, exactComboSlugs);
-    // The builder copied this metadata from the pinned first-party row only for an exact
-    // ChatGPT/Codex forward custom alias. Freshness plus source equality prevents an old or
-    // unrelated routed row from claiming the native account's access programs at this second
-    // normalization boundary.
+    // Only an exact Codex forward custom alias copied this from the pinned row. Freshness plus source equality
+    // keeps any other routed row from claiming the native account's access programs.
     const nativeSourceSlug = typeof m.slug === "string" && m.slug.startsWith("openai/")
       ? m.slug.slice("openai/".length) : undefined;
     const nativeSource = nativeSourceSlug ? upstreamNativeEntry(nativeSourceSlug) : undefined;
@@ -980,24 +978,7 @@ export function mergeCatalogEntriesFromObservedState({
     });
     if (!freshCustomEntries.has(m) && !exactCombo && !reserveProjection && e.opencodex_acp_thought_levels !== true
       && !String(e.slug ?? "").startsWith("opencode-go/")) {
-      const levels = Array.isArray(e.supported_reasoning_levels)
-        ? e.supported_reasoning_levels as Array<Partial<CodexReasoningLevel>>
-        : [];
-      if (levels.length > 0
-        && !suppressedSyntheticMaxSlugs.has(String(e.slug ?? ""))
-        && !levels.some(level => level.effort === "max")) {
-        levels.push(CODEX_REASONING_LEVELS.find(level => level.effort === "max")
-          ?? { effort: "max", description: "Maximum reasoning depth for the hardest problems" });
-        e.supported_reasoning_levels = levels;
-      }
-      if (suppressedSyntheticMaxSlugs.has(String(e.slug ?? ""))
-        && typeof e.default_reasoning_level === "string"
-        && !levels.some(level => level.effort === e.default_reasoning_level)) {
-        e.default_reasoning_level = clampedDefaultEffort(
-          e.default_reasoning_level,
-          levels.flatMap(level => typeof level.effort === "string" ? [level.effort] : []),
-        );
-      }
+      applySyntheticMaxLevel(e, suppressedSyntheticMaxSlugs.has(String(e.slug ?? "")));
     }
     // Native Astra/Sol rows (bare and account-bound) gain or lose the documented Ultrafast
     // choice with the switch; aliases, combos and reserve projections keep their own tiers.

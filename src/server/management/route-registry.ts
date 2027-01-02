@@ -323,6 +323,9 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "PUT", path: "/api/model-settings", module: "server/management/model-settings-routes", mutates: true },
   { method: "PUT", path: "/api/model-visibility", module: "server/management/model-client-config-routes", mutates: true },
   { method: "PUT", path: "/api/selected-models", module: "server/management/model-selection-routes", mutates: true },
+  // server/management/provider-persistent-routes
+  { method: "GET", path: "/api/provider-persistent", module: "server/management/provider-persistent-routes", mutates: false, exempt: { reason: "gui-only", why: "Shows the dashboard the destination a Persistent grant would bind, with the revision that confirms it; the CLI reads the same modelPersistent policy through ocx config get." } },
+  { method: "PUT", path: "/api/provider-persistent", module: "server/management/provider-persistent-routes", mutates: true, exempt: { reason: "gui-only", why: "Confirms the revision the dashboard just showed; the CLI states the destination itself in the same modelPersistent policy through ocx config set." } },
   // server/management/native-integration-routes
   { method: "GET", path: "/api/native-integrations", module: "server/management/native-integration-routes", mutates: false },
   { method: "PUT", path: "/api/native-integrations/claude", module: "server/management/native-integration-routes", mutates: true },

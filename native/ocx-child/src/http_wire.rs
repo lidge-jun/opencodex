@@ -26,6 +26,15 @@ pub const HOP_BY_HOP_HEADERS: &[&str] = &[
     "upgrade",
 ];
 
+/// Relay-only fields are set on the authenticated socket, never by a caller.
+pub(crate) const INTERNAL_HEADERS: &[&str] = &[
+    "x-opencodex-link-session",
+    "x-opencodex-link-turn",
+    "x-opencodex-link-persistent",
+    "x-opencodex-link-persistent-proof",
+    "x-opencodex-link-response-cancel",
+];
+
 const REQUEST_OMITTED_HEADERS: &[&str] = &["content-length", "host"];
 const RESPONSE_OMITTED_HEADERS: &[&str] = &["content-encoding", "content-length"];
 
@@ -235,7 +244,7 @@ pub struct ValidatedRequestHeaders {
 }
 
 /// Validates framing (`linkFramingHeaders` + `validateHubRelayRequestHeaders`) and strips
-/// hop-by-hop, `Connection`-nominated, `host`/`content-length`, and `CALLER_CREDENTIAL_HEADERS`.
+/// internal, hop-by-hop, `Connection`-nominated, `host`/`content-length`, and `CALLER_CREDENTIAL_HEADERS`.
 pub fn validate_and_sanitize_request_headers(
     raw_headers: &[(String, String)],
 ) -> Result<ValidatedRequestHeaders, FramingError> {
@@ -308,6 +317,7 @@ pub fn validate_and_sanitize_request_headers(
         let lower = name.to_ascii_lowercase();
         if HOP_BY_HOP_HEADERS.contains(&lower.as_str())
             || REQUEST_OMITTED_HEADERS.contains(&lower.as_str())
+            || INTERNAL_HEADERS.contains(&lower.as_str())
             || CALLER_CREDENTIAL_HEADERS.contains(&lower.as_str())
             || connection_named.contains(&lower)
         {

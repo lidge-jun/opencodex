@@ -5,7 +5,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 
 use crate::http_wire::{
     CALLER_CREDENTIAL_HEADERS, HOP_BY_HOP_HEADERS, HttpRequestHead, HttpResponseHead,
-    write_json_response,
+    INTERNAL_HEADERS, write_json_response,
 };
 
 const WEBSOCKET_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -131,8 +131,6 @@ pub fn codex_handshake_key(req: &HttpRequestHead) -> Option<String> {
         _ => None,
     }
 }
-
-const INTERNAL_HEADERS: &[&str] = &["x-opencodex-link-session", "x-opencodex-link-turn"];
 
 /// Codex's headers for the Home leg: its handshake, the hop-by-hop set and every header Connection
 /// nominates, Origin, Host, framing, caller credentials and the relay's internal headers dropped.

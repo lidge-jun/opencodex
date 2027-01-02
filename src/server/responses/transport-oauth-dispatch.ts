@@ -12,7 +12,7 @@ import { OAuthLoginRequiredError } from "../../oauth";
 import { captureAccountAutoPauseAttempt } from "../../oauth/account-auto-pause";
 import { bindAnthropicRefusalCredentialForSend } from "../../oauth/anthropic-account-refusal";
 import type { anthropicModelQuotaFor } from "../../oauth/anthropic-model-quota";
-import { AnthropicAccountCooldownError } from "../../oauth/anthropic-routing";
+import { AnthropicAccountCooldownError, type anthropicRoutingFor } from "../../oauth/anthropic-routing";
 import { anthropicPhysicalSendOwnershipIsCurrent, captureAnthropicPhysicalSendOwnership, type AnthropicPhysicalSendOwnership } from "../../oauth/anthropic-send-ownership";
 import { credentialGeneration, getAccountCredentialWithStatus } from "../../oauth/store";
 import { anthropicBillingPhysicalFetch } from "../../providers/anthropic-billing-ownership";
@@ -34,6 +34,7 @@ import { physicalSendGuardInit, physicalSendObserverInit, sendWithConnectionPoli
 import { checkOutboundBodySize, describeOutboundBodyRefusal } from "./outbound-body-guard";
 import { HostedAdvisorSpendRefusal } from "./policy-request-scope";
 import type { PreparedResponsesRequest } from "./request-prepare";
+import { carriesOnlySelectedKey, persistentLoginRotated, persistentSendGuard } from "./provider-persistent-authority";
 import { responsesSpendTarget } from "./request-spend-target";
 import type { HostedAdvisorDispatchEntry } from "./transport-adapter-binding";
 import { CopilotAutoAdapterHandoff, copilotInferenceReceipts, imageRefusals, type CopilotInferenceReceipt, type DispatchBinding, type ImageDispatchPin, type TransportMutableState } from "./transport-copilot-negotiation";
@@ -49,6 +50,7 @@ type OAuthDispatchControllerArgs = {
   hostedAdvisorDispatches: WeakMap<AdapterRequest, HostedAdvisorDispatchEntry>;
   anthropicInstance: ReturnType<typeof configuredAnthropicInstance>;
   anthropicQuota?: ReturnType<typeof anthropicModelQuotaFor>;
+  anthropicRouting?: ReturnType<typeof anthropicRoutingFor>;
   authorizedAnthropicTarget?: string;
   requireAnthropicAdmission: () => void;
   selectionIsCurrent: (binding: DispatchBinding | undefined) => boolean;
@@ -126,12 +128,19 @@ async function rebuildStaleOAuthDispatchRequest(
     owner: "adapter" | "passthrough";
     dispatchInit: RequestInit;
     pinned?: ImageDispatchPin;
+    attempt: number;
     rebuildHostedAdvisor?: () => Promise<AdapterRequest>;
   },
 ): Promise<Response | { destination: string; dispatchInit: RequestInit; pacingChanged: boolean; advisorRebuilt: boolean }> {
   const { config, options, req, requestState, state, requestBindings, hostedAdvisorDispatches, refreshDispatchAdapter, copilotRefusalResponse } = ctrl;
   const { route, translatorBudget } = requestState;
   const { wireRequest, requestParsed, owner, dispatchInit, pinned, rebuildHostedAdvisor } = args2;
+  if (options.providerPersistent) {
+    // An access token can rotate under a long answer. One rebuild for the same account is allowed.
+    const sent = requestBindings.get(wireRequest);
+    if (args2.attempt !== 0 || sent?.kind !== "oauth" || ctrl.anthropicInstance || rebuildHostedAdvisor
+      || !persistentLoginRotated(sent.snapshot, sent.selection)) throw new Error("OpenCodex Persistent: selection changed");
+  }
   let rebuilt: AdapterRequest;
   let advisorRebuilt = false;
   if (rebuildHostedAdvisor) {
@@ -202,6 +211,7 @@ async function executeCurrentOAuthAttempt(
     pinned?: ImageDispatchPin;
     advisorRebuilt: boolean;
     stripAdvisorBeta: boolean;
+    pool?: { enabled: boolean; reset: number };
     capturedImagePins: WeakSet<AnthropicImageRecoveryPin>;
     imageHistoryPins: WeakMap<AnthropicImageRecoveryPin["owner"], (request: AdapterRequest) => ImageDispatchPin>;
     makeImageDispatch: (wire: AdapterRequest, input: OcxParsedRequest, pin: ImageDispatchPin) => NonNullable<ProviderFetchOptions["dispatchOverride"]>;
@@ -211,6 +221,7 @@ async function executeCurrentOAuthAttempt(
   const { route } = requestState;
   const { destination, dispatchInit, execute, wireRequest, requestParsed, owner, explicitAttemptCommit, pinned, advisorRebuilt, stripAdvisorBeta } = args2;
   const ws = codexWsExecutorBinding(execute);
+  const persistent = options.providerPersistent;
   const fetchImpl = (route.provider as OcxProviderConfig & { fetch?: typeof globalThis.fetch }).fetch ?? ws?.http ?? execute;
   const binding = requestBindings.get(wireRequest);
   const hostedAdvisor = hostedAdvisorDispatches.get(wireRequest);
@@ -222,10 +233,9 @@ async function executeCurrentOAuthAttempt(
   if (authorizedAnthropicTarget && target !== authorizedAnthropicTarget) throw new OAuthLoginRequiredError(anthropicInstance!);
   const prepareImageRecovery = () => {
     const recoveryOwner = owner === "adapter" && route.provider.adapter === "anthropic" && route.provider.anthropicImageContextRecovery === true ? requestParsed._providerContinuationOwner : undefined;
-    const expectedHeaders = recoveryOwner ? new Headers(wireRequest.headers) : undefined;
+    const expectedHeaders = recoveryOwner || persistent ? new Headers(wireRequest.headers) : undefined;
     const expectedKey = binding?.kind === "oauth" ? binding.snapshot.accessToken : binding?.provider.apiKey;
-    const bearer = binding?.kind === "oauth" || route.provider.apiKeyTransport === "bearer";
-    const carriesSelectedKey = Boolean(expectedKey) && Boolean(expectedHeaders) && (bearer ? expectedHeaders!.get("authorization") === `Bearer ${expectedKey}` && !expectedHeaders!.has("x-api-key") : expectedHeaders!.get("x-api-key") === expectedKey && !expectedHeaders!.has("authorization"));
+    const carriesSelectedKey = carriesOnlySelectedKey(route.provider, binding?.kind, expectedKey, expectedHeaders);
     const recoveryGeneration = recoveryOwner ? captureConfigGeneration() : undefined;
     const recoveryProvider = route.provider;
     const configuredProvider = recoveryOwner ? config.providers[route.providerName] : undefined;
@@ -233,6 +243,7 @@ async function executeCurrentOAuthAttempt(
     const wireUrl = wireRequest.url;
     const wireMatches = (finalTarget: string, finalHeaders: Headers): boolean => finalTarget === wireUrl && expectedHeaders !== undefined
       && finalHeaders.get("authorization") === expectedHeaders.get("authorization") && finalHeaders.get("x-api-key") === expectedHeaders.get("x-api-key")
+      && finalHeaders.get("x-goog-api-key") === expectedHeaders.get("x-goog-api-key")
       && !finalHeaders.has("api-key") && !finalHeaders.has("cookie");
     const recoveryCurrent = (): boolean => recoveryGeneration === captureConfigGeneration() && route.provider === recoveryProvider
       && config.providers[route.providerName] === configuredProvider && configuredProvider?.baseUrl === configuredBase
@@ -260,34 +271,44 @@ async function executeCurrentOAuthAttempt(
       state.passiveQuotaWriterGeneration = writerGeneration;
     }
     const deferredCopilotNote = route.providerName === "github-copilot" && route.provider.authMode !== "forward";
-    const deferAttemptNote = deferredCopilotNote || advisorCredential !== undefined || pinned !== undefined;
+    const deferAttemptNote = !!persistent || deferredCopilotNote || advisorCredential !== undefined || pinned !== undefined;
     if (!explicitAttemptCommit && !deferAttemptNote) commitKeyAttemptSend();
     return { deferAttemptNote, deferredCopilotNote };
   };
   try {
     const { deferAttemptNote, deferredCopilotNote } = claimPhysicalAttempt();
-    const physicalFetch = ((physInput, physicalInit) => ws?.provider === route.provider ? execute(physInput, physicalInit) : sendWithConnectionPolicy(
+    const physicalFetch = ((physInput, physicalInit) => {
+      const managed = persistent && persistentSendGuard(persistent, {
+        provider: route.provider, saved: () => config.providers[route.providerName], binding, owner: ctrl.anthropicInstance && (() => physicalOwner), pool: args2.pool,
+        parsed: requestParsed, body: dispatchInit.body, log: logCtx,
+        unchanged: () => selectionIsCurrent(binding) && carriesSelectedKey && wireRequest.body === dispatchInit.body,
+      });
+      // A socket has no guard for the final request, so a managed turn uses HTTP.
+      return !managed && ws?.provider === route.provider ? execute(physInput, physicalInit) : sendWithConnectionPolicy(
       passiveKeyPhysicalFetch(distributedKeyPhysicalFetch(anthropicBillingPhysicalFetch(fetchImpl, route.providerName, route.provider), route.providerName, route.provider, target), config, route.providerName, route.provider),
       physInput,
       {
         ...physicalInit, redirect: "manual",
-        ...physicalSendObserverInit(observeAutoPause, target, (!explicitAttemptCommit && deferAttemptNote) || pinned ? () => {
+        ...physicalSendObserverInit(observeAutoPause, target, managed || (!explicitAttemptCommit && deferAttemptNote) || pinned ? () => {
+          managed?.commit();
           if (!explicitAttemptCommit) commitKeyAttemptSend();
           if (pinned) recordCurrentPhysicalSendUsage(null);
         } : undefined, deferredCopilotNote ? () => {
           const active = logCtx.activeAttempt;
           if (active?.sendCount) copilotReceipt = { attempt: active, ordinal: active.ordinal, sendCount: active.sendCount };
         } : undefined),
-        ...(pinned || recoveryOwner || vertexAuthority || advisorCredential || stripAdvisorBeta ? physicalSendGuardInit((finalTarget, finalHeaders) => {
+        ...(managed || pinned || recoveryOwner || vertexAuthority || advisorCredential || stripAdvisorBeta ? physicalSendGuardInit((finalTarget, finalHeaders) => {
           if (pinned && (!pinned.current() || !pinned.matches(finalTarget, finalHeaders))) throw new Error("Anthropic image recovery destination or credential changed before dispatch");
           if (vertexAuthority && (!selectionIsCurrent(binding) || !vertexRequestAuthorityIsCurrent(wireRequest, finalTarget, finalHeaders))) throw new Error("Vertex credential authority changed before dispatch");
           if (advisorCredential && (stripAdvisorBeta || !selectionIsCurrent(binding) || finalHeaders.get(advisorCredential.header) !== advisorCredential.value || hasConflictingApiKeyHeaders(finalHeaders.keys(), advisorCredential.header))) throw advisorRefusal;
           if (stripAdvisorBeta) stripHostedAdvisorBeta(finalHeaders);
           imageOwnerMatched = wireMatches(finalTarget, finalHeaders);
+          managed?.verify(finalTarget, imageOwnerMatched);
         }) : {}),
       },
       { providerName: route.providerName, provider: route.provider },
-    )) as typeof globalThis.fetch;
+      );
+    }) as typeof globalThis.fetch;
     const connectTimeoutMs = providerConnectTimeoutMs(config, owner === "passthrough" ? undefined : responsesTimeoutProvider(options, route.provider));
     response = await fetchWithHeaderTimeout(target, dispatchInit, dispatchInit.signal ?? options.abortSignal ?? req.signal, resolveConnectTimeoutMs(connectTimeoutMs, { localUpstream: isLocalUpstream(target) }), requestParsed.stream, physicalFetch);
   } catch (error) {
@@ -307,6 +328,7 @@ async function executeCurrentOAuthAttempt(
 export function createOAuthDispatchController(args: OAuthDispatchControllerArgs) {
   const { options, requestState, state, requestBindings, hostedAdvisorDispatches, selectionIsCurrent } = args;
   const { route, parsed } = requestState;
+  const reset = options.providerPersistent && args.anthropicRouting?.captureAnthropicManualSelectionGeneration();
   const capturedImagePins = new WeakSet<AnthropicImageRecoveryPin>();
   const imageHistoryPins = new WeakMap<AnthropicImageRecoveryPin["owner"], (request: AdapterRequest) => ImageDispatchPin>();
   const oauthDispatch = (
@@ -322,6 +344,7 @@ export function createOAuthDispatchController(args: OAuthDispatchControllerArgs)
     const stripWithheldAdvisorBeta = () => state.hostedAdvisorCredentialWithheld
       || (route.provider.adapter === "anthropic" && options.hostedAdvisorSpendScope?.optionalWithheld === true);
     if (route.provider.authMode === "forward" && !hostedAdvisorDispatches.has(wireRequest) && !stripWithheldAdvisorBeta()) return undefined;
+    options.providerPersistent?.estimateSpend(requestParsed, wireRequest.body, args.logCtx);
     return async (input, init, execute, reacquirePacing) => {
       let destination = input, dispatchInit = init, pacingChanged = false, advisorRebuilt = false;
       for (let attempt = 0; attempt < 3 + Number(advisorRebuilt); attempt++) {
@@ -335,13 +358,14 @@ export function createOAuthDispatchController(args: OAuthDispatchControllerArgs)
         if (selectionIsCurrent(requestBindings.get(wireRequest)) && vertexRequestAuthorityIsCurrent(wireRequest) && state.copilotSessionExpiresAt > Date.now() + 1000) {
           const outcome = await executeCurrentOAuthAttempt(args, {
             destination, dispatchInit, execute, wireRequest, requestParsed, owner, explicitAttemptCommit, pinned, advisorRebuilt,
+            pool: reset === undefined ? undefined : { enabled: args.anthropicRouting!.isAnthropicAccountPoolEnabled(args.config), reset },
             stripAdvisorBeta: stripWithheldAdvisorBeta(), capturedImagePins, imageHistoryPins,
             makeImageDispatch: (wire, reqParsed, pin) => oauthDispatch(wire, reqParsed, "adapter", false, pin)!,
           });
           if ("response" in outcome) return outcome.response;
           rebuildHostedAdvisor = outcome.rebuildHostedAdvisor;
         }
-        const rebuilt = await rebuildStaleOAuthDispatchRequest(args, { wireRequest, requestParsed, owner, dispatchInit, pinned, rebuildHostedAdvisor });
+        const rebuilt = await rebuildStaleOAuthDispatchRequest(args, { wireRequest, requestParsed, owner, dispatchInit, pinned, attempt, rebuildHostedAdvisor });
         if (rebuilt instanceof Response) return rebuilt;
         destination = rebuilt.destination; dispatchInit = rebuilt.dispatchInit; pacingChanged = rebuilt.pacingChanged;
         if (rebuilt.advisorRebuilt) advisorRebuilt = true;

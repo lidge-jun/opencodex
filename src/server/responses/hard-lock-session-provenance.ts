@@ -52,6 +52,8 @@ type SelectionRecord = SelectionRecordBase & ({
 export interface SessionProvenance {
   ownKey: string;
   parentKey?: string;
+  /** No admitted principal. The scope above is the client's own sign-in token, which can rotate. */
+  local?: true;
   seq: number;
   /** Affirmative user or spawned-child provenance: this request may write its selection. */
   writer: boolean;
@@ -157,6 +159,7 @@ export function captureSessionProvenance(
   return {
     ownKey: JSON.stringify([scope, thread]),
     ...(parent ? { parentKey: JSON.stringify([scope, parent]) } : {}),
+    ...(scope.startsWith('["loopback"') ? { local: true as const } : {}),
     seq: ++nextSeq,
     writer: !carriesCompactionInput(body) && (isUserTurn(metadata) || isChildOrdinaryTurn(req.headers, metadata)),
     ...(metadata ? { metadata } : {}),

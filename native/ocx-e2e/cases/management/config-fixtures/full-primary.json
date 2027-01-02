@@ -625,6 +625,24 @@
       "modelDisplayNames": {
         "gpt-5.4": "Synthetic GPT 5.4"
       },
+      "modelPersistent": {
+        "gpt-5.4": {
+          "effort": "medium",
+          "completionReview": "independent",
+          "budgetSeconds": 600,
+          "maxRequests": 10,
+          "maxInputBytes": 1048576,
+          "maxOutputTokens": 8192,
+          "maxContinuations": 3,
+          "target": {
+            "adapter": "openai-responses",
+            "baseUrl": "http://127.0.0.1:19001/v1",
+            "path": "/responses",
+            "auth": "bearer",
+            "headers": {}
+          }
+        }
+      },
       "modelPinnedReasoningEfforts": {
         "gpt-5.4": "medium"
       },

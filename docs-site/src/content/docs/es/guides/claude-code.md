@@ -611,9 +611,13 @@ Para las solicitudes traducidas, el nivel resuelto aparece en la columna **Esfue
 
 ### Codex Persistent
 
+Esta sección describe las solicitudes que envía Claude Code a rutas compatibles con el modo Persistent nativo de Codex. Si usa Codex como cliente y Claude como modelo, consulte [OpenCodex Persistent](/es/guides/codex-app-models/#opencodex-persistent).
+
 Claude Code no tiene un nivel Persistent, así que OpenCodex ofrece dos formas de pedir Codex
-Persistent en una ruta que lo admite: `gpt-6.3-astra` nativo, o un modelo enrutado cuya entrada de
-`modelReasoningEfforts` incluye `persistent`.
+Persistent en una ruta compatible. Usa `gpt-6.3-astra` nativo o una ruta de Chat o Responses compatible
+con OpenAI que acepte el esfuerzo Persistent de Codex e incluya `persistent` en la entrada del modelo en
+`modelReasoningEfforts`. Añadir la etiqueta a una sesión de CLI, un agente ACP o una ruta Messages
+no habilita este modo.
 
 - **Sesión principal:** elija la fila `· Persistent` en `/model`, o escriba el id base con el sufijo
   `--persistent`, por ejemplo `ocx-claude-native--gpt-6.3-astra--persistent`. La fila solo se lista para

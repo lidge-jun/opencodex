@@ -1,5 +1,7 @@
 import { projectThoughtLevels } from "../../adapters/agy-acp/options";
 import { configuredPersistentReasoning } from "../../reasoning-effort";
+import { catalogPersistentOffer } from "./provider-persistent-grants";
+import { capturedModelPolicy, reservesReasoningOutputHeadroom } from "./captured-model-policy";
 import { canInferVendorContext, vendorContextInference } from "./vendor-context";
 import { supportsConfiguredFlex, supportsConfiguredUltraFast } from "./configured-tiers";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
@@ -11,18 +13,14 @@ import { configuredReasoningEfforts, isNewReasoningLevel, modelRecordKey, modelR
 import { isModelVisionSidecarConsumer } from "../../vision/eligibility";
 import { azureVendorModelMetadata } from "../../providers/derive";
 import { fastPolicyForModel, serviceTierSupportFromPolicy } from "../../providers/service-tier";
-import {
-  getProviderRegistryEntry,
-  providerMatchesRegistryTransport,
-  registryEntryForProviderDestination,
-} from "../../providers/registry";
+import { getProviderRegistryEntry, providerMatchesRegistryTransport } from "../../providers/registry";
 import { applyProviderContextCap, resolveUnknownRoutedContextWindow } from "../../providers/context-cap";
 import { githubCopilotCatalogContextWindow } from "../../providers/github-copilot-context";
 import { routedSlug } from "../../providers/slug-codec";
 import { OPENAI_API_PROVIDER_ID } from "../../providers/openai-tiers";
 import { catalogModelSlug } from "./parsing";
 import type { CatalogModel } from "./parsing";
-import { clampObservedModelLimits, prepareModelPolicy, resolveModelPolicy } from "../../providers/resolved-model-policy";
+import { clampObservedModelLimits, resolveModelPolicy } from "../../providers/resolved-model-policy";
 import { mapFill } from "../../providers/resolved-model-policy-merge";
 import {
   discoveredPricingStatus as discoveredPricingStatusImpl,
@@ -33,7 +31,7 @@ import {
   positiveSafeInteger,
 } from "./discovery-metadata";
 import type { ProviderModelsApiItem } from "./discovery-metadata";
-import { captureRegistryInputModalities, registryInputModalities } from "./provider-input-modalities";
+import { registryInputModalities } from "./provider-input-modalities";
 import { boundModelInput, configuredAutoCompactTokenLimit, routedMaxOutputTokens } from "./model-bounds";
 
 export { configuredAutoCompactTokenLimit, routedMaxOutputTokens } from "./model-bounds";
@@ -168,21 +166,6 @@ export function withVisionSidecarInput(
     : copyReasoningHintSource(model, { ...model, inputModalities: [...modalities, "image"] });
 }
 
-const capturedHeadroomPolicies = new WeakMap<OcxProviderConfig, boolean>();
-
-const capturedModelPolicies = new WeakMap<OcxProviderConfig, ReturnType<typeof prepareModelPolicy>>();
-
-export function captureCatalogModelPolicy(name: string, provider: OcxProviderConfig): void {
-  captureRegistryInputModalities(name, provider);
-  capturedHeadroomPolicies.set(provider, registryEntryForProviderDestination(provider)?.reserveReasoningOutputHeadroom === true);
-  capturedModelPolicies.set(provider, prepareModelPolicy({
-    providerName: name,
-    provider,
-    transportMatchedRegistry: false,
-    ...(provider.authMode ? { effectiveAuth: { authMode: provider.authMode } } : {}),
-  }));
-}
-
 const userReasoningLists = new WeakMap<OcxProviderConfig, (modelId: string) => boolean>();
 
 export function captureUserReasoningLists(provider: OcxProviderConfig, configured: OcxProviderConfig, registryId: string): void {
@@ -249,7 +232,7 @@ export function catalogModelPolicy(name: string, prov: OcxProviderConfig, modelI
     modelCapabilities: prov.modelCapabilities?.[modelId],
     ...(effectiveAlias !== undefined ? { effectiveAlias } : {}),
   };
-  return capturedModelPolicies.get(prov)?.(modelInput) ?? resolveModelPolicy({
+  return capturedModelPolicy(prov)?.(modelInput) ?? resolveModelPolicy({
     ...modelInput,
     providerName: name,
     provider: prov,
@@ -328,7 +311,7 @@ function projectContext(
   const reasoningModel = reasoningCapabilities.supportsReasoning === true
     || (reasoningCapabilities.supportsReasoning !== false
       && ((reasoningEfforts?.length ?? 0) > 0 || model.capabilities?.includes("reasoning") === true));
-  const reserveReasoningOutputHeadroom = (capturedHeadroomPolicies.get(prov) ?? (registryEntryForProviderDestination(prov)?.reserveReasoningOutputHeadroom === true))
+  const reserveReasoningOutputHeadroom = reservesReasoningOutputHeadroom(prov)
     && reasoningModel
     && maxOutputTokens !== undefined
     && maxOutputTokens > 0
@@ -400,6 +383,7 @@ export function applyProviderConfigHints(
   const inputModalities = resolvedModalities ? [...resolvedModalities] : undefined;
   const reasoning = reasoningHints(prov, model, staticPolicy);
   const { reasoningSource, reasoningCapabilities, reasoningEfforts, suppressSyntheticMax, defaultReasoningEffort } = reasoning;
+  const providerPersistent = catalogPersistentOffer(name, prov, model, reasoningSource, reasoningEfforts);
   const transport = transportHints(name, prov, model, staticPolicy);
   const {
     contextWindowInference: _staleContextInference,
@@ -418,6 +402,7 @@ export function applyProviderConfigHints(
     defaultThinkingEnabled: _staleDefaultThinking,
     reasoningEfforts: _staleReasoningEfforts,
     configuredPersistentReasoning: _stalePersistentReasoning,
+    providerPersistent: _staleProviderPersistent,
     defaultReasoningEffort: _staleDefaultEffort,
     webSearchToolType: _staleWebSearchToolType,
     ...modelWithoutServiceTier
@@ -435,6 +420,7 @@ export function applyProviderConfigHints(
     ...(inputModalities ? { inputModalities } : {}),
     ...(reasoningEfforts !== undefined ? { reasoningEfforts } : {}),
     ...(configuredPersistentReasoning(prov, model.id) ? { configuredPersistentReasoning: true } : {}),
+    ...(providerPersistent ? { providerPersistent } : {}),
     ...(suppressSyntheticMax ? { suppressSyntheticMax: true } : {}),
     ...(boundedInput !== undefined ? { maxInputTokens: boundedInput } : {}),
     ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),

@@ -15,7 +15,7 @@ use ocx_acp::protocol::AcpUsage;
 use ocx_acp::types::{TurnOutcome, TurnStopReason};
 use serde_json::{Value, json};
 
-use crate::http_wire::write_json_response;
+use crate::http_wire::{HttpRequestHead, write_json_response};
 use crate::platform::{now_epoch_ms, random_hex};
 
 pub const ACP_FALLBACK_HEADER: &str = "x-opencodex-acp-fallback";
@@ -67,6 +67,39 @@ pub struct ParsedFallbackTurn {
     pub stream: bool,
     pub include_usage: bool,
     pub raw_body: Value,
+}
+
+impl ParsedFallbackTurn {
+    /// The Home owns both native and proxy-managed Persistent. A local account
+    /// cannot replace it, even on an otherwise eligible text-only request.
+    /// Cancellation watches also cover ordinary summaries, so the watch alone
+    /// cannot decide which turns are allowed to fall back.
+    pub(crate) fn requires_persistent_home(&self, req: &HttpRequestHead) -> bool {
+        if self.endpoint != FallbackEndpoint::Responses {
+            return false;
+        }
+        let body = &self.raw_body;
+        if matches!(
+            self.reasoning_effort.as_deref(),
+            Some("disabled" | "persistent")
+        ) || body["reasoning_effort"] == "persistent"
+            || body.pointer("/reasoning/experimental/persistent").is_some()
+        {
+            return true;
+        }
+
+        const META: &str = "x-codex-turn-metadata";
+        let metadata = body["client_metadata"][META].as_str();
+        req.headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case(META))
+            .map(|(_, value)| value.as_str())
+            .chain(metadata)
+            .any(|value| {
+                serde_json::from_str::<Value>(value)
+                    .is_ok_and(|turn| turn["reasoning_effort"] == "persistent")
+            })
+    }
 }
 
 /// Return the bare Gemini/Claude model id if `model` is eligible for local Antigravity ACP.

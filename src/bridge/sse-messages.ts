@@ -86,7 +86,7 @@ export class SseMessages {
   }
 
   progress(event: Extract<AdapterEvent, { type: "text_delta" }>, signature: string) {
-    for (const item of anthropicProgressItems(event.text, signature, this.state.budget, this.state.escapeTags)) {
+    for (const item of anthropicProgressItems(event.text, signature, this.state.budget, this.state.escapeTags, this.state.replayCacheScope)) {
       this.state.emit("response.output_item.added", { output_index: this.state.outputIndex, item: { ...item, ...(item.type === "message" ? { status: "in_progress", content: [] } : {}) } });
       if (item.type === "message") {
         const part = item.content![0];

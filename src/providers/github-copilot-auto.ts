@@ -22,6 +22,9 @@ export class CopilotAutoHttpError extends Error {
     super(githubCopilotHttpError("Auto negotiation", status).message);
   }
 }
+export class CopilotNamedModelUnavailableError extends Error {
+  constructor() { super("this GitHub Copilot account only offers Auto, which picks another model and protocol for each request"); }
+}
 /** Reject array/scalar payloads before interpreting negotiation objects. */
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -119,7 +122,7 @@ export function clearCopilotAutoModelsForTests(): void { catalogs.clear(); }
 
 /** Resolve before adapter construction: the server can choose either wire on every turn. */
 export async function resolveCopilotAuto(provider: OcxProviderConfig, requestedModel: string,
-  parsed: OcxParsedRequest, signal?: AbortSignal, beforeSend?: () => boolean, concurrency = true): Promise<{
+  parsed: OcxParsedRequest, signal?: AbortSignal, beforeSend?: () => boolean, concurrency = true, allowAuto = true): Promise<{
     provider: OcxProviderConfig; modelId: string; auto: boolean; expiresAt?: number;
   }> {
   const transport = resolveGithubCopilotTransport(provider, provider.authMode === "oauth"
@@ -144,6 +147,7 @@ export async function resolveCopilotAuto(provider: OcxProviderConfig, requestedM
   }
   if (!copilotRequiresAuto(provider, models))
     return { provider: transport, modelId: requestedModel, auto: false };
+  if (!allowAuto) throw new CopilotNamedModelUnavailableError();
   // The same authority fence guards the later control-plane sends: a manual switch that
   // lands during the session or intent step falls back too, so dispatch rebuilds on the
   // new account instead of failing the whole negotiation. A client abort still rejects.

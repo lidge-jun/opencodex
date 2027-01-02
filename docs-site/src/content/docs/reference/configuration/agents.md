@@ -63,7 +63,7 @@ still depends on upstream support for your account.
 | `subagentModelFallbackPollMs?` | `number` | `60000` | Availability-probe cache interval. Values below 1000 ms fall back to the default. |
 | `codexRoleTiers?` | `{ fast?, standard?, frontier?: string[] }` | — | Capability tier of named models for [role auto-assign](/guides/integrations/#auto-assign). Listed models take that tier; other models are tiered by measured score in the role's domain when two or more have one, without requiring prices. Equal scores share a tier. Otherwise a known model family sets the tier, and price tiers the rest, excluding unpriced ones. Delegation **Suggest** uses the same tiers. |
 | `codexRoleCapability?` | `{ artificialAnalysis?: { apiKey?: string } }` | No measured source | Measured-score source for [role auto-assign](/guides/integrations/#auto-assign). Artificial Analysis uses your API key (literal, `${ENV}` or keychain reference) once per day to read its free model list, every domain scored by its Intelligence Index; scores stay out of the response. Missing or unavailable data falls back to configured tiers, model families and prices. A retired `huggingFace` key is ignored. |
-| `effortCap?` | `string` | — | Hard ceiling for qualifying v2 main turns and marked spawned-child turns. Accepts `low` through `ultra`. |
+| `effortCap?` | `string` | — | Hard ceiling for qualifying v2 main turns and marked spawned-child turns. Accepts `low` through `ultra`. It also withdraws a [proxy-managed Persistent](/guides/codex-app-models/) option whose configured effort is higher, on every collaboration surface. OpenAI's native Persistent has no ranked effort, so this cap does not limit it. |
 | `subagentEffortCap?` | `string` | — | Additional ceiling for spawned-child turns only. When both caps apply, the lower wins. |
 | `plaintextV2AgentMessages?` | `boolean` | — (unset) | Experimental opt-in. Explicit `true` or `multiAgentMode: "v2-plaintext"` asks eligible native ChatGPT v2 parents to emit `spawn_agent`, `send_message`, and `followup_task` message arguments as plaintext. See [Plaintext v2 agent messages](#plaintext-v2-agent-messages). |
 | `agentTaskRecovery?` | `object` | — | Experimental opt-in recovery for backend-encrypted v2 tasks sent to routed providers. Disabled unless `enabled: true`; see [Encrypted v2 task recovery](#encrypted-v2-task-recovery). |
@@ -382,11 +382,15 @@ or unavailable targets still fail closed without forwarding ciphertext to a rout
 
 ## Effort caps
 
-Caps apply only to the v2 collaboration feature: a main turn qualifies when its tools expose v2,
+Ordinary caps apply only to the v2 collaboration feature: a main turn qualifies when its tools expose v2,
 while a child qualifies when it carries exact codex-rs `x-openai-subagent: collab_spawn` or
 `"subagent_kind": "thread_spawn"` markers in `x-codex-turn-metadata`, even
 if leaf tools no longer expose collaboration. V1 main turns, `multiAgentMode: "v1"`, compaction,
 review, and memory-consolidation turns bypass caps.
+
+A [proxy-managed Persistent](/guides/codex-app-models/#opencodex-persistent) grant follows a stricter rule. If
+its effort is above `effortCap`, OpenCodex withdraws the option on every collaboration surface, including
+v1. It does not lower the effort to the cap.
 
 Caps only lower effort. They snap to the highest advertised rung at or below the cap. If a model has
 no effort control or no supported rung fits, opencodex removes the effort and lets the provider default

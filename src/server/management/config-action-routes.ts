@@ -160,6 +160,7 @@ if (url.pathname === "/api/sync" && req.method === "POST") {
     // Never use the server-captured startup object for a durable integration
     // decision. A toggle may have persisted while this process was gathering.
     const runtime = readRuntimePort(process.pid);
+    const stillPending = (await import("../catalog-download")).watchOfferSync(ctx.config);
     const config = loadConfig();
     const result = await syncModelsToCodex(runtime?.port, config, null, undefined, { explicitConnect: true });
     // A sync used to stop here, so a Grok fence or a Desktop profile kept whatever
@@ -172,6 +173,8 @@ if (url.pathname === "/api/sync" && req.method === "POST") {
     const status = result.status === "refused" ? 409 : (result.status === "skipped" || result.ok ? 200 : 500);
     return jsonResponse({
       ...attachStaleAppServerHint(result),
+      ...(result.ok && result.status === "applied" && result.refreshOutcome === "committed"
+        ? { catalogRefreshPending: stillPending(result.catalogPath) } : {}),
       ...(integrations.length > 0 ? { integrations } : {}),
       ...(result.ok ? {} : { error: result.message }),
     }, status);

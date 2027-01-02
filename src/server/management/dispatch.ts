@@ -6,6 +6,7 @@ import { handleRequestHistoryRoutes } from "./request-history-routes";
 import { handleRoutingAnalyticsRoutes } from "./routing-analytics-routes";
 import { handleMetricsRoutes } from "./metrics-routes";
 import { handleProviderRoutes } from "./provider-routes";
+import { handleProviderPersistentRoutes } from "./provider-persistent-routes";
 import { handleModelRoutes } from "./model-routes";
 import { handleClaudeInterceptRoutes } from "./claude-intercept-routes";
 import { handleAgentSettingsRoutes } from "./agent-settings-routes";
@@ -281,6 +282,7 @@ export async function dispatchManagementRequest(ctx: ManagementContext) {
 
 async function dispatchProviderAndSystemRoutes(ctx: ManagementContext) {
   return await handleProviderRoutes(ctx)
+    ?? (await handleProviderPersistentRoutes(ctx))
     ?? (await handleModelRoutes(ctx))
     ?? (await handleIntegrationRoutes(ctx))
     ?? (await handleNativeIntegrationRoutes(ctx))

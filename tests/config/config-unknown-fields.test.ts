@@ -112,7 +112,7 @@ function everyBlock(): Json {
         modelPriceReferences: { other: { provider: "openai", modelId: "gpt-5" } },
       },
       openrouter: {
-        adapter: "openai-chat", baseUrl: "https://openrouter.ai/api/v1",
+        adapter: "openai-chat", baseUrl: "https://openrouter.ai/api/v1", modelPersistent: { m: { effort: "default", target: { adapter: "openai-chat", baseUrl: "https://openrouter.ai/api/v1", auth: "none" } } },
         openRouterRouting: { only: ["a"] }, modelOpenRouterRouting: { m: { order: ["b"] } },
       },
       vercel: {

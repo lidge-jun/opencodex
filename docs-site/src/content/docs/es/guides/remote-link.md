@@ -334,6 +334,8 @@ Eliminar los drenajes finales de enlace Home pendientes de solicitudes de retran
 
 El Child verifica la lista de capacidades firmada por el Home en cada conexión. Con un Home anterior, las solicitudes siguen funcionando y el Child envía los cuerpos sin comprimir. Si el Home exige una capacidad que el Child no admite, el Child se detiene antes de enviar la solicitud e indica `link_required_capability_unsupported` en `/readyz`. Actualice el Child o restablezca un Home compatible. Una vez conectado el túnel, `ocx ready --wait` puede confirmar la recuperación sin enviar un turno. Si la comprobación falla, el rechazo sigue vigente.
 
+Para usar [OpenCodex Persistent](/es/guides/codex-app-models/#opencodex-persistent), actualiza ambos extremos y sincroniza el Child tras cada cambio de versión. La opción puede seguir visible en la caché cuando el Home vuelve a una versión anterior. El Child actualizado impide enviar un turno de OpenCodex Persistent al Home antiguo. Un resumen comprimido de ese hilo todavía puede pasar. El Home antiguo puede ejecutarlo una vez con el nivel de esfuerzo más alto del modelo.
+
 En el Home, `ocx link status --json` informa la versión `local` del Home, la versión de autenticación del relé y sus capacidades, y añade un bloque `peer` a cada enlace. No consulta nada por SSH: el Home aprende esos datos mediante la comprobación de autenticación que el Child envía antes de cada solicitud retransmitida. Desde 2.91.0, esa comprobación también contiene la versión y las capacidades del Child. El Home guarda lo aprendido en memoria; tras reiniciarlo, un enlace muestra `unknown` hasta que su Child retransmita otra solicitud.
 
 | Parte del enlace | Primera versión |

@@ -53,7 +53,7 @@ import {
   hashRequestsUpdateDialog,
   mergeSidecarSetting,
   sidecarPatchForSave,
-  nextSidecarCodexApply,
+  afterOfferSync, nextSidecarCodexApply, useCapWarning,
   readDashboardSectionFromHash,
   requireJson,
   webSearchModelOptionsForPicker,
@@ -216,6 +216,7 @@ const [maBusy, setMaBusy] = useState(false);
   const [effortCap, setEffortCap] = useState<string>("");
   const [subagentEffortCap, setSubagentEffortCap] = useState<string>("");
   const [effortCapSaving, setEffortCapSaving] = useState(false);
+  const [capWarning, setCapWarning, beginCapSave] = useCapWarning(apiBase, targetKey);
   const [syncResult, setSyncResult] = useState<SyncResult | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [projectConfigWarnings, setProjectConfigWarnings] = useState<ProjectCodexConfigGroup[]>([]);
@@ -850,6 +851,7 @@ const [maBusy, setMaBusy] = useState(false);
         // A successful sync rewrites the Codex config from the stored settings, which is exactly
         // the write the sidecar card was still warning about.
         setSidecarCodexApply(undefined);
+        setCapWarning(current => afterOfferSync(current, capWarning, data));
       }
       if (data.projectConfigGrouped) setProjectConfigWarnings(data.projectConfigGrouped);
     } catch (err) {
@@ -972,21 +974,19 @@ const [maBusy, setMaBusy] = useState(false);
     healthLoading: overviewPoll.loading && !health,
     sidecarSaving, shadowCallSaving, shadowCallError, modelsLoading, settingsSaving, syncing,
 maMode, maModeResolved, maBusy, setMaHelpOpen, maHelpOpen,
-   maError,
-    maSupportsPlaintextV2,
+   maError, maSupportsPlaintextV2,
     maAdvisory, maAdvisoryOpen, pendingMaMode, keepMaMode, chooseMaV1, dismissMaSurfaceDialog,
    effortCapHelpOpen, setEffortCapHelpOpen, shadowCallHelpOpen, setShadowCallHelpOpen,
     injectionModel, injectionEffort, injectionEfforts, injectionAvailable, injectionSaving,
     multiAgentGuidanceEnabled, syncCodexSubagentDefaults, saveInjection,
-    effortCap, subagentEffortCap, effortCapSaving, setEffortCap, setSubagentEffortCap, setEffortCapSaving,
+    effortCap, subagentEffortCap, effortCapSaving, setEffortCap, setSubagentEffortCap, setEffortCapSaving, capWarning, beginCapSave,
     syncResult, syncError, projectConfigWarnings,
     updateOpen, updateChannel, setUpdateRestart, updateRestart, updateLoading,
     updateCheck, updateError, updateJob, reconnecting, error: error || overviewSurface.showError,
     connectionFailure: overviewPoll.data?.failure ?? (overviewSurface.showError ? "unavailable" : undefined), refreshDashboard: overviewPoll.refresh,
     effortCapHelpTriggerRef, updateTriggerRef, maHelpTriggerRef, shadowCallHelpTriggerRef,
     effortCapHelpDialogRef, updateDialogRef, maHelpDialogRef, shadowCallHelpDialogRef,
-    filteredGroups, sidecarModels, visionModels,
-    sidecarCodexApply,
+    filteredGroups, sidecarModels, visionModels, sidecarCodexApply,
     saveSidecar, saveShadowCall, switchMaMode, toggleCodexAutoStart, toggleCodexDesktopAuthless,
     toggleCodexClientCompaction, toggleReplayRefusalRetryable, runSync, clearSyncFeedback,
     fetchUpdateCheck, closeUpdateDialog, openUpdateDialog, changeUpdateChannel, runUpdate,

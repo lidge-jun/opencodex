@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "sourceDir": "src/config/schema",
-  "counts": {"total":277,"root":144,"provider":133,"supported":132,"fallback":142,"blocked":3},
+  "counts": {"total":278,"root":144,"provider":134,"supported":132,"fallback":143,"blocked":3},
   "fields": [
     {"field":"accountAutoPausePolicyRevisions","scope":"root","schemaFile":"src/config/schema/config-schema.ts","status":"fallback","degradeRule":"custom"},
     {"field":"activeCodexAccountPinned","scope":"root","schemaFile":"src/config/schema/config-schema.ts","status":"fallback","degradeRule":"unset"},
@@ -214,6 +214,7 @@
     {"field":"providers.*.modelMaxInputTokens","scope":"provider","schemaFile":"src/config/schema/config-schema.ts","status":"supported","degradeRule":"unset"},
     {"field":"providers.*.modelMaxOutputTokens","scope":"provider","schemaFile":"src/config/schema/config-schema.ts","status":"supported","degradeRule":"unset"},
     {"field":"providers.*.modelOpenRouterRouting","scope":"provider","schemaFile":"src/config/schema/unknown-field-shapes.ts","status":"fallback","degradeRule":"unset"},
+    {"field":"providers.*.modelPersistent","scope":"provider","schemaFile":"src/config/schema/unknown-field-shapes.ts","status":"fallback","degradeRule":"salvage"},
     {"field":"providers.*.modelPinnedReasoningEfforts","scope":"provider","schemaFile":"src/config/schema/leaf-validators.ts","status":"supported","degradeRule":"salvage"},
     {"field":"providers.*.modelPreferHostedTools","scope":"provider","schemaFile":"src/config/schema/config-schema.ts","status":"fallback","degradeRule":"unset"},
     {"field":"providers.*.modelPriceReferences","scope":"provider","schemaFile":"src/config/schema/leaf-validators.ts","status":"supported","degradeRule":"unset"},

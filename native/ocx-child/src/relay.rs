@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 
 mod capabilities;
 mod ingress;
+pub(crate) mod persistent;
+mod response_cancel;
 mod upstream;
 
 pub(crate) use ingress::write_required_refusal;
@@ -152,7 +154,7 @@ impl CancelSlot {
 }
 
 /// Bounds for one upstream request.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct RequestLimits<'a> {
     pub deadline: Option<Instant>,
     pub cancel: Option<&'a CancelSlot>,

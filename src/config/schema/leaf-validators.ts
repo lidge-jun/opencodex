@@ -6,6 +6,7 @@ import { accountAutoPausePolicySchema, accountPauseDetailsSchema } from "./accou
 import { anthropicAccountPoolSchema } from "./anthropic-account-pool";
 import { join } from "node:path";
 import { isValidProviderName } from "../provider-name";
+import { refineProviderRow } from "./provider-row-rules";
 import {
   modelPinnedEffortsConfigError,
   pinnedReasoningEffortConfigError,
@@ -507,11 +508,7 @@ export const providerConfigSchema = z.object({
   xaiResponsesXSearch: z.boolean().optional(),
   xaiResponsesDefaultVersion: z.number().int().positive().optional().catch(undefined),
   zaiResponsesDefaultVersion: z.number().int().positive().optional().catch(undefined),
-}).passthrough().superRefine((provider, ctx) => {
-  if (provider.projectContext !== undefined && provider.adapter !== "command-code") {
-    ctx.addIssue({ code: "custom", path: ["projectContext"], message: "projectContext is supported only by the command-code adapter" });
-  }
-});
+}).passthrough().superRefine(refineProviderRow);
 
 
 export { providerRelativeSendPathConfigError } from "../provider-relative-send-path";

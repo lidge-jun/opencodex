@@ -9,10 +9,10 @@ import { exceedsJsonContainerLimit } from "../../lib/json-container-count";
 import { sessionLaneIdFromRequest } from "../request-log-conversation";
 import { classifyUsageClient } from "../../usage/client";
 import type { LinkActivity, LinkSocketActivity } from "../../link/child-activity";
-import type { ActivityHolds, FingerprintMark, StoredMark } from "../../link/ws-activity-holds";
+import type { ActivityHolds, FingerprintMark } from "../../link/ws-activity-holds";
 import type { LinkTrafficBook } from "../../link/traffic";
 import type { LinkWsCloseReason, LinkWsCounters, LinkWsRefusal } from "../../link/status-projection";
-import type { LinkTurnObserver } from "../link-turn";
+import { linkSocketTurnObserver, type LinkSocketTurns } from "./link-turn-marks";
 import { resultKeysOf } from "../../codex/websocket-activity";
 import {
   LINK_WS_AGE_CLOSE, LINK_WS_DISABLED_CLOSE, LINK_WS_IDLE_CLOSE, LINK_WS_LIMITS, LINK_WS_REVOKED_CLOSE, type LinkWebsocketLimits, linkWebsocketLimitOverrides,
@@ -129,7 +129,7 @@ export interface LinkWebsocketGateDeps {
 }
 
 /** What the gate keeps per open link socket. */
-interface SocketState {
+interface SocketState extends LinkSocketTurns {
   openedAt: number;
   /** When the socket last became idle; null while busy. */
   idleSince: number | null;
@@ -139,77 +139,7 @@ interface SocketState {
   closeAfterTurn: boolean;
   book: LinkSocketActivity | null;
   unsubscribe: () => void;
-  /** HMAC of the socket's own thread id; undefined until known, null when it has none. */
-  threadHash: string | null | undefined;
   revoked: boolean;
-  /** Turns that entered the pipeline on this socket; the first one is logged as continuation full, reason first. */
-  turnsSeen: number;
-  captures: Map<number, FingerprintMark | "pending" | "unknown" | "done">;
-}
-
-function bodyRecord(body: unknown): Record<string, unknown> {
-  return body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
-}
-
-function inputItems(body: Record<string, unknown>): unknown[] {
-  return Array.isArray(body.input) ? body.input : body.input === undefined ? [] : [body.input];
-}
-
-/** Codex's own turn id (client_metadata.turn_id); optional on Codex's side. */
-function turnIdOf(body: Record<string, unknown>): string | null {
-  const metadata = bodyRecord(body.client_metadata);
-  return typeof metadata.turn_id === "string" && metadata.turn_id ? metadata.turn_id : null;
-}
-
-/** Design 5 capture: the expanded input's length and HMAC, with the turn reference. */
-function fingerprintCapture(holds: ActivityHolds, body: unknown): FingerprintMark | "unknown" {
-  const record = bodyRecord(body);
-  const turnId = turnIdOf(record);
-  if (!turnId) return "unknown";
-  try {
-    const items = inputItems(record);
-    if (items.length === 0) return "unknown";
-    return { n: items.length, inputHmac: holds.inputHmac(items), turnRef: holds.turnRef(turnId) };
-  } catch { return "unknown"; }
-}
-
-/**
- * Rules (a)-(c): the fingerprinted marks of this link that a request re-sends: an inference request
- * (generate is not false) of the same own thread and turn whose expanded input starts with the cut
- * request's input. Rule (d), an upstream-completed terminal, is checked by the caller at the end.
- */
-export function marksResent(holds: ActivityHolds, linkId: string, threadHash: string | null, body: unknown): StoredMark[] {
-  const record = bodyRecord(body);
-  if (!threadHash || record.generate === false || !holds.hasMarks(linkId)) return [];
-  const turnId = turnIdOf(record);
-  if (!turnId) return [];
-  try {
-    const items = inputItems(record);
-    return holds.markCandidates(linkId, threadHash, holds.turnRef(turnId))
-      .filter(mark => items.length >= mark.n && holds.inputHmac(items.slice(0, mark.n)) === mark.inputHmac);
-  } catch { return []; }
-}
-
-/** Rule (d): only a terminal the upstream itself reported as completed releases a running mark; no provenance is not enough. */
-export function upstreamCompleted(status: string | undefined, source: string | undefined): boolean {
-  return status === "completed" && source === "upstream";
-}
-
-/** Design 9.1: the hashed thread and turn refs of a link request; a ref that cannot be made is left out. */
-export function linkLogRefs(holds: ActivityHolds, linkId: string, threadId: string, body: unknown): { threadRef?: string; turnRef?: string } {
-  const turnId = turnIdOf(bodyRecord(body));
-  const ref = (kind: "thread" | "turn", id: string | null): string | null => {
-    if (!id) return null;
-    try { return holds.logRef(kind, linkId, id); } catch { return null; }
-  };
-  const threadRef = ref("thread", threadId || threadIdOf(bodyRecord(body)));
-  const turnRef = ref("turn", turnId);
-  return { ...(threadRef ? { threadRef } : {}), ...(turnRef ? { turnRef } : {}) };
-}
-
-function threadIdOf(body: Record<string, unknown>): string | null {
-  const metadata = bodyRecord(body.client_metadata);
-  return typeof metadata.thread_id === "string" && metadata.thread_id ? metadata.thread_id : null;
 }
 
 const defaultTimers: LinkWebsocketTimers = {
@@ -509,30 +439,9 @@ export function createLinkWebsocketGate(deps: LinkWebsocketGateDeps) {
           };
           if (deps.holds) {
             const holds = deps.holds;
-            const linkId = link.linkId;
-            ws.data.linkTurnObserver = (turnId: number): LinkTurnObserver => {
-              state.captures.set(turnId, "pending");
-              const ordinal = ++state.turnsSeen;
-              let resent: StoredMark[] = [];
-              const own = (value: FingerprintMark | "unknown" | "done"): void => { if (state.captures.has(turnId)) state.captures.set(turnId, value); };
-              return {
-                expanded(body, chain) {
-                  // A delta left for the upstream proves nothing about the full input: unknown, and no match.
-                  if (chain === "unexpanded") { own("unknown"); resent = []; return; }
-                  own(fingerprintCapture(holds, body));
-                  resent = marksResent(holds, linkId, state.threadHash ?? null, body);
-                },
-                expansionFailed() { own("unknown"); },
-                // The link WebSocket exists only while the feature is on: its turns read the upstream as the socket drains (#8601).
-                pacedReads: true,
-                logFields: body => ({ transport: "websocket", first: ordinal === 1,
-                  ...linkLogRefs(holds, linkId, ws.data.headers?.get("thread-id")?.trim() ?? "", body) }),
-                terminal(status, source) {
-                  own("done");
-                  if (resent.length && state.threadHash && upstreamCompleted(status, source)) holds.releaseMarks(linkId, state.threadHash, resent);
-                },
-              };
-            };
+            const binding = { linkId: link.linkId, keyId: link.keyId, clientCancellation: true, current: () => !link.fenced && authorized(link) };
+            ws.data.linkTurnObserver = turnId => linkSocketTurnObserver(holds, state, turnId, binding,
+              () => ws.data.headers?.get("thread-id")?.trim() ?? "");
             ws.data.linkTurnEnded = (turnId: number): void => { state.captures.delete(turnId); };
           }
           // Codex sends its own thread id on the handshake; a socket without it may name one in its

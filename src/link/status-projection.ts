@@ -256,7 +256,9 @@ function versionSkew(version: string | null, homeVersion: string): LinkChildOpsS
 
 /** The newer of the relay's in-memory pull and the cached one. */
 function latestPull(memory: CatalogPull | null, cached: ChildObservation | null): CatalogPull | null {
-  const stored = cached?.catalogPulledAt != null && cached.catalogPulledEtag != null ? { at: cached.catalogPulledAt, etag: cached.catalogPulledEtag } : null;
+  const stored = cached?.catalogPulledAt != null && cached.catalogPulledEtag != null ? {
+    at: cached.catalogPulledAt, etag: cached.catalogPulledEtag, sourceEtag: cached.catalogPulledSourceEtag ?? undefined,
+  } : null;
   if (!memory) return stored;
   return stored && stored.at > memory.at ? stored : memory;
 }
@@ -287,7 +289,7 @@ export function attachLinkChildOps(dto: LinkStatusDto, sources: LinkChildOpsSour
       versionSkew: ocxChild ? "unknown" : versionSkew(installedVersion ?? runningVersion, sources.homeVersion),
       update: ephemeral ? { route: "replant", reason: "ocx-child", observedAt: observed?.observedAt ?? null }
         : observed ? { ...homeBoundRoute(observed, sources.homeVersion), observedAt: observed.observedAt } : { route: null, reason: null, observedAt: null },
-      catalog: { state: catalogVerdict(pull?.etag ?? null, cached?.catalogSyncedEtag ?? null, sources.revision), pulledAt: pull?.at ?? null,
+      catalog: { state: catalogVerdict(pull?.sourceEtag ?? pull?.etag ?? null, cached?.catalogSyncedEtag ?? null, sources.revision), pulledAt: pull?.at ?? null,
         homeChangedAt: sources.revision?.changedAt ?? null },
       codex: null,
       activity: snapshot ? { idle: isLinkIdle(snapshot, sources.now, sources.idleAfterMs), inFlight: snapshot.inFlight, lastDataEndAt: snapshot.lastDataEndAt }

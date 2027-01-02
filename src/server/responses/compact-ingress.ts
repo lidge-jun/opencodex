@@ -42,6 +42,7 @@ import { applyCompactionRoutingOverride, type CompactionRoutingOverride } from "
 import { decodeRequestErrorResponse } from "./core";
 import { previewXaiOauthWireModel } from "./core-normalize";
 import { hardLockSideRerouteForCompact } from "./hard-lock-side-reroute";
+import { persistentCompactRefusal } from "./provider-persistent";
 
 export interface CompactIngressOptions {
   clientModelLabel?: ClientFacingModelLabel;
@@ -153,6 +154,8 @@ export async function parseAndRouteCompactRequest(
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return formatErrorResponse(400, "invalid_request_error", "Invalid compaction request body");
   }
+  const persistentRefusal = persistentCompactRefusal({ req, config, logCtx }, body);
+  if (persistentRefusal) return persistentRefusal;
   const clientModelLabel = options.clientModelLabel ?? clientFacingModelLabel(options.compactionRoutingOverride?.sourceModel ?? (body as { model?: unknown }).model);
   options = { ...options, clientModelLabel };
   warnEagerCodexToolCatalog(body, req.headers, { surface: "compact", logicalRequest: logCtx });

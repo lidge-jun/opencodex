@@ -17,6 +17,7 @@ import type { AdapterEvent, OcxConfig, OcxParsedRequest, OcxProviderConfig, OcxU
 import { bindAttemptDeliveryRecorder } from "../../usage/attempt-delivery";
 import { recordObservedServedModel, type AttemptRecoveryKind } from "../../usage/log";
 import { withIncompleteCharges, withoutProviderCost } from "../../usage/provider-cost";
+import { persistentResponsesAdapter } from "../../adapters/openai-responses/persistent";
 import { resolveAdapter } from "../adapter-resolve";
 import { sealCredentialRefusal } from "../credential-recovery-attempt";
 import { resolvePassiveRouteSubjectId } from "../passive-route-linker";
@@ -460,7 +461,9 @@ export function createSelectionAdapterResolver(args: SelectionResolverArgs) {
   const rawRunTurns = new WeakMap<ProviderAdapter, NonNullable<ProviderAdapter["runTurn"]>>();
   return (provider: OcxProviderConfig, retention = config.cacheRetention): ProviderAdapter => {
     if (state.copilotAutoAdapter) provider = { ...provider, adapter: state.copilotAutoAdapter };
-    const resolved = resolveAdapter(provider, retention, route.providerName);
+    // A managed turn reads and checks every reply itself, so it cannot relay a Responses stream.
+    const create = (row: OcxProviderConfig) => resolveAdapter(row, retention, route.providerName);
+    const resolved = args.options.providerPersistent && provider.adapter === "openai-responses" ? persistentResponsesAdapter(create, provider) : create(provider);
     bindCodexDaybreakWire(resolved, provider, route.modelId, admissionState.authCtx, requestState.substituteMainCredential,
       !isCodexDaybreakAlias(route.modelId) && requestsNativeDaybreak(provider, parsed._rawBody));
     wrapAdapterToolLoadingAndAdvisor(args, resolved, provider);

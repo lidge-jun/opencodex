@@ -19,7 +19,6 @@ import {
   beginAudioFinalization,
   clientCloseForUpstream,
   closeLiveSideband,
-  closeLiveSidebandBeforeUpgrade,
   enqueueLiveSidebandPendingFrame,
   exceedsLiveSidebandFrameByteLimit,
   openLiveSidebandUpstream,
@@ -29,6 +28,7 @@ import {
 import { createLiveSidebandAdmissionWatch } from "./live-sideband-admission";
 import { markActivity } from "../../lib/sidecar-tracker";
 import { recordSyntheticReplayRefusal } from "../request-log-failure-detail";
+import { abandonTurn, cancelTurnOnRequest, persistentPauseRecorder, turnCancelReason } from "../ws-persistent-pause";
 import {
   buildWarmupCompletionFrames,
   buildWsErrorFrame,
@@ -118,6 +118,18 @@ import { runWithFeatureSnapshot } from "../../features/kill-switches";
 /** The socket recorded a local peer at its upgrade; any other socket has no local snapshot. */
 const LOCAL_PEER = Object.freeze({ local: true });
 import { admitHttpWorkflowTurn, workflowDecisionRefusalResponse } from "../workflow-refusal";
+
+function currentReplayOwner(data: WsData, config: ServeOptionsContext["config"]) {
+  const retainedPrincipal = data.replayPrincipal;
+  const replayPrincipal = retainedPrincipal && (isContextPrincipalCurrent(retainedPrincipal.clientPrincipalId, config)
+    ? retainedPrincipal : { clientPrincipalId: undefined });
+  // A live-socket capability: once closed or expired it no longer backfills the replay owner.
+  const retainedScope = data.replayScope;
+  const replayScope = retainedScope && connectionReplayScopeLive(retainedScope) ? retainedScope : undefined;
+  const replayPrincipalRevoked = Boolean(retainedPrincipal?.clientPrincipalId && !replayPrincipal?.clientPrincipalId);
+  if (replayPrincipalRevoked || (retainedScope && !replayScope)) data.acpResumeConnection?.lifetime.abort();
+  return { replayPrincipal, replayScope, replayPrincipalRevoked };
+}
 
 export function createWebsocketHandler(
   ctx: ServeOptionsContext,
@@ -274,12 +286,7 @@ export function createWebsocketHandler(
         }
         if (frame.type === "response.processed") return; // ack — no-op
         if (frame.type === "response.cancel") {
-          if (ws.data.cancel) {
-            ws.data.turnId = (ws.data.turnId ?? 0) + 1;
-            ws.data.cancel();
-            ws.data.cancel = undefined;
-            ws.data.nativeControl = undefined;
-          }
+          cancelTurnOnRequest(ws.data, frame.response_id);
           return;
         }
         if (frame.type !== "response.create") return;
@@ -296,7 +303,7 @@ export function createWebsocketHandler(
           sendJsonFrame(ws, buildWsErrorFrame(400, { type: "invalid_request_error", message: "Invalid native steering request settings" }));
           return;
         }
-        ws.data.cancel?.();
+        abandonTurn(ws.data);
         // A superseded turn must not keep ownership during warmup or refusal.
         ws.data.nativeControl = undefined;
         ws.data.nativeSteeringUnavailable = nativeSteeringUnavailableReason(frame, config.codexNativeSteering);
@@ -305,7 +312,7 @@ export function createWebsocketHandler(
         const isCurrent = () => ws.data.turnId === turnId;
         const turnAbort = new AbortController();
         const cancelTurn = () => {
-          turnAbort.abort("websocket turn superseded or closed");
+          turnAbort.abort(turnCancelReason(ws.data));
         };
         ws.data.cancel = cancelTurn;
         // A socket may carry several response.create frames. Clear the previous
@@ -428,15 +435,7 @@ export function createWebsocketHandler(
             ws.data.nativeControl = nativeControl;
             ws.data.nativeControlTurn = nativeControl && turnAdmissionLease;
             let terminalRecorder: ((status: ResponsesTerminalStatus, httpStatusOverride?: number) => void) | undefined;
-            const retainedPrincipal = ws.data.replayPrincipal;
-            const replayPrincipal = retainedPrincipal && (isContextPrincipalCurrent(retainedPrincipal.clientPrincipalId, config)
-              ? retainedPrincipal : { clientPrincipalId: undefined });
-            const replayPrincipalRevoked = Boolean(retainedPrincipal?.clientPrincipalId && !replayPrincipal?.clientPrincipalId);
-            // The connection scope is a live-socket capability, not a retained credential:
-            // once closed or expired it stops backfilling the replay owner entirely.
-            const retainedScope = ws.data.replayScope;
-            const replayScope = retainedScope && connectionReplayScopeLive(retainedScope) ? retainedScope : undefined;
-            if (replayPrincipalRevoked || (retainedScope && !replayScope)) ws.data.acpResumeConnection?.lifetime.abort();
+            const { replayPrincipal, replayScope, replayPrincipalRevoked } = currentReplayOwner(ws.data, config);
             const settlement = openExternalResponsesTurn(wsAdmission, isCurrent);
             const response = await settlement.run(() => handleResponses(req, config, logCtx, {
               advisorAdmissionPolicy,
@@ -448,6 +447,7 @@ export function createWebsocketHandler(
               ...(replayScope ? { replayScope } : {}),
               acpResumeConnection,
               forceEmptyResponseId: true,
+              onProviderPersistentPause: persistentPauseRecorder(ws, turnId, turnAbort.signal),
               inboundTransport: "websocket",
               nativeControl,
               ...(ws.data.linkTurnObserver ? { linkTurn: ws.data.linkTurnObserver(turnId) } : {}),
@@ -566,7 +566,7 @@ export function createWebsocketHandler(
         releaseConnectionReplayScope(ws.data.replayScope);
         ws.data.acpResumeConnection?.lifetime.abort();
         ws.data.replayScope = undefined;
-        ws.data.cancel?.(); // RC2: abort the upstream when the client disconnects
+        abandonTurn(ws.data); // RC2: abort the upstream when the client disconnects
       },
   } as const;
 }

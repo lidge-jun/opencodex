@@ -9,6 +9,7 @@
  * Only the file written for this Codex changes. The Hub's catalog and OpenCodex's own list do not.
  */
 import { readFileSync } from "node:fs";
+import { clearProviderPersistentLevel, hasProviderPersistentLevel } from "../codex/catalog/persistent-reasoning";
 import { hasOrdinaryNativeOpenAiRow } from "../codex/catalog/control-plane";
 import { catalogEffortCompatibility, catalogEntryEfforts, EVERY_KNOWN_EFFORT } from "../codex/catalog/effort";
 import type { RawEntry } from "../codex/catalog/parsing";
@@ -71,7 +72,8 @@ export function adjustCatalogForCodex(
   const unreadable: string[] = [];
   const readable = catalog.models.filter(entry => readableCatalogRow(entry) || !unreadable.push(String(entry.slug)));
   const { unsupportedEfforts } = catalogEffortCompatibility(readable, supported, version);
-  const removed = new Set(unsupportedEfforts);
+  const allRemoved = new Set(unsupportedEfforts);
+  const withoutProxy = new Set(unsupportedEfforts.filter(level => level !== "persistent" || !supported.has(level)));
   const record: CatalogAdjustment = {
     removedLevels: [...unsupportedEfforts], changedModels: [], omittedModels: [],
     ...(unreadable.length ? { unreadableModels: unreadable } : {}),
@@ -92,6 +94,7 @@ export function adjustCatalogForCodex(
     }
   };
   let models = readable.flatMap(entry => {
+    const removed = hasProviderPersistentLevel(entry) ? allRemoved : withoutProxy;
     const levels = catalogEntryEfforts(entry);
     const originalDefault = typeof entry.default_reasoning_level === "string" ? entry.default_reasoning_level : undefined;
     const defaultRemoved = originalDefault !== undefined && removed.has(originalDefault);
@@ -104,12 +107,13 @@ export function adjustCatalogForCodex(
     }
     const defaultLevel = defaultRemoved ? replacementDefault(originalDefault, remaining) : undefined;
     record.changedModels.push({ model, ...(defaultLevel ? { defaultLevel } : {}) });
-    return [{
-      ...entry,
-      supported_reasoning_levels: (entry.supported_reasoning_levels as Array<{ effort?: string }>)
-        .filter(level => typeof level?.effort !== "string" || !removed.has(level.effort)),
-      ...(defaultLevel ? { default_reasoning_level: defaultLevel } : {}),
-    }];
+    const adjusted = { ...entry };
+    // The paired labels may be all that identifies a damaged proxy row. Clear before filtering.
+    if (removed.has("persistent")) clearProviderPersistentLevel(adjusted);
+    adjusted.supported_reasoning_levels = (adjusted.supported_reasoning_levels as Array<{ effort?: string }>)
+      .filter(level => typeof level?.effort !== "string" || !removed.has(level.effort));
+    if (defaultLevel) adjusted.default_reasoning_level = defaultLevel;
+    return [adjusted];
   });
   // Codex's reviewer rows are only useful next to an ordinary native model.
   if (hasOrdinaryNativeOpenAiRow(catalog.models) && !hasOrdinaryNativeOpenAiRow(models)) {

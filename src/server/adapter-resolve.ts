@@ -1,9 +1,8 @@
 import { createRegisteredAdapter } from "../adapters/registry";
 import type { ModelCapabilities, OcxProviderConfig } from "../types";
-import { isWirePinnedModel, MODEL_ADAPTER_OVERRIDE_ALLOWED, pinnedWireAdapter } from "../types";
-import { isCanonicalOpenAiForwardProvider } from "../providers/openai-tiers";
-import { type InboundWire, providerModelWireDefault } from "../providers/registry";
+import type { InboundWire } from "../providers/registry";
 import type { ResolvedModelPolicy } from "../providers/resolved-model-policy";
+import { routedWireAdapter } from "../providers/routed-wire";
 import { GCP_CREDENTIAL_MARKER_PREFIX } from "../providers/api-key-resolve";
 
 function selectWire(provider: OcxProviderConfig, adapter: string): OcxProviderConfig {
@@ -73,26 +72,7 @@ export function resolveWireProtocolOverride(
   if (staticPolicy) {
     return projectCapturedCustomToolPolicy(selectWire(providerConfig, staticPolicy.model.adapter), staticPolicy);
   }
-  const pinned = pinnedWireAdapter(providerName, modelId, providerConfig);
-  if (pinned && providerConfig.adapter !== pinned) {
-    return selectWire(providerConfig, pinned);
-  }
-  // Re-check the allow-list here, not just in the config validator: the file may have
-  // been hand-edited, or written by a build that allowed more values.
-  const configured = providerConfig.modelAdapters?.[modelId];
-  const requested = configured && MODEL_ADAPTER_OVERRIDE_ALLOWED.has(configured)
-    ? configured
-    : providerModelWireDefault(providerName, providerConfig, modelId, MODEL_ADAPTER_OVERRIDE_ALLOWED, inbound);
-  if (requested
-    && MODEL_ADAPTER_OVERRIDE_ALLOWED.has(requested)
-    && requested !== providerConfig.adapter
-    && !isWirePinnedModel(providerName, modelId, providerConfig)
-    // A forward provider hands the caller's own credential upstream; the chat adapter
-    // only ever sends provider.apiKey, so switching wires here would drop the auth.
-    && !isCanonicalOpenAiForwardProvider(providerConfig)) {
-    return selectWire(providerConfig, requested);
-  }
-  return selectWire(providerConfig, providerConfig.adapter);
+  return selectWire(providerConfig, routedWireAdapter(providerName, modelId, providerConfig, inbound));
 }
 
 export function resolveAdapter(

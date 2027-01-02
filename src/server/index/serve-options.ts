@@ -61,7 +61,6 @@ import {
   codexAccountNamespaceEntries,
   isMainCodexAccountTarget,
 } from "../../codex/account-namespaces";
-import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/main-account";
 import {
   availableAccountGatedNativeModels,
   codexModelEntitlementStateForAccount,
@@ -124,6 +123,7 @@ import {
   withCors,
   withManagementCors,
 } from "../auth-cors";
+import { linkWithoutPersistentOffer } from "../link-catalog-offer";
 import { managementSessionIssuance } from "../management-auth";
 import { resolveAdmissionModelScope, routeAllowedByScope } from "../admission-model-scope";
 import { captureAdmissionPolicy } from "../capture-admission-policy";
@@ -783,23 +783,17 @@ export function createServeOptions(ctx: ServeOptionsContext) {
       }
 
       if (url.pathname === "/v1/catalog" && (req.method === "GET" || req.method === "HEAD")) {
-        // Remote Codex clients need the model catalog, and the only prior source was GET
-        // /api/catalog behind management auth — so operators had to hand out an admin token to read
-        // a list of models.
+        // Reading the model list must not need the admin token that GET /api/catalog requires.
         const admission = resolveApiAuth(req, policy);
         if (!admission) return withCors(formatErrorResponse(401, "authentication_error", "opencodex API key required"), req, policy);
         if (!isAllowedRequestOrigin(req, policy)) {
           return withCors(formatErrorResponse(403, "origin_rejected", "cross-origin data-plane request blocked"), req, policy);
         }
         const { serializePersistedCatalog, persistedCodexVersion, MAX_REMOTE_CATALOG_BYTES } = await import("../catalog-download");
-        const serialized = await serializePersistedCatalog(config);
+        const serialized = await serializePersistedCatalog(config, linkWithoutPersistentOffer(req, ingress, admission, config));
         if (serialized.body === null) {
-          // Built directly rather than through formatErrorResponse: that helper derives
-          // `code` from the status and message via classifyError, and these two need stable,
-          // specific codes. `catalog_not_found` in particular is what lets a caller — and
-          // tests/server/api-key-attribution.test.ts — tell "this route exists and has no catalog"
-          // apart from "this route is gone", which is the difference between admission proof
-          // and a vacuous pass.
+          // Built directly, because formatErrorResponse derives `code` from the status. `catalog_not_found` has to stay
+          // distinct from a missing route: a caller takes it as proof of admission.
           return withCors(
             new Response(JSON.stringify({
               error: { type: "invalid_request_error", code: "catalog_not_found", message: "no materialized catalog is available" },
@@ -827,25 +821,15 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         }
         const headers: Record<string, string> = {
           "content-type": "application/json",
-          // Identity-varying content behind a credential: never let a shared cache keep it,
-          // and never hand out a validator it could revalidate with. `no-cache` alone does
-          // not prevent storage — it forces revalidation, and the revalidation is exactly
-          // what would cross identities here, because this body varies by key type and key
-          // id while the ETag would be derived from bytes alone. A store keyed on URL plus
-          // validator could then serve one credential's representation to another. Proving
-          // an identity-partitioned cache key across every intermediary in the path is a
-          // much larger commitment than the bandwidth a 304 saves on this payload, so this
-          // route declines the trade: no-store, no ETag, no 304.
-          //
-          // GET /api/catalog keeps its validator. That route is management-authenticated
-          // and loopback-scoped, and its representation does not vary by data-key identity.
+          // The body varies by key identity, but an ETag would come from the bytes alone. A shared cache that
+          // revalidates could then serve one credential's catalog to another, and `no-cache` does not prevent storage.
+          // Hence no-store, no ETag and no 304. GET /api/catalog keeps its validator: it is management-authenticated,
+          // loopback-scoped and does not vary by data key.
           "cache-control": "no-store",
         };
         const version = await persistedCodexVersion();
         if (version) headers["x-opencodex-codex-version"] = version;
-        // No conditional handling: with no validator emitted, an If-None-Match on this route
-        // can only have been guessed or copied from elsewhere, and honoring it would
-        // reintroduce the cross-identity path above. Every request gets the full body.
+        // An If-None-Match was guessed or copied here. Honoring it would reopen the cross-identity path above.
         if (serialized.bytes !== undefined) headers["content-length"] = String(serialized.bytes);
         // HEAD returns identical status and headers with no body.
         return withRemoteCatalogKeyId(
@@ -862,24 +846,10 @@ export function createServeOptions(ctx: ServeOptionsContext) {
       if (keyScopedRead) return keyScopedRead;
 
       if (url.pathname === "/v1/hub-state" && (req.method === "GET" || req.method === "HEAD")) {
-        // #4236: a connected client had no way to learn which providers this hub can actually
-        // serve, so `ocx status` on the client reported the CLIENT's empty credential store as
-        // if it were the truth — "xai ✗ not logged in" on a machine whose hub has xAI logged
-        // in. The fix is one least-privilege data-plane read, in the /v1/catalog (#809)
-        // tradition: same admission resolver, same origin check, no parameters, no caller
-        // credential forwarded upstream, and a body of booleans plus model ids. Widening
-        // `/api/*` or handing the client an admin token to read `GET /api/providers` would
-        // have traded a reporting defect for a credential one.
-        //
-        // What it discloses beyond /v1/catalog and /v1/models, exactly: `hasCredential`,
-        // `loggedIn`, `authMode`, the featured roster, and the NAME and adapter of an ENABLED
-        // provider those routes omit for want of a usable credential — which is the point of
-        // the route. A `disabled` provider is NOT exported (`buildHubState` drops it), because
-        // the catalog filters it out too and naming it here would be the only place a data key
-        // learns of it.
-        //
-        // Placed between /v1/catalog and /v1/models so all three least-privilege client reads
-        // stay in sight of each other.
+        // Least privilege (#4236): the admission and origin checks of /v1/catalog, no parameters, no caller credential
+        // sent upstream. Beyond /v1/catalog and /v1/models it discloses only `hasCredential`, `loggedIn`, `authMode`, the
+        // featured roster, and the name and adapter of an ENABLED provider without a usable credential. A `disabled`
+        // provider is not exported (`buildHubState` drops it): nothing else would show it to a data key.
         const admission = resolveApiAuth(req, policy);
         if (!admission) return withCors(formatErrorResponse(401, "authentication_error", "opencodex API key required"), req, policy);
         if (!isAllowedRequestOrigin(req, policy)) {

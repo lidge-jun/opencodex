@@ -1,3 +1,4 @@
+import type { CatalogDisposition } from "../codex/convergence-types";
 import { comboDisabledModelSelectors, comboPublicModelId, preservesPhysicalComboProvider } from "../combos/identifiers";
 import { hasComboRoutedOriginMarker, hasOcxComboAuthorship } from "../codex/catalog/ownership";
 import { visibleAccountReplacementNatives, restoreAccountHiddenBareNatives } from "../codex/catalog/account-replacement-visibility";
@@ -11,15 +12,19 @@ import { isEffectiveCodexReserve } from "../codex/loopback-target";
 import { codexAccountNamespaceEntries, isMainCodexAccountTarget } from "../codex/account-namespaces";
 import { isReserveCatalogProjection } from "../codex/catalog/reserve";
 import { statSync } from "node:fs";
-import { CODEX_CUSTOM_MODEL_CATALOG_KIND, catalogBackupPathFor, filterSupportedNativeSlugs, isDefaultCatalogPath, isRoutedModelCompatibilityExcluded, legacyCatalogBackupPath, readCatalogBackup, readCodexCatalogPath } from "../codex/catalog/parsing";
+import { CODEX_CUSTOM_MODEL_CATALOG_KIND, catalogBackupPathFor, filterSupportedNativeSlugs, isDefaultCatalogPath, isRoutedModelCompatibilityExcluded, legacyCatalogBackupPath, readCatalog, readCatalogBackup, readCodexCatalogPath } from "../codex/catalog/parsing";
 import { BUILT_IN_NATIVE_OPENAI_MODELS } from "../codex/catalog/native-models";
 import { configuredProviderModelIds } from "../codex/catalog/provider-models";
+import { catalogPersistentGrants } from "../codex/catalog/provider-persistent-grants";
+import { clearProviderPersistentLevel, entryReasoningEfforts, hasProviderPersistentLevel } from "../codex/catalog/persistent-reasoning";
+import { providerPersistentMessages, type ProviderPersistentPolicy } from "../config/provider-persistent";
 import { routedSlug, slugEquivalenceKey } from "../providers/slug-codec";
 import { finalizeAutoReviewModelOverride, isRoutedCatalogEntry } from "../codex/catalog/auto-review";
 import { readConfiguredAutoReviewModel } from "../codex/catalog/parsing";
 // Shared serialization for the model catalog, used by both the management route (`GET /api/catalog`)
 // and the least-privilege data-plane route (`GET|HEAD /v1/catalog`, issue #809).
 import { catalogEtag } from "../lib/catalog-etag";
+import { noteLinkProjection } from "./link-turn";
 import type { OcxConfig } from "../types";
 import type { RawCatalog, RawEntry } from "../codex/catalog/parsing";
 
@@ -104,10 +109,101 @@ function enabledComboSlugs(config: OcxConfig): string[] {
     .map(([id, combo]) => comboPublicModelId(id, combo)).sort();
 }
 
+/** A Home can serve its last catalog long after local convergence stopped. Recheck live permissions. */
+function persistentGrants(config: OcxConfig): Map<string, ProviderPersistentPolicy> {
+  const grants = new Map<string, ProviderPersistentPolicy>();
+  for (const [name, provider] of Object.entries(config.providers)) {
+    if (!provider.modelPersistent) continue;
+    for (const [id, policy] of Object.entries(catalogPersistentGrants(name, provider, config) ?? {})) {
+      if (config.customModels?.some(row => row.provider === name && row.modelId === id)) continue;
+      grants.set(routedSlug(name, id), policy);
+    }
+  }
+  return grants;
+}
+
+/** Caps and pins act per request. Only a changed offer needs a new catalog. */
+export function watchPersistentOffers(config: OcxConfig): () => string[] {
+  const offers = () => new Map([...persistentGrants(config)].map(([slug, policy]) => [slug, JSON.stringify(policy)]));
+  const before = offers();
+  return () => {
+    const now = offers();
+    return [...new Set([...before.keys(), ...now.keys()])].filter(slug => before.get(slug) !== now.get(slug));
+  };
+}
+
+const owedOffers = new WeakMap<OcxConfig, Map<string, number>>();
+let debts = 0;
+/** Saved changes that Codex cannot see yet. The next save tries again, even if it changes nothing. */
+export function oweOfferRefresh(config: OcxConfig, changed: readonly string[]): void {
+  if (changed.length) owedOffers.set(config, new Map([...owedOffers.get(config) ?? [], ...changed.map(slug => [slug, ++debts] as const)]));
+}
+
+/** A degraded gather can commit without a model that it did not see. Other grants may be withheld for good. */
+function offersMissing(config: OcxConfig, owed: ReadonlyMap<string, number>, path: string | null): boolean {
+  const rows = path && readCatalog(path)?.models;
+  if (!Array.isArray(rows)) return true;
+  const grants = persistentGrants(config);
+  const offered = new Map(rows.filter(hasProviderPersistentLevel).map(row => [String(row.slug), row]));
+  for (const slug of owed.keys()) {
+    const policy = grants.get(slug);
+    const row = offered.get(slug);
+    if (!policy) {
+      if (row) return true;
+    } else if (!entryReasoningEfforts(row).includes("persistent")
+      || !Bun.deepEquals(row?.model_messages, providerPersistentMessages(policy), true)) return true;
+  }
+  return false;
+}
+
+function settleOffers(config: OcxConfig, owed: ReadonlyMap<string, number>): void {
+  owedOffers.set(config, new Map([...owedOffers.get(config) ?? []].filter(([slug, debt]) => owed.get(slug) !== debt)));
+}
+
+export function watchOfferSync(config: OcxConfig) {
+  const owed = owedOffers.get(config);
+  return (path: string | null): boolean | undefined => {
+    if (!owed) return undefined;
+    if (owed.size && !offersMissing(config, owed, path)) settleOffers(config, owed);
+    return Boolean(owedOffers.get(config)?.size);
+  };
+}
+
+export async function refreshOffers(config: OcxConfig, changed: readonly string[], converge: () => Promise<CatalogDisposition>):
+  Promise<{ catalogRefresh?: CatalogDisposition; catalogRefreshPending?: true }> {
+  oweOfferRefresh(config, changed);
+  const owed = owedOffers.get(config);
+  if (!owed?.size) return {};
+  const catalogRefresh = await converge();
+  const pending = catalogRefresh.status === "committed" ? catalogRefresh.degraded && offersMissing(config, owed, readCodexCatalogPath())
+    : catalogRefresh.status === "failed" || catalogRefresh.retryable;
+  // Another save can owe more in the meantime. Only what this gather settled is cleared.
+  if (!pending) settleOffers(config, owed);
+  return { catalogRefresh, ...(pending ? { catalogRefreshPending: true } : {}) };
+}
+
+/** Revoke stale offers on a copy. Only a fresh gather can publish a new budget or effort. */
+function withoutStaleOffers(catalog: RawCatalog, config?: OcxConfig): RawCatalog {
+  if (!Array.isArray(catalog.models) || !catalog.models.some(hasProviderPersistentLevel)) return catalog;
+  const grants = config && persistentGrants(config);
+  return { ...catalog, models: catalog.models.map(entry => {
+    if (!hasProviderPersistentLevel(entry)) return entry;
+    const policy = grants?.get(String(entry.slug));
+    if (policy && Bun.deepEquals(entry.model_messages, providerPersistentMessages(policy), true)) return entry;
+    const copy = { ...entry };
+    clearProviderPersistentLevel(copy);
+    return copy;
+  }) };
+}
+
 /** In-memory cache identity: only public projection policy, never credentials or full model rows. */
 export function catalogProjectionKey(config: OcxConfig): string {
-  if (config.runtimeRole !== "hub") return "persisted";
+  if (config.runtimeRole === "client") return "persisted";
+  const grants = persistentGrants(config);
+  const key = grants.size ? catalogEtag(JSON.stringify([...grants])) : undefined;
+  if (config.runtimeRole !== "hub") return key ?? "persisted";
   return JSON.stringify(["hub", discoveredNativeModelsGeneration(), nativeContextLimits(config),
+    ...(key ? [key] : []),
     config.disabledModels, config.omitDisabledNativeModels === true, disabledProviderNames(config), Object.keys(config.providers).sort().map(name => [name, selectedProviderModels(name, config.providers[name]!), initialModelSelectionPending(config.providers[name]), staticProviderSlugs(config, name)]), enabledComboSlugs(config), preservesPhysicalComboProvider(config),
     [...desktopAllowlistSuppressedNativeSlugs(config)], shouldIncludeNativeOpenAi(config),
     shouldIncludeAccountBoundNativeOpenAi(config), visibleCodexAccountSelectors(config), config.subagentModels,
@@ -117,20 +213,8 @@ export function catalogProjectionKey(config: OcxConfig): string {
 
 export { catalogEtag };
 
-/**
- * Upper bound for the REMOTE route only.
- *
- * The first version of this used 32 MiB and applied it to both routes, which was
- * wrong twice over. The repository supports up to 2,000 discovered models, and a
- * 2,000-row catalog serializes to roughly 92 MB — so 32 MiB rejected a valid
- * supported catalog, and applying it to `/api/catalog` turned a working
- * management response into a 507 for those operators.
- *
- * 256 MiB clears the supported bound with room to spare while still refusing a
- * file that could only be corrupt or hostile. The management route is not
- * subject to it at all: it is a local dashboard read whose behavior predates
- * this module and must not change.
- */
+/** For the REMOTE route only. A supported 2,000-model catalog is about 92 MB, so this refuses only a corrupt
+ * or hostile file. The local management route has no such limit and must keep serving any supported size. */
 export const MAX_REMOTE_CATALOG_BYTES = 256 * 1024 * 1024;
 
 interface SerializedCatalog {
@@ -142,14 +226,20 @@ interface SerializedCatalog {
 }
 
 /** Distinguishing them here would invite one route to leak a filesystem path in an error message. */
-export async function serializePersistedCatalog(config?: OcxConfig): Promise<SerializedCatalog> {
-  const { readCatalog, readCodexCatalogPath } = await import("../codex/catalog");
+export async function serializePersistedCatalog(config?: OcxConfig, limitedLink?: Request): Promise<SerializedCatalog> {
   const persisted = readCatalog(readCodexCatalogPath());
-  const catalog = config?.runtimeRole === "hub" ? projectHubDiscoveries(persisted, config) : persisted;
+  const catalog = config?.runtimeRole === "hub" ? projectHubDiscoveries(persisted, config) : projectPersistentOffers(persisted, config);
   if (!catalog) return { body: null };
-  const body = JSON.stringify(catalog);
-  const bytes = Buffer.byteLength(body, "utf8");
-  return { body, etag: catalogEtag(body), bytes };
+  const projected = limitedLink ? withoutStaleOffers(catalog) : catalog;
+  const body = JSON.stringify(projected);
+  const etag = catalogEtag(body);
+  if (limitedLink && projected !== catalog) noteLinkProjection(limitedLink, etag, catalogEtag(JSON.stringify(catalog)));
+  return { body, etag, bytes: Buffer.byteLength(body, "utf8") };
+}
+
+/** A Child has no local grant authority. Its revision tracking must hash the bytes that a download serves. */
+export function projectPersistentOffers(catalog: RawCatalog | null, config?: OcxConfig): RawCatalog | null {
+  return !catalog || !config || config.runtimeRole === "client" ? catalog : withoutStaleOffers(catalog, config);
 }
 
 /** Project server-owned discovery without materializing or rewriting the host's Codex files. */
@@ -174,7 +264,7 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
   const suppressed = desktopAllowlistSuppressedNativeSlugs(config);
   const retiredNativeAliases = new Set<string>();
   const baselineNatives = backedUpNativeSlugs(config);
-  const retained = (catalog.models ?? []).flatMap(entry => {
+  const retained = (withoutStaleOffers(catalog, config).models ?? []).flatMap(entry => {
     const slug = String(entry.slug);
     if (isRoutedModelCompatibilityExcluded(slug)) return [];
     if (entry.opencodex_catalog_kind === CODEX_CUSTOM_MODEL_CATALOG_KIND && !custom.has(slugEquivalenceKey(slug))) return [];

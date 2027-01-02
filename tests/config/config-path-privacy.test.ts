@@ -125,6 +125,7 @@ describe("config paths in messages", () => {
     ]);
     expect(printed.filter(({ paths }) => !paths[0]!.includes("private-row")).map(({ pattern }) => pattern).sort()).toEqual([
       "codexAccountPauseState", "codexQuotaActivationHolds", "codexQuotaAutoRefresh", "fallback.devices",
+      "providers.*.modelPersistent",
     ]);
   });
 

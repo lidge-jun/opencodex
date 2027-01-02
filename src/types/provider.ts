@@ -284,6 +284,30 @@ export interface ModelCapabilities extends ReasoningCapabilities {
   responsesWebSearchContentTypes?: boolean;
 }
 
+export interface ProviderPersistentConfig {
+  /** Explicit consent for this upstream. Never derive a fresh target from an inherited policy. */
+  target: {
+    /** Upstream protocol. Omitted means Anthropic Messages. */
+    adapter?: "anthropic" | "openai-chat" | "openai-responses" | "google";
+    baseUrl: string;
+    /** The custom chatCompletionsPath or responsesPath, if the provider has one. */
+    path?: string;
+    /** "none" is a keyless local server. */
+    auth: "oauth" | "x-api-key" | "x-goog-api-key" | "bearer" | "none";
+    /** Non-secret configured headers only. Keep environment references literal. */
+    headers?: Record<string, string>;
+  };
+  /** "default" sends no effort. It is the only choice for a model without selectable efforts. */
+  effort: "low" | "medium" | "high" | "xhigh" | "max" | "default";
+  budgetSeconds?: number;
+  maxRequests?: number;
+  maxInputBytes?: number;
+  maxOutputTokens?: number;
+  maxContinuations?: number;
+  /** Separately authorize billed, same-model review of ordinary answers for this exact target. */
+  completionReview?: "independent";
+}
+
 /** One configured provider entry. */
 export interface OcxProviderConfig {
   /** Explicit builtin Pool 2 provenance; endpoints never imply ownership. */
@@ -596,6 +620,8 @@ export interface OcxProviderConfig {
   reasoningEfforts?: string[];
   /** Model-specific Codex-visible reasoning tiers. An empty array means “do not expose effort”. */
   modelReasoningEfforts?: Record<string, string[]>;
+  /** Opt in to OpenCodex Persistent on an exact model id. No provider-wide default or alias inheritance. */
+  modelPersistent?: Record<string, ProviderPersistentConfig>;
   /** Catalog-only: do not synthesize a missing max rung for matching routed models. */
   modelSuppressSyntheticMax?: Record<string, boolean>;
   /** Model-specific default Codex reasoning tier; must also be present in the visible tier list. */

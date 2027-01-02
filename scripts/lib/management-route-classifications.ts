@@ -103,6 +103,7 @@ const MODULE_CLASSIFICATIONS: Readonly<Record<string, RouteClassification>> = {
   "server/management/provider-context-routes": { phase: "13", engine: "ts" },
   "server/management/provider-key-pacing-routes": { phase: "15", engine: "ts" },
   "server/management/provider-key-routes": { phase: "13", engine: "ts" },
+  "server/management/provider-persistent-routes": { phase: "13", engine: "ts" },
   "server/management/provider-preset-routes": { phase: "13", engine: "ts" },
   "server/management/provider-read-routes": { phase: "13", engine: "ts" },
   "server/management/provider-reload-routes": { phase: "13", engine: "ts" },

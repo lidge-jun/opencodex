@@ -1,4 +1,4 @@
-import { rebaseAdoptedKeys } from "../../config/live-reconcile";
+import { observePersistedProviderGrant, rebaseAdoptedKeys } from "../../config/live-reconcile";
 
 
 
@@ -300,10 +300,13 @@ export function providerEditorCandidate(
 export function adoptProviderEditorCandidate(live: OcxConfig, persisted: OcxConfig): void {
   live.defaultProvider = persisted.defaultProvider;
   for (const name of Object.keys(live.providers)) {
-    if (!Object.hasOwn(persisted.providers, name)) delete live.providers[name];
+    if (Object.hasOwn(persisted.providers, name)) continue;
+    delete live.providers[name];
+    observePersistedProviderGrant(live, name);
   }
   for (const [name, provider] of Object.entries(persisted.providers)) {
     live.providers[name] = structuredClone(provider);
+    observePersistedProviderGrant(live, name, provider);
   }
   if (persisted.customModels === undefined) delete live.customModels;
   else live.customModels = structuredClone(persisted.customModels);

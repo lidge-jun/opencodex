@@ -1,5 +1,6 @@
 4	"Antigravity preflights malformed " + label + " settings before edits with an existing record = %s"
 2	"Antigravity validates the exact " + label + " restore path before any restore"
+2	"Desktop keeps the original npm shims and releases the gate after " + (wrongVersion ? "reverting a failed version check" : "verifying a successful publication")
 2	"a check that fails before the " + step + " process is created leaves no lock and no open record"
 2	"a cleanup check that fails " + failures + " times " + (failures < 3 ? "is repeated and leaves no lock" : "leaves the lock and says so")
 3	"a plan with " + name + " says so, with the way to update by hand only where that is safe"
@@ -361,6 +362,7 @@
 1	Antigravity restores reordered gateway keys and preserves unrelated edits
 1	Antigravity retries a partial restore without revisiting the restored modern file
 1	Antigravity retries after a restored file could not be removed from the journal
+1	Antigravity settings that are not UTF-8 are left alone, and so is their restore record
 1	Antigravity settles its own response-header deadline after one POST
 1	Antigravity treats an unreadable modern directory as drifted and leaves legacy untouched
 1	AppImage registration cannot credit the executable running inside its mount
@@ -632,6 +634,7 @@
 1	Desktop authorization preserves an existing local pairing's independent privileges
 1	Desktop explicit overwrite snapshots edited owned fields and consent is operation scoped
 1	Desktop grants are purpose/origin bound, one use, and cannot mint a general pairing session
+1	Desktop keeps all selection pins until a late version child is recovered once
 1	Desktop library reads accept the byte boundary and refuse a larger file
 1	Desktop library reads bound growth after descriptor validation
 1	Desktop library reads refuse a path removed after descriptor validation
@@ -642,9 +645,11 @@
 1	Desktop on, CLI on, Desktop off retains env; CLI off removes it
 1	Desktop picker injection without options keeps its surfaces and row shape
 1	Desktop present initially vetoes an inactive installed service before any stop
+1	Desktop publication keeps prior packages on a partial reversal and leaves launchers alone
 1	Desktop purpose cannot be forged onto ordinary pairing, remote roles, wrong ports or forwarded ingress
 1	Desktop remover refuses forged and expired lifecycle leases
 1	Desktop resolution keeps a future engine in JSON and human output
+1	Desktop retries only readback after an unmodified publication
 1	Desktop saved:false partial success does not reconcile agent definitions
 1	Desktop scope is fixed, session-bound and revoked after role/listener changes or logout
 1	Desktop status exposes the picker bind port separately from the CONNECT port
@@ -1325,6 +1330,7 @@
 2	`${action} keeps a binding when the account identity is unchanged`
 6	`${action} makes the resolver leave a restored account`
 4	`${action} reconciles a restored pin before its first lookup`
+3	`${action} refuses a same-inode concurrent edit without overwriting it`
 2	`${action} refuses an alias retarget after reading the locked destination`
 2	`${action} reports an unpersisted reset and an unchanged retry completes it`
 2	`${adapter.name}: hostile Advisor bytes travel only as user-role data`
@@ -2783,8 +2789,10 @@
 1	a Codex account namespace collision is reported as configuration before any login starts
 1	a Codex account without a route keeps its unused token
 1	a Codex home without config.toml is bootstrapped and routed
+1	a Codex profile saved while OpenCodex connects keeps what was saved
 1	a Codex store that cannot be read is not replaced by a save or a removal
 1	a Codex whose levels cannot be read gets new ones only when its version is known to accept them
+1	a Codex without a verified turn budget keeps native Persistent and loses ours
 1	a Codex-selected compact request keeps the selection's forwarded headers
 1	a Combo child rechecks the key's live scope against the model it sends after a pacing wait
 1	a Combo child refuses a configured key removed while its credentials were being resolved
@@ -2818,6 +2826,7 @@
 1	a Home that admits the key but reports its own readiness failed still carries the link, and its ssh is never cut
 1	a Home tunnel refused by a stale remote forward keeps retrying and records why
 1	a Home tunnel restarted for the same link and listener announces a new generation and a steady one keeps it
+1	a Home without a fresh support proof gets no Persistent turn or summary, and a fixed effort still passes unchanged
 1	a Home write still refuses to recreate a missing config
 1	a Home-initiated link shares one preflight, reuses its verdict briefly and never waits long for it
 1	a Home-initiated reconnect is visible to the Child through the Home's signed relay answer
@@ -2857,6 +2866,7 @@
 2	a Windows %s timeout can clear the shared-client startup fence
 1	a Windows .cmd target reaches spawn inside its ComSpec /d /s /c wrapper
 1	a Windows ACL hardening failure appends nothing
+1	a Windows CLI job publication waits for status handles and precedes newer polls
 1	a Windows Child's update refusal gives local-update guidance; other refusals and platforms are unchanged (#9172)
 1	a Windows Home refuses an identity file with a fixed hint, whatever the file
 1	a Windows census the reader cannot trust falls through to the Desktop copy (#8359)
@@ -2976,6 +2986,8 @@
 1	a change made between leases in one home never touches another home's database
 1	a change made between leases makes the next lease clear stale rows instead of reviving them
 1	a change made while the store could not open is still honoured by the next successful open
+1	a change starts over from what was saved right after it had read the file
+1	a change that could not be settled is not replaced by the next try
 1	a change to the link, or to its pinned line, during the probe refuses the commit
 1	a change under structure/ selects a job that runs the structure gate
 4	a changed %s observation is persisted
@@ -3082,6 +3094,7 @@
 1	a concurrent B row removal is not recreated by settings publication
 1	a concurrent cooldown does not retry a request-local refusal
 1	a concurrent initial config winner is rechecked before the B browser opens
+1	a concurrent non-UTF-8 save that decodes to the same replacement character is not overwritten
 1	a concurrent publisher fails under the lease while both PEM files are staged
 1	a concurrent selection change is not overwritten
 1	a concurrent writer's manual enable and unrelated edit survive mutation rebasing
@@ -3101,6 +3114,9 @@
 1	a config-only mode reset still works without a Codex home
 1	a config.json seen by an early guard and lost before the catalog arrives is not replaced by defaults
 1	a config.json that first appears during enrollment and is then lost is not replaced by defaults
+1	a config.toml saved right before the provider URL is written keeps what was saved
+1	a config.toml saved while a setting is being written keeps what was saved
+1	a config.toml that is not UTF-8 is left alone, byte for byte, by every writer
 1	a configured admission key is never injected into an external gateway
 1	a configured catalog target that is not a readable regular file is indeterminate
 1	a configured localhost bind is unsupported and never advertises an unreachable Desktop command
@@ -3285,6 +3301,8 @@
 2	a disconnect after an interrupted restore with %s finishes it before the credential goes
 1	a disconnect that cannot get the Codex lock says so and keeps everything
 1	a disconnect that finds nothing of ours waits for a connection that has the lock
+1	a disconnect that starts over still puts NO_PROXY back when its receipt could not be restored at once
+1	a disconnect while a first-party refresh waits for its turn is not undone
 1	a disconnected hub retains local apply instead of downloading a remote snapshot
 1	a discovered bundle serves index.html with the session bootstrap
 1	a disk that gives no file a second name stops a restore with an explanation and changes nothing
@@ -3392,9 +3410,11 @@
 1	a fenced stop with proved file absence needs no file token mutation
 1	a file inside a directory stands for that directory, and top-level modules for themselves
 1	a file that is replaced while its permissions are read is not remembered
+1	a file that is saved again and again is left to whoever saves it
 1	a file that kept only the entries of the system accounts is repaired, one with another entry is not
 1	a file with the inheritance flags of a folder never passes as one, in either reader
 1	a file-backed provider replaced before discovery cannot be treated as synthetic
+1	a file-size cap can retire only with its file
 1	a filesystem reporting zero inode identity still accepts ordinary private writes
 1	a fill lock records its owner's identity within the 256-byte reader limit, after the token older readers read
 1	a filter by a target without any stored attempt counts every one of them, and no sends of others
@@ -3735,6 +3755,7 @@
 1	a login registration for another app cannot credit the observed supervisor
 1	a login replaced between the credential read and the refresh call does not inherit the result
 1	a login with no proven organization never displaces a proven slot ahead of the active one
+1	a login, an overwrite, a patch or a command line edit keeps the grant only for the same destination
 1	a lone OAuth account without pool cooldown still cools the combo target
 1	a lone custom-home start still syncs Grok and prunes its own Claude roster
 1	a lone discovered Argon tier keeps its level so thought text still streams
@@ -3771,6 +3792,7 @@
 1	a malformed identity field is unknown, and an older marker keeps its probe rule
 1	a malformed identity field makes the record unreadable, which keeps the lock
 1	a malformed keychain credential cannot break another account's passive projection
+1	a malformed or outdated hand edit never grants, and reading it changes neither the provider nor the file
 1	a malformed or unterminated SID string refuses and still frees it and closes the token
 1	a malformed pending record blocks publication and an actively published pending root is deferred
 1	a malformed section degrades to no ceiling, keeps the rest, and says so
@@ -4145,6 +4167,7 @@
 1	a provider clear removes peer rows for that provider, and a global clear removes every row
 1	a provider deletion from a newer disk snapshot survives an unrelated live save
 1	a provider deletion from a newer disk snapshot wins over a stale edit to that provider
+1	a provider editor can neither read nor create a grant
 1	a provider failure inside a 200 stream says so in its text, and every other text stays
 1	a provider key added and removed through central config persistence ends at zero with a new generation
 1	a provider list in a new format does not hide the listener of a newer file
@@ -4500,6 +4523,7 @@
 2	a reused call ID on an ordinary next turn stays protected; response.created=%s
 1	a reused pid is never signalled: start time differs before discovery, or changes before SIGKILL
 1	a reviewer row kept from a newer Codex loses only a level the current one cannot load
+1	a revocation or a move beats a grant from a concurrent writer, on a save and on an OAuth reconciliation
 1	a revoke whose client went away while waiting for the alias lock stops at once and changes nothing
 1	a revoke without an operation id writes no journal and answers as before
 1	a revoked captured environment key cannot fall back to another handshake bearer
@@ -4658,6 +4682,7 @@
 1	a session revoked by a plan change needs sign-in, names the code and keeps the last plan
 1	a session with an install run and a rollback run records each supervisor
 1	a session without link authority is refused
+1	a setting that would change the granted effort, model or tools withdraws the offer
 1	a setting this route saved is not taken for a pending edit when the file changes later
 1	a settings change the config file refuses answers 409 with the reason
 1	a settled optional deadline still waits for its live ancestor child
@@ -5591,6 +5616,7 @@
 1	an old exit still draining after a reconnect never rewrites the new child's state
 1	an old proxy, an unknown account and a mismatched response fail without inventing a value
 1	an older Home that announces no connection leaves the generation unknown
+1	an older WebSocket Home sees fixed, native and cancel frames but no Persistent turn
 1	an older active probe cannot erase a newer family refusal
 1	an older build's ancient live-PID mutation owner stops blocking after the absolute ceiling
 1	an older build's ancient lock with a live-PID reclaim claim does not block mutation
@@ -5737,6 +5763,7 @@
 1	an unreadable Windows Claude policy stays unknown and degrades health
 1	an unreadable account route leaves this build whole, by export and by a save without the file
 2	an unreadable asset snapshot refuses %s before anything is stopped
+1	an unreadable body is refused only for a turn whose own header selects Persistent on a routed model
 1	an unreadable budget probes as not exhausted while reserve stays authoritative
 1	an unreadable census falls through without stderr noise (#8359)
 1	an unreadable config file never fails the save
@@ -5784,6 +5811,7 @@
 1	an unsafe config lock beside an interrupted connection is a refusal of the restore, not a crash
 1	an unsafe coordinator path returns the exact typed unsafe-path outcome
 1	an unsent Pool can still explain an exhausted Combo when nothing dispatched
+1	an unsuccessful Windows job file operation releases its readers and publishers
 1	an unsuccessful own read is failed and a paced retry is skipped
 1	an unsupported count reduction keeps a protected loaded session and the original settings
 1	an unsupported persisted continuation resends the retained create and seeds the next delta
@@ -6334,6 +6362,8 @@
 1	cheap and refresh-only key lists advertise capability without probing or changing config
 1	checking a partial move source leaves the victim read budget intact
 1	checking an unconfigured ingress budget does not open its journal
+1	checks growth from the live base even when the roster is stale, then records bulk reductions
+1	checks the first parent of a merge and requires a fetched base at a shallow boundary
 1	checks the resolved configuration directory and workspace aliases
 1	child deadline is rechecked after slow admission evidence before bind or publication
 1	child environments exclude inherited credentials and disable updates
@@ -6861,6 +6891,7 @@
 1	deleting an unsaved split child never edits its saved parent
 1	deleting first-login defaults while the browser runs does not recreate the config
 1	deleting one recovered destination leaves all unrelated saved turns above the live cap
+1	deleting the last known combo or routing profile keeps one another process stored
 1	deletion distinguishes an unverified file from an absent ID
 1	deliberately preserved user-edited profile still permits successful native restore and release
 1	delivery binds the newest owner and cannot transfer authority mid-flight
@@ -7931,6 +7962,7 @@
 1	installed-image proof does not admit a runtime newer than the installed version
 1	installed-image proof sends the bound restart to the attested runtime
 2	installer preserves %s exit status
+1	installing a catalog drops only our offer without a fresh proof, and a revoked link is an error
 2	instance + ": audit delayed body relogin preserves same-byte replacement"
 4	instance + ": audit locked snapshot fences queued " + replacement
 2	instance + ": audit malformed UTF-8 is not terminal authority"
@@ -8735,7 +8767,7 @@
 1	native OpenAI defers developer guidance until pending tool results are complete
 5	native Responses %s no-retry 401 never refreshes OAuth
 1	native Responses JSON/SSE and replay share the original function schema repair
-1	native Responses cools a terminal 429 after the configured same-key retry
+2	native Responses cools a terminal 429 after the configured same-key retry
 2	native Responses keeps the probed post-header refusal when its body fails (caller abort=$abort)
 1	native Responses rotates a non-distributed key pool on 429 before output
 1	native SID/name match independent Unicode PowerShell and DLLs close
@@ -9110,6 +9142,7 @@
 1	only a body that sends Persistent receives the texts, after the leading developer messages
 1	only a dashboard request with a valid CSRF token verifies the combos, and no GET does
 1	only a distinct live identity in the default-home record counts
+1	only a granted model is offered Persistent, on the protocol that routing selects, and losing the grant withdraws it
 1	only a link whose every route refuses the pinned key fails terminally
 1	only a live server binds the file, and its final release detaches it
 1	only a macOS host preparing a darwin target signs the sidecar
@@ -9144,6 +9177,7 @@
 1	only post-bind SSH receipts confirm forwards, including byte-split remote confirmations
 1	only producer identity preserves a local sentence
 1	only remembered exact paths and artifact IDs resolve, with expiry and a bound
+1	only shrinking refactors waive regression coverage and approvals expire on synchronization
 1	only src/grok/inject.ts writes a grok config.toml
 1	only supported metadata can cross even when unsafe names are explicitly configured
 1	only that answer counts, not another failure of npm
@@ -10132,6 +10166,7 @@
 1	rejects missing, malformed, oversized and account-mismatched metadata without executing scripts
 5	rejects nonlocal or malformed catalog host %s before transport
 1	rejects ordinary, missing, malformed, inconsistent and disabled cases
+1	rejects raised, replaced, missing and malformed baselines even alongside authorized creation
 1	rejects unknown versions and preserves the executable's prefix
 1	rejoining a call is judged on the model that call settled on
 9	relay URLs preserve base and request components: %s
@@ -10780,6 +10815,7 @@
 1	settings refuses a restricted ACP auto-compaction override before publishing any setting
 1	settings rollback refuses a newer managed proxy choice
 1	settings rollback restores managed values while preserving unrelated newer edits
+1	settings that are not UTF-8 are left alone by every writer
 1	settings xAI cannot honour in the chosen mode are refused before a paid call
 1	settings.json in a read-only directory: removal without our values succeeds, and a write is refused
 1	settings.json linked elsewhere meanwhile is only written under the lock of the file it is now
@@ -11321,6 +11357,7 @@
 1	the cc catalog follows the CLI client and CLI intent; the bootstrap follows CLI intent alone
 1	the census reader prints only the first record's command (#8359)
 12	the census reader rejects %s (#8359)
+1	the change budget advisory only reads PR data and runs pinned trusted scripts
 1	the character those bytes are read as is text when the file holds it
 1	the check above recognizes each kind of direct read
 1	the check before a tool result looks at the account that issued the call
@@ -11360,6 +11397,7 @@
 1	the current user turn carries a cache point so the prompt prefix is cacheable
 2	the current wrapper is ours, and v2.100.38 recognizes it as well: %s
 1	the dashboard package job logs one overrun line and publishes late success
+1	the dashboard switch needs an administrator, the destination it showed and an effort within the cap
 1	the decode rate uses the generation window when the row carries one
 1	the decoded per-image limit accepts both padding lengths and rejects one byte over
 1	the default catalog is still inspected when a custom catalog is configured
@@ -11717,7 +11755,7 @@
 2	the transaction cannot yield after its final guard on %s
 1	the transaction release frees the lease for a child outside the process tree
 1	the translator independently filters failure counters and inherited opaque usage
-1	the traversal deadline stops a later send
+2	the traversal deadline stops a later send
 1	the twelve scripts preserve PH05 replies, byte for byte, and aliases
 1	the unavoidable selector refuses non-dev manual dispatches
 1	the unit runs the real transition under H
@@ -11798,6 +11836,7 @@
 1	total-only wire usage logs reported total without fabricated input/output or cost and reaches summary
 1	total-only zero wire usage stays reported measured zero through log and summary
 1	touching an unknown restored issuer extends its durable lifetime
+1	tracks text, comment-only and code lines once, excluding untracked files
 1	transaction-qualified removal rejects malformed and duplicate guards while preserving ordinary syntax
 1	transcribe_audio needs no model from the caller and sends only files that start like audio, with a configured key
 1	transient 502 without Retry-After -> fallback Retry-After 2 on the 529 response
@@ -12198,6 +12237,7 @@
 1	websocket terminal recorder releases a caller-owned main binding on quota refusal
 1	weekly share follows the raw limits index, including skipped leading rows
 3	weekly-only pool seat after %s
+1	what Claude Code saves while a change is prepared stays, and the change is made on top of it
 1	what a later build changes in the file while the server runs survives a Claude settings save
 1	what cannot be read once does not count as missing
 1	when a newer server for another home stops, the surviving server's home gets its cooldowns back
@@ -12940,11 +12980,24 @@
 3	the other providers keep working
 # %s
 42	%s at every file operation keeps every row exactly once
+1	%s on %s is not sent again, by any credential, and ends the turn
+1	a message typed into the running turn joins the task or stops it
+1	a parallel batch keeps its pairs, order and signatures, with a note in between
+1	a review resumes only work the user already asked for, and only with a clear verdict
+1	a summary in the middle of the turn keeps the evidence and the call budget
+1	a tool batch is released only after a clear end
+1	an early answer is reviewed in private and continued in the same response until the task is complete
 5	an edit beside our entries survives refresh and disconnect, and the file ends as the person's own
 1	an uninstall gives up the ownership and leaves the file alone
 5	connecting and disconnecting gives a file with Windows line ends back byte for byte
+1	every budget ends the turn before it is exceeded
+1	every call is booked exactly, private ones too
+1	nothing else can take over the running turn, and switching the mode off ends it during an answer
 1	so does one after the whole file was deleted, without creating it again
+1	the deadline and a cancelled client close the open upstream stream and end the turn
+1	the next step must continue the exact turn
 5	undo brings the exact text from before the connection back
+1	without a matching grant a Persistent turn is refused and an ordinary one is unchanged
 # %s developer role
 2	a config saved before the record is resolved with the fold
 2	a fresh seed records the fold
@@ -15499,6 +15552,8 @@
 1	Desktop 3P rows stay unchanged (no description field)
 1	readable rows describe the route OpenCodex serves them through
 # Claude Code shell-hook reconciliation
+1	a .zshrc in another encoding keeps its bytes while the hook comes and goes
+1	a .zshrc that cannot be read is not replaced by the hook
 1	a marker block this pattern does not own is reported failed, not removed
 1	client-writers off keeps the hook, unless the user's own setting is off
 1	does not create .zshrc when Claude Code is absent
@@ -15826,6 +15881,7 @@
 # Cline Pass static catalog
 1	lists V2.6 ahead of V2.5 with its window and no unprobed image claim
 # Cline journaled pair
+1	a file in another encoding is left alone and named
 1	a member exchanged for a symlink at the write boundary cannot redirect replacement
 1	a transaction journal past the read bound refuses before either file moves
 1	adapter keeps non-target IO unchanged and reads a pair as one snapshot
@@ -19415,6 +19471,10 @@
 1	duplicate start guidance names the verified Desktop target
 1	restart fallback permits an unrelated Desktop pid appearing after the request
 1	target-bound unknown with desktopSeen retains restart supervision through inconclusive fallback
+# Desktop Windows autostart selection
+1	a copied selector cannot become a live desktop authority
+1	readback preserves actual wrappers and requires every original npm shim and package byte
+1	requires the three original paths and distinct backups from the same npm prefix
 # Desktop copy coherence across client lifecycle
 2	%s cannot discard another operation's backup
 3	%s preserves recovery evidence
@@ -21055,6 +21115,7 @@
 1	creates and strips a fresh config
 1	decodes TOML unicode escapes in user model headers
 1	emits a shared model_providers block and per-model references (grok 0.2.109+)
+1	leaves a config that is not UTF-8 alone, byte for byte
 1	preserves CRLF through inject and strip
 1	recognizes quoted and whitespace-padded user model headers (TOML-equivalent forms)
 1	refuses to mutate when the begin marker is orphaned (data-safety)
@@ -24484,6 +24545,11 @@
 1	only the three CI labels reach the job that may restart a run, and it runs no pull request code
 1	owns the only pull_request_target and status triggers, as a bare types list
 1	starts the labeler and hygiene only for the pull_request_target actions they used to subscribe to
+# PR review warnings
+1	checks a synthetic merge diff and reports incomplete metadata
+1	checks strict growth boundaries and credits deletions
+1	distinguishes added comment runs from context, removals, and invariant explanations
+1	matches suffixed test stems against unchanged siblings in the same base directory
 # PUT /api/advisor/settings
 1	a failed save restores the in-memory snapshot
 1	invalid values are refused with a named field and nothing is saved
@@ -26680,6 +26746,7 @@
 1	keeps genuine credential failures classified as authentication errors
 1	maps local ACL hardening failures to 503 server errors
 # Windows CLI update job store backend
+1	Desktop record pins tolerate identical metadata rewrites but reject durable changes
 1	HTTP apply advertises retry on a leftover lock and status reads the same durable record
 1	a competing begin preserves ownership while running publication is pending
 1	a config path that is a file refuses before any write
@@ -26694,6 +26761,7 @@
 1	job-store fixture allocation stays inside the OS temp directory
 1	private-store admission and status fence one production Worker completion
 1	private-store completion preserves an unknown live Worker without replaying its engine
+1	the held Desktop record protects the leaf while permitting recovery and a locked payload read
 # Windows Codex CLI update step timing
 1	aggregates sync, async, explicit durations, call counts, counters, and unwinds on throw
 1	formatSummary sanitizes adversarial path or newline tokens to single-line path-free output
@@ -26751,6 +26819,8 @@
 1	fresh blank owner file is hardened before bytes, accepting legitimate ACL ctime changes
 # Windows binary replacement, MSI elevation admission, and transactional EACCES handling
 1	Windows MSI updater uses real directory rights instead of classifying the path
+1	activation journal durableWrite and lock.release retry transient Windows locks and fail closed when persistent
+1	orchestrated session atomicJson retries transient Windows locks and fails closed on persistent locks
 1	orchestrated session refuses cleanly on install-dir-not-writable with exit 10 and stderr reason
 1	ownImageMover retries transient AV locks on both copyFile and restoreOwnImage
 1	transactionalNpmUpdate retries transient EBUSY swaps with sleep hook and surfaces EACCES stage failure guidance
@@ -27042,9 +27112,11 @@
 1	rejects a path whose ASCII structure differs
 1	rejects another account's path that is merely the same shape
 # Windows shared npm prefix observation (#10093)
+1	Windows readback grants the larger native budget only to the two npm backing locations
 1	admits a shared npm prefix when @bitkyc08/opencodex has >5,000 files alongside @openai/codex
 1	admits an unrelated sibling directory with no package.json without recursing
 1	detects sibling package boundary identity changes in preserved-entries comparison
+1	only a single forward ChangeTime step of the exact installed native image permits rechecking its version
 1	plan refusal and job normalization surface installation_readback_limit distinctly
 1	still enforces the 4,096-entry and member-size limits on Codex-owned trees and bounded prefix top-level
 1	still refuses symlinks and hardlinks on scope dirs, sibling package roots, sibling manifests, and Codex entries
@@ -27483,6 +27555,21 @@
 # a 429 on the last allowed attempt keeps its body-stated wait
 1	AI Studio returns the raw 429 with Retry-After
 1	Vertex returns the normalized 429 with Retry-After
+# a Browser Use marker in a hosted loop
+2	`${kind} before or inside the marker leaves the sources to the answer`
+1	a buffered JSON response keeps the sources for the message after the marker only
+1	a marker on its own asks for the answer once
+1	a marker with a long title asks for the answer too
+1	a search after the re-ask does not earn a second one
+1	a second marker or an empty reply fails the turn
+1	a tool call, another stop reason or a turn without Browser Use is left alone
+1	an inline answer follows the marker without another send
+1	an upstream failure after the re-ask reports the usage of both sends
+1	gathered search results stay in the history of the re-ask
+1	reasoning inside a possible marker leaves the sources to the text after it, if any
+1	reasoning that waits for more text shows the provider is alive and survives a failed read
+1	the re-ask still works once the search allowance is used up
+1	the sources of a search belong to the answer, not to the marker
 # a Child known to be newer keeps blocking a Home downgrade
 1	a check of a disconnected one keeps what is known; only a version it tells replaces that
 1	a damaged record is set aside by the next write, and blocks until an operator has looked at it
@@ -27873,6 +27960,10 @@
 1	malformed preceding quotes do not hide an escaped id during repair
 1	repeated replacements stop after two retries and preserve the cached policy
 1	truncated JSON retains escaped known ids without collecting arbitrary strings
+# a file that is damaged for a while
+1	a damaged Claude entry never costs its unchecked new token
+1	locks taken while the list of used tokens cannot be read do not stay, nor does the pause that replaces them
+1	recovery holds the lease and native claim until legacy cleanup finishes after a setup failure
 # a file that turns newer after the request started
 3	%s that waited for the credential store saves no credential
 3	PUT %s on a linked Home saves no route policy
@@ -28735,6 +28826,9 @@
 1	keeps the token of the other account also while another login holds the token that was sent
 # a withheld dispatch reaches the client as a bounded refusal
 1	it answers 429 with Retry-After and never borrows the quota-cooldown wording
+# a worker that only reports its model
+1	counts as its model under every name a client can use, and a combo as no model
+1	is answered by the fallback when it is the Advisor itself, and otherwise told that the advice is its own
 # a writer that cannot await
 1	a lock taken over from a dead holder is held against this process too
 1	a lock that cannot be read when it is released is recovered by this process
@@ -29077,10 +29171,15 @@
 1	an ACL failure still blocks publication — now with the bounded record attached
 1	an allowlisted spawn code survives verbatim — ENOENT proves the contract, not just its absence
 1	an async runner that rejects is runner_rejected, not spawn evidence
+1	an icacls that something else ended or refused to start does not read as a filesystem limit
 1	mistyped runner fields are coerced, never propagated
 1	optional mode keeps its path-free diagnostic string and gains nothing new
 1	the async runner path reports the same bounded record
 1	the icacls step order is preserved and a /remove:g timeout is attributed to /remove:g
+# acp-core binary, config-options, and client-tools
+1	binary probe cache runs beforeCache before hits, skips caching unreadable verdicts, and invalidates on file change
+1	patchAcpConfigOptionValue, patchRawAcpConfigOptionValue, and parseAcpAgentCapabilities preserve structure
+1	reduceCodeModeCatalog reduces oversized code-mode catalogs to exec/wait and rejects non-code-mode overflows
 # acp-core framing and NDJSON decoder
 1	NdjsonLineDecoder handles BOM, leading banner tolerance, split chunks, tail handoff, and byte caps
 1	buildAcpPromptBlocks fences messages and validates inline images
@@ -29091,11 +29190,16 @@
 1	validates profile names, refuses symlinks, and persists selection atomically
 # acp-core parked/live session pool and prefix guard
 1	reuses live session on matching prefix and retires on whitespace or profile drift
+1	session pool re-registers shutdown hook, propagates incomplete shutdown, and returns reaping on dead/unclaimable live child
 # acp-core process lifecycle and workspace isolation
 1	createPrivateTurnWorkspace isolates outside home and rejects tempRoot inside home
 1	process registry releases tracked child on leader exit
 1	reapAcpProcessTree confirms POSIX PGID reap and rejects unconfirmed Windows/POSIX cleanup
 1	runBoundedCliCommand handles pre-aborted signal without spawning
+# acp-core turn-io, live-child, and capture-turn
+1	createAcpToolBatcher coalesces siblings on microtask, rejects failed siblings, and preserves permission-cancelled calls
+1	createRawLinePump stops immediately on settle leaving unread tail intact and distinguishes leading JSON errors
+1	parkLiveAcpChild tracks idle JSON updates and marks child gone on callback rejection or buffer overflow
 # acquireConfigWriteLock
 1	async callers give up after the bounded wait
 1	async callers take the file immediately when free
@@ -33198,6 +33302,31 @@
 # cheapestSufficientCandidate
 1	prefers the lowest sufficient tier, then the lowest price
 1	steps up a tier when the requested one is empty and returns null when none reach it
+# check-test-quality: downward-only baseline ratchet
+1	never raises caps, auto-prunes at 0, and rejects regressions and hard bans
+1	path filter scans tests/ and gui/tests/ while excluding tests/fixtures/
+# check-test-quality: hard bans (ceiling = 0)
+1	detects focused .only calls including chained modifiers and tagged-template .each
+1	detects trivial self-assertions (including 2-arg expect messages) while allowing determinism calls and negated assertions
+# check-test-quality: ratcheted rules and anti-spoofing
+1	detects mock.module calls without matching property-scoped mocks
+1	flags brittle UI and bare toHaveBeenCalled assertions while allowing .not.toHaveBeenCalled()
+1	flags renderToStaticMarkup and renderToString calls outside imports and declarations
+1	flags unquarantined skip/todo/xtest while allowing skipIf, ternary platform guards, and header quarantine comments
+1	flags wall-clock sleeps (incl. Bun.sleepSync and globalThis.Bun.sleep) in unit tests while allowing zero-delay ticks and e2e/lifecycle tests
+# check-test-quality: ratcheted rules and anti-spoofing > flags unreasoned numeric timeouts
+1	15000 (2nd or 3rd arg) and blocks string-literal comment spoofing
+# check-test-quality: repository
+1	repository passes with 0 hard bans, 0 regressions, and a valid baseline
+# check-unused-exports: static export/import graph
+1	distinguishes production-used, test-only, and dead exports while honoring entrypoints and re-exports
+1	does not misparse generic type commas or generic arrow functions as extra exported identifiers
+1	downward-only update strictly shrinks dead and test-only baselines and permits dead -> test-only migration
+1	handles dynamic import().then(...), typed dynamic imports, (await import()).prop, and non-src re-export consumers
+# check-vague-modules: naming and wrapper re-export rules
+1	downward-only update removes resolved paths and never admits new violations
+1	rejects non-index pure re-export shims while allowing index barrels, declarations, and real logic
+1	rejects vague dumping-ground basenames and suffixes while allowing domain names
 # check:i18n arguments
 1	reads values in both forms and rejects what it does not know
 # check:i18n unified gate
@@ -39494,6 +39623,17 @@
 # dropped beta names (#7042)
 1	only known beta names are named; a caller-chosen dated value is counted, never echoed
 1	the log line names each distinct set once and never echoes unshaped values
+# dropped credential events
+2	`a silent write is found at ${delay} ms after install`
+2	`a symlink withholds coverage until atomic replacement on ${os}`
+1	a burst and a startup check share one fence retry
+1	a dropped cleanup recovers a failed named creation
+1	a restored ancestor advances once
+1	an identical replacement advances once
+1	folder signals take precedence over matching ancestors and residue
+1	only live callbacks can advance or close observation
+1	only vault changes advance, including a failed scan and its recovery
+1	target creation, removal and empty ancestor replacement remain visible
 # dropped plaintext reasoning notice
 1	a custom destination is warned once, with no request content
 1	a lookalike host outside Azure is still treated as custom
@@ -40981,6 +41121,10 @@
 1	저장소 스캔: 커밋된 기준선 대비 offender가 없다
 # file-size ratchet: scan filter
 1	스캔제외: 화이트리스트 밖·제외 접두·bun.lock은 evaluate에 안 들어온다
+# file-size ratchet: v2 surfaces and SLOC
+1	SLOC strips comments, hashbangs, and JSX comment wrappers while preserving URLs and regexes
+1	checkBaselines v2 retirement matches SURFACE_CAPS and surfaceFor across all six surfaces
+1	enforces per-surface thresholds cleanly at exact boundaries
 # files edited between the crash and the restart
 1	.env edited after only it was written: recovery waits, and names only the lines this change added
 2	`killed while the files are put back ${theirs.env === null ? "without files before" : "beside the user's settings"}: the change is undone`
@@ -41732,6 +41876,7 @@
 1	exports the two lines for .env
 1	files we created are gone after disconnect, and undo brings them back
 1	follows GEMINI_CLI_HOME and refuses a relative one
+2	leaves a %s in another encoding alone and names it
 1	needs loopback and never writes a real key
 1	reads JSON with comments, and refuses settings that are not JSON
 # gemini-cli and a byte order mark in front of our lines
@@ -41744,7 +41889,10 @@
 1	names the system files as Gemini CLI finds them
 1	never hides variables in ~/.env
 # gemini-cli settings the person changes while connected
+3	a damaged path in the ownership record is reported, not thrown: %s
 1	a value the person deleted does not block disconnect
+1	an overwrite leaves a key the person entered, and so does the disconnect after it
+1	an overwrite takes back its own key, and the disconnect after it leaves no empty file
 1	disconnect leaves a changed value and takes the others out
 1	with every value changed, disconnect gives up the ownership and writes neither file
 # gemini-cli settings the person deletes while connected
@@ -41890,6 +42038,8 @@
 1	the switch leaves a base without a fast variant alone
 # going back to an older version after a kill
 1	"without the drain the same use of " + PREVIOUS + " sends both tokens"
+3	a Codex that %s while the files are written keeps its own result
+1	a temporary edit between native login reads is never copied into the recovered login
 2	after step %i a Codex pool login is blocked
 2	after step %i an auth.json login is blocked
 3	after step %i the native login is %s
@@ -42235,6 +42385,7 @@
 1	queries cli-chat-proxy.grok.com/v1/billing?format=credits with required headers and parses weekly credits
 1	treats HTTP 403 [WKE=privacy-mode:legacy] as terminal not_eligible without monthly fallback
 # grok-legacy-oauth RFC 8628 Device Flow acquisition and refresh
+1	a time limit that ends the wait after a 429 reports the refusal, because nothing else was sent
 1	acquires credentials through discovery -> device_code -> authorization_pending -> token
 1	clamps extreme interval and expires_in bounds and honors slow_down + Retry-After
 1	refreshes token with fallback refresh token, retries a 429, and classifies invalid_grant as needs_login
@@ -42331,6 +42482,8 @@
 1	a gui change already on the tracking branch still runs
 1	a non-ASCII gui path still counts as a gui change
 1	moving a file out of gui/ still counts as a gui change
+# gui/doctor.config.json: scoped bloat guards
+1	keeps no-giant-component and bloat rules globally active with explicit existing file overrides
 # guidance for journal refusals and unfinished revokes (O1c)
 1	a repeated revoke that recovery settled unknown names its outcome, its code and the resolve step, exit 5
 1	a revoke answer that names another operation gets no operation note
@@ -43361,6 +43514,7 @@
 1	empty directory records receive the same Windows path validation
 8	linkage %s refuses
 8	native %s refuses
+1	only the Windows x64 backing executable can exceed the ordinary archive member limit
 2	other requested architecture %s is not admitted
 1	the full verified stream binds native hash and retains at most 4 KiB, with no second file read
 1	three exact npm shim expectations match independently captured cmd-shim 8 output
@@ -47586,6 +47740,9 @@
 # modular Responses model-family forwarding
 1	initial selection receives the routed model in the transport owner
 5	owner + " forwards the routed model on account rotation"
+# module-hygiene: repository ratchets
+1	unused-exports baseline has no regressions and is non-vacuous
+1	vague-modules and wrapper-reexport baseline has no regressions and is non-vacuous
 # moonshot developer role
 1	a config saved before the record is resolved with the fold
 1	a fresh moonshot seed records the fold
@@ -51140,6 +51297,7 @@
 1	a [codex] value of the wrong shape is invalid rather than overwritten
 1	a bare codex key, which LazyCodex ignores, is neither read nor written
 1	a double BOM is invalid and the original file is left byte for byte
+1	a file that is not UTF-8 is invalid and left byte for byte
 1	a file with comments is reported and left byte for byte
 1	a key written twice is invalid and left byte for byte
 1	a missing file is reported absent and not created
@@ -52180,6 +52338,7 @@
 1	without Child traffic a Home's toggle is not seen: nothing converges on its own
 # ordering guards
 1	a corrupt records file fails closed to conflict, never to current
+1	a file that is not UTF-8 is never read as a text it does not hold
 1	a foreign edit is never reported as stale
 1	a record from another config path never grants ownership here
 1	a record whose clientId disagrees with its key never grants ownership
@@ -58360,6 +58519,21 @@
 1	postMessage throwing AFTER possible delivery must not falsely claim not started
 1	production entry ignores duplicate/late RunMsg and emits one correlated reply
 1	spawn failure before any run delivery is refused once
+# repo ratchets: enforcement and downward-only updates
+1	fails when any metric rises above ceiling and never raises on update
+# repo ratchets: lexical scanner edge cases
+1	counts TSX JSX comment wrappers as comment-only lines, not SLOC
+1	preserves URLs, regexes, TS postfix ops, CSS url(), and Rust raw strings/lifetimes
+1	tracks JSX child text separately from TS expressions and real JSX comments
+# repo ratchets: metric detectors
+1	accumulates test metrics and comment block runs accurately
+1	counts prod-as-any only in masked code, never inside comments or strings
+1	detects ASCII and box-drawing divider comments
+1	detects bare issue refs while ignoring URLs, external repo refs, ordinals, and hex colors
+1	detects wave archaeology and permission-slip comments without false positives on domain words
+1	flags suppressions without a reason and accepts reasoned directives or inert JSDoc prose
+# repo ratchets: repository
+1	live repository passes every committed ratchet ceiling
 # reportedBunRuntimeSource (#848 launch-time provenance)
 1	does not fall back to the current environment when the marker is missing
 1	reads back each allowlisted marker
@@ -60496,9 +60670,13 @@
 1	after a redirected hop, current is the redirected destination
 # routing/health multi-provider live cooldown awareness
 1	ignores ACP, subscription-CLI, keyless free, and loopback local providers in live cooldown evidence
+1	ignores expired background CLI accounts and reevaluates Anthropic pauses at expiry
+1	limits Anthropic cooldowns to the candidate route and its permitted fallback
+1	policy routing skips a cooled strict model route and reconsiders it when fallback is allowed
 1	reads live cooldowns for API-key pools
 1	reads live cooldowns for Anthropic OAuth pools
 1	reads live cooldowns for Generic OAuth pools only when all usable accounts are cooled
+1	resolves Anthropic model aliases before route matching and family-quota checks
 # row extraction with modelDiscovery.skipInvalidRows (#7910)
 1	a clean listing is unchanged whether or not the opt-in is set
 1	a partly invalid listing with no admitted row never becomes an authoritative empty roster
@@ -62793,6 +62971,18 @@
 1	only ecdhCurve crosses the boundary: caller ALPN and verification options do not reach the handshake
 1	preserves failures before ClientHello capture
 1	the pinned runtime default offers the hybrid share, so the override below is distinguishable
+# source-oracle ban: allowlist enforcement and downward-only updates
+1	hard-fails on any new source-oracle test file or legacy read count growth
+1	rejects stale, duplicate, or reasonless permanentGuards entries
+1	updateAllowlist lowers legacy caps downward only, prunes 0s, and never adds new files without seed
+# source-oracle ban: detector
+1	catches process.cwd, block-body/multi-param wrappers, URL templates, loop props, test.each, and relative/Windows paths
+1	detects GUI test reads targeting ../src/
+1	detects direct, repoPath, repoRoot, import.meta.url, local binding, wrapper, and glob reads of src/ and gui/src/
+1	ignores comments, string fixtures, non-src subtrees, temp dirs, and runtime spawns
+1	still catches Bun.file reads after a JSX child-text apostrophe in .tsx and .jsx tests
+# source-oracle ban: repository
+1	live repository passes with zero unallowlisted source-oracle reads
 # spawn-message delivery (agent_message + encrypted slot)
 1	sanitize-then-parse delivers the spawn task payload as a user message on routed paths
 # spawnReplacementStart
@@ -66024,6 +66214,7 @@
 1	one failed check does not hide the next one, and none runs without the dependencies
 1	starts on every pull request and lane, and names the job that release evidence requires
 1	the roster is compared with the base on a pull request only, and a refusal fails the step
+1	wires bypass-proof anti-bloat gates, stacked base override, React Doctor gate, and base-bound slice reuse
 # the stop deadline
 1	--deadline-ms wins over OCX_STOP_DEADLINE_MS; empty or invalid is absent; neither is 60 s
 1	a package update's stop child defaults to 75 s; an explicit value still wins (#9270)
@@ -66613,6 +66804,8 @@
 1	infers Update File from a unified diff that has no diff --git line
 1	intentional full dedent is not rejected as a no-op
 1	joins array old_string/new_string into a replacement
+1	keeps --- a/ and +++ b/ edits inside counted unified hunks and Update File bodies
+1	keeps Add File lines starting with +++ b/ while stripping bogus git headers
 1	keeps a CR that is already in old_string and does not invent one on new_string
 1	keeps unified-diff context lines on an Update File
 1	normalizes ./ and Windows slashes on an existing Codex file header
@@ -66870,6 +67063,10 @@
 1	resolveSystemdRunAsync shares one probe pass across concurrent first callers
 1	the probe is cached and reports undefined when nothing qualifies
 1	walks only the trusted candidates and ignores PATH
+# ts-lexer: lexical accuracy and anti-spoofing
+1	handles JSX closing tags, self-closing props, postfix non-null division, default regex, and CRLF continuations
+1	ignores comments, strings, templates, and regexes while scanning ${} interpolations
+1	separates real lexical comment tokens from comment-like text inside literals
 # tunnel decision
 1	a claude.ai CONNECT during the first refresh waits for it and is intercepted
 1	a first refresh held past the startup bound leaves that CONNECT blind
@@ -67924,6 +68121,11 @@
 1	round trip v1 -> v2 -> v1 is identity for every value 1..10
 1	same-state storage migration: legacy-only under V2 gains the root slot when the value moves to V2 storage
 1	untranslatable V2 total disable is rejected with bytes unchanged; explicit limit recovers
+# v2 file-size baseline live cap retirement
+1	permits retiring live files above their surface cap across all six surfaces
+1	rejects deleting caps, dropping a surface cap, invalid surface caps, or raising a surface cap
+1	rejects retiring a live file in v2 when it is exempt, unless the file is removed
+1	rejects retiring live files at or below their surface cap, forged cap downgrades, and legacy v1 high caps
 # v2 guidance for a long roster
 1	a roster that fits is listed whole
 1	drops the lowest-priority rows and says how many it left out
@@ -69514,6 +69716,9 @@
 1	parseRequest folds summary reasoning into one Grok assistant wire message
 1	parseRequest newline-joins reasoning siblings before one assistant
 1	registry preset exposes multi-agent only on Responses without claiming replay material
+# xAI refresh time limit
+1	a limit that ends the request after the wait stays an unknown outcome
+1	a limit that ends the wait after a 429 reports the refusal, because nothing else was sent
 # xAI retry
 1	429 and 5xx retry at most three attempts
 1	caller abort is not retried

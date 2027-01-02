@@ -13,6 +13,25 @@ export type SseRecord =
   | { kind: "event"; event?: string; data: string }
   | { kind: "comment"; comment: string };
 
+interface SseDecodeOptions {
+  signal?: AbortSignal;
+  translatorBudget: TranslatorBudget;
+  strictFrames?: boolean;
+}
+
+export class SseEncodingError extends Error {}
+
+function utf8Decoder(strict: boolean): (bytes?: Uint8Array, stream?: boolean) => string {
+  const decoder = new TextDecoder("utf-8", { fatal: strict });
+  return (bytes, stream = false) => {
+    try { return decoder.decode(bytes, { stream }); }
+    catch (error) {
+      if (strict && error instanceof TypeError) throw new SseEncodingError("Invalid UTF-8 in SSE");
+      throw error;
+    }
+  };
+}
+
 // Keep field inspection available without importing the streaming decoder budget.
 export { sseFieldValue, sseFieldOffset } from "./sse-fields";
 
@@ -26,19 +45,19 @@ export { sseFieldValue, sseFieldOffset } from "./sse-fields";
  */
 export function decodeServerSentEvents(
   source: ReadableStream<Uint8Array>,
-  options: { includeComments: true; signal?: AbortSignal; translatorBudget: TranslatorBudget },
+  options: SseDecodeOptions & { includeComments: true },
 ): AsyncGenerator<SseRecord>;
 export function decodeServerSentEvents(
   source: ReadableStream<Uint8Array>,
-  options: { includeComments?: false; signal?: AbortSignal; translatorBudget: TranslatorBudget },
+  options: SseDecodeOptions & { includeComments?: false },
 ): AsyncGenerator<ServerSentEvent>;
 export async function* decodeServerSentEvents(
   source: ReadableStream<Uint8Array>,
-  options: { includeComments?: boolean; signal?: AbortSignal; translatorBudget: TranslatorBudget },
+  options: SseDecodeOptions & { includeComments?: boolean },
 ): AsyncGenerator<ServerSentEvent | SseRecord> {
   const translatorBudget = options.translatorBudget;
   const reader = source.getReader();
-  const decoder = new TextDecoder();
+  const decode = utf8Decoder(options.strictFrames === true);
   let lineBuffer = "";
   // Keep field classification separate from the growing line. Re-slicing its
   // prefix on every fragment can repeatedly flatten/copy a long string rope.
@@ -114,6 +133,7 @@ export async function* decodeServerSentEvents(
   const includeComments = options?.includeComments === true;
 
   const dispatch = (): { record: ServerSentEvent | SseRecord; bytes: number } | undefined => {
+    if (options.strictFrames && event && dataLines.length === 0) dataLines.push("");
     if (dataLines.length === 0) {
       translatorBudget.releaseRetained(eventBytes, scope);
       event = undefined;
@@ -247,6 +267,16 @@ export async function* decodeServerSentEvents(
     }
   };
 
+  /** A record stays charged until its consumer asks for the next one. */
+  const deliver = function* (accepted: ReturnType<typeof dispatch>): Generator<ServerSentEvent | SseRecord> {
+    if (!accepted) return;
+    try {
+      yield accepted.record;
+    } finally {
+      translatorBudget.releaseRetained(accepted.bytes, scope);
+    }
+  };
+
   const consumeDecoded = async function* (
     decoded: string,
   ): AsyncGenerator<ServerSentEvent | SseRecord> {
@@ -273,14 +303,7 @@ export async function* decodeServerSentEvents(
       }
       appendLine(decoded, offset, newline);
       skipLineFeed = decoded[newline] === "\r";
-      const accepted = acceptLine();
-      if (accepted) {
-        try {
-          yield accepted.record;
-        } finally {
-          translatorBudget.releaseRetained(accepted.bytes, scope);
-        }
-      }
+      yield* deliver(acceptLine());
       offset = newline + 1;
     }
   };
@@ -293,7 +316,7 @@ export async function* decodeServerSentEvents(
         const sourceReservation = translatorBudget.reserveTransient(sourceBytes, scope);
         let sourceCommitted = false;
         try {
-          const decoded = decoder.decode(value, { stream: !done });
+          const decoded = decode(value, !done);
           sourceReservation.commitRetained();
           sourceCommitted = true;
           yield* consumeDecoded(decoded);
@@ -303,26 +326,10 @@ export async function* decodeServerSentEvents(
         }
       }
       if (!done) continue;
-      const finalDecoded = decoder.decode();
+      const finalDecoded = decode();
       yield* consumeDecoded(finalDecoded);
-      if (lineBuffer.length > 0) {
-        const accepted = acceptLine();
-        if (accepted) {
-          try {
-            yield accepted.record;
-          } finally {
-            translatorBudget.releaseRetained(accepted.bytes, scope);
-          }
-        }
-      }
-      const finalRecord = dispatch();
-      if (finalRecord) {
-        try {
-          yield finalRecord.record;
-        } finally {
-          translatorBudget.releaseRetained(finalRecord.bytes, scope);
-        }
-      }
+      if (lineBuffer.length > 0) yield* deliver(acceptLine());
+      yield* deliver(dispatch());
       break;
     }
   } finally {

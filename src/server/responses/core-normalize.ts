@@ -153,7 +153,8 @@ export function applyReasoningDisplayPolicy(
 ): void {
   const summary = (parsed._rawBody as { reasoning?: { summary?: unknown } } | undefined)?.reasoning?.summary;
   parsed.options.rawReasoningAsSummary = inboundWire === "responses"
-    && provider.adapter === "openai-chat" && provider.rawReasoningAsSummary === true
+    && (provider.adapter === "openai-chat" && provider.rawReasoningAsSummary === true
+      || provider.adapter === "openai-responses" && !!parsed._providerPersistent && provider.preserveResponsesReasoningContent !== true)
     && summary !== "none";
   if (inboundWire === "responses" && parsed._rawBody) {
     parsed.options.hideThinkingSummary = summary === "none"
@@ -161,6 +162,35 @@ export function applyReasoningDisplayPolicy(
         && provider.showThinkingSummary !== true && !parsed.options.rawReasoningAsSummary);
   }
   parsed.options.hideRawReasoning = provider.hideRawReasoning === true;
+}
+
+async function injectCollaborationGuidance({ parsed, route, config, logCtx }: Pick<Parameters<typeof applyFinalRouteRequestNormalization>[0], "parsed" | "route" | "config" | "logCtx">): Promise<void> {
+  const guidance = await multiAgentGuidanceText(parsed, {
+    multiAgentGuidanceEnabled: config.multiAgentGuidanceEnabled,
+    codexAccountNamespace: route.codexAccountNamespace,
+    // While the hard lock blocks, a routed request's roster omits native rows.
+    ...hardLockRosterGuidance(config, route),
+    injectionEffort: config.injectionEffort,
+    injectionPrompt: config.injectionPrompt,
+  });
+  if (guidance) {
+    injectDeveloperMessage(parsed, guidance);
+    if (isInjectionDebugEnabled()) {
+      injectionDebugLog(`[opencodex] ${route.modelId}: multi-agent guidance injected (surface=${collabSurface(parsed)}, guidanceEnabled=${multiAgentGuidanceEnabled(config)}, ${guidance.length} chars)`);
+    }
+  } else if (isInjectionDebugEnabled() && collabSurface(parsed) !== null) {
+    injectionDebugLog(`[opencodex] ${route.modelId}: collab surface=${collabSurface(parsed)}, guidance silent (effort=${parsed.options.reasoning ?? "unset"}, injectionModel=${config.injectionModel ?? "unset"})`);
+  }
+  if (config.subagentAnyModel === true) {
+    const { anyModelGuidance } = await import("./any-model-guidance");
+    const guidance = await anyModelGuidance(parsed, logCtx.requestedModel ?? parsed.modelId);
+    if (guidance) {
+      injectDeveloperMessage(parsed, guidance);
+      if (isInjectionDebugEnabled()) {
+        injectionDebugLog(`[opencodex] ${route.modelId}: any-model guidance injected (surface=${collabSurface(parsed)}, ${guidance.length} chars)`);
+      }
+    }
+  }
 }
 
 /**
@@ -179,6 +209,7 @@ export async function applyFinalRouteRequestNormalization(args: {
   droidDefaultEffort?: HandleResponsesOptions["droidDefaultEffort"];
   comboSpeedTiers?: HandleResponsesOptions["comboSpeedTiers"];
   jevQuotaPacing?: HandleResponsesOptions["jevQuotaPacing"];
+  providerPersistent?: boolean;
 }): Promise<void> {
   const { parsed, route, config, req, logCtx, inboundWire, inboundTransport } = args;
   parsed._chatCompletionsInput = inboundWire === "chat";
@@ -350,35 +381,7 @@ export async function applyFinalRouteRequestNormalization(args: {
     logCtx.requestedSpeedLabel = undefined;
   }
 
-  {
-    const guidance = await multiAgentGuidanceText(parsed, {
-      multiAgentGuidanceEnabled: config.multiAgentGuidanceEnabled,
-      codexAccountNamespace: route.codexAccountNamespace,
-      // While the hard lock blocks, a routed request's roster omits native rows.
-      ...hardLockRosterGuidance(config, route),
-      injectionEffort: config.injectionEffort,
-      injectionPrompt: config.injectionPrompt,
-    });
-    if (guidance) {
-      injectDeveloperMessage(parsed, guidance);
-      if (isInjectionDebugEnabled()) {
-        injectionDebugLog(`[opencodex] ${route.modelId}: multi-agent guidance injected (surface=${collabSurface(parsed)}, guidanceEnabled=${multiAgentGuidanceEnabled(config)}, ${guidance.length} chars)`);
-      }
-    } else if (isInjectionDebugEnabled() && collabSurface(parsed) !== null) {
-      injectionDebugLog(`[opencodex] ${route.modelId}: collab surface=${collabSurface(parsed)}, guidance silent (effort=${parsed.options.reasoning ?? "unset"}, injectionModel=${config.injectionModel ?? "unset"})`);
-    }
-  }
-
-  if (config.subagentAnyModel === true) {
-    const { anyModelGuidance } = await import("./any-model-guidance");
-    const guidance = await anyModelGuidance(parsed, logCtx.requestedModel ?? parsed.modelId);
-    if (guidance) {
-      injectDeveloperMessage(parsed, guidance);
-      if (isInjectionDebugEnabled()) {
-        injectionDebugLog(`[opencodex] ${route.modelId}: any-model guidance injected (surface=${collabSurface(parsed)}, ${guidance.length} chars)`);
-      }
-    }
-  }
+  if (!args.providerPersistent) await injectCollaborationGuidance(args);
 
   {
     const { applyPinnedEffort } = await import("../effort-policy");

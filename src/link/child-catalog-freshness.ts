@@ -6,11 +6,11 @@ import { linkStorePath } from "./paths";
 import { readLinkStore, type LinkStore } from "./store";
 
 /** One completed `/v1/catalog` fetch by a Child: when, and the etag of the bytes served. Proves a fetch only. */
-export interface CatalogPull { at: number; etag: string }
+export interface CatalogPull { at: number; etag: string; sourceEtag?: string }
 
 export interface CatalogPullRecorder {
   /** From the relay's onCatalogServed; keyId resolves through links.json when linkId is null. */
-  record(served: { linkId: string | null; keyId: string | null; etag: string }): void;
+  record(served: { linkId: string | null; keyId: string | null; etag: string; sourceEtag?: string }): void;
   pulled(linkId: string): CatalogPull | null;
   /** Equals pulled(linkId)?.at ?? null. */
   pulledAt(linkId: string): number | null;
@@ -36,7 +36,9 @@ export function createCatalogPullRecorder(deps: {
   const debounceMs = deps.debounceMs ?? CATALOG_PULL_WRITE_INTERVAL_MS;
   const readStore = deps.readStore ?? (() => readLinkStore(deps.storePath ?? linkStorePath()));
   const write = deps.write ?? ((linkId: string, pull: CatalogPull) => {
-    updateChildObservations(file => patchChildObservation(file, linkId, { catalogPulledAt: pull.at, catalogPulledEtag: pull.etag }, new Date(pull.at)),
+    updateChildObservations(file => patchChildObservation(file, linkId, {
+      catalogPulledAt: pull.at, catalogPulledEtag: pull.etag, catalogPulledSourceEtag: pull.sourceEtag ?? null,
+    }, new Date(pull.at)),
       deps.storePath ? { storePath: deps.storePath, path: join(dirname(deps.storePath), "child-observations.json") } : {});
   });
   const pulls = new Map<string, CatalogPull>();
@@ -69,7 +71,7 @@ export function createCatalogPullRecorder(deps: {
         ? store.links.find(candidate => candidate.id === served.linkId)
         : served.keyId !== null ? store.links.find(candidate => candidate.apiKeyId === served.keyId) : undefined;
       if (!link) return;
-      pulls.set(link.id, { at: now(), etag: served.etag });
+      pulls.set(link.id, { at: now(), etag: served.etag, ...(served.sourceEtag && { sourceEtag: served.sourceEtag }) });
       dirty.add(link.id);
       if (!scheduled) { scheduled = true; queueMicrotask(writeDue); }
     },

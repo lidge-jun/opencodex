@@ -144,6 +144,8 @@ if (url.pathname === "/api/effort-caps" && req.method === "PUT") {
     };
     const checked = prepare();
     if (checked instanceof Response) return checked;
+    const { oweOfferRefresh, refreshOffers, watchPersistentOffers } = await import("../catalog-download");
+    const offersChanged = watchPersistentOffers(config);
     const refusal = await settleConfigRoot(configRoot(), () => {
       const prepared = prepare();
       if (prepared instanceof Response) return prepared;
@@ -159,6 +161,7 @@ if (url.pathname === "/api/effort-caps" && req.method === "PUT") {
         (deps.saveConfigPreservingClaudeCode ?? saveConfigPreservingClaudeCode)(config);
       } catch (error) {
         if (!(error instanceof ConfigWritePublishedError)) rollback();
+        else oweOfferRefresh(config, offersChanged());
         throw error;
       }
       return null;
@@ -166,6 +169,7 @@ if (url.pathname === "/api/effort-caps" && req.method === "PUT") {
     if (refusal) return refusal;
     return jsonResponse({
       ok: true,
+      ...await refreshOffers(config, offersChanged(), async () => await convergeCodexCatalog()),
       effortCap: config.effortCap ?? null,
       subagentEffortCap: config.subagentEffortCap ?? null,
       ...(config.modelPinnedEfforts ? { modelPinnedEfforts: config.modelPinnedEfforts } : {}),

@@ -417,7 +417,7 @@ requests and token-refresh replays use `src/adapters/physical-send.ts`; authenti
 remain outside the inference count. Kiro retains this span through its executor-side rebuild.
 Telemetry and raw numeric budget updates cannot create extra enforced send records. Native compact
 uses the same unbound-history refusal explanation and workflow header as other Responses executors.
-`request-spend.ts` waits for producers before terminal settlement, marks unknown usage lost, then
+Before each [Persistent review or continuation](../catalog-effort-clamp.md#independent-review-of-ordinary-tasks), `request-spend.ts` requires separate settlement of the prior sends. On Messages a missing reading stops the turn. The other protocols go on and keep that send's whole reservation. Never settle missing usage with zero or another send's reading. After three sends under the original 3+1 ingress policy with no caller ceiling, `src/server/inference/context.ts` can use the unused recovery slot only for the revised answer's tool-free assessment. Preserve the total, explicit limits and derived scopes. Final settlement waits for producers, marks unknown usage lost, then
 persists ordinary `forget` records before releasing seeds. Each tracker waits only for its own
 reporters, so overlapping traffic cannot pin a completed request. Storage-failed cleanup stays
 queued on the ledger and retries on later admission, pruning, reconfiguration or reporter closure.

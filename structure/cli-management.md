@@ -143,6 +143,8 @@ Local config set/unset/import, offline effort, custom-model add/remove and provi
 
 Plaintext entry in `src/cli/config-command.ts` is checked against the fresh set candidate. Import rejects invalid current authority before lock preparation creates coordination files, reads and validates its input before taking the synchronous config lock, then rechecks current mode and saves within that transaction. Existing plaintext-mode restoration, other settings, exits and the independent legacy flag retain their behavior. tests/cli/cli-config-command.test.ts covers canonical/normalized paths and import refusal without overwriting config bytes; tests/windows/windows-config-root-async-writers.test.ts retains the no-coordination-file refusal contract.
 
+For `ocx config set` and `unset`, changing a provider's adapter, normalized base URL, effective authentication mode, API key transport or configured static headers through a single field removes its inherited [proxy-managed Persistent](catalog-effort-clamp.md#proxy-managed-persistent-turns) grants before validation. The comparison runs against the latest row on every mutation attempt. A whole-provider replacement or config import supplies its own policy.
+
 Offline removal in `src/cli/provider.ts` snapshots GCP marker references before deletion and runs
 the [post-commit credential cleanup](providers/google.md#vertex-credential-markers) only after saving;
 live and latest durable rows are captured under the same mutation lock as deletion persistence.

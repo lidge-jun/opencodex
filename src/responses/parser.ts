@@ -19,6 +19,7 @@ import { lookupReplayThoughtSignature } from "./thought-signature-replay";
 import { decodeRetainedCompaction, isFutureRetainedCompaction, RETAINED_COMPACTION_PREFIX } from "./retained-compaction";
 import { CHECKPOINT_CONTINUATION_NOTE, compactionItemToText, decodeCompactionSummary, isCompactionItemType, SUMMARY_PREFIX } from "./compaction";
 import { previousResponseReplayPrefixLength } from "./state";
+import { assertUnambiguousCatalog, PersistentInputRules } from "./persistent-input-rules";
 import { decodeReasoningEnvelope } from "./reasoning-envelope";
 import { hasRoutedIdentity, nameRoutedIdentity } from "../adapters/identity";
 import { extractHostedWebSearch, WEB_SEARCH_TOOL_NAME } from "../web-search/synthetic-tool";
@@ -326,15 +327,16 @@ function shellCatalog(bodyTools: unknown, items: unknown): unknown[] {
  */
 export function parseRequest(
   body: unknown,
-  parseOptions?: { replayCacheScope?: OcxReasoningReplayScopeRef },
+  parseOptions?: { replayCacheScope?: OcxReasoningReplayScopeRef; providerPersistent?: boolean; preserveAssistantOrder?: boolean },
 ): OcxParsedRequest {
   const replayCacheScope = parseOptions?.replayCacheScope;
+  const rules = new PersistentInputRules(parseOptions);
   const replayedInputPrefixLength = previousResponseReplayPrefixLength(body);
   const parsed = responsesRequestSchema.safeParse(body);
   if (!parsed.success) {
     throw new Error(`responses parse error: ${parsed.error.message}`);
   }
-  const data = frameCompactionHistory(parsed.data);
+  const data = frameCompactionHistory(parsed.data, { preserveSignedPrefix: rules.persistent });
   const now = Date.now();
   const messages: OcxMessage[] = [];
   // Built before the item loop: a custom_tool_call echoed back in `input` needs the
@@ -373,6 +375,17 @@ export function parseRequest(
   const appendNonAssistant = (message: Exclude<OcxMessage, OcxAssistantMessage>) => {
     messages.push(message);
     pendingToolCalls = message.role === "toolResult" ? Math.max(0, pendingToolCalls - 1) : 0;
+  };
+  const appendToolResult = (item: { call_id: string; output?: string | unknown[] }, render: typeof outputToToolResultContent) => {
+    attachPendingReasoningToCallOwner(messages, item.call_id, pendingReasoning);
+    pendingReasoning.length = 0;
+    const toolInfo = findToolById(messages, item.call_id);
+    appendNonAssistant({
+      role: "toolResult", toolCallId: item.call_id,
+      toolName: toolInfo.name, toolNamespace: toolInfo.namespace,
+      content: render(item.output), isError: false, timestamp: now,
+      ...(toolOutputContainsEncryptedContent(item.output) ? { containsEncryptedContent: true } : {}),
+    });
   };
   const preservePendingReplay = () => {
     const replay = pendingReasoning.filter(entry => entry.envelopeSigned || entry.part.redacted?.length);
@@ -421,6 +434,7 @@ export function parseRequest(
       }
       if (itemIndex > 0 && isAnthropicProgressMirror(item, anthropicProgressEnvelope(inputItems[itemIndex - 1]))) continue;
       const effectiveType = (item as { type?: string }).type ?? ("role" in item ? "message" : undefined);
+      rules.checkToolItem(effectiveType, item);
       const itemRole = (item as { role?: string }).role;
       const externalTaskInput = effectiveType === "function_call_output" ? externalTaskInputContent(item) : undefined;
       // A signed/opaque assistant-only turn still owns its replay blocks, even
@@ -555,6 +569,12 @@ export function parseRequest(
           }
           case "assistant": {
             const parts = outputTextOf(msg.content);
+            if (rules.ordered) {
+              const holder = assistantHolderWithReasoning();
+              holder.content.push(...parts);
+              if (msg.phase) holder.phase = msg.phase;
+              break;
+            }
             messages.push({
               role: "assistant",
               content: pendingReasoning.length > 0
@@ -579,6 +599,7 @@ export function parseRequest(
           ? decodeReasoningEnvelope(reasoning.encrypted_content)
           : null;
         const thinkingText = envelope?.txt ?? text;
+        const replay = rules.ownedReplay(reasoning.encrypted_content, envelope, thinkingText);
 
         // Kiro reasoning round-trip: a krc-only item carries nothing renderable — it is provider
         // state for the assistant turn that ALREADY closed, because Kiro emits its
@@ -592,6 +613,14 @@ export function parseRequest(
           continue;
         }
 
+        const part: OcxThinkingContent = {
+          type: "thinking",
+          thinking: thinkingText,
+          signature: envelope?.sig ?? JSON.stringify(reasoning),
+          ...replay,
+          ...(envelope?.red ? { redacted: envelope.red } : {}),
+          ...(reasoning.id ? { itemId: reasoning.id } : {}),
+        };
         // Late turn signatures follow the closed output on the wire. Bind only to the
         // immediately preceding item named by the carrier, never the following turn.
         if (envelope?.aft) {
@@ -604,11 +633,7 @@ export function parseRequest(
             && (previousItem?.id === undefined || previousItem.id === envelope.aft)) {
             // Preserve thinking/signature adjacency even after prefatory text or earlier calls.
             const afterThinking = previous.content.findLastIndex(part => part.type === "thinking") + 1;
-            previous.content.splice(afterThinking, 0, {
-              type: "thinking", thinking: thinkingText, signature: envelope.sig,
-              ...(envelope.red ? { redacted: envelope.red } : {}),
-              ...(reasoning.id ? { itemId: reasoning.id } : {}),
-            });
+            previous.content.splice(afterThinking, 0, part);
           }
           continue;
         }
@@ -616,13 +641,11 @@ export function parseRequest(
         // Native/non-ocxr1 encrypted-only reasoning is opaque here. Do not create a detached
         // assistant turn or invent replayable plaintext/signatures from the encrypted payload.
         if (thinkingText.length > 0 || envelope?.sig || envelope?.red?.length) {
-          const part: OcxThinkingContent = {
-            type: "thinking",
-            thinking: thinkingText,
-            signature: envelope?.sig ?? JSON.stringify(reasoning),
-            ...(envelope?.red ? { redacted: envelope.red } : {}),
-            ...(reasoning.id ? { itemId: reasoning.id } : {}),
-          };
+          if (rules.ordered) {
+            // Waiting for the next item would move a trailing signature ahead of the calls.
+            assistantHolderWithReasoning().content.push(part);
+            continue;
+          }
           const envelopeSigned = typeof envelope?.sig === "string";
           const previous = pendingReasoning[pendingReasoning.length - 1];
 
@@ -642,7 +665,7 @@ export function parseRequest(
         const call = item as { id?: string; call_id: string; name: string; arguments?: string; namespace?: string; extra_content?: unknown };
         // Tolerate empty/non-JSON arguments (e.g. a no-arg tool call serialized as "") instead of
         // throwing — a single poisoned history item would otherwise 400 every subsequent turn.
-        const args = functionCallArgumentsFromText(call.call_id, call.arguments);
+        const args = rules.callArguments(call.arguments) ?? functionCallArgumentsFromText(call.call_id, call.arguments);
         // Do NOT map Responses item `id` (fc_/ctc_/…) onto `thoughtSignature`. That field is
         // reserved for Gemini/Antigravity opaque thought tokens; forwarding item ids as
         // thoughtSignature 400s Antigravity (Base64 / TYPE_BYTES). Continuity for CCA comes from
@@ -815,34 +838,14 @@ export function parseRequest(
             continue;
           }
         }
-        attachPendingReasoningToCallOwner(messages, output.call_id, pendingReasoning);
-        pendingReasoning.length = 0;
-        const toolInfo = findToolById(messages, output.call_id);
-        appendNonAssistant({
-          role: "toolResult", toolCallId: output.call_id,
-          toolName: toolInfo.name, toolNamespace: toolInfo.namespace,
-          content: effectiveType === "shell_call_output"
-            ? shellCallOutputContent(output.output)
-            : outputToToolResultContent(output.output),
-          isError: false, timestamp: now,
-          ...(toolOutputContainsEncryptedContent(output.output) ? { containsEncryptedContent: true } : {}),
-        });
+        appendToolResult(output, effectiveType === "shell_call_output" ? shellCallOutputContent : outputToToolResultContent);
         continue;
       }
 
       if (effectiveType === "custom_tool_call_output") {
-        const output = item as { call_id: string; output: string | unknown[] };
-        attachPendingReasoningToCallOwner(messages, output.call_id, pendingReasoning);
-        pendingReasoning.length = 0;
-        const toolInfo = findToolById(messages, output.call_id);
-        appendNonAssistant({
-          role: "toolResult", toolCallId: output.call_id,
-          toolName: toolInfo.name, toolNamespace: toolInfo.namespace,
-          // Same payload shape as function_call_output (codex-rs FunctionCallOutputPayload):
-          // string or content items — normalize arrays instead of leaking raw wire blocks.
-          content: outputToToolResultContent(output.output), isError: false, timestamp: now,
-          ...(toolOutputContainsEncryptedContent(output.output) ? { containsEncryptedContent: true } : {}),
-        });
+        // Same payload shape as function_call_output (codex-rs FunctionCallOutputPayload):
+        // string or content items — normalize arrays instead of leaking raw wire blocks.
+        appendToolResult(item as { call_id: string; output: string | unknown[] }, outputToToolResultContent);
       }
     }
   }
@@ -854,15 +857,7 @@ export function parseRequest(
   const declaredTools = buildTools(data.tools as unknown[] | undefined) ?? [];
   const loadedTools = buildTools(loadedToolSpecs) ?? [];
   const loadedToolNames = new Set(loadedTools.map(t => namespacedToolName(t.namespace, t.name)));
-  const wireOwners = new Map<string, OcxTool>();
-  for (const tool of [...declaredTools, ...loadedTools]) {
-    const wireName = namespacedToolName(tool.namespace, tool.name);
-    const previous = wireOwners.get(wireName);
-    if (previous && (previous.namespace !== tool.namespace || previous.name !== tool.name || previous.freeform !== tool.freeform || previous.toolSearch !== tool.toolSearch)) {
-      throw new Error(`ambiguous tool catalog: multiple logical tools map to wire name ${wireName}`);
-    }
-    wireOwners.set(wireName, tool);
-  }
+  assertUnambiguousCatalog([...declaredTools, ...loadedTools], rules.persistent);
   const seenTools = new Set<string>();
   const mergedTools = [...declaredTools, ...loadedTools]
     .filter(t => {
@@ -876,8 +871,8 @@ export function parseRequest(
       : t);
   // #6764: the decoded checkpoint is ordinary user text on this route. Say in the system prompt
   // what it is, so a retained earlier request that it reports as completed is not repeated.
-  // A compaction request is a summarizer turn and must not be told to continue.
-  if (decodedCheckpoint && !compactionRequest) {
+  const deferCheckpointNote = compactionRequest && !rules.persistent;
+  if (decodedCheckpoint && !deferCheckpointNote) {
     proxySystemPrompt.push({ blockIndex: systemPrompt.length, suffix: CHECKPOINT_CONTINUATION_NOTE });
     systemPrompt.push(CHECKPOINT_CONTINUATION_NOTE);
   }
@@ -928,6 +923,7 @@ export function parseRequest(
 
   return {
     modelId: data.model,
+    ...rules.requestFields(),
     ...(data.previous_response_id ? { previousResponseId: data.previous_response_id } : {}),
     // Codex App visualization references in the private-use form are invisible to some models;
     // hand every model the app's ASCII directive instead (visualization-directives.ts).
@@ -947,7 +943,7 @@ export function parseRequest(
     ...(imageGen ? { _imageGeneration: imageGen } : {}),
     ...(textFormat ? { _structuredOutput: true } : {}),
     ...(compactionRequest ? { _compactionRequest: true } : {}),
-    ...(compactionRequest && decodedCheckpoint ? { _summaryCheckpointNote: true } : {}),
+    ...(deferCheckpointNote && decodedCheckpoint ? { _summaryCheckpointNote: true } : {}),
     ...(contextCompactionBoundary ? { _contextCompactionBoundary: true } : {}),
   };
 }

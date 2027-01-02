@@ -5,6 +5,7 @@ import type { RawEntry } from "./parsing";
 import { SUPPORTED_NATIVE_OPENAI_SLUGS } from "./metadata";
 import { trustedAccountBoundNativeCatalogSlug } from "./account-models";
 import { catalogEntryEfforts } from "./effort";
+import { hasProviderPersistentLevel } from "./persistent-reasoning";
 import { MAX_SUBAGENT_MODELS } from "../../config/subagent-models";
 
 export const MAX_SPAWN_AGENT_MODEL_OVERRIDES = MAX_SUBAGENT_MODELS;
@@ -94,6 +95,11 @@ export function spawnableCatalogEntries(entries: readonly RawEntry[], surface: S
     .map(({ entry }) => entry);
 }
 
+function subagentEfforts(entry: RawEntry): string[] {
+  const efforts = catalogEntryEfforts(entry);
+  return hasProviderPersistentLevel(entry) ? efforts.filter(effort => effort !== "persistent") : efforts;
+}
+
 export function effectiveSubagentRoster(
   configuredModels: readonly string[],
   surface: SpawnAgentSurface,
@@ -110,13 +116,13 @@ export function effectiveSubagentRoster(
 
   const candidates = ordered.map(entry => ({
     model: entry.slug as string,
-    efforts: catalogEntryEfforts(entry),
+    efforts: subagentEfforts(entry),
   }));
   const advertised = ordered
     .filter(entry => configured.some(model => configuredSubagentModelMatchesEntry(model, entry)))
     .map(entry => ({
       model: entry.slug as string,
-      efforts: catalogEntryEfforts(entry),
+      efforts: subagentEfforts(entry),
     }));
   const excluded = configured.flatMap((model): SubagentRosterExclusion[] => {
     const matchingEntries = entries.filter(entry => configuredSubagentModelMatchesEntry(model, entry));

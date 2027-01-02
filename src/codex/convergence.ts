@@ -32,6 +32,7 @@ import { filterCodexCatalogVisibleModels } from "./catalog/model-visibility";
 import { legacyCatalogBackupPath } from "./catalog/parsing";
 import { multiAgentV2EnabledFromConfigText } from "./features";
 import { codexRuntimeStatePath, peekCodexRuntimeProcessCache } from "./runtime";
+import { getResolveCache } from "./runtime-state";
 import { localDesktopCliManifests } from "./mac-app-bundle";
 import { isCodexModelEntitlementSnapshotCurrent, type CodexModelEntitlementSnapshot } from "./model-entitlements";
 import { resolveAdmittedCodexModelEntitlements } from "./model-entitlement-admission";
@@ -307,6 +308,17 @@ export async function gatherCodexCatalogCandidate(
   }
 }
 
+function runtimeStillSelected(runtime: CatalogProcessLocalEvidence["runtime"]): boolean {
+  if (runtime.state === "unused") return true;
+  if (runtime.state === "lent") {
+    // Expiry ends reuse for discovery, but the last published selection still fences this commit.
+    const selected = getResolveCache()?.value.runtime;
+    return selected?.command === runtime.command && (selected.version ?? null) === runtime.version;
+  }
+  const current = peekCodexRuntimeProcessCache();
+  return current.kind === "available" && current.epoch === runtime.epoch && current.valueIdentity === runtime.valueIdentity;
+}
+
 function revalidateCandidate(state: CandidateState): CodexCatalogCommitResult | null {
   if (!isCodexModelEntitlementSnapshotCurrent(state.modelEntitlements)) {
     return { kind: "stale", reason: "account-entitlement" };
@@ -350,13 +362,7 @@ function revalidateCandidate(state: CandidateState): CodexCatalogCommitResult | 
     return { kind: "refused", reason: validatingTargets ? "target-unsafe" : "source-unreadable" };
   }
 
-  if (state.processLocal.runtime.state === "used") {
-    const current = peekCodexRuntimeProcessCache();
-    if (current.kind !== "available" || current.epoch !== state.processLocal.runtime.epoch
-      || current.valueIdentity !== state.processLocal.runtime.valueIdentity) {
-      return { kind: "stale", reason: "process-local" };
-    }
-  }
+  if (!runtimeStillSelected(state.processLocal.runtime)) return { kind: "stale", reason: "process-local" };
   if (state.processLocal.bundledCatalog.state === "used") {
     const current = bundledCatalogCacheState();
     if (current.epoch !== state.processLocal.bundledCatalog.epoch

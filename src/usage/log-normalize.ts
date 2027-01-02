@@ -1,6 +1,7 @@
 import type { ClaudeClassifierStage } from "../claude/classifier-routing";
 import { normalizeJevQuotaPacingReport } from "../lib/jev-quota-pacing-report";
 import { clientDeliveryField, type ClientDeliveryFacts } from "./client-delivery";
+import { persistentVerificationField, type PersistentVerificationField } from "./persistent-verification";
 import { inferenceProviderField, type InferenceProviderFields } from "./inference-provider";
 import { validProviderCost } from "./provider-cost";
 import { normalizePriceReferenceSnapshot, type PersistedPriceReferenceSnapshot } from "./price-reference-snapshot";
@@ -315,7 +316,7 @@ export function normalizeRequestSpend(value: unknown): PersistedRequestSpend | u
   };
 }
 
-export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProgramFields, InferenceProviderFields {
+export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProgramFields, InferenceProviderFields, PersistentVerificationField {
   /** Explicit ingress only. Older rows and ordinary model requests have no marker. */
   requestKind?: "alpha_search" | "advisor";
   /** Existing Claude classifier decision; absent on unattributed traffic and older rows. */
@@ -1001,6 +1002,16 @@ export function normalizeUsageEntryForTest(entry: PersistedUsageEntry): Persiste
   return normalizeUsageEntry(entry);
 }
 
+function affinityFields(entry: PersistedUsageEntry): Pick<PersistedUsageEntry, "affinity" | "affinityReason" | "cacheAffinity" | "cacheAffinityReason"> {
+  const [moved, cached] = [isKnownAffinityMove(entry.affinity), isKnownCacheAffinity(entry.cacheAffinity)];
+  return {
+    ...(moved ? { affinity: entry.affinity } : {}),
+    ...(moved && isKnownAffinityReason(entry.affinityReason) ? { affinityReason: entry.affinityReason } : {}),
+    ...(cached ? { cacheAffinity: entry.cacheAffinity } : {}),
+    ...(cached && isKnownCacheAffinityReason(entry.cacheAffinityReason) ? { cacheAffinityReason: entry.cacheAffinityReason } : {}),
+  };
+}
+
 export function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageEntry {
   const attempts = normalizedAttempts(entry.attempts);
   const droppedAttempts = normalizeDroppedAttempts(entry.droppedAttempts);
@@ -1012,15 +1023,6 @@ export function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageE
   const claudeCompatibility = normalizeClaudeCompatibilityUsageLog(entry.claudeCompatibility);
   const transportPhase = isKnownTransportPhase(entry.transportPhase) ? entry.transportPhase : undefined;
   const terminalSource = isKnownTerminalSource(entry.terminalSource) ? entry.terminalSource : undefined;
-  const affinity = isKnownAffinityMove(entry.affinity) ? entry.affinity : undefined;
-  // A reason without a move describes nothing, so it is only kept alongside one.
-  const affinityReason = affinity !== undefined && isKnownAffinityReason(entry.affinityReason)
-    ? entry.affinityReason
-    : undefined;
-  const cacheAffinity = isKnownCacheAffinity(entry.cacheAffinity) ? entry.cacheAffinity : undefined;
-  const cacheAffinityReason = cacheAffinity !== undefined && isKnownCacheAffinityReason(entry.cacheAffinityReason)
-    ? entry.cacheAffinityReason
-    : undefined;
   const conversationStateScrub = typeof entry.conversationStateScrub === "string"
     && KNOWN_CONVERSATION_STATE_SCRUBS.has(entry.conversationStateScrub)
     ? entry.conversationStateScrub
@@ -1124,10 +1126,7 @@ export function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageE
       : {}),
     ...(transportPhase ? { transportPhase } : {}),
     ...(terminalSource ? { terminalSource } : {}),
-    ...(affinity ? { affinity } : {}),
-    ...(affinityReason ? { affinityReason } : {}),
-    ...(cacheAffinity ? { cacheAffinity } : {}),
-    ...(cacheAffinityReason ? { cacheAffinityReason } : {}),
+    ...affinityFields(entry),
     ...(conversationStateScrub ? { conversationStateScrub } : {}),
     // Closed code, classified condition and numeric reset only; upstream text is never kept.
     ...errorDetailFor(entry),
@@ -1139,6 +1138,7 @@ export function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageE
     ...(routeDecision ? { routeDecision } : {}),
     ...(jevDecision ? { jevDecision } : {}),
     ...(claudeCompatibility ? { claudeCompatibility } : {}),
+    ...persistentVerificationField(entry.persistentVerification),
     ...(protocolTrace ? { protocolTrace } : {}),
     ...requestBodyField(entry.requestBody), ...clientDeliveryField(entry.clientDelivery),
     ...normalizeRequestFailureAttribution(entry),

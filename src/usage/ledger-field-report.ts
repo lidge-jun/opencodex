@@ -24,7 +24,7 @@ const KNOWN_TOP_LEVEL_FIELDS: ReadonlySet<string> = new Set([
   "terminalSource", "affinity", "affinityReason", "cacheAffinity", "cacheAffinityReason",
   "conversationStateScrub", "routeDecision", "jevDecision", "claudeCompatibility", "protocolTrace",
   "requestBody", "clientDelivery", "failureStage", "failureCause", "link",
-  "daybreakProgramOutcome", "daybreakProgramReason", "inferenceProvider",
+  "daybreakProgramOutcome", "daybreakProgramReason", "inferenceProvider", "persistentVerification",
 ]);
 
 const KNOWN_NESTED_FIELDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
@@ -56,6 +56,7 @@ const KNOWN_NESTED_FIELDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
     "quota", "confidence", "chosenProbability", "usage", "pinned", "pinReason",
   ])],
   ["claudeCompatibility", new Set(["decision", "featureCodes", "reason"])],
+  ["persistentVerification", new Set(["state", "reviews", "completed", "total", "calls", "continuations"])],
   ["protocolTrace", new Set([
     "v", "inbound", "mode", "upstream", "requestPath", "responsePath",
     "reasonCodes", "featureEffects", "attempts", "planMismatch", "contractVersion",

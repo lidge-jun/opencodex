@@ -73,6 +73,7 @@ function DashboardEffortCapRows({ apiBase, d }: { apiBase: string; d: Dash }) {
   ];
   const save = async (patch: { effortCap: string | null } | { subagentEffortCap: string | null }) => {
     if (effortCapSaving) return;
+    const finish = d.beginCapSave();
     setEffortCapSaving(true);
     try {
       const res = await fetch(`${apiBase}/api/effort-caps`, {
@@ -80,11 +81,10 @@ function DashboardEffortCapRows({ apiBase, d }: { apiBase: string; d: Dash }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(patch),
       });
-      const data = await requireJson<{ ok: boolean; effortCap?: string | null; subagentEffortCap?: string | null }>(res);
-      setEffortCap(data.effortCap ?? "");
-      setSubagentEffortCap(data.subagentEffortCap ?? "");
-    } catch { /* ignore */ }
-    finally { setEffortCapSaving(false); }
+      const data = await requireJson<{ ok: boolean; effortCap?: string | null; subagentEffortCap?: string | null; catalogRefreshPending?: boolean }>(res);
+      if (!finish(data.catalogRefreshPending)) return;
+      setEffortCap(data.effortCap ?? ""); setSubagentEffortCap(data.subagentEffortCap ?? "");
+    } catch { finish(); } finally { setEffortCapSaving(false); }
   };
 
   return (
@@ -92,7 +92,7 @@ function DashboardEffortCapRows({ apiBase, d }: { apiBase: string; d: Dash }) {
       <SettingsRow
         className="dash-effort-panel"
         label={t("dash.effortCapLabel")}
-        hint={t("proxyV2.effortCapHint")}
+        hint={t(d.capWarning ? "codexAuth.catalogRefreshPending" : "proxyV2.effortCapHint")}
         help={(
           <HelpButton
             buttonRef={effortCapHelpTriggerRef}

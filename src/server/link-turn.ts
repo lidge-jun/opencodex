@@ -1,9 +1,22 @@
 import type { LinkContinuationReason, LinkRequestLogCarrier, LinkTransport } from "../usage/link-log-fields";
+import type { DataPlaneAdmission } from "./auth-cors";
 
 /** What a link observer contributes to the request log; null when it describes nothing. */
 interface LinkTurnLogFields { transport: LinkTransport; first: boolean; threadRef?: string; turnRef?: string }
 
+interface LinkTurnBinding {
+  /** Never attach this to a request log. */
+  readonly linkId: string;
+  readonly clientCancellation?: boolean;
+  current(): boolean;
+}
+
+export interface VerifiedLinkBinding extends LinkTurnBinding {
+  readonly keyId: string;
+}
+
 export interface LinkTurnObserver {
+  binding?: VerifiedLinkBinding;
   /**
    * The request body after continuation expansion. chain "unexpanded" means previous_response_id was
    * left for the upstream: the body is only a delta, so it is never a fingerprint and never matches one.
@@ -30,6 +43,33 @@ export const LINK_TURN_HEADER = "x-opencodex-link-turn";
 /** A paced link turn's upstream chunks are relayed in slices of at most this size, so each relay stage holds one slice. */
 export const LINK_PACED_SLICE_BYTES = 256 * 1024;
 
+// Per request: features seen on another connection never show that this caller can cancel a turn.
+const cancellableCatalogs = new WeakMap<Request, string>();
+export function noteCancellableLinkCatalog(req: Request, keyId: string) { cancellableCatalogs.set(req, keyId); }
+export function canCancelLinkCatalogTurn(req: Request, admission: DataPlaneAdmission) {
+  return admission.kind === "configured" && cancellableCatalogs.get(req) === admission.keyId;
+}
+
+// Only a completed fetch of the exact projected bytes can carry the source revision.
+const projections = new WeakMap<Request, { etag: string; sourceEtag: string }>();
+export function noteLinkProjection(req: Request, etag: string, sourceEtag: string) {
+  projections.set(req, { etag, sourceEtag });
+}
+export function linkProjectionSource(req: Request, etag: string): string | undefined {
+  const projection = projections.get(req);
+  return projection?.etag === etag ? projection.sourceEtag : undefined;
+}
+
+// Legacy compact has no turn observer, and a native upload must not carry a token.
+const compactLinks = new WeakMap<Request, VerifiedLinkBinding | null>();
+export function noteLinkCompact(req: Request, binding: VerifiedLinkBinding | null) {
+  compactLinks.set(req, binding);
+}
+export function inheritLinkCompact(original: Request, internal: Request) {
+  const binding = compactLinks.get(original);
+  if (binding !== undefined) compactLinks.set(internal, binding);
+}
+
 const byToken = new Map<string, LinkTurnObserver>();
 const byLog = new WeakMap<object, LinkTurnObserver>();
 /** Contexts that pace for a link turn bound elsewhere (a combo child's); never notified of the terminal. */
@@ -50,6 +90,28 @@ export function releaseLinkTurnToken(token: string): void {
 
 export function pendingLinkTurnTokens(): number {
   return byToken.size;
+}
+
+/** Leaves the single-use token for expansion. Only a non-Link request may have no binding. */
+export function linkTurnBindingCheck(
+  explicit: LinkTurnObserver | undefined, req: Request, admission: DataPlaneAdmission | undefined,
+): LinkTurnBinding | undefined {
+  const token = req.headers.get(LINK_TURN_HEADER);
+  const observer = explicit ?? (token === null ? undefined : byToken.get(token));
+  const compact = compactLinks.get(req);
+  if (!observer && token === null && compact === undefined) return undefined;
+  const binding = compact === undefined ? observer?.binding : compact;
+  // A proof names one key. A key of another Link cannot carry it, whatever models both permit.
+  if (!binding || admission?.kind !== "configured" || binding.keyId !== admission.keyId) {
+    return { linkId: "", current: () => false };
+  }
+  return {
+    linkId: binding.linkId,
+    clientCancellation: binding.clientCancellation,
+    current() {
+      try { return binding.current(); } catch { return false; }
+    },
+  };
 }
 
 function claim(explicit: LinkTurnObserver | undefined, req: Request): LinkTurnObserver | undefined {

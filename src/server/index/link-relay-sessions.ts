@@ -2,9 +2,11 @@ import { allowExtendedParity, LINK_CHILD_PARITY_PATH } from "../../link/child-pa
 import { LINK_OFFER, signedLinkCapabilities, validLinkOffer } from "../../link/relay-capabilities";
 import type { Server } from "bun";
 import { createHash } from "node:crypto";
+import { codexCompatibleUrl } from "../../codex/context-compat";
 import {
   LINK_RELAY_AUTH_FAILED_CODE, LINK_RELAY_AUTH_PATH, LINK_RELAY_AUTH_TIMEOUT_MS, LINK_RELAY_AUTH_VERSION, LINK_RELAY_CONNECTION_HEADER,
-  LINK_RELAY_CONNECTION_PROOF_HEADER, LINK_RELAY_PROBE_HEADER, LINK_RELAY_SESSION_HEADER, linkConnectionProof,
+  LINK_RELAY_CONNECTION_PROOF_HEADER, LINK_RELAY_PROBE_HEADER, LINK_RELAY_RESPONSE_CANCEL_HEADER, LINK_RELAY_SESSION_HEADER, linkConnectionProof,
+  LINK_RELAY_PERSISTENT_HEADER, LINK_RELAY_PERSISTENT_PROOF_HEADER, linkPersistentProof,
   linkRelayProof, linkRelayProofMatches, LINK_RELAY_WS_STATE_HEADER, LINK_RELAY_WS_STATE_PROOF_HEADER, linkWebsocketStateProof,
 } from "../../link/relay-auth";
 import { parseLinkPeerReport, type LinkPeerObservations } from "../../link/peer-report";
@@ -15,6 +17,7 @@ import type { LinkSessionGrant, LinkUpgradeOutcome } from "./link-websocket";
 import type { LinkTrafficBook } from "../../link/traffic";
 import { LINK_HOME_FEATURES_HEADER } from "../../link/request-compression";
 import { linkRelayWaitObserver } from "./link-websocket-limits";
+import { LINK_TURN_HEADER, linkProjectionSource, noteCancellableLinkCatalog, noteLinkCompact, type VerifiedLinkBinding } from "../link-turn";
 
 const RELAY_ERROR_BODY_LIMIT = 4_096;
 
@@ -40,7 +43,7 @@ function observeRelayError(response: Response) {
   };
 }
 
-export interface LinkCatalogServed { linkId: string | null; keyId: string | null; etag: string }
+export interface LinkCatalogServed { linkId: string | null; keyId: string | null; etag: string; sourceEtag?: string }
 
 interface Session {
   peer: string;
@@ -52,6 +55,7 @@ interface Session {
   release: () => void;
   generation: string | undefined;
   extendedReport: boolean;
+  clientCancellation: boolean;
 }
 
 export interface LinkRelaySessionOptions {
@@ -79,7 +83,7 @@ export interface LinkRelaySessionOptions {
    * Must not consume the request body. The returned decision is called once with true only when the
    * handler answered below 400, so a request refused before or after reading its body releases nothing.
    */
-  observeResponsesRequest?: (linkId: string, req: Request) => ((accepted: boolean) => void) | void;
+  observeResponsesRequest?: (linkId: string, req: Request, binding: VerifiedLinkBinding) => ((accepted: boolean) => void) | void;
   /**
    * Per-link body bytes of verified relay-session requests (#3023), owned by the listener lifecycle.
    * The response side is counted as it streams; the request side is its declared Content-Length,
@@ -91,6 +95,59 @@ export interface LinkRelaySessionOptions {
    * the very connection that will carry its body whether it may send it zstd. Absent = not named.
    */
   homeFeatures?: () => readonly string[];
+}
+
+function challengeAnswerHeaders(
+  req: Request, options: LinkRelaySessionOptions,
+  { fingerprint, keyId, linkId, nonce }: { fingerprint: string; keyId: string; linkId: string; nonce: string },
+  generation: string | undefined, extendedReport: boolean,
+): Record<string, string> {
+  const connectionProof = generation === undefined ? null : linkConnectionProof(fingerprint, keyId, linkId, nonce, generation);
+  let advertised = false;
+  try { advertised = options.websocketAdvertised?.() === true; } catch { advertised = false; }
+  const websocketProof = advertised ? linkWebsocketStateProof(fingerprint, keyId, linkId, nonce, "on") : null;
+  const persistent = req.headers.get(LINK_RELAY_PERSISTENT_HEADER) === "1" ? linkPersistentProof(fingerprint, keyId, linkId, nonce) : null;
+  const features = options.homeFeatures?.() ?? [];
+  const caps = extendedReport ? signedLinkCapabilities({ fingerprint, keyId, linkId, nonce }, features) : {};
+  const hints = features.filter(id => !id.endsWith(";req"));
+  return {
+    "x-opencodex-link-proof": linkRelayProof(fingerprint, "listener", keyId, linkId, nonce)!,
+    "cache-control": "no-store",
+    ...caps,
+    ...(hints.length > 0 ? { [LINK_HOME_FEATURES_HEADER]: hints.join(",") } : {}),
+    ...(persistent ? { [LINK_RELAY_PERSISTENT_PROOF_HEADER]: persistent } : {}),
+    ...(connectionProof ? { [LINK_RELAY_CONNECTION_HEADER]: generation!, [LINK_RELAY_CONNECTION_PROOF_HEADER]: connectionProof } : {}),
+    ...(websocketProof ? { [LINK_RELAY_WS_STATE_HEADER]: "on", [LINK_RELAY_WS_STATE_PROOF_HEADER]: websocketProof } : {}),
+  };
+}
+
+/** Bind only this verified connection. Never retain a reservation or raw credential. */
+function verifiedBinding({ keyId, linkId, fingerprint, clientCancellation }: Session, options: LinkRelaySessionOptions): VerifiedLinkBinding {
+  return { linkId, keyId, clientCancellation, current: () => options.fingerprints(keyId, linkId).includes(fingerprint) };
+}
+
+function bindLinkRoute(
+  req: Request, path: string, verified: Session | undefined, options: LinkRelaySessionOptions,
+): { decide?: (accepted: boolean) => void } | undefined {
+  if (verified?.clientCancellation && path === "/v1/catalog") noteCancellableLinkCatalog(req, verified.keyId);
+  const compact = path === "/v1/responses/compact";
+  if (req.method !== "POST" || (path !== "/v1/responses" && !compact)) return {};
+  const binding = verified ? verifiedBinding(verified, options) : null;
+  if (compact) {
+    noteLinkCompact(req, binding);
+    return {};
+  }
+  let decide: ((accepted: boolean) => void) | undefined;
+  if (binding) {
+    try { decide = options.observeResponsesRequest?.(binding.linkId, req, binding) ?? undefined; }
+    catch { /* observation never blocks the request */ }
+  }
+  // Legacy admission still serves ordinary requests. The non-token survives the Request clone, then claim() strips it.
+  if (!binding || !req.headers.has(LINK_TURN_HEADER)) {
+    try { req.headers.set(LINK_TURN_HEADER, "unverified"); }
+    catch { decide?.(false); return undefined; }
+  }
+  return { decide };
 }
 
 export function createLinkRelaySessions(options: LinkRelaySessionOptions) {
@@ -131,7 +188,7 @@ export function createLinkRelaySessions(options: LinkRelaySessionOptions) {
       if (active > 0) await new Promise<void>(resolve => drains.add(resolve));
     },
     async dispatch<T>(req: Request, server: Server<T>, dispatch: (req: Request, server: Server<T>) => Promise<Response>): Promise<Response> {
-      const url = new URL(req.url);
+      const url = codexCompatibleUrl(req.url);
       if (url.pathname === LINK_RELAY_AUTH_PATH) {
         if (closing || req.method !== "GET" || sessions.size >= 256 || req.headers.has("upgrade")
           || req.headers.has("authorization") || req.headers.has("x-opencodex-api-key")) return refuse();
@@ -157,33 +214,23 @@ export function createLinkRelaySessions(options: LinkRelaySessionOptions) {
         } catch { /* display only: a failed observation never refuses a verified challenge */ }
         let generation: string | undefined;
         try { generation = options.connectionGeneration?.(linkId); } catch { generation = undefined; }
-        const connectionProof = generation === undefined ? null : linkConnectionProof(fingerprint, keyId, linkId, nonce, generation);
-        let advertised = false;
-        try { advertised = options.websocketAdvertised?.() === true; } catch { advertised = false; }
-        const websocketProof = advertised ? linkWebsocketStateProof(fingerprint, keyId, linkId, nonce, "on") : null;
-        const features = options.homeFeatures?.() ?? [];
         const extendedReport = validLinkOffer(req.headers.get(LINK_OFFER));
-        const caps = extendedReport ? signedLinkCapabilities({ fingerprint, keyId, linkId, nonce }, features) : {};
-        const hints = features.filter(id => !id.endsWith(";req"));
-        const answer = () => new Response(null, { status: 204, headers: {
-          "x-opencodex-link-proof": linkRelayProof(fingerprint, "listener", keyId, linkId, nonce)!,
-          "cache-control": "no-store",
-          ...caps,
-          ...(hints.length > 0 ? { [LINK_HOME_FEATURES_HEADER]: hints.join(",") } : {}),
-          ...(connectionProof ? { [LINK_RELAY_CONNECTION_HEADER]: generation!, [LINK_RELAY_CONNECTION_PROOF_HEADER]: connectionProof } : {}),
-          ...(websocketProof ? { [LINK_RELAY_WS_STATE_HEADER]: "on", [LINK_RELAY_WS_STATE_PROOF_HEADER]: websocketProof } : {}),
-        } });
+        const headers = challengeAnswerHeaders(req, options, { fingerprint, keyId, linkId, nonce }, generation, extendedReport);
+        const answer = () => new Response(null, { status: 204, headers });
         // A readiness probe closes after this answer and sends no data request, so it reserves
         // nothing: no session to consume, no capacity and no drain lease held until expiry.
         if (req.headers.get(LINK_RELAY_PROBE_HEADER) === "1") return answer();
         const release = acquire();
         const timer = setTimeout(() => { consume(nonce)?.release(); }, reservationMs);
-        sessions.set(nonce, { peer, keyId, linkId, fingerprint, release, timer, expiresAt: Date.now() + reservationMs, generation, extendedReport });
+        const clientCancellation = req.headers.get(LINK_RELAY_RESPONSE_CANCEL_HEADER) === "1";
+        sessions.set(nonce, { peer, keyId, linkId, fingerprint, release, timer, expiresAt: Date.now() + reservationMs, generation,
+          extendedReport, clientCancellation });
         return answer();
       }
       const nonce = req.headers.get(LINK_RELAY_SESSION_HEADER);
       let release: () => void;
       let sessionLink: string | null = null;
+      let verified: Session | undefined;
       let sessionGeneration: string | undefined;
       if (nonce !== null) {
         // A proof received on one HTTP socket never authorizes another socket, even on the same port.
@@ -197,9 +244,10 @@ export function createLinkRelaySessions(options: LinkRelaySessionOptions) {
           release(); return refuse();
         }
         if (session.extendedReport && url.pathname === LINK_CHILD_PARITY_PATH) allowExtendedParity(req);
+        verified = session;
         // Keep the native Request identity: Bun's requestIP/timeout APIs need the original request.
         // The link turn header is ours alone (src/server/link-turn.ts): never accepted from a peer.
-        try { req.headers.delete(LINK_RELAY_SESSION_HEADER); req.headers.delete("x-opencodex-link-turn"); } catch { release(); return refuse(); }
+        try { req.headers.delete(LINK_RELAY_SESSION_HEADER); req.headers.delete(LINK_TURN_HEADER); } catch { release(); return refuse(); }
         if (options.upgrade && req.headers.has("upgrade")) {
           const outcome = options.upgrade(req, server as Server<unknown>, { keyId: session.keyId, linkId: session.linkId, fingerprint: session.fingerprint, release });
           if (outcome.handled) return outcome.response as Response;
@@ -209,10 +257,9 @@ export function createLinkRelaySessions(options: LinkRelaySessionOptions) {
         // Older peers may still use the ordinary key admission. Its response also owns a drain lease.
         release = acquire();
       }
-      // Activity wraps the release every path below calls (body end, cancel, abort, HEAD, dispatch throw); both halves
-      // are idempotent. A relay-session request counts from session validation, so a refused proof never counts. A
-      // legacy key admission counts only once its response status is known and below 400: until then the key has not
-      // been accepted, so an unauthenticated or refused request never touches inFlight or lastDataEndAt.
+      // Wraps the release that every path below calls, and both halves are idempotent. A relay session counts once
+      // it is validated. A legacy key counts only after a response below 400, so an unauthenticated or refused
+      // request never touches inFlight or lastDataEndAt.
       const countsActivity = options.activity !== undefined && linkActivityCounts(url, req);
       const beginActivity = (): void => {
         const lease = release;
@@ -230,10 +277,9 @@ export function createLinkRelaySessions(options: LinkRelaySessionOptions) {
           }
         } catch { /* the relay proceeds even if the observation is unavailable */ }
       }
-      let decideObservation: ((accepted: boolean) => void) | undefined;
-      if (sessionLink !== null && req.method === "POST" && url.pathname === "/v1/responses") {
-        try { decideObservation = options.observeResponsesRequest?.(sessionLink, req) ?? undefined; } catch { /* observation never blocks the request */ }
-      }
+      const bound = bindLinkRoute(req, url.pathname, verified, options);
+      if (!bound) { release(); return refuse(); }
+      const decideObservation = bound.decide;
       let flow: ReturnType<LinkTrafficBook["begin"]> | undefined;
       // Observations never keep a lease: every path ends its flow here and goes on to release.
       const endFlow = (complete: boolean, delivery?: LinkHttpDeliveryOutcome): void => {
@@ -255,9 +301,8 @@ export function createLinkRelaySessions(options: LinkRelaySessionOptions) {
         endFlow(false); release();
         throw error;
       }
-      // Socket cancellation before headers is terminal too; an upstream handler that is
-      // settling its own cleanup cannot keep a dead transport's listener lease forever.
-      // An abort before headers also decides a pending body observation (not accepted) and drops its unclaimed turn token.
+      // Cancellation before headers is terminal too, or a settling upstream could keep a dead transport's lease.
+      // It also decides a pending body observation (not accepted) and drops its unclaimed turn token.
       const beforeHeadersAbort = () => { decideObservation?.(false); endFlow(false, "client_cancelled"); release(); };
       req.signal.addEventListener("abort", beforeHeadersAbort, { once: true });
       if (req.signal.aborted) beforeHeadersAbort();
@@ -275,7 +320,9 @@ export function createLinkRelaySessions(options: LinkRelaySessionOptions) {
         const reportCatalog = (): void => {
           if (!catalogHash) return;
           try {
-            options.catalogServed!({ linkId: sessionLink, keyId: catalogKeyId, etag: `"${catalogHash.digest("hex")}"` });
+            const etag = `"${catalogHash.digest("hex")}"`;
+            const sourceEtag = linkProjectionSource(req, etag);
+            options.catalogServed!({ linkId: sessionLink, keyId: catalogKeyId, etag, ...(sourceEtag && { sourceEtag }) });
           } catch (error) {
             console.warn(`[link] catalog pull record failed: ${error instanceof Error ? error.name : "unknown"}`);
           }

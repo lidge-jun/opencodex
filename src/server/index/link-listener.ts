@@ -5,7 +5,8 @@ import { createLinkActivity, type LinkActivitySnapshot } from "../../link/child-
 import type { Server, WebSocketHandler } from "bun";
 import type { RequestPolicyView } from "../auth-cors";
 import type { WsData } from "../ws-bridge";
-import { createLinkWebsocketGate, linkLogRefs, marksResent, upstreamCompleted, type LinkWebsocketGateDeps } from "./link-websocket";
+import { createLinkWebsocketGate, type LinkWebsocketGateDeps } from "./link-websocket";
+import { linkLogRefs, marksResent, requestThreadHash, upstreamCompleted } from "./link-turn-marks";
 import type { StoredMark } from "../../link/ws-activity-holds";
 import { LINK_TURN_HEADER, registerLinkTurnToken, releaseLinkTurnToken } from "../link-turn";
 import { LINK_WS_LIMITS, linkWebsocketTransportReady } from "./link-websocket-limits";
@@ -251,14 +252,9 @@ export function createLinkListenerLifecycle<T>(deps: LinkListenerDeps = {}): Lin
     const sessions = createLinkRelaySessions({ peers, acpQuotas, activity, traffic, homeFeatures: () => startContext?.homeFeatures?.() ?? buildPeerFeatures(), connectionGeneration: linkId => startContext?.connectionGeneration?.(linkId),
       catalogServed: served => { for (const listener of catalogServedListeners) listener(served); }, fingerprints: fingerprintsFor,
       ...(linkWebsocket ? { upgrade: websocketGate.upgrade, websocketAdvertised: websocketEnabled } : {}),
-      observeResponsesRequest: (linkId, req) => {
+      observeResponsesRequest: (linkId, req, binding) => {
         const header = req.headers.get("thread-id");
-        const threadHashOf = (body: unknown): string | null => {
-          const record = body && typeof body === "object" ? body as Record<string, unknown> : {};
-          const metadata = record.client_metadata as Record<string, unknown> | undefined;
-          const threadId = header || (metadata && typeof metadata.thread_id === "string" ? metadata.thread_id : "");
-          try { return threadId ? holds.threadHash(threadId) : null; } catch { return null; }
-        };
+        const threadHashOf = (body: unknown) => requestThreadHash(holds, header, body);
         // Every relayed turn reads its upstream only as its client drains (#8601, owner decision
         // 2026-11-16), so a stalled Child reader holds about one upstream chunk on this Home whether
         // or not the link WebSocket feature is on.
@@ -268,6 +264,7 @@ export function createLinkListenerLifecycle<T>(deps: LinkListenerDeps = {}): Lin
         let resent: StoredMark[] = [];
         let threadHash: string | null = null;
         token = registerLinkTurnToken({
+          binding,
           pacedReads: true,
           expanded(body, chain) {
             if (!tracksMarks) return;

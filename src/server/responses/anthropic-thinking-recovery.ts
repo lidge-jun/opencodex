@@ -19,8 +19,10 @@ export function isAnthropicThinkingSignatureBindingRejectionMessage(message: str
     && message.includes("The block is bound to a different conversation");
 }
 
-function carriesThinkingState(parsed: OcxParsedRequest): boolean {
-  return messagesCarryThinkingReplay(parsed.context.messages);
+function canDiscardThinking(parsed: OcxParsedRequest, attempt: OcxParsedRequest): boolean {
+  return !parsed._preserveAssistantOrder && !attempt._preserveAssistantOrder
+    && !parsed._providerPersistent && !attempt._providerPersistent
+    && !parsed._stripReasoningEncryptedContent && messagesCarryThinkingReplay(attempt.context.messages);
 }
 
 /** One request owns both the HTTP refusal and initial-event recovery, never a fresh retry guard. */
@@ -41,7 +43,7 @@ export function createAnthropicThinkingRecovery(
 
   const prepare = (message: string, adapterName: string, attempt = parsed, response?: Response): boolean => {
     if (signal.aborted || !canRetry() || adapterName !== "anthropic" || guard.attempted
-      || parsed._stripReasoningEncryptedContent === true || !carriesThinkingState(attempt)
+      || !canDiscardThinking(parsed, attempt)
       || !isAnthropicThinkingSignatureBindingRejectionMessage(message)) return false;
     rejectedPayloads = rejectedAnthropicPayloads(response);
     // A real send must prove that it serialized opaque history; otherwise rebuilding could
@@ -70,7 +72,7 @@ export function createAnthropicThinkingRecovery(
   const prepareHttp = async (response: Response, adapterName: string, attempt = parsed): Promise<boolean> => {
     if (signal.aborted || !canRetry() || response.status !== 400 || isAutomaticReplayBlocked(response)
       || adapterName !== "anthropic" || guard.attempted
-      || parsed._stripReasoningEncryptedContent === true || !carriesThinkingState(attempt)) return false;
+      || !canDiscardThinking(parsed, attempt)) return false;
     if (await hasUpstreamReplayRefusal(response, signal, { requireCompleteBody: true })) return false;
     try {
       const body = await readBoundedResponseBody(response.clone(), { signal });

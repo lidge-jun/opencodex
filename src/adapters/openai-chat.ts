@@ -7,7 +7,7 @@ import { registryEntryForProviderDestination } from "../providers/registry";
 import { resolveMaxTokens } from "./openai-chat/summary-budget";
 import { chatParallelToolCallsWireValue } from "./openai-chat/parallel-tool-calls";
 import { applyChatReasoningToBody } from "./openai-chat/reasoning-wire";
-import type { AdapterRequest, IncomingMeta, ProviderAdapter } from "./base";
+import type { AdapterRequest, AdapterStreamContext, IncomingMeta, ProviderAdapter } from "./base";
 import { modelInList, type AdapterEvent, type OcxParsedRequest, type OcxProviderConfig, type OcxUsage } from "../types";
 import { debugProviderDiagnostic } from "../lib/debug";
 import { sseFieldValue } from "../lib/sse-decoder";
@@ -36,7 +36,7 @@ import {
   invalidToolCallsEvent,
   reasoningDetailSegmentsFrom,
   reasoningTextFrom,
-  chatToolAttempt, nextChatFinish, stopReasonFor,
+  ChatFinish,
   unnamedToolCallEvent,
   usageFromOpenAIChat,
 } from "./openai-chat/response-events";
@@ -47,6 +47,8 @@ import {
   upstreamErrorEvent,
 } from "./openai-chat/errors";
 import { messagesToChatFormat } from "./openai-chat/messages";
+import { PersistentFrameGuard } from "./persistent-frame-guard";
+import { persistentToolCatalog } from "./persistent-tool-catalog";
 import { withOpenAIChatToolNames } from "./openai-chat/tool-name-registry";
 import { openAIChatTransport, stripBracketedModelSuffix } from "./openai-chat/wire";
 import { toolChoiceToChatFormat, toolsToChatFormatForProvider } from "./openai-chat/tool-schema";
@@ -91,10 +93,10 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
         for (const key of Object.keys(headers)) if (key.toLowerCase() === "x-opencodex-tool-completion") delete headers[key];
       }
 
-      const messages = toolNames.messages(parsed, provider.baseUrl, messagesToChatFormat(parsed, provider));
+      const messages = toolNames.messages(parsed, provider.baseUrl, messagesToChatFormat(persistentToolCatalog(parsed), provider));
       freeformTools = freeformToolsByWireName(parsed.context.tools, tool => toolNames.registry().alias(tool));
       const finish = (): AdapterRequest => {
-        const tools = toolsToChatFormatForProvider(parsed, provider, toolNames.registry());
+        const tools = toolsToChatFormatForProvider(persistentToolCatalog(parsed), provider, toolNames.registry());
         const toolChoice = toolChoiceToChatFormat(parsed, provider, toolNames.registry());
 
         const body: Record<string, unknown> = {
@@ -212,7 +214,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
       response: Response,
       budget: TranslatorBudget,
       tierMetadata?: AdapterTierMetadata,
-      streamContext?: { completedToolBlocks?: boolean },
+      streamContext?: AdapterStreamContext,
     ): AsyncGenerator<AdapterEvent> {
       if (!response.body) {
         yield { type: "error", message: "No response body" };
@@ -220,7 +222,8 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
       }
 
       const reader = response.body.getReader();
-      const decoder = new TextDecoder();
+      const frames = new PersistentFrameGuard(!!streamContext?.providerPersistent);
+      const decoder = new TextDecoder("utf-8", { fatal: frames.managed });
       const budgetEncoder = new TextEncoder();
       let buffer = "";
       let bufferBytes = 0;
@@ -283,8 +286,8 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
         return "terminate";
       };
       let pendingUsage: OcxUsage | undefined;
-      let finishReason: string | undefined;
-      let sawUserFacingOutput = false, sawSummaryCall = false;
+      const finish = new ChatFinish(request.summary, frames.managed);
+      let sawUserFacingOutput = false;
       // MiniMax-style structured reasoning: each stream chunk repeats a detail's full text-so-far, so
       // deltas are derived by prefix-diffing per segment key.
       const reasoningDetailTracker = createReasoningDetailSnapshotTracker(budget);
@@ -306,17 +309,14 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
 
       const handleDataLine = function* (line: string): Generator<AdapterEvent, "continue" | "terminate"> {
         const rawPayload = sseFieldValue(line, "data");
-        if (rawPayload === null) {
-          if (line.startsWith(":")) yield { type: "heartbeat" };
-          return "continue";
-        }
+        if (rawPayload === null && line.startsWith(":")) yield { type: "heartbeat" };
+        if (rawPayload === null) return frames.skip(line);
         const payload = rawPayload.trim();
         if (payload.length === 0) return "continue";
         if (payload === "[DONE]") {
           yield* emitContent(inlineThink.flush());
           if ((yield* flushToolCalls()) === "terminate") return "terminate";
-          const stopReason = stopReasonFor(finishReason, request.summary, sawSummaryCall);
-          yield { type: "done", usage: pendingUsage, ...(stopReason ? { stopReason } : {}) };
+          yield frames.end(finish.done(pendingUsage), true, pendingUsage);
           return "terminate";
         }
 
@@ -327,6 +327,8 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
           tierMetadata?.markResponseUnparseable();
           return yield* terminateWithError({ type: "error", message: "malformed upstream SSE data frame" });
         }
+        const malformed = frames.issue(chunk, pendingUsage);
+        if (malformed) return yield* terminateWithError(malformed);
         if (!isRecord(chunk)) return "continue";
         observeChatResponseFacts(tierMetadata, chunk);
 
@@ -355,7 +357,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
           return yield* terminateWithError(event);
         }
         const delta = choice.delta;
-        if (request.summary && chatToolAttempt(choice.finish_reason, delta)) sawSummaryCall = true;
+        finish.observe(choice.finish_reason, delta);
         if (delta) {
           const detailSegments = reasoningDetailsOptIn ? reasoningDetailSegmentsFrom(delta) : [];
           if (detailSegments.length > 0) {
@@ -495,7 +497,6 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
         }
 
         if (typeof choice.finish_reason === "string" && choice.finish_reason) {
-          finishReason = nextChatFinish(finishReason, choice.finish_reason, request.summary);
           yield* emitContent(inlineThink.flush());
           if ((yield* flushToolCalls()) === "terminate") return "terminate";
         }
@@ -537,11 +538,10 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
           }
         }
 
-        if (buffer.length > 0) {
-          if ((yield* handleDataLine(buffer)) === "terminate") return;
-        }
+        frames.closeText(decoder);
+        if (buffer.length > 0 && (yield* handleDataLine(buffer)) === "terminate") return;
         yield* emitContent(inlineThink.flush());
-        const sawFinish = finishReason !== undefined;
+        const sawFinish = finish.confirmed;
         if (!sawFinish && pendingToolCalls.length > 0) {
           // Some OpenAI-compatible gateways close immediately after a complete function-call delta and
           // omit both terminal conventions. Keep the default fail-closed policy, and let an opted-in
@@ -561,15 +561,14 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
         }
         if (!sawFinish && !sawUserFacingOutput) {
           debugProviderDiagnostic("openai-chat", "stream-truncated", {
-            finishReason: finishReason ?? null,
+            finishReason: null,
             hadUsage: pendingUsage !== undefined,
           });
           yield* terminateWithError({ type: "error", message: "upstream stream ended without a terminal signal ([DONE] or finish_reason) — possible truncation" });
           return;
         }
         if ((yield* flushToolCalls(sawFinish)) === "terminate") return; // A cut stream never synthesizes a bare call.
-        const stopReason = stopReasonFor(finishReason, request.summary, sawSummaryCall);
-        yield { type: "done", usage: pendingUsage, ...(stopReason ? { stopReason } : {}) };
+        yield frames.end(finish.done(pendingUsage), sawFinish, pendingUsage);
       } catch (error) {
         closeToolCalls();
         yield* heldText();
@@ -704,12 +703,9 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
         const references = reconcileStructuredToolCalls(structuredCalls, answerText, /(?:^|[/-])mimo-v2(?:\.|$)/i.test(request.modelId ?? ""));
         structuredCalls.forEach((call, index) => { call.delta.arguments = references[index]!.argumentsText; });
         reconcileStandaloneBareToolCallEvents(events, contentStart, contentEnd, references, budget, request.modelId, freeformTools, name => toolNames.restore(name));
-        const stopReason = stopReasonFor(choice.finish_reason, request.summary, chatToolAttempt(choice.finish_reason, msg));
-        events.push({
-          type: "done",
-          usage,
-          ...(stopReason ? { stopReason } : {}),
-        });
+        const finish = new ChatFinish(request.summary);
+        finish.observe(choice.finish_reason, msg);
+        events.push(finish.done(usage));
         retainTranslatedEventBatch(events, budget);
         return events;
       } finally {

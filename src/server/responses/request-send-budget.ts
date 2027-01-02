@@ -80,6 +80,9 @@ export function responsesHasCapturedSpendCeiling(
   });
 }
 
+const managedSendTarget = (options: ResponsesRequestContext["options"]) =>
+  options.providerPersistent ? "provider-persistent:" + crypto.randomUUID() : undefined;
+
 /** Owns the shared request send counter and recovery permits. */
 export function createResponsesSendBudget(
   requestContext: Pick<ResponsesRequestContext, "options" | "req" | "logCtx">,
@@ -157,7 +160,8 @@ export function createResponsesSendBudget(
   };
   // Capture at helper creation, before another leg can replace the pending handoff.
   const transientSendReporter = (permit = pendingHopPermit ?? inheritedPermit, receiptOwned = false) =>
-    physicalSendReporter(permit, false, undefined, receiptOwned);
+    // Each Persistent reporter owns exactly one physical call.
+    physicalSendReporter(permit, false, undefined, receiptOwned, managedSendTarget(options));
   // A helper owns a fresh booking, never a routed leg's permit or target-local retry counter.
   const dispatchSidecarSend: AuxiliaryModelSend = async (target, dispatch) => {
     if (!isRequestExecutionBudget(sendBudget)) {

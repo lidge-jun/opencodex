@@ -31,6 +31,7 @@ export interface ChildObservation {
   catalogPulledAt: number | null; lastOperation: ChildOperationSummary | null; suppressedTarget: string | null;
   /** Etag of the catalog bytes served with the pull at catalogPulledAt. Display verdict only. */
   catalogPulledEtag: string | null;
+  catalogPulledSourceEtag?: string | null;
   /** Home catalog etag current when a Home-run pinned sync of this Child last reported synced. Fan-out eligibility
    *  uses this field, never catalogPulledAt: a GET of /v1/catalog only proves a fetch. */
   catalogSyncedEtag: string | null;
@@ -52,7 +53,7 @@ export interface ChildObservation {
   homeVersion?: string;
 }
 /** Fields an operation or the Home owns; a fresh observe never overwrites them. Missing in an older file ⇒ null. */
-export const CARRIED_OBSERVATION_FIELDS = ["catalogPulledAt", "catalogPulledEtag", "catalogSyncedEtag", "lastOperation",
+export const CARRIED_OBSERVATION_FIELDS = ["catalogPulledAt", "catalogPulledEtag", "catalogPulledSourceEtag", "catalogSyncedEtag", "lastOperation",
   "suppressedTarget", "autoUpdateAttempts", "pendingUpdateRecovery"] as const;
 interface ChildObservationsFile {
   schema: typeof CHILD_OBSERVATIONS_SCHEMA;
@@ -113,6 +114,7 @@ function observation(value: unknown): ChildObservation {
     targetVersion: nullable(value.targetVersion, version), catalogPulledAt: nullable(value.catalogPulledAt, epoch),
     lastOperation: nullable(value.lastOperation, summary), suppressedTarget: nullable(value.suppressedTarget, version),
     catalogPulledEtag: nullable(value.catalogPulledEtag, etag), catalogSyncedEtag: nullable(value.catalogSyncedEtag, etag),
+    ...(value.catalogPulledSourceEtag == null ? {} : { catalogPulledSourceEtag: etag(value.catalogPulledSourceEtag) }),
     autoUpdateAttempts: nullable(value.autoUpdateAttempts, attempts),
     updateInFlight: nullable(value.updateInFlight, item => typeof item === "boolean" ? item : drop()),
     pendingUpdateRecovery: nullable(value.pendingUpdateRecovery, recovery),

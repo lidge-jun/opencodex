@@ -8,6 +8,18 @@ export const LINK_RELAY_SESSION_HEADER = "x-opencodex-link-session";
  * neither session capacity nor a drain lease. An older Home ignores it and reserves as before.
  */
 export const LINK_RELAY_PROBE_HEADER = "x-opencodex-link-probe";
+/** Protocol support only. It neither authenticates the caller nor permits a model. */
+export const LINK_RELAY_RESPONSE_CANCEL_HEADER = "x-opencodex-link-response-cancel";
+/** An older Home may run the Persistent sentinel at Max, so ask on the connection that carries it. */
+export const LINK_RELAY_PERSISTENT_HEADER = "x-opencodex-link-persistent";
+export const LINK_RELAY_PERSISTENT_PROOF_HEADER = "x-opencodex-link-persistent-proof";
+
+export function linkPersistentProof(fingerprint: string, keyId: string, linkId: string, nonce: string): string | null {
+  if (!linkRelayProof(fingerprint, "listener", keyId, linkId, nonce)) return null;
+  return createHmac("sha256", Buffer.from(fingerprint, "hex"))
+    .update(`opencodex-link-persistent-v1\0${keyId}\0${linkId}\0${nonce}`).digest("hex");
+}
+
 export const LINK_RELAY_AUTH_VERSION = "2";
 export const LINK_RELAY_AUTH_TIMEOUT_MS = 5_000;
 export const LINK_RELAY_AUTH_FAILED_CODE = "link_relay_auth_failed";

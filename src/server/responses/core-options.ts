@@ -118,6 +118,11 @@ export interface DirectRequestOption {
 }
 
 export interface HandleResponsesOptions {
+  /** Ingress-owned and scoped to a single direct Codex step. */
+  providerPersistent?: import("./provider-persistent-step").PersistentStep;
+  providerHistoryCaller?: string;
+  providerSummarySource?: import("./provider-persistent-summary").SummarySource;
+  preserveAssistantOrder?: boolean;
   /** Original caller label, carried through synthetic children without route substitution. */
   clientModelLabel?: ClientFacingModelLabel;
   /** Original client envelope label when a combo was selected by a synthetic rewrite. */
@@ -194,6 +199,7 @@ export interface HandleResponsesOptions {
   /** Internal handoff for retry wrappers that must reuse the already-accounted request body. */
   onRequestBodyParsed?: (body: unknown) => void;
   forceEmptyResponseId?: boolean;
+  onProviderPersistentPause?: (responseId: string, cancel: () => void) => void;
   /** Internal, connection-owned control channel; never reconstructed from headers. */
   nativeControl?: NativeResponseControl;
   /** A Remote Link WebSocket turn: told the expanded input and the terminal (src/server/link-turn.ts). */

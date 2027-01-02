@@ -2,6 +2,7 @@ import { openCodeZenGeminiEndpoint } from "../types/opencode-zen";
 import type {
   AdapterFetchContext,
   AdapterRequest,
+  AdapterStreamContext,
   IncomingMeta,
   ProviderAdapter,
 } from "./base";
@@ -51,6 +52,7 @@ import {
   googleModeLabel,
   googlePromptBlockedEvent,
   googleStopReason,
+  googleStreamEnd,
   isGoogleTruncatedTurn,
   vertexTruncationErrorEvent,
 } from "./google-truncation";
@@ -77,6 +79,10 @@ import {
   observeAntigravityReplay,
 } from "./google-antigravity-replay";
 import { resolveAntigravityEffortWireModel } from "../providers/antigravity-models";
+import { isImageCapableModel, maxOutputTokensForGoogleModel, resolveDirectGeminiWireModelId } from "./google-models";
+import { googlePersistentFinish, googlePersistentStop, googleRequestSource, isUnknownGooglePart } from "./google-persistent";
+import { persistentProtocolError } from "./anthropic-persistent";
+import { PersistentFrameGuard } from "./persistent-frame-guard";
 import {
   selectVertexEndpoint,
   vertexInferenceUrl,
@@ -111,17 +117,6 @@ import {
   toolChoiceToGeminiToolConfig,
 } from "./google-messages";
 
-function maxOutputTokensForGoogleModel(modelId: string): number | undefined {
-  const lower = modelId.toLowerCase().trim();
-  if (lower.startsWith("gemini")) {
-    // Pro tops out one token below the flash/other Gemini ceiling; both are documented values.
-    return /(^|[-.])pro([-.]|$)/.test(lower) ? 65535 : 65536;
-  }
-  if (lower.startsWith("claude")) return 64000;
-  if (lower.startsWith("gpt-oss")) return 32768;
-  return undefined;
-}
-
 function clampGoogleMaxOutputTokens(
   modelId: string,
   requestedTokens?: number,
@@ -131,20 +126,6 @@ function clampGoogleMaxOutputTokens(
   // Unknown model: honour the request as-is rather than inventing a ceiling for it.
   if (modelMax === undefined) return requestedTokens;
   return Math.min(requestedTokens, modelMax);
-}
-
-// Some Google direct deployments expose current Gemini Flash generations with a `-tiered` wire suffix
-// (`gemini-3.7-flash` -> `gemini-3.7-flash-tiered`).
-const GEMINI_DIRECT_WIRE_RENAMES: Record<string, string> = {
-  "gemini-3.7-flash": "gemini-3.7-flash-tiered",
-  "gemini-3.6-flash": "gemini-3.6-flash-tiered",
-};
-
-function resolveDirectGeminiWireModelId(modelId: string, applyRenames: boolean): string {
-  if (!applyRenames) return modelId;
-  return Object.hasOwn(GEMINI_DIRECT_WIRE_RENAMES, modelId)
-    ? GEMINI_DIRECT_WIRE_RENAMES[modelId]!
-    : modelId;
 }
 
 /** Vertex API key: provider.apiKey if it looks real (not a sentinel), else GOOGLE_CLOUD_API_KEY env. */
@@ -178,19 +159,6 @@ function vertexReplaySessionId(parsed: OcxParsedRequest): string {
 // src/server/images.ts.
 const MAX_RESPONSE_BYTES = 100 * 1024 * 1024;
 const MAX_SSE_FRAME_BYTES = MAX_RESPONSE_BYTES;
-
-// Note: imagen-* models use a different API surface (prediction/image-generation
-// schema) and must NOT be treated as responseModalities-capable Gemini models.
-// Explicit allowlist only — never `/gemini/ && /image/` (resurrects media-gen IDs).
-const IMAGE_CAPABLE_MODELS = new Set([
-  "gemini-3.1-flash-image",
-  "gemini-2.0-flash-preview-image-generation",
-  "gemini-3-pro-image-preview",
-]);
-
-function isImageCapableModel(modelId: string): boolean {
-  return IMAGE_CAPABLE_MODELS.has(modelId);
-}
 
 /** Model-visible markdown link for a materialized artifact. */
 function artifactMarkdownUrl(filePath: string): string {
@@ -364,6 +332,29 @@ function invalidGoogleShapeEvent(
   };
 }
 
+/** Claimed content, so an unsupported part fails closed instead of being dropped. */
+function googleResponseParts(content: unknown): { parts?: GoogleResponsePart[]; invalid?: AdapterEvent } {
+  const invalidContent = diagnoseGoogleContent(content);
+  if (invalidContent) return { invalid: invalidGoogleShapeEvent(invalidContent) };
+  const rawParts = isGoogleRecord(content) ? content.parts : undefined;
+  if (rawParts === undefined || rawParts === null) return {};
+  const invalidParts = diagnoseGoogleParts(rawParts);
+  if (invalidParts) return { invalid: invalidGoogleShapeEvent(invalidParts) };
+  const parts = rawParts as GoogleResponsePart[];
+  const invalidFunctionCall = diagnoseGoogleFunctionCalls(parts);
+  return invalidFunctionCall ? { invalid: invalidGoogleFunctionCallEvent(invalidFunctionCall) } : { parts };
+}
+
+function samplingConfig(modelId: string, options: OcxParsedRequest["options"]): Record<string, unknown> {
+  const config: Record<string, unknown> = {};
+  const maxOutputTokens = clampGoogleMaxOutputTokens(modelId, options.maxOutputTokens);
+  if (maxOutputTokens !== undefined) config.maxOutputTokens = maxOutputTokens;
+  if (options.temperature !== undefined) config.temperature = options.temperature;
+  if (options.topP !== undefined) config.topP = options.topP;
+  if (options.stopSequences) config.stopSequences = options.stopSequences;
+  return config;
+}
+
 /** Build Gemini transport and response parsing for AI Studio, Vertex, Cloud Code Assist or Go. */
 export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapter {
   const toolSchemaPolicy = provider.googleToolSchemaPolicy ?? "compatible";
@@ -495,8 +486,9 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
       const isCloudCodeAssist = provider.googleMode === "cloud-code-assist";
       const stripRejectedClaudeSdkParagraph = isCloudCodeAssist
         && rejectsClaudeSdkParagraph(parsed.modelId, routedModelId);
+      const source = googleRequestSource(parsed);
       const { systemInstruction, contents, replayedCallIds } = messagesToGeminiFormat(
-        parsed,
+        source.history,
         identityModelId,
         stripRejectedClaudeSdkParagraph,
         isCloudCodeAssist,
@@ -505,22 +497,18 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
       );
       lastInjectedCallIds = [...replayedCallIds];
       lastReasoningReplayScope = parsed._reasoningReplayScope;
-      const tools = toolsToGeminiFormat(parsed);
+      const tools = toolsToGeminiFormat(source.catalog);
 
       const body: Record<string, unknown> = { contents };
-      if (systemInstruction) body.systemInstruction = systemInstruction;
+      const instructions = source.instructions ?? systemInstruction;
+      if (instructions) body.systemInstruction = instructions;
       if (tools) body.tools = tools;
       // Only meaningful with declarations on the wire: mode ANY with an empty
       // catalog is a guaranteed upstream 400.
       const toolConfig = tools ? toolChoiceToGeminiToolConfig(parsed) : undefined;
       if (toolConfig) body.toolConfig = toolConfig;
 
-      const generationConfig: Record<string, unknown> = {};
-      const clampedMaxOutputTokens = clampGoogleMaxOutputTokens(identityModelId, parsed.options.maxOutputTokens);
-      if (clampedMaxOutputTokens !== undefined) generationConfig.maxOutputTokens = clampedMaxOutputTokens;
-      if (parsed.options.temperature !== undefined) generationConfig.temperature = parsed.options.temperature;
-      if (parsed.options.topP !== undefined) generationConfig.topP = parsed.options.topP;
-      if (parsed.options.stopSequences) generationConfig.stopSequences = parsed.options.stopSequences;
+      const generationConfig = samplingConfig(identityModelId, parsed.options);
       // Effort → thinkingLevel follows the configured ladder: any model advertising reasoning efforts
       // (registry preset or user config) sends the mapped level, so a picker-selected effort actually
       // reaches the wire (gemini-3.1-pro-preview ships a ladder).
@@ -749,7 +737,8 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
       return { url, method: "POST", headers, ...googleRequestBody(compiled.body, parsed.options.reasoning) };
     },
 
-    async *parseStream(response: Response, budget: TranslatorBudget): AsyncGenerator<AdapterEvent> {
+    async *parseStream(response: Response, budget: TranslatorBudget, _tier?: unknown, context?: AdapterStreamContext): AsyncGenerator<AdapterEvent> {
+      const frames = new PersistentFrameGuard(context?.providerPersistent !== undefined);
       if (!response.body) {
         yield { type: "error", message: "No response body" };
         return;
@@ -758,7 +747,7 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
       // — no Content-Length pre-check is needed here.
 
       const reader = response.body.getReader();
-      const decoder = new TextDecoder();
+      const decoder = new TextDecoder("utf-8", { fatal: frames.managed });
       let buffer = "";
       let bufferBytes = 0;
       const appendDecoded = (fragment: string): void => {
@@ -780,7 +769,6 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
       let toolCallsStarted = 0;
       let sawVisibleOutput = false;
       let lastFinishReason: string | undefined;
-      let sawAnyFrame = false;
       let sawTerminalSignal = false;
       let pendingStreamThoughtSig: string | undefined;
 
@@ -793,20 +781,21 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
         }
         let emittedContentEvent = false;
 
-        let parsed: unknown;
+        let chunk: unknown;
         try {
-          parsed = JSON.parse(payload);
+          chunk = JSON.parse(payload);
         } catch {
           yield { type: "error", message: "malformed upstream SSE data frame" };
           return "terminate";
         }
         // `JSON.parse("null")` returns null rather than throwing, so the catch above cannot cover it and
         // the `chunk.error` read below crashed the stream (see openai-chat.ts).
-        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-          return "continue";
+        const malformed = frames.issue(chunk, pendingUsage);
+        if (malformed) {
+          yield malformed;
+          return "terminate";
         }
-        const chunk = parsed as Record<string, unknown>;
-        sawAnyFrame = true;
+        if (!isGoogleRecord(chunk)) return "continue";
 
         // Inline provider error inside a 200 stream → terminal error (see openai-chat.ts).
         if (chunk.error) {
@@ -844,7 +833,7 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
         // one rung in: a `{"candidates":null}` frame arriving between a content delta and the finish
         // chunk killed a turn whose answer had already fully arrived.
         const feedback = root.promptFeedback;
-        if ((rawCandidates === undefined || rawCandidates === null || (Array.isArray(rawCandidates) && rawCandidates.length === 0))
+        if ((frames.managed || rawCandidates === undefined || rawCandidates === null || (Array.isArray(rawCandidates) && rawCandidates.length === 0))
           && isGoogleRecord(feedback) && typeof feedback.blockReason === "string" && feedback.blockReason) {
           yield googlePromptBlockedEvent(googleModeLabel(provider.googleMode), feedback.blockReason, pendingUsage);
           return "terminate";
@@ -858,47 +847,27 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
           return "terminate";
         }
         if (rawCandidates.length === 0) return "continue";
-        const rawCandidate = rawCandidates[0];
-        if (!isGoogleRecord(rawCandidate)) {
+        const candidate: unknown = rawCandidates[0];
+        if (!isGoogleRecord(candidate)) {
           // Unlike a root `data: null` keepalive, this is a claimed response candidate.
           yield invalidGoogleShapeEvent({
             reason: "candidate_not_object",
-            valueType: googleStructuralValueType(rawCandidate),
+            valueType: googleStructuralValueType(candidate),
           });
           return "terminate";
         }
-        const candidate = rawCandidate as {
-          content?: unknown;
-          finishReason?: string;
-        };
 
-        if (typeof candidate.finishReason === "string" && candidate.finishReason) {
+        if (frames.managed) {
+          lastFinishReason = googlePersistentFinish(lastFinishReason, candidate.finishReason, candidate.content);
+        } else if (typeof candidate.finishReason === "string" && candidate.finishReason) {
           lastFinishReason = candidate.finishReason;
           sawTerminalSignal = true;
         }
 
-        // One rung below the candidate guard above, same rule: this is claimed content, not padding, so
-        // it fails closed rather than being iterated or silently dropped.
-        const rawContent: unknown = candidate.content;
-        const invalidContent = diagnoseGoogleContent(rawContent);
-        if (invalidContent) {
-          yield invalidGoogleShapeEvent(invalidContent);
+        const { parts, invalid } = googleResponseParts(candidate.content);
+        if (invalid) {
+          yield invalid;
           return "terminate";
-        }
-        const rawParts: unknown = isGoogleRecord(rawContent) ? rawContent.parts : undefined;
-        let parts: GoogleResponsePart[] | undefined;
-        if (rawParts !== undefined && rawParts !== null) {
-          const invalidParts = diagnoseGoogleParts(rawParts);
-          if (invalidParts) {
-            yield invalidGoogleShapeEvent(invalidParts);
-            return "terminate";
-          }
-          parts = rawParts as GoogleResponsePart[];
-          const invalidFunctionCall = diagnoseGoogleFunctionCalls(parts);
-          if (invalidFunctionCall) {
-            yield invalidGoogleFunctionCallEvent(invalidFunctionCall);
-            return "terminate";
-          }
         }
         // Record Gemini thought signatures for the next stateless tool-result turn. Vertex and
         // Antigravity use separate model namespaces so opaque provider state cannot cross routes.
@@ -914,6 +883,10 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
             parts as unknown[],
             pendingStreamThoughtSig,
           );
+        }
+        if (frames.managed && parts?.some(isUnknownGooglePart)) {
+          yield persistentProtocolError("Unsupported Gemini content", pendingUsage);
+          return "terminate";
         }
         if (parts) {
           for (const part of parts) {
@@ -993,6 +966,7 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
           let sawLiveness = false;
           let sawContentEvent = false;
           for (const line of lines) {
+            frames.skip(line);
             if (line.startsWith("data:")) {
               const result = yield* handleDataLine(line);
               if (result === "terminate") return;
@@ -1015,24 +989,10 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
             return;
           } else if ((yield* handleDataLine(residual)) === "terminate") return;
         }
-        // Fail-closed on every Google mode: a turn cut off mid tool call (MAX_TOKENS /
-        // MALFORMED_FUNCTION_CALL), or one whose output Google dropped before anything visible
-        // arrived (UNEXPECTED_TOOL_CALL / MALFORMED_RESPONSE), surfaces an error instead of a
-        // silently incomplete done. Mirrors kiro-truncation.
-        if (isGoogleTruncatedTurn(lastFinishReason, toolCallsStarted, sawVisibleOutput)) {
-          yield vertexTruncationErrorEvent(lastFinishReason, toolCallsStarted, pendingUsage, googleModeLabel(provider.googleMode));
-          return;
-        }
-        if (!sawAnyFrame || !sawTerminalSignal) {
-          yield { type: "error", message: "upstream stream ended without a terminal signal — possible truncation" };
-          return;
-        }
-        const stopReason = googleStopReason(lastFinishReason);
-        yield {
-          type: "done",
-          usage: pendingUsage,
-          ...(stopReason ? { stopReason } : {}),
-        };
+        yield frames.end(frames.managed ? googlePersistentStop(lastFinishReason, pendingUsage) : googleStreamEnd({
+          finishReason: lastFinishReason, toolCallsStarted, sawVisibleOutput, sawTerminalSignal,
+          usage: pendingUsage, label: googleModeLabel(provider.googleMode),
+        }), lastFinishReason !== undefined, pendingUsage);
       } catch (error) {
         if (!isTranslatorBudgetExceededError(error)) throw error;
         try { await reader.cancel(error); } catch { /* already closed */ }
@@ -1172,16 +1132,9 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
       let toolCallsStarted = 0;
       let sawVisibleOutput = false;
       const imageBudget = createImageBudget();
-      const rawContent: unknown = candidate.content;
-      const invalidContent = diagnoseGoogleContent(rawContent);
-      if (invalidContent) return finish([invalidGoogleShapeEvent(invalidContent)]);
-      const rawParts: unknown = isGoogleRecord(rawContent) ? rawContent.parts : undefined;
-      if (rawParts !== undefined && rawParts !== null) {
-        const invalidParts = diagnoseGoogleParts(rawParts);
-        if (invalidParts) return finish([invalidGoogleShapeEvent(invalidParts)]);
-        const parts = rawParts as GoogleResponsePart[];
-        const invalidFunctionCall = diagnoseGoogleFunctionCalls(parts);
-        if (invalidFunctionCall) return finish([invalidGoogleFunctionCallEvent(invalidFunctionCall)]);
+      const { parts, invalid } = googleResponseParts(candidate.content);
+      if (invalid) return finish([invalid]);
+      if (parts) {
         // Non-streaming Google-family response: observe thought signatures for the next turn,
         // using the same transport-scoped namespace as the streaming path.
         const replayModel = provider.googleMode === "cloud-code-assist" ? antigravityModel : vertexReplayModel;

@@ -18,7 +18,7 @@ import { isProviderApiKeyPaused, ProviderApiKeyPausedError } from "../../provide
 import { providerConsumesCallerAuthorization } from "../../providers/caller-authorization";
 import { selectProactiveApiKeyTransport } from "../../providers/key-failover";
 import { refreshKiroAccountModelsDetached } from "../../providers/kiro-model-catalog";
-import { stampOAuthAccountLabel } from "../../providers/label";
+import { stampOAuthAccountLabel, usesApiKeyAccount } from "../../providers/label";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import { hasPassiveAccountQuota } from "../../providers/quota";
 import { resolveProviderTransport } from "../../providers/xai-transport";
@@ -39,6 +39,7 @@ import { createSelectionAdapterResolver, createTransportAttemptAccounting, type 
 import { CopilotAutoAdapterHandoff, mapInitialOAuthError, resolveDefaultOAuthTokenSnapshot, resolveTransportFailoverLimits, type DispatchBinding, type TransportMutableState } from "./transport-copilot-negotiation";
 import { createOAuthDispatchController } from "./transport-oauth-dispatch";
 import { acquireKiroAccountLease, createTransportOAuthSelection } from "./transport-oauth-selection";
+import { persistentLoginAccount } from "./provider-persistent-authority";
 
 export { CopilotAutoAdapterHandoff } from "./transport-copilot-negotiation";
 
@@ -98,7 +99,8 @@ async function resolveGenericInitialOAuth(args: {
   const refusalAwareId = route.providerName === "kiro" && state.oauthSelection?.accountId
     ? refusalAwareInitialKiroAccount(config, state.oauthSelection.accountId, Date.now(), route.modelId) : null;
   const affinityAccountId = genericSessionAccount(config, route.providerName, genericSessionKey, route.modelId);
-  const proposedAccountId = affinityAccountId
+  const turnAccountId = anthropicInstance ? undefined : persistentLoginAccount(route.providerName, options.providerPersistent?.turn.dispatch);
+  const proposedAccountId = turnAccountId ?? affinityAccountId
     ?? preferredGenericSessionAccount(config, route.providerName, genericSessionKey, route.modelId)
     ?? refusalAwareId
     ?? (isGenericFailoverProvider(route.providerName, route.provider) ? preferredInitialAccount(config, route.providerName, Date.now(), route.modelId) : null);
@@ -316,7 +318,8 @@ function applyProactiveApiKeyTransport(
   const affinityLane = affinityLaneFromRequest(req, logCtx, config, options.admission, options.replayPrincipal);
   if (affinityLane) logCtx.affinityLane = affinityLane;
   try {
-    const proactiveKeyProvider = selectProactiveApiKeyTransport(config, route.providerName, route.provider, parsed.options.promptCacheKey, Date.now(), {
+    // A cached lane may prefer an older key. A managed turn never rotates the pool.
+    const proactiveKeyProvider = options.providerPersistent ? null : selectProactiveApiKeyTransport(config, route.providerName, route.provider, parsed.options.promptCacheKey, Date.now(), {
       lane: affinityLane, model: route.modelId, log: logCtx, continuation: parsed.context.messages.at(-1)?.role === "toolResult",
     });
     if (proactiveKeyProvider) route.provider = proactiveKeyProvider;
@@ -368,6 +371,12 @@ export async function prepareResponsesTransport(
     poolId: logCtx.spendPoolId ?? route.providerName,
     identityId: state.copilotCandidate ? state.copilotCandidate.accountLogLabel : logCtx.accountLogLabel,
   }));
+  else if (options.providerPersistent && (anthropicInstance || usesApiKeyAccount(route.provider))) bindResponsesSpendTarget(logCtx, () => ({
+    poolId: logCtx.spendPoolId ?? route.providerName,
+    identityId: anthropicInstance
+      ? state.servingOAuthSnapshot && oauthAccountLogLabel(state.servingOAuthSnapshot.accountId, state.servingOAuthSnapshot.provider)
+      : apiKeyAccountLogLabel(route.providerName, route.provider._apiKeyAttempt),
+  }));
   bindResponsesHostedAdvisorSpendTarget(logCtx, (provider = route.provider) => {
     const apiKey = provider.adapter === "anthropic" ? anthropicApiKeyForRequest(provider) : undefined;
     return {
@@ -398,7 +407,7 @@ export async function prepareResponsesTransport(
   const { oauthDispatch, pinAnthropicImageRecovery } = createOAuthDispatchController({
     config, logCtx, options, req, requestState, state, requestBindings, hostedAdvisorDispatches, anthropicInstance,
     anthropicQuota: selection.anthropicQuota, authorizedAnthropicTarget: selection.authorizedAnthropicTarget,
-    requireAnthropicAdmission: selection.requireAnthropicAdmission, selectionIsCurrent: selection.selectionIsCurrent,
+    requireAnthropicAdmission: selection.requireAnthropicAdmission, selectionIsCurrent: selection.selectionIsCurrent, anthropicRouting: selection.anthropicRouting,
     commitKeyAttemptSend: accounting.commitKeyAttemptSend, refreshDispatchAdapter: selection.refreshDispatchAdapter,
     copilotRefusalResponse: selection.copilotRefusalResponse,
   });

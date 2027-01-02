@@ -115,6 +115,8 @@ export const PROVIDER_CONFIG_FIELD_SCHEMA = {
   refreshPolicy: { renameRole: "none", rbacRole: "editor" },
   reasoningEfforts: { renameRole: "none", rbacRole: "editor" },
   modelReasoningEfforts: { renameRole: "record", rbacRole: "editor" },
+  // Spending on extra inference is the operator's decision. A provider editor cannot grant it, and a renamed model needs its own grant.
+  modelPersistent: { renameRole: "none", rbacRole: "redacted" },
   modelSuppressSyntheticMax: { renameRole: "record", rbacRole: "editor" },
   modelDefaultReasoningEfforts: { renameRole: "record", rbacRole: "editor" },
   pinnedReasoningEffort: { renameRole: "none", rbacRole: "editor" },

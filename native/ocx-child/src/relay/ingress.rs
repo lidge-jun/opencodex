@@ -1,7 +1,8 @@
+use super::upstream::{DataRoute, open_authenticated_upstream_with};
 use super::{
     CONTROL_DEADLINE, CONTROL_TIMEOUT, DeadlineStream, EARLY_ANSWER_TIMEOUT,
-    HEADER_AND_SSE_TIMEOUT, SharedServerState, UpstreamError, capabilities,
-    open_authenticated_upstream, token_request_head,
+    HEADER_AND_SSE_TIMEOUT, RequestLimits, SharedServerState, UpstreamError, capabilities,
+    open_authenticated_upstream, persistent, response_cancel, token_request_head,
 };
 use crate::OCX_PROTOCOL_COMPAT_VERSION;
 use crate::build_identity::RELAY_FEATURES;
@@ -373,6 +374,16 @@ pub(crate) fn write_required_refusal(writer: &mut TcpStream) -> std::io::Result<
     )
 }
 
+fn write_credentials_unavailable(client_writer: &mut TcpStream) -> std::io::Result<()> {
+    write_json_response(
+        client_writer,
+        503,
+        "Service Unavailable",
+        &[],
+        br#"{"error":"link_credential_unavailable"}"#,
+    )
+}
+
 fn relay_data_request(
     client_reader: &mut BufReader<DeadlineStream>,
     client_writer: &mut TcpStream,
@@ -433,26 +444,22 @@ fn relay_data_request(
     };
 
     let StateReadOutcome::Valid(st) = read_child_state(&shared.paths.state_file) else {
-        return write_json_response(
-            client_writer,
-            503,
-            "Service Unavailable",
-            &[],
-            br#"{"error":"link_credential_unavailable"}"#,
-        );
+        return write_credentials_unavailable(client_writer);
     };
     let Ok(creds) = shared.load_live_creds() else {
-        return write_json_response(
-            client_writer,
-            503,
-            "Service Unavailable",
-            &[],
-            br#"{"error":"link_credential_unavailable"}"#,
-        );
+        return write_credentials_unavailable(client_writer);
     };
 
     let req_id = random_hex(16).unwrap_or_else(|_| "00000000000000000000000000000000".to_owned());
-    let mut upstream = match open_authenticated_upstream(st.tunnel_port, &creds, false) {
+    let watch = response_cancel::watches(req, &req_body);
+    let route = match req.path.as_str() {
+        "/v1/responses" | persistent::COMPACT => DataRoute::Responses { watch },
+        "/v1/catalog" => DataRoute::Catalog,
+        _ => DataRoute::Other,
+    };
+    let limits = RequestLimits::default();
+    let opened = open_authenticated_upstream_with(st.tunnel_port, &creds, false, limits, route);
+    let mut upstream = match opened {
         Ok(u) => u,
         Err(UpstreamError::RelayAuthFailed(_) | UpstreamError::UnsupportedRequired) => {
             return write_json_response(
@@ -490,21 +497,19 @@ fn relay_data_request(
         *g = Some(gen_val.clone());
     }
 
-    let _ = upstream
-        .writer
-        .set_read_timeout(Some(HEADER_AND_SSE_TIMEOUT));
-    let _ = upstream
-        .writer
-        .set_write_timeout(Some(HEADER_AND_SSE_TIMEOUT));
-
-    if std::str::from_utf8(creds.raw_token.as_slice()).is_err() {
+    if !upstream.persistent && persistent::reject_http(req, &req_body) {
         return write_json_response(
             client_writer,
-            503,
-            "Service Unavailable",
-            &[],
-            br#"{"error":"link_credential_unavailable"}"#,
+            400,
+            "Bad Request",
+            &[("x-should-retry", "false"), (REQUEST_ID_HEADER, &req_id)],
+            br#"{"error":{"type":"invalid_request_error","code":"provider_persistent_stopped","message":"This Link Home did not confirm OpenCodex Persistent support. Update Home and sync the catalog."}}"#,
         );
+    }
+    let _cancel = response_cancel::prepare(watch, client_writer, &upstream.writer)?;
+
+    if std::str::from_utf8(creds.raw_token.as_slice()).is_err() {
+        return write_credentials_unavailable(client_writer);
     }
 
     let before = format!(

@@ -1,3 +1,4 @@
+import { bindManagedTurn, closeUndelivered, restoreProviderHistory } from "./provider-persistent";
 import { markProxyError, rememberProxyErrorMessage } from "../../lib/client-error-body";
 import { supportsNativeResponsesCompactionTrigger } from "../../providers/openai-tiers";
 import type { OcxConfig } from "../../types";
@@ -56,6 +57,9 @@ export async function handleResponsesInner(
   try {
     const requestState = await prepareResponsesRequest(requestContext, admissionState, requestDispatchers);
     if (requestState instanceof Response) return requestState;
+    const persistent = options.providerPersistent;
+    const persistentRefusal = bindManagedTurn(requestContext, requestState.route, requestState.parsed);
+    if (persistentRefusal) return persistentRefusal;
     // #8997: refuse a Command Code decision model before transport preparation (OAuth credential
     // resolution or refresh), sidecar auth or sidecar work. Nothing is sent, so the candidate is not
     // reported as a compaction-recovery source route either.
@@ -66,6 +70,8 @@ export async function handleResponsesInner(
     const compactReplayInputBefore = routedCompactReplayGuard ? compactReplayInputSnapshot(requestState.parsed) : undefined;
     const transportState = await prepareResponsesTransport(requestContext, admissionState, requestState);
     if (transportState instanceof Response) return markProxyError(transportState);
+    const historyRefusal = restoreProviderHistory(requestContext, requestState.parsed, requestState.route);
+    if (historyRefusal) return historyRefusal;
     if (routedCompactReplayGuard && routedCompactLacksReadableHistory({
       parsed: requestState.parsed, provider: transportState.initialAdapterProvider,
       adapterName: transportState.adapter.name, beforeInput: compactReplayInputBefore,
@@ -110,7 +116,7 @@ export async function handleResponsesInner(
       }
     }
     options.onCompactionRecoveryRoute?.(requestState.route);
-    if (requestState.parsed._compactionRequest && options.compactionRecoveryKind !== "compaction-v1"
+    if (!persistent && requestState.parsed._compactionRequest && options.compactionRecoveryKind !== "compaction-v1"
       && (requestState.parsed._portableCompaction || !supportsNativeResponsesCompactionTrigger(requestState.route.provider))) {
       retention = prepareCompactionRetention(requestState.parsed, config,
         requestState.route.staticPolicy.model.contextWindow ?? requestState.route.staticPolicy.model.maxInputTokens,
@@ -141,15 +147,18 @@ export async function handleResponsesInner(
         const unclaimedHop = sendBudgetState.pendingHopPermit;
         releasePendingSend = () => { if (sendBudgetState.pendingHopPermit === unclaimedHop) { unclaimedHop?.release(); sendBudgetState.pendingHopPermit = undefined; } };
       }
-      const sidecarPlans = await executeResponsesSidecars(
-        requestContext,
-        requestState,
-        transportState,
-        sidecarState,
-        responseEffects,
-        sendBudgetState,
-      );
-      if (sidecarPlans instanceof Response) return sidecarPlans;
+      // Only the client can run tools in a managed turn. A sidecar can spend on another model.
+      if (!persistent) {
+        const sidecarPlans = await executeResponsesSidecars(
+          requestContext,
+          requestState,
+          transportState,
+          sidecarState,
+          responseEffects,
+          sendBudgetState,
+        );
+        if (sidecarPlans instanceof Response) return sidecarPlans;
+      }
       const completionPolicy = createResponsesCompletionPolicy(requestContext, sidecarState);
       if (transportState.adapter.runTurn) return await executeResponsesRunTurn(
         requestContext,
@@ -169,7 +178,7 @@ export async function handleResponsesInner(
         responseEffects,
         sendBudgetState,
       );
-      if (adapterExchange instanceof Response) return adapterExchange;
+      if (adapterExchange instanceof Response) return persistent ? persistent.failure(requestContext, adapterExchange) : adapterExchange;
       const continuationState = createAdapterContinuations(
         requestContext,
         requestState,
@@ -207,5 +216,6 @@ export async function handleResponsesInner(
       releaseUpstreamHostAdmission(admissionState.pendingHostAdmissionLease);
       releaseCodexAuthContextProbeLease(admissionState.authCtx);
     }
+    closeUndelivered(options);
   }
 }

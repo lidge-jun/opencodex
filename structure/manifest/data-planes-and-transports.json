@@ -119,6 +119,20 @@
     ]
   },
   {
+    "path": "transports/persistent-protocols.md",
+    "tier": 3,
+    "title": "Protocols of proxy-managed Persistent turns",
+    "scope": "Per-protocol request checks, reply rules, account binding and exclusions of opt-in proxy-managed Codex turns.",
+    "documents": [
+      "src/adapters/",
+      "src/adapters/openai-chat/",
+      "src/adapters/openai-responses/",
+      "src/config/",
+      "src/providers/",
+      "src/server/responses/"
+    ]
+  },
+  {
     "path": "transports/max-output-completion.md",
     "tier": 3,
     "title": "Opt-in Responses Text Completion",

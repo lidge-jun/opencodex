@@ -56,7 +56,7 @@ const TTL_MS = 60 * 60 * 1000;
 const MAX_REPLAY_AGE_MS = 6 * 60 * 60 * 1000;
 const OPAQUE_BLOB_REJECTION_TTL_MS = 5 * 60 * 1000;
 export const MAX_OPAQUE_BLOB_REJECTION_FINGERPRINTS = 256;
-const replayIdentityKey = randomBytes(32);
+export const replayIdentityKey = randomBytes(32);
 const CREDENTIAL_HEADER_NAMES = new Set([
   "authorization",
   "api-key",
@@ -131,7 +131,7 @@ function nonEmpty(value: unknown): value is string {
 
 type ReasoningReplayIdentityTuple = readonly [string, string, string, string, string];
 
-function tupleForIdentity(
+export function tupleForIdentity(
   identity: Readonly<OcxReasoningReplayIdentity> | undefined,
 ): ReasoningReplayIdentityTuple | undefined {
   if (
@@ -150,7 +150,7 @@ function tupleForIdentity(
   ];
 }
 
-function tupleForServingIdentity(
+export function tupleForServingIdentity(
   identity: Readonly<OcxReasoningReplayIdentity> | undefined,
 ): ReasoningReplayIdentityTuple | undefined {
   if (
@@ -434,7 +434,7 @@ export function rememberReasoningReplayOpaqueBlobRejection(
   }
 }
 
-function processLocalIdentity(domain: string, material: string): string {
+export function processLocalIdentity(domain: string, material: string): string {
   return createHmac("sha256", replayIdentityKey)
     .update(domain)
     .update("\0")

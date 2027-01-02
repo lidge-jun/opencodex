@@ -469,6 +469,11 @@ impl AcpFallbackRouter {
             Ok(p) => p,
             Err(err) => return FallbackDecision::Declined(FallbackDeclineReason::Ineligible(err)),
         };
+        if parsed.requires_persistent_home(req) {
+            return FallbackDecision::Declined(FallbackDeclineReason::Ineligible(
+                EligibilityError::UnsupportedOption,
+            ));
+        }
         let Some(rt) = shared_runtime() else {
             return FallbackDecision::Declined(FallbackDeclineReason::RuntimeUnavailable);
         };

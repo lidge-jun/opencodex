@@ -1,3 +1,4 @@
+import { dropProviderSetting, dropUnusableOptIns } from "./provider-opt-in-load";
 import { isSubagentModelEntry, rawSubagentModelForce } from "./subagent-models";
 import { chmodSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -20,7 +21,6 @@ import { vibeAcpProviderFieldIssues, vibeAcpUnattendedTargetIssues } from "./sch
 import { codexAppServerProviderFieldIssues, codexAppServerUnattendedTargetIssues } from "./schema/codex-app-server-references";
 import {
   modelPinnedEffortsConfigError,
-  isCanonicalCodexLoginConfig,
   pinnedReasoningEffortConfigError,
   autoReviewOverrideConfigError,
   autoReviewModelOverridesConfigError,
@@ -42,7 +42,7 @@ import { redactSecretString } from "../lib/redact";
 import { isValidProviderName } from "./provider-name";
 import { MODEL_ALIAS_PATTERN } from "../providers/default-aliases";
 import { aliasTemplateError } from "../providers/alias-template";
-import { isConcreteCodexDaybreakModelId, MODEL_DISCOVERY_MAX_MODELS } from "../providers/model-discovery-limits";
+import { MODEL_DISCOVERY_MAX_MODELS } from "../providers/model-discovery-limits";
 import { getProviderRegistryEntry, providerMatchesRegistryTransport, registryModelServiceTierCapabilityApplies } from "../providers/registry";
 import { providerFastSwitchOff } from "../providers/fast-opt-in";
 import { isCodexReasoningEffort } from "../reasoning-effort";
@@ -126,15 +126,7 @@ export function sanitizeModelPinsForLoad(parsed: unknown, warn: (message: string
     for (const [name, value] of Object.entries(root.providers)) {
       if (!value || typeof value !== "object" || Array.isArray(value)) continue;
       const provider = value as Record<string, unknown>;
-      if (Object.hasOwn(provider, "codexDaybreakModel")) {
-        if (!isCanonicalCodexLoginConfig(name, provider)) {
-          delete provider.codexDaybreakModel;
-          warn("Ignoring codexDaybreakModel outside the canonical Codex login provider in config.json");
-        } else if (!isConcreteCodexDaybreakModelId(provider.codexDaybreakModel)) {
-          delete provider.codexDaybreakModel;
-          warn("Invalid codexDaybreakModel in config.json. Daybreak will use Automatic until a valid model ID is set.");
-        }
-      }
+      dropUnusableOptIns(name, provider, warn);
       if (pinnedReasoningEffortConfigError(provider.pinnedReasoningEffort)) {
         delete provider.pinnedReasoningEffort;
         degraded = true;
@@ -302,12 +294,13 @@ export function sanitizeAgyAcpForLoad(
       const provider = rawConfigRecord(providers?.[name]);
       if (!provider) continue;
       const value = provider[field];
+      let repair = "Ignoring this provider setting on load.";
       if (field === "models" && Array.isArray(value) && typeof entry === "number") value.splice(entry, 1);
       else if (field === "modelAliases" && typeof entry === "string") {
         const aliases = rawConfigRecord(value);
         if (aliases) delete aliases[entry];
-      } else delete provider[field];
-      report(issue, "Ignoring this provider setting on load.");
+      } else repair = dropProviderSetting(provider, field);
+      report(issue, repair);
     }
   }
 }

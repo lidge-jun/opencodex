@@ -109,6 +109,10 @@ describe("usage ledger field-by-byte report", () => {
         outputTokens: 5,
         [secrets[6]!]: secrets[3],
       },
+      persistentVerification: {
+        state: "reviewed", completed: 0, total: 0, calls: 6, reviews: 2, continuations: 1,
+        [secrets[6]!]: secrets[3],
+      },
       [secrets[5]!]: secrets[2],
     });
     const malformed = `{"broken":"${secrets[0]}","email":"${secrets[2]}","path":"${secrets[3]}"`;
@@ -121,6 +125,11 @@ describe("usage ledger field-by-byte report", () => {
     }
     expect(report.fields.some(item => item.field === "<unknown>")).toBe(true);
     expect(report.nestedFields.some(item => item.field === "usage.<unknown>")).toBe(true);
+    expect(report.fields.map(item => item.field)).toContain("persistentVerification");
+    const fields = report.nestedFields.map(item => item.field);
+    for (const key of ["state", "completed", "total", "calls", "reviews", "continuations", "<unknown>"]) {
+      expect(fields).toContain("persistentVerification." + key);
+    }
 
     const cliText = Bun.spawnSync([process.execPath, repoPath("src/cli/index.ts"), "storage", "ledger", "fields"], {
       env: { ...process.env, OPENCODEX_HOME: home, HOME: home },

@@ -1,5 +1,10 @@
 # Anthropic per-message effort
 
+[Proxy-managed Persistent](../catalog-effort-clamp.md#proxy-managed-persistent-turns) keeps
+the granted effort for the whole turn. Adaptive models send it as the top-level effort. Older ones send a
+`thinking.budget_tokens` value, which is smaller for a review because its output limit is lower. A provider
+with per-message effort enabled cannot project or serve that mode.
+
 An experimental, default-off provider option keeps Anthropic's prompt cache across a mid-conversation
 reasoning effort change (#6895). Anthropic invalidates every cached message block when a request
 changes the top-level `output_config.effort`; its per-message effort beta

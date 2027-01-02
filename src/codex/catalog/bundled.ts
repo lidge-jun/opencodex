@@ -7,16 +7,12 @@ import { activeCodexModelsCachePath, CODEX_CONFIG_PATH, CODEX_MODELS_CACHE_PATH,
 import { clearModelCache, DEFAULT_MODEL_CACHE_TTL_MS, getFreshCached, getStaleCached, isModelsFetchCoolingDown, markModelsFetchFailure, setCached } from "../model-cache";
 import { buildModelsRequest, resolveModelsAuthToken } from "../../oauth";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
-import { modelInList } from "../../types";
 import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, modelRecordValue, sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
 import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider } from "../../generated/model-metadata";
 import { enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
 import { getProviderRegistryEntry } from "../../providers/registry";
 import { applyProviderContextCap, providerContextCap } from "../../providers/context-cap";
 import { routedSlug, slugEquals, slugsEquivalent } from "../../providers/slug-codec";
-import { CODEX_GPT5_IDENTITY_LINE } from "../../adapters/identity";
-import { filterCursorConfiguredModelsByLiveDiscovery } from "../../adapters/cursor/discovery";
-import { fetchCursorUsableModels } from "../../adapters/cursor/live-models";
 import { isCanonicalOpenAiForwardProvider, OPENAI_API_PROVIDER_ID, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
 import {
   COMBO_NAMESPACE,
@@ -25,7 +21,6 @@ import {
   listComboIds,
   targetKey,
 } from "../../combos";
-import type { NormalizedComboConfig } from "../../combos/types";
 import { providerDestinationResolvedError } from "../../lib/destination-policy";
 import { redactSecretString } from "../../lib/redact";
 import { isPassiveRead } from "../../lib/passive-read";
@@ -612,7 +607,8 @@ export function bundledCatalogObservationSnapshot(): BundledCatalogObservation {
 
 export type CatalogGatherProcessLocalObservation =
   | Readonly<{ state: "unused" }>
-  | Readonly<{ state: "used"; epoch: number; valueIdentity: string }>;
+  | Readonly<{ state: "used"; epoch: number; valueIdentity: string }>
+  | Readonly<{ state: "lent"; command: string; version: string | null }>;
 
 export type CodexRuntimeForCatalogGather =
   | Readonly<{
@@ -638,7 +634,7 @@ export type CatalogSourceForGather =
       catalog: ReadonlyRawCatalog;
       runtimeSupport:
         | Readonly<{ kind: "available"; catalog: ReadonlyRawCatalog; version: string | null }>
-        | Readonly<{ kind: "unavailable" }>;
+        | Readonly<{ kind: "unavailable"; version: string | null }>;
       processLocal: Readonly<{
         runtime: CatalogGatherProcessLocalObservation;
         bundledCatalog: CatalogGatherProcessLocalObservation;
@@ -724,7 +720,7 @@ export function resolveCatalogSourceForGather(
 ): CatalogSourceForGather {
   const bundledMemo = bundledCatalogCache;
   let runtimeSupport: Extract<CatalogSourceForGather, { kind: "available" }>["runtimeSupport"] =
-    Object.freeze({ kind: "unavailable" });
+    Object.freeze({ kind: "unavailable", version: null });
   let processLocal: Readonly<{
     runtime: CatalogGatherProcessLocalObservation;
     bundledCatalog: CatalogGatherProcessLocalObservation;
@@ -732,15 +728,16 @@ export function resolveCatalogSourceForGather(
     runtime: UNUSED_PROCESS_LOCAL,
     bundledCatalog: UNUSED_PROCESS_LOCAL,
   };
-  if (bundledMemo?.value && bundledMemo.expiresAt > Date.now()) {
+  if (bundledMemo?.value) {
     const runtime = peekCodexRuntimeForCatalogGather(evidenceSession);
     if (runtime.kind === "available" && bundledMemo.key === bundledRuntimeKey(runtime.runtime)) {
+      const fresh = bundledMemo.expiresAt > Date.now();
       runtimeSupport = Object.freeze({
-        kind: "available" as const,
-        catalog: bundledMemo.value,
+        ...(fresh ? { kind: "available" as const, catalog: bundledMemo.value } : { kind: "unavailable" as const }),
         version: bundledMemo.version,
       });
-      processLocal = {
+      // An expired memo lends only its version. Refreshing it meanwhile must not void this gather.
+      if (fresh) processLocal = {
         runtime: runtime.processLocal,
         bundledCatalog: {
           state: "used" as const,
@@ -748,7 +745,11 @@ export function resolveCatalogSourceForGather(
           valueIdentity: bundledMemo.valueIdentity,
         },
       };
-      if (pathKind === "default") {
+      else if (runtime.origin === "process-cache") {
+        const { command, version = null } = runtime.runtime;
+        processLocal = { runtime: { state: "lent", command, version }, bundledCatalog: UNUSED_PROCESS_LOCAL };
+      }
+      if (fresh && pathKind === "default") {
         return cloneAndDeepFreeze({
           kind: "available" as const,
           source: "bundled-catalog-template" as const,

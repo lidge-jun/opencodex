@@ -290,6 +290,30 @@ test("used process-local authority drift rejects before every catalog target wri
   invalidateBundledCatalogCache();
   expect(await commitCodexCatalogCandidate(gathered, 1_000)).toEqual({ kind: "stale", reason: "process-local" });
   expect(existsSync(join(codexHome, "models_cache.json"))).toBe(false);
+
+  // An expired bundled catalog can still lend its version for the Persistent clock.
+  const start = Date.now(), selected = { ...runtime, version: "0.177.0" };
+  for (const [replacement, age, expected] of [
+    [{ ...selected, version: "0.176.0" }, 15_000, "stale"],
+    [{ ...selected, command: join(root, "other") }, 15_000, "stale"],
+    [null, 0, "stale"], [undefined, 15_000, "committed"],
+    [selected, 0, "committed"], [selected, 15_000, "committed"],
+  ] as const) {
+    atObservedNow(start, () => setCodexRuntimeResolveCacheForTests({ runtime: selected, failures: [] }));
+    setBundledCatalogCacheForTests(selected, JSON.parse(sourceCatalog()), { expiresAt: 0 });
+    const lent = await atObservedNow(start, () => candidate());
+    const before = manifest(codexHome);
+    if (replacement === null) resetCodexRuntimeResolveCacheForTests();
+    else if (replacement) atObservedNow(start, () => setCodexRuntimeResolveCacheForTests({ runtime: replacement, failures: [] }));
+    const result = await atObservedNow(start + age, restore => commitCodexCatalogCandidate(lent, 0, {
+      beforeCommit: () => { restore(); return true; },
+    }));
+    expect(result.kind).toBe(expected);
+    if (expected === "stale") {
+      expect(result).toEqual({ kind: "stale", reason: "process-local" });
+      expect(manifest(codexHome)).toEqual(before);
+    }
+  }
 });
 
 // No await or fake timers inside this scope: even a busy commit restores real time before yielding.
@@ -658,9 +682,10 @@ test("the route inventory retains every convergence path after separating subage
     ["provider-family", ["provider-auxiliary-routes.ts", "provider-context-routes.ts", "provider-preset-routes.ts", "provider-read-routes.ts", "provider-reload-routes.ts", "provider-routes-support.ts", "provider-routes.ts", "provider-test-probe.ts", "provider-test-validation.ts", "provider-upsert.ts", "provider-write-routes.ts"], 8],
     ["model-family", ["model-alias-routes.ts", "model-catalog-routes.ts", "model-client-config-routes.ts", "model-custom-routes.ts", "model-discovery-routes.ts", "model-route-support.ts", "model-routes.ts", "model-selection-routes.ts", "model-settings-apply.ts", "model-settings-routes.ts"], 17],
     ["combo-family", ["combo-delete-routes.ts", "combo-read-routes.ts", "combo-routes-support.ts", "combo-routes.ts", "combo-suggestion-routes-split.ts", "combo-suggestion-routes.ts", "combo-verify-routes.ts", "combo-write-routes.ts", "combo-write-validation.ts"], 10],
-    ["agent-settings-routes.ts", ["agent-claude-code-read-route.ts", "agent-claude-code-routes.ts", "agent-codex-routes.ts", "agent-desktop-apply-route.ts", "agent-desktop-routes.ts", "agent-desktop-status-route.ts", "agent-effort-routes.ts", "agent-grok-routes.ts", "agent-injection-routes.ts", "agent-settings-routes-support.ts", "agent-settings-routes.ts", "agent-subagent-routes.ts"], 0],
+    ["agent-settings-routes.ts", ["agent-claude-code-read-route.ts", "agent-claude-code-routes.ts", "agent-codex-routes.ts", "agent-desktop-apply-route.ts", "agent-desktop-routes.ts", "agent-desktop-status-route.ts", "agent-effort-routes.ts", "agent-grok-routes.ts", "agent-injection-routes.ts", "agent-settings-routes-support.ts", "agent-settings-routes.ts", "agent-subagent-routes.ts"], 1],
     ["agent-feature-routes.ts", ["agent-feature-routes.ts"], 1],
     ["subagent-model-routes.ts", ["subagent-model-routes.ts"], 1],
+    ["provider-persistent-routes.ts", ["provider-persistent-routes.ts"], 1],
   ].map(([file, files, expected]) => {
     const source = managementSource(...files as string[]);
     const direct = source.match(/await (?:ctx\.|shared\.ctx\.)?convergeCodexCatalog\(\)/g)?.length ?? 0;
@@ -683,9 +708,10 @@ test("the route inventory retains every convergence path after separating subage
     "provider-family": 8,
     "model-family": 17,
     "combo-family": 10,
-    "agent-settings-routes.ts": 0,
+    "agent-settings-routes.ts": 1,
     "agent-feature-routes.ts": 1,
     "subagent-model-routes.ts": 1,
+    "provider-persistent-routes.ts": 1,
   });
 });
 

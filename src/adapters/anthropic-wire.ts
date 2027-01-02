@@ -1,3 +1,5 @@
+import { AnthropicHistoryRules } from "./anthropic-history-rules";
+import { conversationalContent } from "./anthropic-message-content";
 import { keepAnthropicReplayBlock } from "./anthropic-rejection-memo";
 import { anthropicDeclaredTools } from "./anthropic-tool-catalog";
 import { anthropicReplayContent } from "./anthropic-replay";
@@ -5,10 +7,10 @@ import type { IncomingMeta } from "./base";
 import { type AdapterTierMetadata } from "../providers/fastwire";
 import { ANTHROPIC_FAST_MODE_BETA } from "../providers/anthropic-fast";
 import { createToolCallIdAllocator } from "./tool-call-id";
+import { orphanToolResultContent, pairedToolResults } from "./anthropic-tool-results";
 import type {
   AdapterEvent,
   OcxAssistantMessage,
-  OcxContentPart,
   OcxParsedRequest,
   OcxProviderConfig,
   OcxTextContent,
@@ -23,7 +25,6 @@ import {
   applyClaudeToolPrefix,
   stripClaudeToolPrefix,
 } from "../oauth/anthropic";
-import { parseDataUrl } from "./image";
 import { createAnthropicInputSchemaNormalizer } from "./anthropic-input-schema";
 import { identifyRoutedModel } from "./identity";
 import { redactSecretString } from "../lib/redact";
@@ -48,43 +49,14 @@ import {
 } from "./anthropic/cache-retention";
 import { planAnthropicServerTools } from "./anthropic/advisor-tool";
 
-/** Map a user content part to an Anthropic content block (text or image source). */
-function toAnthropicContentPart(p: OcxContentPart): unknown {
-  if (p.type === "image") {
-    const data = parseDataUrl(p.imageUrl);
-    return data
-      ? { type: "image", source: { type: "base64", media_type: data.mediaType, data: data.base64 } }
-      : { type: "image", source: { type: "url", url: p.imageUrl } };
-  }
-  if (p.type === "video") return { type: "text", text: "[video]" };
-  // The block the caller sent, rebuilt.
-  if (p.type === "document") {
-    return {
-      type: "document",
-      source: { type: "base64", media_type: p.mediaType, data: p.data },
-      ...(p.filename !== undefined ? { title: p.filename } : {}),
-    };
-  }
-  // Only tool-result audio reaches this wire: the input media guard refuses it in user content.
-  // Messages has no audio block, so say that the clip was not delivered.
-  if (p.type === "audio") {
-    return { type: "text", text: `${p.text} (not delivered: this model cannot receive audio)` };
-  }
-  return { type: "text", text: p.text };
-}
-
 /** Default `max_tokens` when Codex omits `max_output_tokens`. */
 export const DEFAULT_MAX_TOKENS = 8192;
 /** Safe ceiling for `max_tokens` (thinking + visible output) across current Claude 4.x models. */
 export const REASONING_MAX_TOKENS_CEILING = 32_000;
 /** Adaptive-thinking ceiling: max effort budget (32k) + OUTPUT_HEADROOM (8k). */
 export const ADAPTIVE_THINKING_CEILING = 40_192;
-/** Anthropic's documented minimum `thinking.budget_tokens`. */
-export const MIN_THINKING_BUDGET = 1024;
 /** Visible-output room added above the thinking budget when sizing `max_tokens`. */
 export const OUTPUT_HEADROOM = 8192;
-/** Minimum visible-output room kept below `max_tokens` (so `max_tokens > budget_tokens` always holds). */
-export const OUTPUT_FLOOR = 4096;
 const COMPAT_TOOL_PREFIX = "cx_";
 type CacheControl = { type: "ephemeral"; ttl?: "1h" | "5m" };
 export const MAX_CACHE_BREAKPOINTS = 4;
@@ -601,19 +573,6 @@ export function resolveAnthropicMessagesUrl(provider: Pick<OcxProviderConfig, "b
   return url;
 }
 
-/** Map a Responses reasoning effort to an Anthropic extended-thinking budget (tokens, >= 1024). */
-export function reasoningBudget(effort: string): number {
-  switch (effort) {
-    case "minimal": return 1024;
-    case "low": return 4096;
-    case "high": return 16384;
-    case "xhigh": return 24576;
-    case "max": return 32000;
-    case "medium":
-    default: return 8192;
-  }
-}
-
 /** `output_config.effort` accepts low|medium|high|xhigh|max — "minimal" is rejected with a 400. */
 export function adaptiveEffort(effort: string): string {
   return effort === "minimal" ? "low" : effort;
@@ -691,60 +650,9 @@ export function buildToolNameTransforms(provider: OcxProviderConfig): { toWire: 
   return { toWire: (name) => name, fromWire: (name) => name };
 }
 
-function toAnthropicToolResult(msg: OcxToolResultMessage, wireCallId: string): Record<string, unknown> {
-  // Anthropic tool_result accepts a string OR content blocks — render images natively
-  // (e.g. Codex view_image output) instead of dropping them.
-  let content: string | unknown[];
-  if (typeof msg.content === "string") {
-    // Anthropic rejects tool_result with empty text content blocks.
-    content = msg.content || "(empty tool output)";
-  } else {
-    const parts = (msg.content as OcxContentPart[])
-      .map(toAnthropicContentPart)
-      .filter(p => !((p as { type?: string }).type === "text" && !(p as { text?: string }).text));
-    content = parts.length > 0 ? parts : "(empty tool output)";
-  }
-  return {
-    type: "tool_result",
-    tool_use_id: wireCallId,
-    content,
-    ...(msg.isError ? { is_error: true } : {}),
-  };
-}
-
 function unrepresentableToolCallText(tc: OcxToolCall, wireName: string): string {
   const args = typeof tc.arguments === "string" ? tc.arguments : JSON.stringify(tc.arguments);
   return `[tool_use without a usable id: ${wireName}]\n${args}`;
-}
-
-function orphanToolResultText(msg: OcxToolResultMessage): string {
-  const label = msg.toolName ? `${msg.toolName} (${msg.toolCallId})` : msg.toolCallId;
-  const content = typeof msg.content === "string"
-    ? msg.content
-    : JSON.stringify(msg.content);
-  return `[tool_result without adjacent tool_use: ${label}]\n${content}`;
-}
-
-function conversationalContent(content: string | OcxContentPart[]): string | unknown[] {
-  // Anthropic rejects empty string text content blocks.
-  if (typeof content === "string") return content || "(empty)";
-  const parts = content
-    .map(toAnthropicContentPart)
-    .filter(p => !((p as { type?: string }).type === "text" && !(p as { text?: string }).text));
-  return parts.length > 0 ? parts : "(empty)";
-}
-
-function orphanToolResultContent(msg: OcxToolResultMessage): string | unknown[] {
-  if (typeof msg.content === "string" || !msg.content.some(p => p.type === "image" || p.type === "audio")) {
-    return orphanToolResultText(msg);
-  }
-  const label = msg.toolName ? `${msg.toolName} (${msg.toolCallId})` : msg.toolCallId;
-  return [
-    { type: "text", text: `[tool_result without adjacent tool_use: ${label}]` },
-    ...msg.content
-      .map(toAnthropicContentPart)
-      .filter(p => !((p as { type?: string }).type === "text" && !(p as { text?: string }).text)),
-  ];
 }
 
 /**
@@ -758,6 +666,7 @@ export function messagesToAnthropicFormat(
   serverReplay?: ReadonlyMap<string, readonly Record<string, unknown>[]>,
   relocateCallerSystem = false,
 ): { system: string[]; callerSystem: string[]; messages: unknown[]; thinkingAfterSearchReplay: boolean } {
+  const rules = new AnthropicHistoryRules(parsed);
   // The client's server-tool exchanges go back ahead of the block they preceded. Their anchors are
   // unique in the caller's history (replayedAnthropicServerBlocks drops repeated ones); each is used once.
   const pendingReplay = new Map(serverReplay);
@@ -832,7 +741,7 @@ export function messagesToAnthropicFormat(
     switch (msg.role) {
       case "user":
       case "developer":
-        messages.push({ role: "user", content: conversationalContent(msg.content) });
+        messages.push({ role: "user", content: conversationalContent(msg.content, rules.persistent) });
         break;
       case "assistant": {
         const aMsg = msg as OcxAssistantMessage;
@@ -850,6 +759,7 @@ export function messagesToAnthropicFormat(
             if (text) appendPreface({ type: "text", text });
           } else if (part.type === "thinking") {
             const t = part as OcxThinkingContent;
+            rules.checkThinking(t);
             // Server blocks that preceded this reasoning keep their place, even when it is dropped below.
             for (const data of t.redacted ?? []) for (const b of replayed(`redacted:${data}`)) appendPreface(b);
             for (const b of replayed(`thinking:${t.signature}`)) appendPreface(b);
@@ -872,6 +782,7 @@ export function messagesToAnthropicFormat(
             // Normalized here, and identically for the matching tool_result above, so a history replayed
             // from another provider path keeps its call/result pairing.
             const wireCallId = callIds.allocate(tc.id);
+            rules.checkCall(tc.id, wireCallId);
             if (wireCallId === undefined) {
               appendPreface({ type: "text", text: unrepresentableToolCallText(tc, toolNames.toWire(flatName)) });
               continue;
@@ -892,7 +803,9 @@ export function messagesToAnthropicFormat(
             throw new Error("Anthropic search replay tool identity changed");
           }
         }
-        const content = (captured ?? (signed ? originalOrder : [...preface, ...toolUses])).filter(block => keepAnthropicReplayBlock(parsed, block as Record<string, unknown>));
+        const replay = captured ?? (rules.keepsToolPairs || signed ? originalOrder : [...preface, ...toolUses]);
+        const content = replay.filter(block => keepAnthropicReplayBlock(parsed, block as Record<string, unknown>));
+        rules.checkReplay(content, replay);
         if (content.length === 0) break;
         // Only count thinking that survived the destination and rejection filters.
         if (replayedSearchResult && !thinkingAfterSearchReplay) {
@@ -901,61 +814,17 @@ export function messagesToAnthropicFormat(
         }
         messages.push({ role: "assistant", content });
         if (toolUseIds.length > 0) {
-          const requiredIds = new Set(toolUseIds);
-          const resultBlocks: Record<string, unknown>[] = [];
-          const orphanBlocks: unknown[] = [];
-          const seen = new Set<string>();
-          // Codex records developer messages of a running turn (a PostToolUse hook note, a context
-          // notice) between a call and that call's own result.
-          const awaited = new Set(toolUseIds);
-          let end = i + 1;
-          for (let k = end; k < parsed.context.messages.length; k++) {
-            const next = parsed.context.messages[k];
-            if (next.role === "developer") continue;
-            if (next.role !== "toolResult") break;
-            const id = callIds.lookup(next.toolCallId);
-            if ((id !== undefined && awaited.delete(id)) || k === end) end = k + 1;
-          }
-          const deferred: unknown[] = [];
-          for (let j = i + 1; j < end; j++) {
-            const tr = parsed.context.messages[j];
-            if (tr.role !== "toolResult") {
-              if (tr.role === "developer") deferred.push({ role: "user", content: conversationalContent(tr.content) });
-              continue;
-            }
-            // Match on the WIRE id. requiredIds holds normalized ids, so comparing the raw result id
-            // made every rewritten pair lose its result to orphan text and gain a synthetic
-            // missing-result block. lookup() never mints an id: a result with no call stays orphan.
-            const wireResultId = callIds.lookup(tr.toolCallId);
-            if (wireResultId !== undefined && requiredIds.has(wireResultId) && !seen.has(wireResultId)) {
-              // Match the parser's raw ID only after the allocator has paired this result
-              // on the wire. Long or colliding IDs may have been rewritten.
-              if (replayIds?.has(tr.toolCallId)) replayedSearchResult = true;
-              resultBlocks.push(toAnthropicToolResult(tr, wireResultId));
-              seen.add(wireResultId);
-            } else {
-              const orphan = orphanToolResultContent(tr);
-              // Behind a held message an unpaired output keeps its place there, as its own turn.
-              if (deferred.length > 0) deferred.push({ role: "user", content: orphan });
-              else orphanBlocks.push(...(typeof orphan === "string" ? [{ type: "text", text: orphan }] : orphan));
-            }
-          }
-          for (const id of toolUseIds) {
-            if (!seen.has(id)) {
-              resultBlocks.push({
-                type: "tool_result",
-                tool_use_id: id,
-                content: "[missing tool_result for this tool_use in history]",
-                is_error: true,
-              });
-            }
-          }
-          messages.push({ role: "user", content: [...resultBlocks, ...orphanBlocks] }, ...deferred);
-          i = end - 1;
+          const results = pairedToolResults(parsed.context.messages, i + 1, toolUseIds, callIds, rules);
+          // Match the parser's raw ID only after the allocator has paired this result
+          // on the wire. Long or colliding IDs may have been rewritten.
+          if (results.pairedIds.some(id => replayIds?.has(id))) replayedSearchResult = true;
+          messages.push(...results.messages);
+          i = results.end - 1;
         }
         break;
       }
       case "toolResult": {
+        rules.refuseToolResult("unpaired");
         // A standalone Anthropic tool_result is invalid unless it immediately follows an
         // assistant tool_use. Preserve text and images as user content without fabricating a pairing.
         messages.push({ role: "user", content: orphanToolResultContent(msg as OcxToolResultMessage) });
@@ -968,9 +837,8 @@ export function messagesToAnthropicFormat(
   // "This model does not support assistant message prefill. The conversation must end with a user message."
   // previous_response_id expansion with empty new input, interrupted-turn replay, and web-search sidecar
   // first iterations can all reach this; Kiro uses the same "(continue)" nudge precedent.
-  if (messages.length === 0) {
-    messages.push({ role: "user", content: "(continue)" });
-  } else if ((messages[messages.length - 1] as { role?: string }).role === "assistant") {
+  if (!messages.length || (messages[messages.length - 1] as { role?: string }).role === "assistant") {
+    rules.refuseSyntheticInput();
     messages.push({ role: "user", content: "(continue)" });
   }
 

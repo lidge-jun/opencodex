@@ -346,7 +346,7 @@ describe("observe-only Codex catalog gather caches", () => {
     if (source.kind === "available") {
       expect(source.source).toBe("active-catalog-merge");
       expect(source.catalog.models?.[0]?.base_instructions).toBe("observed");
-      expect(source.runtimeSupport).toEqual({ kind: "unavailable" });
+      expect(source.runtimeSupport).toEqual({ kind: "unavailable", version: null });
       expect(source.processLocal).toEqual({
         runtime: { state: "unused" },
         bundledCatalog: { state: "unused" },

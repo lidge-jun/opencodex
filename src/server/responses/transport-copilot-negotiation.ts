@@ -17,7 +17,7 @@ import { resolveCopilotApiBaseUrl } from "../../oauth/github-copilot";
 import { tryKiroAlternateAfterTerminalRefresh } from "../../oauth/kiro-terminal-failover";
 import { credentialGeneration, getAccountCredentialWithStatus, type captureOAuthAccountSelection } from "../../oauth/store";
 import type { configuredAnthropicInstance } from "../../providers/anthropic-instance";
-import { CopilotAutoHttpError, resolveCopilotAuto } from "../../providers/github-copilot-auto";
+import { CopilotAutoHttpError, CopilotNamedModelUnavailableError, resolveCopilotAuto } from "../../providers/github-copilot-auto";
 import { transientRetryPolicyFor } from "../../providers/key-failover";
 import { stampApiKeyAccountLabel, stampOAuthAccountLabel } from "../../providers/label";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
@@ -105,6 +105,7 @@ export function mapCopilotRefusalResponse(
     if (options.comboAttempt || options.policyRequestScope?.eligibility) return policyCandidateRefusalResponse(error);
     return refuseMandatoryToolChoice(logCtx, options, error instanceof MandatoryToolChoiceUnavailableError ? error.claudeModel : undefined);
   }
+  if (error instanceof CopilotNamedModelUnavailableError) return options.providerPersistent?.decline({ logCtx }, error.message);
   if (!(error instanceof CopilotAutoHttpError) || ![401, 403, 429].includes(error.status)) return undefined;
   const response = markProxyError(formatErrorResponse(error.status, error.status === 429 ? "rate_limit_error" : "authentication_error", error.message), "copilot");
   const advice = formatClientRetryAfter(error.retryAfter);
@@ -150,7 +151,7 @@ export async function negotiateCopilotSelection(args: {
     const binding: DispatchBinding = state.oauthSelection && state.servingOAuthSnapshot
       ? { kind: "oauth", selection: { ...state.oauthSelection }, snapshot: state.servingOAuthSnapshot }
       : { kind: "api-key", provider: { ...provider } };
-    return resolveCopilotAuto(copilotNegotiationBase(state, provider), copilotRequestedModel, requestParsed, options.abortSignal ?? req.signal, () => args.selectionIsCurrent(binding), !insideDispatch);
+    return resolveCopilotAuto(copilotNegotiationBase(state, provider), copilotRequestedModel, requestParsed, options.abortSignal ?? req.signal, () => args.selectionIsCurrent(binding), !insideDispatch, !options.providerPersistent);
   };
   let selected: Awaited<ReturnType<typeof resolveCopilotAuto>>;
   try { selected = await negotiate(); }

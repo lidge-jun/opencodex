@@ -1,3 +1,4 @@
+import { encodeAnthropicReasoning } from "../responses/anthropic-progress";
 import { encodeReasoningEnvelope, type ReasoningEnvelope } from "../responses/reasoning-envelope";
 import type { AdapterEvent } from "../types";
 import { emptyChunks, joinChunks, type OutputItem, type StringChunks } from "./internal";
@@ -23,7 +24,7 @@ export class SseReasoning {
 
   constructor(private readonly state: SseState) {}
 
-  private takeReasoningEnvelope(hiddenText?: string, after?: string): string | undefined {
+  private takeReasoningEnvelope(hiddenText?: string, after?: string, visibleText?: string): string | undefined {
     if (!this.pendingSignature && this.pendingRedacted.length === 0) return undefined;
     const envelope: ReasoningEnvelope = {};
     if (this.pendingSignature) envelope.sig = this.pendingSignature;
@@ -33,7 +34,7 @@ export class SseReasoning {
     const previousBytes = this.pendingSignatureBytes
       + this.pendingRedacted.reduce((sum, value) => sum + bytesOf(value), 0)
       + (hiddenText ? this.hiddenThinking.bytes : 0);
-    const encoded = encodeReasoningEnvelope(envelope, this.state.budget);
+    const encoded = encodeAnthropicReasoning(envelope, this.state.budget, this.state.replayCacheScope, visibleText);
     const reservation = this.state.budget.reserveTransient(bytesOf(encoded), { kind: "reasoning" });
     this.pendingSignature = undefined;
     this.pendingSignatureAfter = undefined;
@@ -152,7 +153,7 @@ export class SseReasoning {
       item_id: this.currentReasoning.itemId, output_index: this.currentReasoning.outputIndex, summary_index: 0,
       part: { type: "summary_text", text: reasoningText },
     });
-    const encrypted = this.takeReasoningEnvelope();
+    const encrypted = this.takeReasoningEnvelope(undefined, undefined, reasoningText);
     const item = {
       type: "reasoning", id: this.currentReasoning.itemId,
       summary: [{ type: "summary_text", text: reasoningText }],

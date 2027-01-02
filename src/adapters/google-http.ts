@@ -93,19 +93,19 @@ async function normalizeFinalGoogleError(label: string, res: Response, request: 
   });
 }
 
-/**
- * Fetch a Google-family upstream with Kiro-style hardening: per-attempt timeout
- * (`AbortSignal.any([parent, timeout])`), bounded retry on transient status / network errors,
- * `Retry-After` honoring, jittered exponential backoff, and (unless raw mode is used) a classified +
- * redacted final error body.
- */
+function attemptPolicy(ctx: AdapterFetchContext, opts: GoogleRetryOptions): { maxAttempts: number; repairInvalid400: boolean } {
+  const maxAttempts = Math.min(ctx.maxAttempts ?? Infinity, TRANSIENT_RETRY_MAX_ATTEMPTS);
+  return { maxAttempts, repairInvalid400: maxAttempts > 1 && (opts.repairInvalid400 ?? true) };
+}
+
+/** Per-attempt timeout, bounded transient retries that honor Retry-After, and a redacted final error body. */
 export async function fetchGoogleWithRetry(
   label: string,
   request: AdapterRequest,
   ctx: AdapterFetchContext = {},
   opts: GoogleRetryOptions = {},
 ): Promise<Response> {
-  const repairInvalid400 = opts.repairInvalid400 ?? true;
+  const { maxAttempts, repairInvalid400 } = attemptPolicy(ctx, opts);
   const toolSchemaProfile = opts.toolSchemaProfile ?? { endpointClass: "vertex" };
   const toolSchemaPolicy = opts.toolSchemaPolicy ?? "compatible";
   const timeoutMs = ctx.timeoutMs ?? 200_000;
@@ -118,7 +118,7 @@ export async function fetchGoogleWithRetry(
   let sendClass: SendClass = "transient";
   let recovery: AttemptRecoveryKind | undefined;
   try {
-  for (let attempt = 0; attempt < TRANSIENT_RETRY_MAX_ATTEMPTS; attempt++) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (ctx.abortSignal?.aborted) throw abortError(ctx.abortSignal);
     // A credential rebuild mutates the original request while a repaired replay owns its body.
     // Refresh its destination and headers without discarding the already-repaired payload.
@@ -188,7 +188,7 @@ export async function fetchGoogleWithRetry(
         }
       }
       if (!retryableGoogleStatus(res.status)) return finalGoogleAnswer(label, res, activeRequest, ctx);
-      const lastAttempt = attempt === TRANSIENT_RETRY_MAX_ATTEMPTS - 1;
+      const lastAttempt = attempt === maxAttempts - 1;
       let retryAfterMs = googleRetryAfterDelayMs(res.headers);
       if (res.status === 429) {
         // On the final attempt, read the body for retry advice only if the header cannot supply it.
@@ -250,7 +250,7 @@ export async function fetchGoogleWithRetry(
         throw err;
       }
       lastError = err;
-      if (attempt === TRANSIENT_RETRY_MAX_ATTEMPTS - 1) throw err;
+      if (attempt === maxAttempts - 1) throw err;
       sendClass = "transient";
       recovery = isConnectionResetError(err) ? "connection-reset" : undefined;
       retryDelayMs = retryBackoffDelayMs(attempt, {

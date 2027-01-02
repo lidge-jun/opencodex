@@ -601,9 +601,11 @@ Messages → Responses로 변환되는 요청에서는 Claude Code의 `/effort` 
 
 ### Codex Persistent
 
-Claude Code에는 Persistent 단계가 없으므로, OpenCodex는 Persistent를 지원하는 경로(네이티브
-`gpt-6.3-astra`, 또는 `modelReasoningEfforts`에 `persistent`를 나열한 라우팅 모델)에서 Codex
-Persistent를 요청하는 두 가지 방법을 제공합니다.
+Claude Code에는 Persistent 단계가 없으므로, OpenCodex는 Persistent를 지원하는 경로에서 Codex
+Persistent를 요청하는 두 가지 방법을 제공합니다. 네이티브 `gpt-6.3-astra`를 사용하거나, Codex의
+Persistent effort를 받아들이고 모델의 `modelReasoningEfforts`에 `persistent`를 나열한 OpenAI 호환 Chat
+또는 Responses 경로를 사용하세요. CLI 세션, ACP 에이전트 또는 Messages 경로에 이 레이블을 추가하는
+것만으로는 이 모드가 켜지지 않습니다.
 
 - **메인 세션:** `/model`에서 `· Persistent` 행을 고르거나, 기본 id에 `--persistent` 접미사를 붙여
   입력합니다(예: `ocx-claude-native--gpt-6.3-astra--persistent`). 이 행은 네이티브 모델에만 표시되며,

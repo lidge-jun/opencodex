@@ -169,6 +169,10 @@ async function refreshTransportDispatchAdapter(
   anth.requireAnthropicAdmission();
   if (route.provider.authMode === "oauth") {
     let candidate = state.servingOAuthSnapshot;
+    if (anthropicInstance === undefined && env.options.providerPersistent && candidate) {
+      state.oauthSelection = captureOAuthAccountSelection(route.providerName);
+      candidate = await getValidAccessSnapshotForAccount(route.providerName, candidate.accountId, { requireUsableAccount: true });
+    }
     if (anthropicInstance === undefined && candidate && getAccountSet(route.providerName)?.accounts.find(row => row.id === candidate!.accountId)?.paused) {
       state.oauthSelection = captureOAuthAccountSelection(route.providerName);
       candidate = state.oauthSelection ? await getValidAccessSnapshotForAccount(route.providerName, state.oauthSelection.accountId, { requireUsableAccount: true }) : undefined;
@@ -189,7 +193,7 @@ async function refreshTransportDispatchAdapter(
   } else {
     const current = resolveFreshApiKeyTransport({
       config, providerName: route.providerName, provider: route.provider, triedKeyPoolKeys,
-      promptCacheKey: requestParsed.options.promptCacheKey, allowDistributed: true,
+      promptCacheKey: requestParsed.options.promptCacheKey, allowDistributed: true, keepSelection: !!env.options.providerPersistent,
       unavailableMessage: "API key selection is unavailable before dispatch",
     });
     if (route.provider.googleMode === "vertex" || current.googleMode === "vertex") {
@@ -260,7 +264,7 @@ function isTransportSelectionCurrent(
   const selected = captureOAuthAccountSelection(route.providerName);
   const row = getAccountCredentialWithStatus(route.providerName, binding.snapshot.accountId);
   return ((selected?.accountId === binding.selection.accountId && selected?.revision === binding.selection.revision)
-    || (anthropicInstance !== undefined && Boolean(selected) && anthropicRouting!.isAnthropicAccountPoolEnabled(config) && sameAutomaticSelectionLine(route.providerName, binding.selection, selected!)))
+    || ((anthropicInstance === undefined ? args.options.providerPersistent !== undefined : anthropicRouting!.isAnthropicAccountPoolEnabled(config)) && Boolean(selected) && sameAutomaticSelectionLine(route.providerName, binding.selection, selected!)))
     && Boolean(row) && !row!.paused && !row!.needsReauth && row!.credential.expires > Date.now()
     && (anthropicInstance === undefined || (!anthropicRouting!.getAnthropicAccountHealthSnapshot(binding.snapshot.accountId) && !anthropicRatePolicy!.anthropicRatePauseUntil(binding.snapshot.accountId) && !anthropicQuota!.anthropicFamilyRejected(binding.snapshot.accountId, route.modelId)))
     && (!genericAffinityMode || genericSessionAccountEligible(config, route.providerName, binding.snapshot.accountId, route.modelId, Date.now(), true))

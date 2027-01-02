@@ -1,0 +1,55 @@
+/* Unlayered component CSS would outrank design/bridge.css and every Tailwind utility. */
+@layer legacy {
+.model-persistent {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.model-persistent > * { max-width: 100%; }
+.model-persistent > .notice { align-self: stretch; margin: 0; }
+.model-persistent h4,
+.model-persistent p { margin: 0; }
+.model-persistent p { line-height: var(--leading-body); }
+.model-persistent-head,
+.model-persistent-effort {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  align-self: stretch;
+  gap: var(--space-3);
+}
+.model-persistent-destination { overflow-wrap: anywhere; }
+.model-persistent-effort { flex-wrap: wrap; }
+.model-persistent-effort > :last-child { margin-left: auto; }
+.model-persistent-limits {
+  display: grid;
+  align-self: stretch;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.model-persistent-limits legend { padding: 0 0 var(--space-2); }
+.model-persistent-limit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 112px;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+.model-persistent-limit > .input { width: 100%; min-width: 0; text-align: right; }
+.model-persistent-limit > p { display: flex; flex-wrap: wrap; column-gap: 0.4em; grid-column: 1 / -1; }
+.model-persistent-limit > [aria-invalid="true"] { border-color: var(--red); }
+.model-persistent-invalid { color: var(--red); font-weight: 600; }
+.model-persistent-actions { flex-wrap: wrap; gap: var(--space-2); }
+.model-persistent-actions:empty { display: none; }
+@media (max-width: 760px) {
+  .model-persistent-head { min-height: 44px; }
+  .model-persistent-limit > .input,
+  .model-persistent-actions > .btn { min-height: 44px; }
+}
+}

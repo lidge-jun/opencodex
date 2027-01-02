@@ -3,6 +3,7 @@ import { ProviderCapabilityError } from "../../providers/registry";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
 import type { ResponsesRequestContext } from "./core-options";
 import type { PreparedResponsesRequest } from "./request-prepare";
+import type { PersistentStep } from "./provider-persistent-step";
 import type { ResponsesTransport } from "./request-transport";
 import type { OcxConfig, OcxParsedRequest } from "../../types";
 import type { ComboTargetRoute } from "../../combos/request-capability";
@@ -152,6 +153,20 @@ export async function canDescribeComboImages(
   }
 }
 
+function managedSidecarAuth(config: ResponsesRequestContext["config"], step: PersistentStep, route: PreparedResponsesRequest["route"], parsed: PreparedResponsesRequest["parsed"]) {
+  if (requiresVisionPreprocessing(config, route.provider, route.modelId, route.providerName)
+    && parsed.context.messages.some(m => Array.isArray(m.content) && m.content.some(p => p.type === "image"))) {
+    return Response.json({ error: { message: "OpenCodex Persistent cannot delegate image processing", type: "invalid_request_error" } }, { status: 400 });
+  }
+  const remote = parsed._compactionRequest === true && step.compact;
+  return { openAiSidecar: undefined, routedCompaction: remote, preserveCompactionPrefix: remote };
+}
+
+function isRoutedCompaction(parsed: OcxParsedRequest, route: PreparedResponsesRequest["route"]): boolean {
+  return parsed._compactionRequest === true
+    && (!supportsNativeResponsesCompactionTrigger(route.provider) || parsed._portableCompaction === true);
+}
+
 export async function prepareResponsesSidecarAuth(
   requestContext: SidecarRequestContext,
   requestState: Pick<
@@ -169,10 +184,10 @@ export async function prepareResponsesSidecarAuth(
 
 
   let openAiSidecar: ResolvedOpenAiForwardSidecar | undefined;
+  if (options.providerPersistent) return managedSidecarAuth(config, options.providerPersistent, route, parsed);
   const visionDescribeTerminal = options.visionDescribeTerminal === true;
   const skipVision = visionDescribeTerminal || options.comboOmitImages === true;
-  const routedCompaction = parsed._compactionRequest === true
-    && (!supportsNativeResponsesCompactionTrigger(route.provider) || parsed._portableCompaction === true);
+  const routedCompaction = isRoutedCompaction(parsed, route);
   const adapterName = transportState.adapter.name;
   const preserveCompactionPrefix = routedCompaction && usesTextOnlyCompaction(adapterName);
   // Replacing earlier images rewrites the cached prefix. Keep the ordinary vision input on

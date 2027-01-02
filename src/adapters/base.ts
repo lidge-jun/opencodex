@@ -52,7 +52,8 @@ export interface IncomingMeta {
   onRecoveryWithheld?: (withheld: { reason: AttemptRecoveryWithheld }) => void;
 }
 
-interface AdapterStreamContext {
+export interface AdapterStreamContext {
+  providerPersistent?: OcxParsedRequest["_providerPersistent"];
   /** Per-exchange authority: this parser feeds a bridge with signed structural output IDs. */
   completedToolBlocks?: boolean;
 }
@@ -106,7 +107,7 @@ export type AdapterReasoningLog =
   | { effectiveEffort: string; wireField: "thinking_budget"; wireValue: number }
   | {
       effectiveEffort: string;
-      wireField: "reasoning_effort" | "reasoning.effort" | "thinking.type" | "configuration_update" | "thinkingLevel" | "model" | "effort";
+      wireField: "reasoning_effort" | "reasoning.effort" | "thinking.type" | "output_config.effort" | "configuration_update" | "thinkingLevel" | "model" | "effort";
       wireValue: string;
     };
 
@@ -163,6 +164,8 @@ export interface AdapterFetchContext {
   timeoutMs?: number;
   /** Return final non-2xx responses untouched so the caller can own the error-body read. */
   returnRawErrors?: boolean;
+  /** Upper bound on sends within this call. At 1 the adapter neither retries nor repairs. */
+  maxAttempts?: number;
   /** Whether the upstream response will be consumed as a stream; adapters may select low-latency transport settings. */
   stream?: boolean;
   /** Custom fetch executor to use for physical upstream network requests (defaults to globalThis.fetch). */

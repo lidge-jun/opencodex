@@ -7,6 +7,8 @@ import type { ResponsesEffects } from "./response-effects";
 import type { ResponsesCompletionPolicy } from "./completion-policy";
 import type { AdapterExchange } from "./adapter-dispatch";
 import type { AdapterContinuations } from "./adapter-continuation";
+import { settlePersistentDelivery } from "./provider-persistent-delivery";
+import { providerPersistentStream } from "./provider-persistent-stream";
 import { guardTerminalEventStream } from "./terminal-guard";
 import { releaseSettledRequestBody } from "./adapter-send";
 import { guardEmptyCompletionEventStream, mergeUsage } from "./empty-completion-guard";
@@ -34,6 +36,20 @@ import { currentTurnToolBridgeMaps, guardEmptyToolCatalogEvents, guardEmptyToolC
 import { bindBufferedCompactionFailure, guardCompactionSummary, usesTextOnlyCompaction } from "../../responses/compaction-summary";
 import { settleAnthropicPerMessageEffort } from "../../adapters/anthropic/per-message-effort";
 import { adapterResponseSpendObserver } from "./request-spend";
+
+/** The continuation legs classify a stalled body themselves. The initial stream needs the same
+ * mapping, or the bridge catch reports this upstream timeout as a 500 proxy_error. */
+async function* readInitialEvents(source: AsyncIterable<AdapterEvent>, observe: (event: AdapterEvent) => void): AsyncGenerator<AdapterEvent> {
+  try {
+    for await (const event of source) {
+      observe(event);
+      yield event;
+    }
+  } catch (error) {
+    if (!(error instanceof ResponseBodyInactivityError)) throw error;
+    yield { type: "error", message: error.message, status: 504, errorType: "upstream_error", code: "upstream_stall_timeout" };
+  }
+}
 
 export async function deliverAdapterResponse(
   requestContext: Pick<ResponsesRequestContext, "logCtx" | "options" | "config">,
@@ -82,7 +98,10 @@ export async function deliverAdapterResponse(
   } = continuationState;
   const preserveEmptyCompletionRetryError = (event: AdapterEvent) =>
     (event.type === "error" && (event.retryable === false || event.code === UNDECLARED_TOOL_CALL_ERROR_CODE)) || isContinuationBodyStall(event);
-  const { emptyCompletionGuardEnabled } = completionPolicy;
+  const persistent = options.providerPersistent;
+  const servesResponses = options.inboundWire !== "chat" && options.inboundWire !== "anthropic";
+  const completeOnMaxOutputTokens = !persistent && config.completeOnMaxOutputTokens === true && servesResponses;
+  const emptyCompletionGuardEnabled = !persistent && completionPolicy.emptyCompletionGuardEnabled;
   const {
     cancelResponseCompletion,
     commitReasoningReplayServingRoute,
@@ -173,36 +192,24 @@ export async function deliverAdapterResponse(
     // Sign only the negotiated canonical Chat delivery. Native/sidecar/opaque item identities
     // retain their existing owners; structural membership grants no supplier-state authority.
     const outputItemIds = requestState.completedToolBlocks && transportState.activeAdapter.name === "openai-chat"
-      && options.inboundWire !== "chat" && options.inboundWire !== "anthropic"
+      && servesResponses
       && !routedCompaction && !parsed._advisorGuard && !clientEncoder && upstreamResponse.headers.get("x-opencodex-tool-completion") === "block-stop-v1"
       ? requestState.turnMembership?.begin() : undefined;
 
-    // The continuation legs classify a stalled body themselves; the initial stream needs the
-    // same mapping or the bridge catch reports this upstream timeout as a 500 proxy_error.
-    const initialEventStream = (async function* (): AsyncGenerator<AdapterEvent> {
-      try {
-        for await (const event of readResponseStreamWithInactivity(
-          upstreamResponse,
-          upstream.signal,
-          bodyInactivityMs,
-          response => transportState.activeAdapter.parseStream(response, translatorBudget, logCtx.activeTierMetadata, { completedToolBlocks: outputItemIds !== undefined }),
-        )) {
-          observeInitialSpend?.(event);
-          options.onCompactionRecoveryAdapterEvent?.(event);
-          releaseSettledRequestBody(transportState, event);
-          yield event;
-        }
-      } catch (error) {
-        if (error instanceof ResponseBodyInactivityError) {
-          yield { type: "error", message: error.message,
-            status: 504, errorType: "upstream_error", code: "upstream_stall_timeout" };
-          return;
-        }
-        throw error;
-      }
-    })();
-    const recoveredEvents = recoverThinkingSignature(initialEventStream);
-    const eventStream = terminalGuardEnabled && replayAllowed
+    const initialEventStream = readInitialEvents(
+      readResponseStreamWithInactivity(upstreamResponse, upstream.signal, bodyInactivityMs,
+        response => transportState.activeAdapter.parseStream(response, translatorBudget, logCtx.activeTierMetadata,
+          { completedToolBlocks: outputItemIds !== undefined, providerPersistent: parsed._providerPersistent })),
+      event => {
+        observeInitialSpend?.(event);
+        options.onCompactionRecoveryAdapterEvent?.(event);
+        releaseSettledRequestBody(transportState, event);
+      },
+    );
+    const recoveredEvents = persistent ? initialEventStream : recoverThinkingSignature(initialEventStream);
+    const eventStream = persistent
+      ? providerPersistentStream(persistent, parsed, recoveredEvents, fetchTerminalGuardContinuation, replayAllowed, onHiddenUsage, translatorBudget, () => upstream.abort())
+      : terminalGuardEnabled && replayAllowed
       ? guardTerminalEventStream({
           parsed,
           firstEvents: recoveredEvents,
@@ -219,7 +226,7 @@ export async function deliverAdapterResponse(
     // expert model, and re-dispatches the worker. Sits inside the empty-completion guard so an
     // advisor-only turn never reads as an empty completion, and outside the bridge so the
     // synthetic call never reaches the client.
-    const advisorStream = replayAllowed && parsed._advisorGuard
+    const advisorStream = !persistent && replayAllowed && parsed._advisorGuard
       ? parsed._advisorGuard({
           parsed,
           translatorBudget,
@@ -245,7 +252,8 @@ export async function deliverAdapterResponse(
       ? guardCompactionSummary(catalogGuardedEventStream, translatorBudget, summaryPolicy) : catalogGuardedEventStream;
     const { toolNsMap, declaredToolNames, toolParameterSchemas, freeformToolNames, bareCustomToolNames, toolSearchToolNames } = deliveryToolBridgeMaps;
     const onCompletedResponse = (response: Record<string, unknown>, providerState?: OcxProviderContinuationState) => {
-      if (!options.abortSignal?.aborted) thinkingSignatureRecovery.rememberSuccess(response);
+      settlePersistentDelivery(requestContext, parsed, route, response, !!routedCompaction);
+      if (!persistent && !options.abortSignal?.aborted) thinkingSignatureRecovery.rememberSuccess(response);
       settleAnthropicPerMessageEffort(parsed, response, transportState.activeAdapter.name);
       const served = transportState.sentOAuthSnapshot;
       if (transportState.activeAdapter.name === "kiro" && response.status === "completed" && served
@@ -298,6 +306,7 @@ export async function deliverAdapterResponse(
       {
         translatorBudget, proxyErrorContext: logCtx,
         replayCacheScope: parsed._reasoningReplayScope,
+        onDeliveredItem: persistent?.turn.delivery?.note.bind(persistent.turn.delivery),
         ...(outputItemIds ? { outputItemIds } : {}),
         ...(options.forceEmptyResponseId ? { responseId: "" } : {}),
         stallTimeoutSec: stallTimeoutSec(),
@@ -308,14 +317,14 @@ export async function deliverAdapterResponse(
         rawReasoningAsSummary: parsed.options.rawReasoningAsSummary,
         declaredToolNames,
         bareCustomToolNames,
-        enforceDeclaredToolNames: options.inboundWire !== "chat" && options.inboundWire !== "anthropic",
+        enforceDeclaredToolNames: servesResponses,
         comboAttempt: options.comboAttempt,
-        terminalRefusalAsFailed: options.inboundWire !== "chat" && options.inboundWire !== "anthropic",
-        escapeMemoryCitationTags: options.inboundWire !== "chat" && options.inboundWire !== "anthropic",
+        terminalRefusalAsFailed: servesResponses,
+        escapeMemoryCitationTags: servesResponses,
         toolParameterSchemas,
         ...(options.onFirstOutput ? { onFirstOutput: options.onFirstOutput } : {}),
         ...(routedCompaction ? { compaction: true, compactionRetention: parsed._compactionRetention } : {}),
-        completeOnMaxOutputTokens: config.completeOnMaxOutputTokens === true && options.inboundWire !== "chat" && options.inboundWire !== "anthropic",
+        completeOnMaxOutputTokens,
         textFormat: parsed.options.textFormat,
         // Same grok-surface split as the runTurn branch above.
         ...(logCtx.surface === "grok" ? { heartbeatStyle: "comment" as const } : {}),
@@ -325,7 +334,11 @@ export async function deliverAdapterResponse(
       },
     );
     const bridgeTurnAc = new AbortController();
-    const trackedSse = trackStreamLifetime(sseStream, bridgeTurnAc, cleanupUpstreamAbort, options.turnAdmissionLease);
+    const trackedSse = trackStreamLifetime(sseStream, bridgeTurnAc, () => {
+      persistent?.close();
+      cleanupUpstreamAbort();
+    }, options.turnAdmissionLease);
+    if (persistent) persistent.streaming = true;
     return new Response(trackedSse, {
       headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no" },
     });
@@ -432,14 +445,14 @@ export async function deliverAdapterResponse(
       toolNsMap,
       declaredToolNames,
       bareCustomToolNames,
-      enforceDeclaredToolNames: options.inboundWire !== "chat" && options.inboundWire !== "anthropic",
+      enforceDeclaredToolNames: servesResponses,
       comboAttempt: options.comboAttempt,
-      escapeMemoryCitationTags: options.inboundWire !== "chat" && options.inboundWire !== "anthropic",
+      escapeMemoryCitationTags: servesResponses,
       toolParameterSchemas,
       freeformToolNames,
       toolSearchToolNames,
       ...(routedCompaction ? { compaction: true, compactionRetention: parsed._compactionRetention } : {}),
-      completeOnMaxOutputTokens: config.completeOnMaxOutputTokens === true && options.inboundWire !== "chat" && options.inboundWire !== "anthropic",
+      completeOnMaxOutputTokens,
       textFormat: parsed.options.textFormat,
       onProviderState: state => { providerState = state; },
       onUsage: bindDeliveredUsage,

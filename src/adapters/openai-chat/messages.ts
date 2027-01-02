@@ -80,6 +80,16 @@ export function openAIChatSerializesThinking(
   };
 }
 
+const LEADING_SYSTEM_MODEL = /^(?:[^/]+\/)*(?:flash-next|Qwen3\.8-Flash-Next|Qwen3\.8-27B|qwen3-8-27b(?:-(?:fp8|lora))?|OrcaSAQ-2-Cyber-27B(?=[^:/\s]*GGUF)[^:/\s]*(?::[\w-]+)?)$/i;
+
+/** Leading-system chat templates reject non-leading system and every developer role while a later user
+ * renders in place: Qwen3.8-27B, Flash-Next, and the OrcaSAQ-2-Cyber-27B GGUF family. Merging a later
+ * note into the first message would rewrite the start of a Persistent turn. */
+function usesLeadingSystemTemplate(parsed: OcxParsedRequest, provider: OcxProviderConfig, nativeOpenAI: boolean): boolean {
+  if (provider.singleLeadingSystemMessage === true) return parsed._providerPersistent !== undefined;
+  return !nativeOpenAI && LEADING_SYSTEM_MODEL.test(parsed.modelId);
+}
+
 export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProviderConfig): unknown[] {
   const out: unknown[] = [];
   const { context, options } = parsed;
@@ -169,9 +179,7 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
   };
 
   const nativeOpenAI = isNativeOpenAIChatTarget(provider);
-  // Leading-system chat templates reject non-leading system and every developer role while a later user
-  // renders in place: Qwen3.8-27B, Flash-Next, and the OrcaSAQ-2-Cyber-27B GGUF family.
-  const leadingSystemTemplate = provider.singleLeadingSystemMessage !== true && !nativeOpenAI && /^(?:[^/]+\/)*(?:flash-next|Qwen3\.8-Flash-Next|Qwen3\.8-27B|qwen3-8-27b(?:-(?:fp8|lora))?|OrcaSAQ-2-Cyber-27B(?=[^:/\s]*GGUF)[^:/\s]*(?::[\w-]+)?)$/i.test(parsed.modelId);
+  const leadingSystemTemplate = usesLeadingSystemTemplate(parsed, provider, nativeOpenAI);
   // Which role a developer message carries, and why the unrecorded state folds, is stated once
   // in ./developer-role.ts and read from there by the native passthrough as well. Either way the
   // message keeps the slot it arrived in — only the role changes, never the position.
@@ -192,7 +200,7 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
     out.push({ role: "system", content: sys });
   }
 
-  const poll = toolCatalogNudge && parsed.modelId === "qwen3.8-flash-sfnx-arena"
+  const poll = toolCatalogNudge && !parsed._providerPersistent && parsed.modelId === "qwen3.8-flash-sfnx-arena"
     ? qwenExecPollHint(parsed) : undefined;
   const cachedReplayBudget = createReasoningReplayBudget();
   for (const msg of context.messages) {

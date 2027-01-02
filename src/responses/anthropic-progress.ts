@@ -1,17 +1,30 @@
 import { escapeMemoryCitationMentions } from "./citation-markers";
 import { encodeReasoningEnvelope, decodeReasoningEnvelope, type ReasoningEnvelope } from "./reasoning-envelope";
 import type { TranslatorBudget } from "../lib/translator-budget";
+import type { OcxReasoningReplayScopeRef } from "../types";
+import { anthropicReplayTag, anthropicEnvelopeFingerprint, takePendingChecks } from "./anthropic-replay-binding";
+
+export function encodeAnthropicReasoning(envelope: ReasoningEnvelope, budget?: TranslatorBudget,
+  scope?: OcxReasoningReplayScopeRef, visibleText?: string) {
+  if (scope?.current?.adapterName === "anthropic" && (envelope.sig || envelope.red?.length)) {
+    const checks = takePendingChecks(scope);
+    if (checks) envelope = { ...envelope, checks };
+    const ant = anthropicReplayTag(scope, anthropicEnvelopeFingerprint(envelope, visibleText));
+    return encodeReasoningEnvelope({ ...envelope, ant: ant ?? "" }, budget);
+  }
+  return encodeReasoningEnvelope(envelope, budget);
+}
 
 /**
  * A visible update is a presentation copy of one original signed thinking block. The copy is
  * escaped for a quoted memory-citation tag; the envelope keeps the raw text so the signed payload
  * is unchanged.
  */
-export function anthropicProgressItems(text: string, signature: string, budget?: TranslatorBudget, escapeVisible = true) {
+export function anthropicProgressItems(text: string, signature: string, budget?: TranslatorBudget, escapeVisible = true, scope?: OcxReasoningReplayScopeRef) {
   const id = `msg_${crypto.randomUUID().replaceAll("-", "")}`;
   return [
     { type: "reasoning", id: `rs_${crypto.randomUUID().replaceAll("-", "")}`, summary: [],
-      encrypted_content: encodeReasoningEnvelope({ sig: signature, txt: text, upd: id }, budget) },
+      encrypted_content: encodeAnthropicReasoning({ sig: signature, txt: text, upd: id }, budget, scope) },
     { type: "message", id, role: "assistant", status: "completed", phase: "commentary",
       content: [{ type: "output_text", text: escapeVisible ? escapeMemoryCitationMentions(text) : text, annotations: [] }] },
   ];

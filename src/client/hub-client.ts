@@ -1,4 +1,8 @@
 import { USAGE_APP_ACCEPT } from "../usage/app-breakdown";
+import type { RawEntry } from "../codex/catalog/parsing";
+import { LinkRelayAuthenticationError } from "./link-relay-transport";
+import { catalogBodyForOlderHome } from "./older-link-catalog";
+import { remoteCatalogProblem } from "./remote-catalog-schema";
 import { MAX_REMOTE_CATALOG_BYTES } from "../server/catalog-download";
 import { MAX_HUB_STATE_BYTES, parseHubStateBody, type HubStateDTO } from "../remote/hub-state";
 import { MAX_HUB_USAGE_BYTES, parseHubUsage, type HubUsageReport } from "../remote/hub-usage";
@@ -109,6 +113,10 @@ async function fetchBounded(
     return response;
   } catch (error) {
     if (error instanceof HubClientError) throw error;
+    const refused = error instanceof LinkRelayAuthenticationError && error.answeredStatus !== undefined;
+    if (refused && url.endsWith("/v1/catalog")) {
+      throw new HubClientError("catalog_unauthorized", error.message, 401, { cause: error });
+    }
     throw new HubClientError("unreachable", "Hub request did not complete", undefined, { cause: error });
   } finally {
     headerDeadline?.clear();
@@ -143,27 +151,6 @@ async function boundedText(
 function jsonCompatibleContentType(response: Response): boolean {
   const value = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
   return value === "application/json" || value?.endsWith("+json") === true;
-}
-
-function validateRemoteCatalog(value: unknown): void {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new HubClientError("catalog_schema_invalid", "Hub catalog response was invalid");
-  }
-  const models = (value as Record<string, unknown>).models;
-  if (!Array.isArray(models) || models.length > 2_000) {
-    throw new HubClientError("catalog_schema_invalid", "Hub catalog model list was invalid");
-  }
-  const slugs = new Set<string>();
-  for (const row of models) {
-    if (!row || typeof row !== "object" || Array.isArray(row)) {
-      throw new HubClientError("catalog_schema_invalid", "Hub catalog model row was invalid");
-    }
-    const slug = (row as Record<string, unknown>).slug;
-    if (typeof slug !== "string" || !slug.trim() || /[\x00-\x1f\x7f]/.test(slug) || slugs.has(slug)) {
-      throw new HubClientError("catalog_schema_invalid", "Hub catalog model slug was invalid");
-    }
-    slugs.add(slug);
-  }
 }
 
 function parseJson(text: string, code: string): unknown {
@@ -478,9 +465,8 @@ export async function downloadClientCatalog(
 ): Promise<{ kind: "fresh"; body: string; keyId?: string }> {
   const origin = normalizeHubOrigin(serverUrl);
   const headers = new Headers({ Accept: "application/json", "x-opencodex-api-key": admissionToken });
-  // Unconditional by contract: /v1/catalog emits no validator (Phase 1, D2) because its
-  // body varies by key identity, so there is nothing to revalidate against and a 304 could
-  // only come from a hub that is misconfigured or being impersonated.
+  // Unconditional by contract: the body varies by key identity, so /v1/catalog emits no validator and a 304
+  // could only come from a misconfigured or impersonated hub.
   const response = await fetchBounded(options.fetchImpl ?? fetch, `${origin}/v1/catalog`, {
     method: "GET",
     headers,
@@ -514,7 +500,15 @@ export async function downloadClientCatalog(
     throw error;
   }
   const parsed = parseJson(body, "catalog_invalid");
-  validateRemoteCatalog(parsed);
+  const problem = remoteCatalogProblem(parsed);
+  if (problem) throw new HubClientError("catalog_schema_invalid", problem);
+  const adjusted = catalogBodyForOlderHome(response, parsed as { models: RawEntry[] });
+  if (adjusted !== undefined) {
+    body = adjusted;
+    if (Buffer.byteLength(body) > (options.maxBytes ?? MAX_REMOTE_CATALOG_BYTES)) {
+      throw new HubClientError("body_too_large", "The adjusted Link catalog exceeds the allowed size");
+    }
+  }
   const keyId = response.headers.get("x-opencodex-key-id")?.trim() || undefined;
   return { kind: "fresh", body, ...(keyId ? { keyId } : {}) };
 }

@@ -70,6 +70,19 @@ export interface OcxReplayedWebSearchCell {
 }
 
 export interface OcxParsedRequest {
+  _preserveAssistantOrder?: boolean;
+  _providerPersistent?: {
+    modelId: string;
+    effort: string;
+    maxOutputTokens: number;
+    reviewTokens: number;
+    tools?: ReadonlySet<string>;
+    independentReview?: true;
+    usedToolIds?: Pick<ReadonlySet<string>, "has">;
+    singleTool?: boolean;
+    turnReasoning?: import("../adapters/openai-responses/turn-reasoning").TurnReasoning;
+    toolFailure?: (events: readonly AdapterEvent[], visibleText: boolean, prose?: string) => string | undefined;
+  };
   modelId: string;
   /** Client-facing model selector retained for Anthropic routes after wire-model normalization. */
   _responseModelId?: string;
@@ -88,6 +101,7 @@ export interface OcxParsedRequest {
   _proxyOwnedSystemPrompt?: true;
   /** Claude replay tags, retained only until each route binding verifies them. */
   _nativeReasoningReplay?: ReadonlyMap<string, string>;
+  _anthropicReasoningReplay?: ReadonlyMap<string, { tag: string; fingerprint: string }>;
   _nativeReasoningBoundOwner?: NativeReasoningOwner;
   _nativeReasoningMint?: { owner?: NativeReasoningOwner };
   /** The Claude client's typed Anthropic web tools, as declared. */
@@ -364,6 +378,7 @@ export interface OcxThinkingContent {
   thinking: string;
   signature?: string;
   itemId?: string;
+  _anthropicReplay?: { tag: string; checks?: string[] };
   /** Raw Anthropic redacted_thinking block payloads to replay verbatim (order preserved). */
   redacted?: string[];
 }
@@ -527,6 +542,8 @@ export type AdapterEvent =
       code?: string;
       /** Proxy-internal permission to consider API-key recovery; never serialized. */
       apiKeyRecovery?: true;
+      /** Internal only. After revocation no buffered item may become a completed delivery. */
+      discardPendingOutput?: true;
       retryable?: boolean;
       /** Proxy-internal, never serialized: whole seconds a client should wait after a pre-output 503. */
       retryAfterSeconds?: number;
