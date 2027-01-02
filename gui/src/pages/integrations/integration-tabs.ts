@@ -4,6 +4,7 @@ import type { FileIntegrationClientId } from "./FileIntegrationPage";
 export type IntegrationTab =
   | "overview"
   | "keys"
+  | "hub"
   | "codex"
   | "orca"
   | "claude"
@@ -22,6 +23,7 @@ interface TabDefinition {
 export const TABS: readonly TabDefinition[] = [
   { id: "overview", hash: "integrations", labelKey: "integrations.tab.overview" },
   { id: "keys", hash: "integrations/keys", labelKey: "integrations.tab.keys" },
+  { id: "hub", hash: "integrations", labelKey: "clientHub.tabLabel" },
   { id: "codex", hash: "integrations/codex", labelKey: "integrations.tab.codex" },
   { id: "orca", hash: "integrations/orca", labelKey: "integrations.tab.orca" },
   // Claude keeps its own #claude/* hashes; Integrations maps that family onto this tab.

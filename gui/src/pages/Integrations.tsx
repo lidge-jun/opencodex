@@ -19,8 +19,32 @@ import FileIntegrationPage, {
   type FileIntegrationClientId,
 } from "./integrations/FileIntegrationPage";
 import { FILE_CLIENTS, TABS, type IntegrationTab } from "./integrations/integration-tabs";
+import type { HubItemKind, HubLinkConfirmResultView } from "../hub-api";
+import HubWorkspace from "./integrations/hub/HubWorkspace";
+import ImportPreviewDialog from "./integrations/hub/ImportPreviewDialog";
+import { consumePendingHubImport, subscribeHubImportHandoff } from "./integrations/hub/hub-handoff";
+import { isHubItemKind } from "./integrations/hub/hub-target-state";
+import { Notice } from "../ui";
 
 const ORCA_ACTIVITY_PAGES = ["usage", "logs"] as const satisfies readonly Page[];
+
+function readHistoryHubState(): { tab: IntegrationTab | null; kind: HubItemKind } {
+  const state = typeof window !== "undefined" && window.history?.state && typeof window.history.state === "object"
+    ? window.history.state as { integrationsTab?: unknown; hubKind?: unknown }
+    : null;
+  const tab = state?.integrationsTab === "hub" ? "hub" : null;
+  const kind = typeof state?.hubKind === "string" && isHubItemKind(state.hubKind) ? state.hubKind : "mcp";
+  return { tab, kind };
+}
+
+function writeHistoryHubState(tab: IntegrationTab, kind: HubItemKind): void {
+  if (typeof window === "undefined" || !window.history?.replaceState) return;
+  const prev = window.history.state && typeof window.history.state === "object"
+    ? window.history.state as Record<string, unknown>
+    : {};
+  const next = { ...prev, integrationsTab: tab === "hub" ? "hub" : undefined, hubKind: kind };
+  window.history.replaceState(next, "");
+}
 
 function readIntegrationTab(hash = window.location.hash): IntegrationTab {
   // Read the destination, not a legacy spelling the route hook is about to replace.
@@ -29,6 +53,7 @@ function readIntegrationTab(hash = window.location.hash): IntegrationTab {
   // sub-tab is Claude's own business.
   if (raw === "claude/desktop") return "claudeDesktop";
   if (raw === "claude" || raw.startsWith("claude/")) return "claude";
+  if (raw === "integrations" && readHistoryHubState().tab === "hub") return "hub";
   const match = TABS.find(tab => tab.hash === raw);
   return match?.id ?? "overview";
 }
@@ -41,16 +66,113 @@ function panelDomId(tab: IntegrationTab): string {
   return `integrations-panel-${tab}`;
 }
 
-// Two tabs have no client behind them -- `overview` is the page itself and `keys` is a credential surface, not
-// an integration -- so they stay text-only rather than borrowing a mark that would imply a client.
+// Page-level tabs have no client behind them, so they stay text-only rather than borrowing a client mark.
 function tabMark(tab: IntegrationTab): string | null {
-  if (tab === "overview" || tab === "keys") return null;
+  if (tab === "overview" || tab === "keys" || tab === "hub") return null;
   return INTEGRATION_MARKS[tab] ?? null;
+}
+
+function IntegrationPanelBody({
+  id,
+  apiBase,
+  active,
+  hubKind,
+  hubRefreshNonce,
+  importNotice,
+  onOpenOverviewLink,
+  onSelectTab,
+  onHubKindChange,
+  onOpenImport,
+}: {
+  readonly id: IntegrationTab;
+  readonly apiBase: string;
+  readonly active: boolean;
+  readonly hubKind: HubItemKind;
+  readonly hubRefreshNonce: number;
+  readonly importNotice: string | null;
+  readonly onOpenOverviewLink: (hash: string) => void;
+  readonly onSelectTab: (next: IntegrationTab, moveFocus: boolean) => void;
+  readonly onHubKindChange: (next: HubItemKind) => void;
+  readonly onOpenImport: () => void;
+}) {
+  const t = useT();
+  if (id === "overview") return <IntegrationsOverview apiBase={apiBase} active={active} onOpen={onOpenOverviewLink} />;
+  if (id === "keys") return <ApiKeys apiBase={apiBase} active={active} />;
+  if (id === "hub") {
+    return (
+      <div className="flex flex-col gap-3">
+        <div role="status" aria-live="polite" aria-atomic="true">
+          {importNotice && <Notice tone="ok">{importNotice}</Notice>}
+        </div>
+        <HubWorkspace
+          apiBase={apiBase}
+          active={active}
+          kind={hubKind}
+          refreshNonce={hubRefreshNonce}
+          onKindChange={onHubKindChange}
+          onOpenImport={onOpenImport}
+        />
+      </div>
+    );
+  }
+  if (id === "codex") {
+    return (
+      <section className="integration-native-page" aria-labelledby="codex-integration-title">
+        <h3 id="codex-integration-title">{t("integrations.codex.title")}</h3>
+        <p>{t("integrations.codex.body")}</p>
+        <button type="button" className="btn btn-ghost" onClick={() => navigateHash("startup")}>
+          {t("integrations.codex.openService")}
+        </button>
+      </section>
+    );
+  }
+  if (id === "orca") {
+    return (
+      <section className="integration-native-page" aria-labelledby="orca-integration-title">
+        <h3 id="orca-integration-title">{t("integrations.tab.orca")}</h3>
+        <OrcaRoute apiBase={apiBase} active={active} />
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn btn-ghost" onClick={() => onSelectTab("codex", true)}>
+            {t("integrations.tab.codex")}
+          </button>
+          {ORCA_ACTIVITY_PAGES.map(page => (
+            <a key={page} className="btn btn-ghost" href={`#${page}`}>{t(`nav.${page}`)}</a>
+          ))}
+        </div>
+      </section>
+    );
+  }
+  if (id === "grok") return <Grok apiBase={apiBase} active={active} />;
+  if (id === "claude") return <Claude apiBase={apiBase} active={active} embedded />;
+  if (id === "claudeDesktop") {
+    return (
+      <div className="claude-page claude-page--embedded">
+        <ClaudeDesktop key={apiBase} apiBase={apiBase} active={active} />
+      </div>
+    );
+  }
+  if (id === "cursor") return <CursorIntegrationPage apiBase={apiBase} active={active} />;
+  if (id === "antigravity") return <GatewayClientsPage apiBase={apiBase} active={active} />;
+  if (!FILE_CLIENTS.has(id as FileIntegrationClientId)) return null;
+  const body = id === "aside"
+    ? <AsideProfilesPage apiBase={apiBase} active={active} />
+    : id === "hermes"
+      ? <HermesProfilesPage apiBase={apiBase} active={active} />
+      : <FileIntegrationPage apiBase={apiBase} client={id as FileIntegrationClientId} active={active} />;
+  return id === "omo" ? <>{body}<LazyCodexRoleModels apiBase={apiBase} active={active} /></> : body;
 }
 
 export default function Integrations({ apiBase, machineApiBase = apiBase, connected = false }: { apiBase: string; machineApiBase?: string; connected?: boolean }) {
   const t = useT();
   const [tab, setTab] = useState<IntegrationTab>(readIntegrationTab);
+  const [hubKind, setHubKind] = useState<HubItemKind>(() => readHistoryHubState().kind);
+  const hubKindRef = useRef<HubItemKind>(hubKind);
+  const [hubRefreshNonce, setHubRefreshNonce] = useState(0);
+  const [importModal, setImportModal] = useState<{ open: boolean; initialLink: string | null }>({
+    open: false,
+    initialLink: null,
+  });
+  const [importNotice, setImportNotice] = useState<string | null>(null);
   const [mounted, setMounted] = useState<ReadonlySet<IntegrationTab>>(
     () => new Set([readIntegrationTab()]),
   );
@@ -89,7 +211,10 @@ export default function Integrations({ apiBase, machineApiBase = apiBase, connec
   };
 
   useEffect(() => {
-    const syncFromHash = () => activateTab(readIntegrationTab());
+    const syncFromHash = () => {
+      setHubKind(readHistoryHubState().kind);
+      activateTab(readIntegrationTab());
+    };
     window.addEventListener("hashchange", syncFromHash);
     window.addEventListener("popstate", syncFromHash);
     return () => {
@@ -98,16 +223,55 @@ export default function Integrations({ apiBase, machineApiBase = apiBase, connec
     };
   }, []);
 
+  useEffect(() => {
+    hubKindRef.current = hubKind;
+  }, [hubKind]);
+
+  useEffect(() => {
+    const openHandoff = (link: string) => {
+      writeHistoryHubState("hub", hubKindRef.current);
+      navigateHash("integrations");
+      writeHistoryHubState("hub", hubKindRef.current);
+      activateTab("hub");
+      setImportModal({ open: true, initialLink: link });
+    };
+    const timer = window.setTimeout(() => {
+      const pendingLink = consumePendingHubImport();
+      if (pendingLink) openHandoff(pendingLink);
+    }, 0);
+    const unsubscribe = subscribeHubImportHandoff(openHandoff);
+    return () => {
+      window.clearTimeout(timer);
+      unsubscribe();
+    };
+  }, []);
+
   const selectTab = (next: IntegrationTab, moveFocus: boolean) => {
     const definition = TABS.find(candidate => candidate.id === next);
     if (!definition) return;
+    writeHistoryHubState(next, hubKindRef.current);
     navigateHash(definition.hash);
+    writeHistoryHubState(next, hubKindRef.current);
     activateTab(next);
     if (moveFocus) {
       window.requestAnimationFrame(() => {
         tabRefs.current!.get(next)?.focus({ preventScroll: true });
       });
     }
+  };
+
+  const handleHubKindChange = (nextKind: HubItemKind) => {
+    setHubKind(nextKind);
+    writeHistoryHubState("hub", nextKind);
+  };
+
+  const handleImportConfirmed = (result: HubLinkConfirmResultView) => {
+    setImportNotice(t("clientHubImport.successSummary", {
+      imported: String(result.importedCount),
+      updated: String(result.updatedCount),
+      skipped: String(result.skippedCount),
+    }));
+    setHubRefreshNonce(prev => prev + 1);
   };
 
   const openOverviewLink = (hash: string) => {
@@ -160,13 +324,13 @@ export default function Integrations({ apiBase, machineApiBase = apiBase, connec
             onClick={() => selectTab(definition.id, true)}
             onKeyDown={handleTabKeyDown}
           >
-            {definition.id !== "overview" && definition.id !== "keys" && (
+            {definition.id !== "overview" && definition.id !== "keys" && definition.id !== "hub" && (
               <ClientMark src={tabMark(definition.id)} label={t(definition.labelKey)} size={14} />
             )}
             {t(definition.labelKey)}
           </button>
-          {/* The two page-level tabs come first; a hairline sets them apart from the apps. */}
-          {definition.id === "keys" && <span className="connect-tabs-divider" role="presentation" />}
+          {/* The page-level tabs come first; a hairline sets them apart from the apps. */}
+          {definition.id === "hub" && <span className="connect-tabs-divider" role="presentation" />}
           </Fragment>
         ))}
       </div>
@@ -182,60 +346,29 @@ export default function Integrations({ apiBase, machineApiBase = apiBase, connec
             aria-labelledby={tabDomId(definition.id)}
             hidden={!active}
           >
-            {definition.id === "overview" && (
-              <IntegrationsOverview apiBase={apiBase} active={active} onOpen={openOverviewLink} />
-            )}
-            {definition.id === "keys" && <ApiKeys apiBase={apiBase} active={active} />}
-            {definition.id === "codex" && (
-              <section className="integration-native-page" aria-labelledby="codex-integration-title">
-                <h3 id="codex-integration-title">{t("integrations.codex.title")}</h3>
-                <p>{t("integrations.codex.body")}</p>
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={() => navigateHash("startup")}
-                >
-                  {t("integrations.codex.openService")}
-                </button>
-              </section>
-            )}
-            {definition.id === "orca" && (
-              <section className="integration-native-page" aria-labelledby="orca-integration-title">
-                <h3 id="orca-integration-title">{t("integrations.tab.orca")}</h3>
-                <OrcaRoute apiBase={apiBase} active={active} />
-                <div className="flex flex-wrap gap-2">
-                  <button type="button" className="btn btn-ghost" onClick={() => selectTab("codex", true)}>
-                    {t("integrations.tab.codex")}
-                  </button>
-                  {ORCA_ACTIVITY_PAGES.map(page => (
-                    <a key={page} className="btn btn-ghost" href={`#${page}`}>{t(`nav.${page}`)}</a>
-                  ))}
-                </div>
-              </section>
-            )}
-            {definition.id === "grok" && <Grok apiBase={apiBase} active={active} />}
-            {definition.id === "claude" && <Claude apiBase={apiBase} active={active} embedded />}
-            {definition.id === "claudeDesktop" && (
-              // claude-page scopes Desktop's status-bar styles; embedded drops the page head.
-              <div className="claude-page claude-page--embedded">
-                <ClaudeDesktop key={apiBase} apiBase={apiBase} active={active} />
-              </div>
-            )}
-            {definition.id === "cursor" && <CursorIntegrationPage apiBase={apiBase} active={active} />}
-            {definition.id === "antigravity" && <GatewayClientsPage apiBase={apiBase} active={active} />}
-            {FILE_CLIENTS.has(definition.id as FileIntegrationClientId) && (
-              definition.id === "aside" ? <AsideProfilesPage apiBase={apiBase} active={active} />
-              : definition.id === "hermes" ? <HermesProfilesPage apiBase={apiBase} active={active} /> : <FileIntegrationPage
-                apiBase={apiBase}
-                client={definition.id as FileIntegrationClientId}
-                active={active}
-              />
-            )}
-            {/* Shown only when LazyCodex is detected, so a Pi-based omo install sees nothing new here. */}
-            {definition.id === "omo" && <LazyCodexRoleModels apiBase={apiBase} active={active} />}
+            <IntegrationPanelBody
+              id={definition.id}
+              apiBase={apiBase}
+              active={active}
+              hubKind={hubKind}
+              hubRefreshNonce={hubRefreshNonce}
+              importNotice={importNotice}
+              onOpenOverviewLink={openOverviewLink}
+              onSelectTab={selectTab}
+              onHubKindChange={handleHubKindChange}
+              onOpenImport={() => setImportModal({ open: true, initialLink: null })}
+            />
           </div>
         );
       })}
+      {importModal.open && (
+        <ImportPreviewDialog
+          apiBase={apiBase}
+          initialLink={importModal.initialLink}
+          onConfirmed={handleImportConfirmed}
+          onClose={() => setImportModal({ open: false, initialLink: null })}
+        />
+      )}
     </section>
   );
 }
