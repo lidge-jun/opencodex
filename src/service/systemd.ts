@@ -193,6 +193,7 @@ export function installSystemd(): void {
   writeServiceDefinitionFile(unitPath(), buildUnit(resolvedProxyEnv(), { launcher }), "utf8");
   sh("systemctl --user daemon-reload");
   sh(`systemctl --user enable ${TASK}`);
+  try { sh(`systemctl --user reset-failed ${TASK}`); } catch { /* unit absent or not failed */ }
   sh(`systemctl --user restart ${TASK}`);
   writeServiceInstallState("scheduler", launcher);
 }
@@ -236,9 +237,11 @@ export function startSystemd(): void {
   if (systemdNeedsDaemonReload()) {
     console.log("ℹ️  unit file changed on disk; reloading systemd and restarting the service.");
     sh("systemctl --user daemon-reload");
+    try { sh(`systemctl --user reset-failed ${TASK}`); } catch { /* unit absent or not failed */ }
     sh(`systemctl --user restart ${TASK}`);
     return;
   }
+  try { sh(`systemctl --user reset-failed ${TASK}`); } catch { /* unit absent or not failed */ }
   sh(`systemctl --user start ${TASK}`);
 }
 

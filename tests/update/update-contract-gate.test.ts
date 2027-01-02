@@ -408,6 +408,13 @@ describe("rollback floor enforcement (U-28)", () => {
       packageVersion: "2.96.9",
       stateHome: freshHome,
       currentPackageDir: liveWithFloor,
-    } as never)).toContain("rollback floor 2.97.0");
+    })).toContain("rollback floor 2.97.0");
+
+    // Missing/unreadable targetVersion fails closed when an active rollbackFloor is set.
+    expect(stateCompatibilityRefusal({
+      packageDir: targetOld,
+      packageVersion: undefined,
+      stateHome: home,
+    })).toContain("rollback floor 2.97.0");
   });
 });

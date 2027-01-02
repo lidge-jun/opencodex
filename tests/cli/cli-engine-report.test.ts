@@ -44,10 +44,14 @@ describe("ocx engine report", () => {
       "PlantedJwtSigValue123456",
     ].join(".");
     const plantedHeaderSecret = "super-secret-header-value-7788";
+    const plantedUrlCreds = "proxyuser:proxypass999";
+    const plantedQuerySecret = "sig_secret_query_4455";
+    const plantedWinRoot = `D:\\Work\\${plantedUser}\\`;
 
     const deps = {
       configDir: plantedConfigDir,
-      homeRoots: [plantedCustomHome, `/home/${plantedUser}`],
+      homeRoots: [`${plantedCustomHome}/`, `/home/${plantedUser}/`, plantedWinRoot],
+      usernames: [plantedUser],
       readConfig: () => ({
         source: "file",
         config: { port: 10100, shutdownTimeoutMs: 7_500, engine: "ts" },
@@ -65,10 +69,10 @@ describe("ocx engine report", () => {
         stale: false,
         conflict: false,
         serving: { probed: true, ok: false, port: 10100 },
-        summary: `service failed with Authorization: Bearer ${plantedBearer} and x-api-key: ${plantedHeaderSecret}`,
-        logPath: `/home/${plantedUser}/.opencodex/service.log`,
-        ownershipLease: `held in ${plantedCustomHome}/.opencodex/lock`,
-        desktopLogin: `key=${plantedApiKey}`,
+        summary: `service failed with Authorization: Bearer ${plantedBearer}, x-api-key: ${plantedHeaderSecret}, url https://${plantedUrlCreds}@proxy.example:8443/v1?sig=${plantedQuerySecret}#frag`,
+        logPath: `C:/Users/${plantedUser}/.opencodex/service.log`,
+        ownershipLease: `held in d:\\work\\${plantedUser}\\cfg and ${plantedCustomHome}/.opencodex/lock`,
+        desktopLogin: `key=${plantedApiKey} path=/tmp/${plantedUser}/state`,
       }),
       observeStartupRefusal: async () => ({
         reason: "pid-identity-unverified" as const,
@@ -118,7 +122,26 @@ describe("ocx engine report", () => {
       expect(rendered).not.toContain(plantedAdminToken);
       expect(rendered).not.toContain(plantedBearer);
       expect(rendered).not.toContain(plantedHeaderSecret);
+      expect(rendered).not.toContain(plantedUrlCreds);
+      expect(rendered).not.toContain(plantedQuerySecret);
     }
+
+    const throwErrors: string[] = [];
+    const exitThrown = await runEngineCommand(["report"], {
+      deps: {
+        ...deps,
+        readServiceStatus: async () => {
+          throw new Error(`boom at /home/${plantedUser}/secret with https://${plantedUrlCreds}@host?sig=${plantedQuerySecret}`);
+        },
+      },
+      stdout: () => {},
+      stderr: line => throwErrors.push(line),
+    });
+    expect(exitThrown).toBe(1);
+    const thrownText = throwErrors.join("\n");
+    expect(thrownText).not.toContain(plantedUser);
+    expect(thrownText).not.toContain(plantedUrlCreds);
+    expect(thrownText).not.toContain(plantedQuerySecret);
 
     const exitBad = await runEngineCommand(["unknown"], {
       deps,

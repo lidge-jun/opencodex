@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
-import { homedir, release as osRelease } from "node:os";
+import { homedir, release as osRelease, userInfo } from "node:os";
 import { readConfigDiagnostics } from "../config";
 import { getConfigDir } from "../config/paths";
 import { packageVersion } from "../lib/package-version";
 import { runPassiveRead } from "../lib/passive-read";
 import { lastStopRefusalCode } from "../lib/process-control";
-import { REDACTED_SECRET, redactSecretString, redactSecrets, redactUserPath } from "../lib/redact";
+import { REDACTED_SECRET, redactSecretString, redactSecrets, redactUrlForLog, redactUserPath } from "../lib/redact";
 import {
   DEFAULT_SHUTDOWN_TIMEOUT_MS,
   PROXY_STOP_EXIT_GRACE_MS,
@@ -46,6 +46,9 @@ const KEY_SCHEMA_STORES = [
   "thought-signature-replay",
 ] as const;
 
+const URL_PATTERN = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'`<>)\]]+/gi;
+const WINDOWS_FORWARD_USER_PATH = /([A-Za-z]:\/Users\/)[^/\s"'`<>]+/gi;
+
 const EXTRA_TOKEN_PATTERNS: readonly RegExp[] = [
   /\b(?:sk|pk)_(?:live|test)_[A-Za-z0-9_-]{12,}\b/g,
   /\bsk-(?:proj-|ant-|svcacct-)?[A-Za-z0-9_-]{16,}\b/g,
@@ -53,6 +56,11 @@ const EXTRA_TOKEN_PATTERNS: readonly RegExp[] = [
   /\bAIza[0-9A-Za-z_-]{20,}\b/g,
   /\beyJ[A-Za-z0-9_-]{6,}\.eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g,
 ];
+
+const GENERIC_PATH_SEGMENTS = new Set([
+  "root", "bin", "tmp", "var", "usr", "etc", "opt", "dev", "run",
+  "lib", "srv", "app", "home", "users", "windows", "program", "system",
+]);
 
 interface EngineReport {
   schema: "ocx.engine.report/1";
@@ -139,6 +147,7 @@ interface EngineReport {
 interface EngineReportDeps {
   configDir?: string;
   homeRoots?: readonly string[];
+  usernames?: readonly string[];
   now?: () => Date;
   platform?: NodeJS.Platform;
   arch?: string;
@@ -149,20 +158,58 @@ interface EngineReportDeps {
 }
 
 function defaultHomeRoots(): string[] {
-  const candidates = [homedir(), process.env.HOME, process.env.USERPROFILE]
-    .filter((value): value is string => typeof value === "string" && value.trim().length > 1);
+  let detectedHome: string | undefined;
+  try { detectedHome = homedir(); } catch { detectedHome = undefined; }
+  const candidates = [detectedHome, process.env.HOME, process.env.USERPROFILE]
+    .filter((value): value is string => typeof value === "string" && value.trim().length > 1)
+    .map(value => value.trim().replace(/[\\/]+$/, ""))
+    .filter(value => value.length > 1);
   return [...new Set(candidates)];
 }
 
-function redactDiagnosticText(value: string, homeRoots: readonly string[]): string {
+function defaultUsernames(): string[] {
+  let osUser: string | undefined;
+  try { osUser = userInfo().username; } catch { osUser = undefined; }
+  const candidates = [osUser, process.env.USER, process.env.USERNAME]
+    .filter((value): value is string => typeof value === "string" && value.trim().length >= 3)
+    .map(value => value.trim())
+    .filter(value => !GENERIC_PATH_SEGMENTS.has(value.toLowerCase()));
+  return [...new Set(candidates)];
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function redactDiagnosticText(
+  value: string,
+  homeRoots: readonly string[],
+  usernames: readonly string[],
+): string {
   let out = value;
-  const sortedRoots = [...new Set(homeRoots.filter(root => root.length > 1))]
-    .sort((left, right) => right.length - left.length);
-  for (const root of sortedRoots) {
-    out = out.split(root).join("[HOME]");
+  const normalizedRoots = [...new Set(
+    homeRoots
+      .map(root => root.trim().replace(/[\\/]+$/, ""))
+      .filter(root => root.length > 1),
+  )].sort((left, right) => right.length - left.length);
+  for (const root of normalizedRoots) {
+    const isWindowsPath = /^[A-Za-z]:[\\/]/.test(root) || process.platform === "win32";
+    const flags = isWindowsPath ? "gi" : "g";
+    out = out.replace(new RegExp(escapeRegExp(root), flags), "[HOME]");
     const alt = root.includes("\\") ? root.replaceAll("\\", "/") : root.replaceAll("/", "\\");
-    if (alt !== root) out = out.split(alt).join("[HOME]");
+    if (alt !== root) out = out.replace(new RegExp(escapeRegExp(alt), flags), "[HOME]");
   }
+  const filteredUsers = [...new Set(
+    usernames
+      .map(name => name.trim())
+      .filter(name => name.length >= 3 && !GENERIC_PATH_SEGMENTS.has(name.toLowerCase())),
+  )].sort((left, right) => right.length - left.length);
+  for (const username of filteredUsers) {
+    const pattern = new RegExp(`([\\\\/])${escapeRegExp(username)}(?=[\\\\/]|$)`, "gi");
+    out = out.replace(pattern, "$1[USER]");
+  }
+  out = out.replace(URL_PATTERN, match => redactUrlForLog(match));
+  out = out.replace(WINDOWS_FORWARD_USER_PATH, "$1[USER]");
   out = redactUserPath(out);
   out = redactSecretString(out);
   for (const pattern of EXTRA_TOKEN_PATTERNS) {
@@ -171,9 +218,13 @@ function redactDiagnosticText(value: string, homeRoots: readonly string[]): stri
   return out;
 }
 
-function redactOptionalText(value: string | null | undefined, homeRoots: readonly string[]): string | null {
+function redactOptionalText(
+  value: string | null | undefined,
+  homeRoots: readonly string[],
+  usernames: readonly string[],
+): string | null {
   if (typeof value !== "string" || !value) return null;
-  return redactDiagnosticText(value, homeRoots);
+  return redactDiagnosticText(value, homeRoots, usernames);
 }
 
 function readServiceRefusalBackoffPassively(configDir: string): { count: number; lastAt: number } | null {
@@ -206,8 +257,11 @@ async function collectEngineReport(deps: EngineReportDeps = {}): Promise<EngineR
   return runPassiveRead(async () => {
     const configDir = deps.configDir ?? getConfigDir();
     const homeRoots = [...defaultHomeRoots(), ...(deps.homeRoots ?? [])];
+    const usernames = [...defaultUsernames(), ...(deps.usernames ?? [])];
+    const redact = (text: string) => redactDiagnosticText(text, homeRoots, usernames);
+    const redactOpt = (text: string | null | undefined) => redactOptionalText(text, homeRoots, usernames);
     const configDiag = (deps.readConfig ?? (() => readConfigDiagnostics({ passive: true })))();
-    const selection = localEngineSelection(configDiag.config.engine);
+    const selection = localEngineSelection(configDiag.config.engine, configDir);
     let manifestKind: EngineReport["state"]["manifestKind"] = "unreadable";
     let manifestSchema: number | null = null;
     let writtenBy: { version: string; engine: string } | null = null;
@@ -219,8 +273,8 @@ async function collectEngineReport(deps: EngineReportDeps = {}): Promise<EngineR
       if (read.kind === "ready") {
         manifestSchema = read.manifest.schema;
         writtenBy = {
-          version: redactDiagnosticText(read.manifest.writtenBy.version, homeRoots),
-          engine: redactDiagnosticText(read.manifest.writtenBy.engine, homeRoots),
+          version: redact(read.manifest.writtenBy.version),
+          engine: redact(read.manifest.writtenBy.engine),
         };
         rollbackFloor = read.manifest.rollbackFloor ?? null;
         manifestStores = read.manifest.stores;
@@ -241,7 +295,7 @@ async function collectEngineReport(deps: EngineReportDeps = {}): Promise<EngineR
       generatedAt: (deps.now ?? (() => new Date()))().toISOString(),
       runtime: {
         engine: "ts",
-        requestedEngine: redactDiagnosticText(selection.requested, homeRoots),
+        requestedEngine: redact(selection.requested),
         version: packageVersion(),
         bunVersion: typeof Bun !== "undefined" ? Bun.version : null,
         nodeVersion: process.versions.node ?? null,
@@ -250,12 +304,12 @@ async function collectEngineReport(deps: EngineReportDeps = {}): Promise<EngineR
         osRelease: deps.osRelease ?? osRelease(),
       },
       engineSelection: {
-        requested: redactDiagnosticText(selection.requested, homeRoots),
+        requested: redact(selection.requested),
         engine: selection.engine,
         blockers: selection.blockers.map(blocker => ({
           kind: blocker.kind,
           id: blocker.id,
-          message: redactDiagnosticText(blocker.message, homeRoots),
+          message: redact(blocker.message),
         })),
       },
       state: {
@@ -279,11 +333,11 @@ async function collectEngineReport(deps: EngineReportDeps = {}): Promise<EngineR
         snapshotState: leaseSnapshot.state,
         descriptorPresent: descriptor !== null,
         role: descriptor?.role ?? null,
-        engine: descriptor ? redactDiagnosticText(descriptor.engine, homeRoots) : null,
+        engine: descriptor ? redact(descriptor.engine) : null,
         writerEpoch: leaseSnapshot.writerEpoch ?? descriptor?.writerEpoch ?? null,
         holderStatus: descriptor ? observeHolder(descriptor) : null,
-        engineSwitchBlocked: leaseSnapshot.engineSwitchBlocked ?? descriptor?.engineSwitchBlocked ?? null,
-        released: descriptor?.released ?? null,
+        engineSwitchBlocked: redactOpt(leaseSnapshot.engineSwitchBlocked ?? descriptor?.engineSwitchBlocked),
+        released: typeof descriptor?.released === "boolean" ? descriptor.released : null,
       },
       service: {
         supported: serviceStatus.supported,
@@ -295,10 +349,10 @@ async function collectEngineReport(deps: EngineReportDeps = {}): Promise<EngineR
         stale: serviceStatus.stale,
         conflict: serviceStatus.conflict,
         serving: serviceStatus.serving,
-        summary: redactDiagnosticText(serviceStatus.summary, homeRoots),
-        logPath: redactDiagnosticText(serviceStatus.logPath, homeRoots),
-        ownershipLease: redactOptionalText(serviceStatus.ownershipLease, homeRoots),
-        desktopLogin: redactOptionalText(serviceStatus.desktopLogin, homeRoots),
+        summary: redact(serviceStatus.summary),
+        logPath: redact(serviceStatus.logPath),
+        ownershipLease: redactOpt(serviceStatus.ownershipLease),
+        desktopLogin: redactOpt(serviceStatus.desktopLogin),
       },
       shutdown: {
         defaultTimeoutMs: DEFAULT_SHUTDOWN_TIMEOUT_MS,
@@ -320,13 +374,13 @@ async function collectEngineReport(deps: EngineReportDeps = {}): Promise<EngineR
       },
       refusals: {
         standingStartupRefusal: standingRefusal
-          ? { reason: standingRefusal.reason, message: redactDiagnosticText(standingRefusal.message, homeRoots) }
+          ? { reason: standingRefusal.reason, message: redact(standingRefusal.message) }
           : null,
         serviceStartRefusalBackoff: readServiceRefusalBackoffPassively(configDir),
-        lastStopRefusalCode: redactOptionalText(lastStopRefusalCode(), homeRoots),
+        lastStopRefusalCode: redactOpt(lastStopRefusalCode()),
       },
       paths: {
-        configDir: redactDiagnosticText(configDir, homeRoots),
+        configDir: redact(configDir),
       },
     };
     return redactSecrets(rawReport) as EngineReport;
@@ -369,7 +423,15 @@ export async function runEngineCommand(
     stderr("Usage: ocx engine report [--json]");
     return 64;
   }
-  const report = await collectEngineReport(io.deps);
-  stdout(json ? JSON.stringify(report, null, 2) : formatEngineReport(report));
-  return NORMAL_EXIT_CODE;
+  try {
+    const report = await collectEngineReport(io.deps);
+    stdout(json ? JSON.stringify(report, null, 2) : formatEngineReport(report));
+    return NORMAL_EXIT_CODE;
+  } catch (error) {
+    const homeRoots = [...defaultHomeRoots(), ...(io.deps?.homeRoots ?? [])];
+    const usernames = [...defaultUsernames(), ...(io.deps?.usernames ?? [])];
+    const detail = redactDiagnosticText(error instanceof Error ? error.message : String(error), homeRoots, usernames);
+    stderr(`Failed to collect engine report: ${detail}`);
+    return RESTART_EXIT_CODE;
+  }
 }

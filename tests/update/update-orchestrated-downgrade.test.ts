@@ -58,6 +58,10 @@ test("the observed plan carries the request's downgrade permission", async () =>
   };
   expect(await observeOrchestratedPlan({ ok: true, mode: "plan", version: "2.97.0" }, deps)).toMatchObject({ canApply: false, reason: "downgrade-refused" });
   expect(await observeOrchestratedPlan({ ok: true, mode: "plan", version: "2.97.0", allowDowngrade: true }, deps)).toMatchObject({ canApply: true, targetVersion: "2.97.0" });
+  expect(await observeOrchestratedPlan({ ok: true, mode: "plan", version: "2.97.0", allowDowngrade: true }, { ...deps, rollbackFloor: () => "2.97.5" }))
+    .toMatchObject({ canApply: false, reason: "downgrade-refused" });
+  expect(await observeOrchestratedPlan({ ok: true, mode: "plan", version: "2.97.0", allowDowngrade: true }, { ...deps, rollbackFloor: () => { throw new Error("corrupt"); } }))
+    .toMatchObject({ canApply: false, reason: "plan-unavailable" });
 });
 
 test("a downgrade that would leave a linked Child behind is refused, and stderr says how to go on", async () => {

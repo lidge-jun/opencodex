@@ -138,9 +138,14 @@ describe("launchd ExitTimeOut shutdown budget", () => {
     expect(defaultMatch).not.toBeNull();
     expect(Number(defaultMatch![1])).toBeGreaterThanOrEqual(20);
 
-    const longPlist = buildPlist([], { selector: null, shutdownTimeoutMs: 30_000 } as never);
+    const longPlist = buildPlist([], { selector: null, shutdownTimeoutMs: 30_000 });
     const longMatch = /<key>ExitTimeOut<\/key><integer>(\d+)<\/integer>/.exec(longPlist);
     expect(longMatch).not.toBeNull();
     expect(Number(longMatch![1])).toBeGreaterThanOrEqual(35);
+
+    const extremePlist = buildPlist([], { selector: null, shutdownTimeoutMs: 1e25 });
+    const extremeMatch = /<key>ExitTimeOut<\/key><integer>(\d+)<\/integer>/.exec(extremePlist);
+    expect(extremeMatch).not.toBeNull();
+    expect(Number(extremeMatch![1])).toBeLessThanOrEqual(310);
   });
 });

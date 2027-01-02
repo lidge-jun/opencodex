@@ -28,6 +28,7 @@ import { proxyIdentityAt } from "../server/proxy-liveness";
 import { probeSpawn, probeSpawnSync } from "./mutation-guard.mjs";
 import { windowsDesktopInstall } from "../desktop-update/install";
 import { orchestratedUpdateStderrLine } from "./orchestrated-stderr.mjs";
+import { readEffectiveRollbackFloor } from "./state-compatibility.mjs";
 
 type Request = Extract<OrchestratedUpdateArgs, { ok: true }>;
 type DetectedInstaller = PlanInputs["installer"] | "standalone";
@@ -40,6 +41,8 @@ export interface OrchestratedPlanDeps {
   inFlight(): boolean;
   /** Whether going down to target would leave linked Children behind; asked only for an explicit downgrade. */
   children(current: string, target: string): Promise<{ blocked: boolean; notice: string | null }>;
+  /** Effective rollback floor from home state manifest and live package contract. */
+  rollbackFloor?: (cliRoot: string) => string | null;
 }
 
 export function classifyPlanRuntimeOwner(identity: ServingIdentity, owner: ServiceOwnershipResolution,
@@ -111,6 +114,11 @@ const defaultDeps: OrchestratedPlanDeps = {
     const { readHomeDowngradeGuard } = await import("../link/child-replant");
     return readHomeDowngradeGuard(current, target);
   },
+  rollbackFloor: cliRoot => {
+    const resolved = readEffectiveRollbackFloor({ stateHome: getConfigDir(), currentPackageDir: cliRoot });
+    if (!resolved.ok) throw new Error(resolved.reason);
+    return resolved.floor;
+  },
 };
 
 /** Passive identity and plan-bound fields for a Node update child. */
@@ -154,17 +162,21 @@ export async function observeOrchestratedPlan(request: Request, deps: Orchestrat
   let install: ReturnType<OrchestratedPlanDeps["install"]> = { installer: "unknown", cliRoot: process.execPath, desktopPath: false };
   let currentVersion = "unknown", targetVersion: string | null = null, identity: ServingIdentity = { kind: "unknown" };
   let runtimeOwner: PlanInputs["runtimeOwner"] = "unknown", permits = false, unavailable = false, updateInFlight = true;
+  let rollbackFloor: string | null = null;
   try { install = deps.install(); currentVersion = deps.currentVersion(); } catch { unavailable = true; }
   try { updateInFlight = deps.inFlight(); } catch { /* indeterminate means in flight */ }
   try { identity = await deps.identity(); } catch { unavailable = true; }
   try { const owner = deps.ownership(identity); runtimeOwner = owner.runtimeOwner; permits = owner.permits; } catch { runtimeOwner = "unknown"; }
   const installer = install.installer === "standalone" ? (install.desktopPath || runtimeOwner === "desktop-app" ? "desktop-app" : "unknown") : install.installer;
   try {
+    rollbackFloor = deps.rollbackFloor ? deps.rollbackFloor(install.cliRoot) : null;
+  } catch { unavailable = true; }
+  try {
     const selector = request.version ?? request.tag ?? defaultUpdateTag(currentVersion);
     const resolved = deps.target(selector, installer);
     targetVersion = request.version && resolved !== request.version ? null : resolved;
   } catch { targetVersion = null; }
-  const inputs = { currentVersion, targetVersion, installer, runtimeOwner, cliRoot: install.cliRoot, identity, ownershipPermits: permits, updateInFlight };
+  const inputs = { currentVersion, targetVersion, installer, runtimeOwner, cliRoot: install.cliRoot, identity, ownershipPermits: permits, updateInFlight, rollbackFloor };
   let plan = buildOrchestratedPlan({ ...inputs, allowDowngrade: request.allowDowngrade === true });
   if (request.allowDowngrade === true && plan.canApply && targetVersion) {
     try {

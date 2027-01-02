@@ -47,7 +47,10 @@ function compareSemver(left, right) {
     if (b === undefined) return 1;
     if (a === b) continue;
     const aNum = /^\d+$/.test(a), bNum = /^\d+$/.test(b);
-    if (aNum && bNum) return Number(a) - Number(b);
+    if (aNum && bNum) {
+      const diff = BigInt(a) - BigInt(b);
+      return diff < 0n ? -1 : diff > 0n ? 1 : 0;
+    }
     if (aNum !== bNum) return aNum ? -1 : 1;
     return a < b ? -1 : 1;
   }
@@ -55,11 +58,12 @@ function compareSemver(left, right) {
 }
 
 function maxSemverString(left, right) {
-  if (!left) return right ?? null;
-  if (!right) return left;
+  if (left === null || left === undefined || left === "") return right ?? null;
+  if (right === null || right === undefined || right === "") return left;
   const parsedLeft = parseSemver(left), parsedRight = parseSemver(right);
-  if (!parsedLeft) return right;
-  if (!parsedRight) return left;
+  // Return an unparseable floor so callers fail closed rather than silently dropping it.
+  if (!parsedLeft) return left;
+  if (!parsedRight) return right;
   return compareSemver(parsedLeft, parsedRight) >= 0 ? left : right;
 }
 
@@ -94,7 +98,8 @@ export function parseUpdateContract(text, expectedVersion) {
     const parsedFloor = parseSemver(raw.rollbackFloor);
     if (!parsedFloor) return invalid("rollbackFloor is neither null nor a version");
     const parsedExpected = parseSemver(expectedVersion);
-    if (parsedExpected && compareSemver(parsedFloor, parsedExpected) > 0) {
+    if (!parsedExpected) return invalid("package version is not valid semver for rollbackFloor comparison");
+    if (compareSemver(parsedFloor, parsedExpected) > 0) {
       return invalid(`rollbackFloor ${raw.rollbackFloor} is newer than package version ${expectedVersion}`);
     }
   }
@@ -134,9 +139,12 @@ function readableRows(raw) {
 
 /** What the manifest records, or a reason why the formats of this home are unknown. */
 function readHomeStores(stateHome, reads, withoutManifest = PRE_CONTRACT_HOME) {
-  const refusal = (code, why, stores) => ({ code, reason: `${STATE_MANIFEST_FILENAME} in this OpenCodex home ${why}`, stores });
+  const refusal = (code, why, stores, rollbackFloor = null) => ({
+    code, reason: `${STATE_MANIFEST_FILENAME} in this OpenCodex home ${why}`, stores, rollbackFloor,
+  });
   const unknown = why => refusal("unknown", why);
-  const damaged = raw => refusal("damaged", "is damaged. Start OpenCodex once, which rebuilds the file, then update again", readableRows(raw));
+  const readableFloor = raw => (isRecord(raw) && typeof raw.rollbackFloor === "string" && parseSemver(raw.rollbackFloor) ? raw.rollbackFloor : null);
+  const damaged = raw => refusal("damaged", "is damaged. Start OpenCodex once, which rebuilds the file, then update again", readableRows(raw), readableFloor(raw));
   let text;
   try { text = readOptional(join(stateHome, STATE_MANIFEST_FILENAME)); }
   catch (error) { return unknown(`could not be read (${error?.code ?? "unknown error"})`); }
@@ -194,16 +202,16 @@ function unreadableStores(stores, reads, target) {
  * names a format outside the ranges. `withoutManifest` is what a home without one holds, by default the
  * formats from before the manifest.
  */
-export function homeCompatibilityRefusal({ reads, target, targetVersion, stateHome, withoutManifest, rollbackFloor }) {
+export function homeCompatibilityRefusal({ reads, target, targetVersion, stateHome, withoutManifest, rollbackFloor, requireTargetVersion = false }) {
   const home = readHomeStores(stateHome, reads, withoutManifest);
   const incompatible = unreadableStores(home.stores ?? [], reads, target);
-  if (home.reason) return { code: home.code, reason: home.reason, incompatible };
-  if (incompatible) return { code: "incompatible", reason: incompatible, incompatible };
   const effectiveFloor = maxSemverString(home.rollbackFloor, rollbackFloor);
-  if (effectiveFloor && targetVersion !== undefined) {
-    const floorRefusal = rollbackFloorRefusal({ floor: effectiveFloor, targetVersion, target });
-    if (floorRefusal) return { code: "incompatible", reason: floorRefusal, incompatible: floorRefusal };
-  }
+  const floorRefusal = effectiveFloor && (requireTargetVersion || targetVersion !== undefined)
+    ? rollbackFloorRefusal({ floor: effectiveFloor, targetVersion, target })
+    : undefined;
+  const combinedIncompatible = incompatible ?? floorRefusal;
+  if (home.reason) return { code: home.code, reason: home.reason, incompatible: combinedIncompatible };
+  if (combinedIncompatible) return { code: "incompatible", reason: combinedIncompatible, incompatible: combinedIncompatible };
   return undefined;
 }
 
@@ -219,6 +227,30 @@ function readInstalledRollbackFloor(currentPackageDir) {
   const parsed = parseUpdateContract(text, pkgVersion);
   if (!parsed.ok) return { ok: false, reason: `${UPDATE_CONTRACT_FILENAME} of the installed package cannot be used: ${parsed.reason}` };
   return { ok: true, floor: parsed.contract.rollbackFloor };
+}
+
+/** Read the effective rollback floor from both the home manifest and installed package contract; fail closed on unreadable/invalid metadata. */
+export function readEffectiveRollbackFloor({ stateHome, currentPackageDir }) {
+  const installed = readInstalledRollbackFloor(currentPackageDir);
+  if (!installed.ok) return installed;
+  if (typeof stateHome !== "string" || !stateHome) return { ok: false, reason: "the OpenCodex home to check was not given" };
+  let text;
+  try { text = readOptional(join(stateHome, STATE_MANIFEST_FILENAME)); }
+  catch (error) { return { ok: false, reason: `${STATE_MANIFEST_FILENAME} could not be read (${error?.code ?? "unknown error"})` }; }
+  let homeFloor = null;
+  if (text !== undefined) {
+    let raw;
+    try { raw = JSON.parse(text); } catch { return { ok: false, reason: `${STATE_MANIFEST_FILENAME} is damaged` }; }
+    if (!isRecord(raw) || !isFormat(raw.schema)) return { ok: false, reason: `${STATE_MANIFEST_FILENAME} is damaged` };
+    if (raw.schema > STATE_MANIFEST_SCHEMA) return { ok: false, reason: `${STATE_MANIFEST_FILENAME} uses schema ${raw.schema}` };
+    if (Object.hasOwn(raw, "rollbackFloor") && raw.rollbackFloor !== null) {
+      if (typeof raw.rollbackFloor !== "string" || !parseSemver(raw.rollbackFloor)) {
+        return { ok: false, reason: `${STATE_MANIFEST_FILENAME} has an invalid rollbackFloor` };
+      }
+      homeFloor = raw.rollbackFloor;
+    }
+  }
+  return { ok: true, floor: maxSemverString(homeFloor, installed.floor) };
 }
 
 /**
@@ -240,6 +272,6 @@ export function stateCompatibilityRefusal({ packageDir, packageVersion, stateHom
   if (!installedFloor.ok) return installedFloor.reason;
   if (typeof stateHome !== "string" || !stateHome) return "the OpenCodex home to check was not given";
   return homeCompatibilityRefusal({
-    reads, target, targetVersion: packageVersion, stateHome, rollbackFloor: installedFloor.floor,
+    reads, target, targetVersion: packageVersion, stateHome, rollbackFloor: installedFloor.floor, requireTargetVersion: true,
   })?.reason;
 }

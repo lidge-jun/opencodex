@@ -35,6 +35,7 @@ export const orchestratedEntryReview: UpdateReviewTable = {
       "import { probeSpawn, probeSpawnSync } from \"./mutation-guard.mjs\";", // bounded registry probe adapter and the ordinary update-child launcher
       "import { windowsDesktopInstall } from \"../desktop-update/install\";", // read-only: detect Windows Desktop standalone install
       "import { orchestratedUpdateStderrLine } from \"./orchestrated-stderr.mjs\";", // read-only: name a non-zero apply result on stderr
+      "import { readEffectiveRollbackFloor } from \"./state-compatibility.mjs\";", // read-only: inspect home and live contract rollback floor
       "export { decideOrchestratedApply } from \"./orchestrated-admission.mjs\";", // read-only: decide admission from plan
     ],
     "src/update/orchestrated-identity.ts": [

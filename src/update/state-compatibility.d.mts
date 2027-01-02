@@ -15,6 +15,10 @@ export interface UpdateContract {
 }
 export function parseUpdateContract(text: string, expectedVersion: string | undefined):
   { ok: true; contract: UpdateContract } | { ok: false; reason: string };
+export function readEffectiveRollbackFloor(args: {
+  stateHome: string;
+  currentPackageDir?: string;
+}): { ok: true; floor: string | null } | { ok: false; reason: string };
 export function stateCompatibilityRefusal(args: {
   packageDir: string;
   packageVersion: string | undefined;
@@ -35,4 +39,5 @@ export function homeCompatibilityRefusal(args: {
   /** What a home without a manifest holds. By default the formats from before the manifest. */
   withoutManifest?: Readonly<Record<string, { format: number; kind: string }>>;
   rollbackFloor?: string | null;
+  requireTargetVersion?: boolean;
 }): HomeCompatibilityRefusal | undefined;
