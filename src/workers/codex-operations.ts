@@ -113,7 +113,11 @@ export async function handleRoutingRestore(id: string, rawParams: Record<string,
   return okResponse(id, { outcome: "restored", ...result });
 }
 
-export async function handleCodexAppRestart(id: string, rawParams: Record<string, unknown>): Promise<FileEditorResponse> {
+export async function handleCodexAppRestart(
+  id: string,
+  rawParams: Record<string, unknown>,
+  deps: { performRestart?: typeof performCodexRestart } = {},
+): Promise<FileEditorResponse> {
   const parsed = parseCodexAppRestartParams(rawParams);
   if (!parsed.ok) return errorResponse(id, "INVALID_REQUEST", parsed.message, false);
   if (parsed.value.mode === "desktop-app") {
@@ -127,8 +131,10 @@ export async function handleCodexAppRestart(id: string, rawParams: Record<string
       ...(outcome.reason ? { reason: outcome.reason } : {}),
     });
   }
-  const outcome = await performCodexRestart(
-    parsed.value.port !== undefined ? { listenPort: () => parsed.value.port } : {},
+  const performRestart = deps.performRestart ?? performCodexRestart;
+  const outcome = await performRestart(
+    {},
+    parsed.value.port !== undefined ? { port: parsed.value.port } : undefined,
   );
   return okResponse(id, { mode: "full", ...outcome });
 }

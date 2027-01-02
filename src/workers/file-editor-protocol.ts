@@ -7,6 +7,7 @@ import { isMissingPathError } from "../config/atomic-write";
 import type { IntegrationPlanOperation } from "../integrations/mutation-plan";
 import { isIntegrationClientId, type IntegrationClientId } from "../integrations/registry";
 import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
+import { editableText, NotUtf8Error } from "../lib/editable-text";
 import { redactSecretString, redactUserPath } from "../lib/redact";
 
 export const FILE_EDITOR_PROTOCOL_VERSION = 1 as const;
@@ -178,13 +179,17 @@ export function readPreImage(filePath: string): { ok: true; snapshot: PreImageSn
   try {
     if (!lstatSync(filePath).isFile()) return { ok: false, message: "target path is not a regular file" };
     const raw = readBoundedRegularFileSync(filePath, MAX_PREIMAGE_BYTES);
+    const text = editableText(raw, filePath);
     return {
       ok: true,
-      snapshot: { existed: true, sha256: sha256Hex(raw), bytes: raw.byteLength, text: raw.toString("utf8") },
+      snapshot: { existed: true, sha256: sha256Hex(raw), bytes: raw.byteLength, text },
     };
   } catch (error) {
     if (isMissingPathError(error)) {
       return { ok: true, snapshot: { existed: false, sha256: null, bytes: 0, text: null } };
+    }
+    if (error instanceof NotUtf8Error) {
+      return { ok: false, message: "target file is not valid UTF-8 text; save it as UTF-8 first" };
     }
     return { ok: false, message: sanitizeWorkerText(error instanceof Error ? error.message : String(error)) };
   }
@@ -255,6 +260,14 @@ function parseStringRecord(value: unknown, field: string): ParseResult<Record<st
   return { ok: true, value: out };
 }
 
+const EXPORT_MODEL_STRING_FIELDS = ["aliasNamespaced", "nestedNamespaced", "displayName", "defaultReasoningEffort"] as const;
+const EXPORT_MODEL_BOOL_FIELDS = [
+  "fastRowAvailable", "native", "supportsThinkingToggle", "supportsReasoningEffort",
+  "defaultThinkingEnabled", "supportsTools", "supportsReasoning", "supportsReasoningSummaries",
+] as const;
+const EXPORT_MODEL_NUM_FIELDS = ["contextWindow", "maxTokens", "defaultMaxTokens", "maxInputTokens"] as const;
+const EXPORT_MODEL_STR_ARRAY_FIELDS = ["inputModalities", "reasoningEfforts"] as const;
+
 function parseExportModels(value: unknown): ParseResult<ExportModel[]> {
   if (value === undefined) return { ok: true, value: [] };
   if (!Array.isArray(value)) return { ok: false, message: "models must be an array" };
@@ -263,17 +276,30 @@ function parseExportModels(value: unknown): ParseResult<ExportModel[]> {
     if (!isPlainRecord(item) || typeof item.namespaced !== "string" || typeof item.provider !== "string" || typeof item.id !== "string") {
       return { ok: false, message: "each model entry requires namespaced, provider, and id strings" };
     }
-    models.push({
-      namespaced: item.namespaced,
-      provider: item.provider,
-      id: item.id,
-      ...(typeof item.aliasNamespaced === "string" ? { aliasNamespaced: item.aliasNamespaced } : {}),
-      ...(typeof item.nestedNamespaced === "string" ? { nestedNamespaced: item.nestedNamespaced } : {}),
-      ...(typeof item.displayName === "string" ? { displayName: item.displayName } : {}),
-      ...(typeof item.native === "boolean" ? { native: item.native } : {}),
-      ...(typeof item.contextWindow === "number" ? { contextWindow: item.contextWindow } : {}),
-      ...(typeof item.maxTokens === "number" ? { maxTokens: item.maxTokens } : {}),
-    });
+    const model: ExportModel = { namespaced: item.namespaced, provider: item.provider, id: item.id };
+    for (const key of EXPORT_MODEL_STRING_FIELDS) {
+      if (item[key] === undefined) continue;
+      if (typeof item[key] !== "string") return { ok: false, message: `model.${key} must be a string` };
+      model[key] = item[key];
+    }
+    for (const key of EXPORT_MODEL_BOOL_FIELDS) {
+      if (item[key] === undefined) continue;
+      if (typeof item[key] !== "boolean") return { ok: false, message: `model.${key} must be a boolean` };
+      model[key] = item[key];
+    }
+    for (const key of EXPORT_MODEL_NUM_FIELDS) {
+      if (item[key] === undefined) continue;
+      if (typeof item[key] !== "number" || !Number.isFinite(item[key])) return { ok: false, message: `model.${key} must be a finite number` };
+      model[key] = item[key];
+    }
+    for (const key of EXPORT_MODEL_STR_ARRAY_FIELDS) {
+      if (item[key] === undefined) continue;
+      if (!Array.isArray(item[key]) || !item[key].every(entry => typeof entry === "string")) {
+        return { ok: false, message: `model.${key} must be a string array` };
+      }
+      model[key] = [...item[key]];
+    }
+    models.push(model);
   }
   return { ok: true, value: models };
 }

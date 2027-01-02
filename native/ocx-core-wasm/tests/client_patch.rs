@@ -884,3 +884,95 @@ fn toml_handles_multibyte_utf8_del_escapes_and_array_table_boundaries() {
     .unwrap_err();
     assert_eq!(subtable_under_array.code, PatchErrorCode::UnsupportedLayout);
 }
+
+fn patch_toml_noop(
+    before: &str,
+) -> Result<ocx_core_wasm::client_patch::PatchResult, ocx_core_wasm::client_patch::PatchError> {
+    patch_toml(&TomlPatchRequest {
+        before: before.to_owned(),
+        remove_tables: vec![],
+        upsert_tables: vec![],
+        remove_keys: vec![],
+        upsert_keys: vec![],
+        keep_empty_tables: vec![],
+        restore_absent_trailing_newline_fingerprint: None,
+    })
+}
+
+#[test]
+fn toml_skips_nested_array_comments_without_corrupting_quotes() {
+    let doc = "arr = [[1, # \"\n2], 3]\nother = [[1, # ]\n2], 3] # tail\n";
+    let patched = patch_toml(&TomlPatchRequest {
+        before: doc.to_owned(),
+        remove_tables: vec![],
+        upsert_tables: vec![],
+        remove_keys: vec![],
+        upsert_keys: vec![TomlKeyUpsert {
+            table: svec(&["features"]),
+            key: "fast_mode".to_owned(),
+            value: json!(true),
+        }],
+        keep_empty_tables: vec![],
+        restore_absent_trailing_newline_fingerprint: None,
+    })
+    .unwrap();
+    assert!(patched.text.starts_with(doc));
+    assert!(patched.text.contains("[features]\nfast_mode = true\n"));
+}
+
+#[test]
+fn toml_allows_newlines_inside_inline_table_values_and_rejects_outside() {
+    let valid = "x = { text = \"\"\"\nhello, } world\n\"\"\", lit = '''\nline1\nline2\n''', nested = { inner = \"\"\"\na\nb\n\"\"\" }, list = [\n  1, # \"\n  2,\n] }\n";
+    let patched = patch_toml(&TomlPatchRequest {
+        before: valid.to_owned(),
+        remove_tables: vec![],
+        upsert_tables: vec![],
+        remove_keys: vec![],
+        upsert_keys: vec![TomlKeyUpsert {
+            table: vec![],
+            key: "added".to_owned(),
+            value: json!(1),
+        }],
+        keep_empty_tables: vec![],
+        restore_absent_trailing_newline_fingerprint: None,
+    })
+    .unwrap();
+    assert!(patched.text.starts_with(valid));
+    assert!(patched.text.contains("added = 1\n"));
+
+    for bad in [
+        "x = {\n a = 1 }\n",
+        "x = { a = 1,\n b = 2 }\n",
+        "x = { a = 1\n}\n",
+        "x = { a\n= 1 }\n",
+        "x = { a =\n 1 }\n",
+        "x = { a = 1 # comment\n}\n",
+        "x = { text = \"\"\"\nhi\n\"\"\"\n}\n",
+    ] {
+        assert_eq!(
+            patch_toml_noop(bad).unwrap_err().code,
+            PatchErrorCode::InvalidSyntax,
+            "expected InvalidSyntax for {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn toml_rejects_conflicting_dotted_paths_inside_inline_tables() {
+    assert!(patch_toml_noop("x = { a.b = 1, a.c = 2, d.e.f = 3, d.e.g = 4 }\n").is_ok());
+
+    for conflicting in [
+        "x = { a = 1, a.b = 2 }\n",
+        "x = { a.b = 2, a = 1 }\n",
+        "x = { a = { c = 1 }, a.b = 2 }\n",
+        "x = { a.b = 2, a = { c = 1 } }\n",
+        "x = { a.b.c = 1, a.b = 2 }\n",
+        "x = { a.b = { c = 1 }, a.b.d = 2 }\n",
+    ] {
+        assert_eq!(
+            patch_toml_noop(conflicting).unwrap_err().code,
+            PatchErrorCode::DuplicateKey,
+            "expected DuplicateKey for {conflicting:?}"
+        );
+    }
+}
