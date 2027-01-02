@@ -158,7 +158,7 @@ describe("crate selection", () => {
   test("a crate selects itself and the crates that depend on it", () => {
     expect(select("native/ocx-acp/src/pool.rs")).toEqual(["native/ocx-acp"]);
     expect(select("native/ocx-host/build.rs")).toEqual(["native/ocx-host"]);
-    expect(select("native/ocx-protocol/src/lib.rs")).toEqual(["native/ocx-core-wasm", "native/ocx-host", "native/ocx-protocol"]);
+    expect(select("native/ocx-protocol/src/lib.rs")).toEqual(["native/ocx-acp", "native/ocx-core-wasm", "native/ocx-host", "native/ocx-protocol"]);
     for (const file of ["native/Cargo.toml", "native/Cargo.lock"]) expect(select(file), file).toEqual(REQUIRED_CRATES);
   });
 
@@ -270,7 +270,7 @@ describe("the native/goat2 family", () => {
 
   test("a dependency declared in the workspace manifest selects the members", () => {
     expect(selectCrates(withFamily, ["native/ocx-protocol/src/lib.rs"]))
-      .toEqual([...family, "native/ocx-core-wasm", "native/ocx-host", "native/ocx-protocol", "native/uses-goat2"]);
+      .toEqual([...family, "native/ocx-acp", "native/ocx-core-wasm", "native/ocx-host", "native/ocx-protocol", "native/uses-goat2"]);
   });
 });
 

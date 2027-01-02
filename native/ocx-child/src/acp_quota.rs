@@ -15,11 +15,11 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use ocx_acp::process::ReapOptions;
-use ocx_acp::usage_antigravity::{ANTIGRAVITY_PROVIDER, AntigravityUsageProbe};
-use ocx_acp::usage_types::{
+use ocx_acp::ocx_core_wasm::quota::{
     QuotaBucket, QuotaGroup, QuotaSource, QuotaStatus, UnifiedAccountQuota,
 };
+use ocx_acp::process::ReapOptions;
+use ocx_acp::usage_antigravity::{ANTIGRAVITY_PROVIDER, AntigravityUsageProbe};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
@@ -222,6 +222,7 @@ impl AcpQuotaAdvertPayload {
             // The advert has no field for a refusal, and Antigravity, its only source, reports none.
             refused: None,
             detail: self.detail.clone(),
+            stale: false,
         }
     }
 
@@ -604,7 +605,7 @@ pub fn start_background_collector(opencodex_home: PathBuf) -> BackgroundQuotaCol
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ocx_acp::usage_types::{ModelFamily, QuotaWindow};
+    use ocx_acp::ocx_core_wasm::quota::{ModelFamily, QuotaWindow};
 
     fn sample_unified() -> UnifiedAccountQuota {
         UnifiedAccountQuota {
@@ -625,6 +626,7 @@ mod tests {
             }],
             refused: None,
             detail: None,
+            stale: false,
         }
     }
 

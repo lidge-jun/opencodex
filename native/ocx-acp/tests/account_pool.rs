@@ -1,9 +1,13 @@
-//! Account pool selection: strategies, pre-flight skips, and same-turn failover.
+//! Account pool selection: strategies, pre-flight skips, same-turn failover, and parity with `ocx-core-wasm`.
 
+use ocx_acp::ocx_core_wasm::circuit_breaker::{
+    CircuitBreakerConfig, CircuitBreakerSnapshot, CircuitState,
+};
 use ocx_acp::{
-    DEFAULT_MAX_FAILOVERS, PoolAccount, PoolRequestError, PoolSelectionDecision,
-    PoolSelectionRequest, SelectionReason, SelectionStrategy, SkipReason, fail_over_after_429,
-    select_account,
+    AccountRefusal, DEFAULT_MAX_FAILOVERS, ModelFamily, PoolAccount, PoolRequestError,
+    PoolSelectionDecision, PoolSelectionRequest, QuotaGroup, QuotaTarget, QuotaWindow,
+    SIGN_IN_VERDICT_TTL_MS, SelectionReason, SelectionStrategy, SkipReason, UnifiedAccountQuota,
+    fail_over_after_429, ocx_core_wasm, select_account,
 };
 use serde_json::{Value, json};
 
@@ -46,6 +50,7 @@ fn unknown(id: &str) -> PoolAccount {
         id: id.to_string(),
         quota: None,
         cooldown_until_ms: None,
+        circuit: None,
     }
 }
 
@@ -68,6 +73,7 @@ fn request(strategy: SelectionStrategy, accounts: Vec<PoolAccount>) -> PoolSelec
 
 fn picked(request: &PoolSelectionRequest) -> (Option<String>, SelectionReason) {
     let decision = select_account(request).unwrap();
+    assert_eq!(decision, ocx_core_wasm::select_account(request).unwrap());
     (decision.account_id, decision.reason)
 }
 
@@ -84,20 +90,20 @@ fn skips(decision: &PoolSelectionDecision) -> Vec<(&str, SkipReason, Option<u64>
 }
 
 #[test]
-fn sticky_keeps_its_account_until_it_is_unusable() {
+fn sticky_keeps_its_account_until_it_is_unusable_then_advances_in_stored_order() {
     let accounts = vec![account("a", 0.9, 0.9), account("b", 0.1, 0.1)];
     let mut req = request(SelectionStrategy::StickyCache, accounts);
-    assert_eq!(picked(&req), some("a", SelectionReason::LeastUsed));
+    assert_eq!(picked(&req), some("a", SelectionReason::NextInOrder));
     req.sticky_account_id = Some("b".to_string());
     assert_eq!(picked(&req), some("b", SelectionReason::Sticky));
     req.accounts[1] = account("b", 0.0, 0.1);
-    assert_eq!(picked(&req), some("a", SelectionReason::LeastUsed));
+    assert_eq!(picked(&req), some("a", SelectionReason::NextInOrder));
     req.sticky_account_id = Some("removed".to_string());
-    assert_eq!(picked(&req), some("a", SelectionReason::LeastUsed));
+    assert_eq!(picked(&req), some("a", SelectionReason::NextInOrder));
 }
 
 #[test]
-fn round_robin_rotates_in_id_order_and_skips_unusable_accounts() {
+fn round_robin_rotates_in_stored_order_and_skips_unusable_accounts() {
     let accounts = vec![unknown("c"), unknown("a"), unknown("b")];
     let mut req = request(SelectionStrategy::RoundRobin, accounts);
     let mut order = Vec::new();
@@ -107,14 +113,12 @@ fn round_robin_rotates_in_id_order_and_skips_unusable_accounts() {
         order.extend(id.clone());
         req.last_account_id = id;
     }
-    assert_eq!(order, ["a", "b", "c", "a"]);
-    req.accounts[2] = cooling(unknown("b"), NOW + 1);
+    assert_eq!(order, ["c", "a", "b", "c"]);
+    req.accounts[1] = cooling(unknown("a"), NOW + 1);
+    req.last_account_id = Some("c".to_string());
+    assert_eq!(picked(&req).0.as_deref(), Some("b"));
+    req.last_account_id = Some("removed".to_string());
     assert_eq!(picked(&req).0.as_deref(), Some("c"));
-    // The rotation continues from an account that has since been removed.
-    req.last_account_id = Some("bb".to_string());
-    assert_eq!(picked(&req).0.as_deref(), Some("c"));
-    req.last_account_id = Some("z".to_string());
-    assert_eq!(picked(&req).0.as_deref(), Some("a"));
 }
 
 #[test]
@@ -126,7 +130,7 @@ fn least_used_compares_the_tightest_target_window() {
     ];
     let mut req = request(SelectionStrategy::LeastUsed, accounts);
     assert_eq!(picked(&req), some("b", SelectionReason::LeastUsed));
-    req.target.window = Some(ocx_acp::QuotaWindow::FiveHour);
+    req.target.window = Some(QuotaWindow::FiveHour);
     assert_eq!(picked(&req), some("a", SelectionReason::LeastUsed));
     req.accounts.truncate(0);
     req.accounts.push(unknown("only"));
@@ -134,13 +138,13 @@ fn least_used_compares_the_tightest_target_window() {
 }
 
 #[test]
-fn ties_go_to_the_lowest_id_in_any_input_order() {
+fn ties_follow_stored_order_for_sticky_and_least_used() {
     for ids in [["a", "b", "c"], ["c", "b", "a"], ["b", "c", "a"]] {
         for strategy in [SelectionStrategy::StickyCache, SelectionStrategy::LeastUsed] {
             let known = ids.iter().map(|id| account(id, 0.5, 0.5)).collect();
-            assert_eq!(picked(&request(strategy, known)).0.as_deref(), Some("a"));
+            assert_eq!(picked(&request(strategy, known)).0.as_deref(), Some(ids[0]));
             let blank = ids.iter().map(|id| unknown(id)).collect();
-            assert_eq!(picked(&request(strategy, blank)).0.as_deref(), Some("a"));
+            assert_eq!(picked(&request(strategy, blank)).0.as_deref(), Some(ids[0]));
         }
     }
 }
@@ -172,7 +176,7 @@ fn pinned_never_moves_to_another_account() {
 }
 
 #[test]
-fn preflight_reports_each_skip_and_the_earliest_retry() {
+fn preflight_reports_each_skip_in_stored_order_and_earliest_retry() {
     let req = request(
         SelectionStrategy::LeastUsed,
         vec![
@@ -190,12 +194,12 @@ fn preflight_reports_each_skip_and_the_earliest_retry() {
     assert_eq!(
         skips(&decision),
         [
-            ("cooldown", SkipReason::Cooldown, Some(NOW + 9_000)),
+            ("login", SkipReason::NeedsLogin, None),
             ("eligible", SkipReason::NotEligible, None),
+            ("cooldown", SkipReason::Cooldown, Some(NOW + 9_000)),
             ("empty-5h", SkipReason::QuotaExhausted, Some(NOW + 5_000)),
             ("empty-both", SkipReason::QuotaExhausted, Some(NOW + 70_000)),
             ("empty-cooling", SkipReason::Cooldown, Some(NOW + 8_000)),
-            ("login", SkipReason::NeedsLogin, None),
         ]
     );
     assert_eq!(decision.retry_at_ms, Some(NOW + 5_000));
@@ -206,15 +210,25 @@ fn preflight_reports_each_skip_and_the_earliest_retry() {
 
 #[test]
 fn exhaustion_counts_only_for_the_target_and_until_the_reset() {
-    let mut req = request(SelectionStrategy::LeastUsed, vec![account("a", 0.0, 0.5)]);
-    assert_eq!(picked(&req).0, None);
-    req.target.window = Some(ocx_acp::QuotaWindow::Weekly);
+    let mut req = request(
+        SelectionStrategy::StickyCache,
+        vec![account("a", 0.0, 0.5), unknown("b")],
+    );
+    req.sticky_account_id = Some("a".to_string());
+    assert_eq!(picked(&req).0.as_deref(), Some("b"));
+    req.target.window = Some(QuotaWindow::Weekly);
     assert_eq!(picked(&req).0.as_deref(), Some("a"));
-    req.target = serde_json::from_value(json!({ "family": "claude_gpt" })).unwrap();
+    req.target = QuotaTarget {
+        family: ModelFamily::ClaudeGpt,
+        window: None,
+    };
     assert_eq!(picked(&req).0.as_deref(), Some("a"));
-    req.target = serde_json::from_value(json!({ "family": "gemini" })).unwrap();
+    req.target = QuotaTarget {
+        family: ModelFamily::Gemini,
+        window: None,
+    };
     req.now_ms = NOW + 4_999;
-    assert_eq!(picked(&req).0, None);
+    assert_eq!(picked(&req).0.as_deref(), Some("b"));
     req.now_ms = NOW + 5_000;
     assert_eq!(picked(&req).0.as_deref(), Some("a"));
 }
@@ -225,31 +239,36 @@ fn an_exhausted_bucket_without_a_reset_has_no_retry_time() {
     empty.quota.as_mut().unwrap().groups[0].buckets[0].reset_at_ms = None;
     let req = request(
         SelectionStrategy::LeastUsed,
-        vec![cooling(empty, NOW + 100)],
+        vec![cooling(empty, NOW + 100), cooling(unknown("b"), NOW + 200)],
     );
     let decision = select_account(&req).unwrap();
-    assert_eq!(skips(&decision), [("a", SkipReason::Cooldown, None)]);
+    assert_eq!(
+        skips(&decision),
+        [
+            ("a", SkipReason::Cooldown, None),
+            ("b", SkipReason::Cooldown, Some(NOW + 200)),
+        ]
+    );
 }
 
 #[test]
 fn cooldown_ends_exactly_at_its_deadline() {
     let mut req = request(
         SelectionStrategy::StickyCache,
-        vec![cooling(unknown("a"), NOW)],
+        vec![cooling(unknown("a"), NOW), unknown("b")],
     );
+    req.sticky_account_id = Some("a".to_string());
     assert_eq!(picked(&req).0.as_deref(), Some("a"));
     req.now_ms = NOW - 1;
-    assert_eq!(picked(&req).0, None);
+    assert_eq!(picked(&req).0.as_deref(), Some("b"));
 }
 
 #[test]
 fn a_failed_check_does_not_block_an_account() {
     for status in ["unavailable", "error"] {
-        let mut stale = account("a", 0.0, 0.0);
-        stale.quota.as_mut().unwrap().status = serde_json::from_value(json!(status)).unwrap();
         let req = request(
             SelectionStrategy::LeastUsed,
-            vec![stale, account("b", 0.1, 0.1)],
+            vec![with_status("a", status), account("b", 0.1, 0.1)],
         );
         let decision = select_account(&req).unwrap();
         // Usable, but behind an account with a known quota.
@@ -276,7 +295,12 @@ fn failover_is_bounded_for_every_strategy() {
                 assert!(!tried.contains(&id), "{strategy:?} tried {id} twice");
                 tried.push(id.clone());
                 req.last_account_id = Some(id.clone());
+                let mut core_req = req.clone();
+                let core_decision =
+                    ocx_core_wasm::fail_over_after_429(&mut core_req, &id, NOW + 60_000).unwrap();
                 decision = fail_over_after_429(&mut req, &id, NOW + 60_000).unwrap();
+                assert_eq!(decision, core_decision);
+                assert_eq!(req, core_req);
             }
             assert_eq!(tried.len() as u32, max_failovers + 1, "{strategy:?}");
             assert_eq!(decision.reason, SelectionReason::FailoverLimit);
@@ -339,14 +363,20 @@ fn decision_wire_format_is_stable() {
     let skipped = json!([{ "accountId": "b", "reason": "cooldown", "retryAtMs": NOW + 1 }]);
     assert_eq!(
         wire(&req),
-        json!({ "accountId": "a", "reason": "least_used", "skipped": skipped })
+        json!({ "accountId": "a", "reason": "next_in_order", "skipped": skipped })
     );
+    req.accounts.push(cooling(unknown("c"), NOW + 2));
     req.accounts.remove(0);
     assert_eq!(
         wire(&req),
         json!({
-            "accountId": null, "reason": "no_usable_account",
-            "skipped": skipped, "retryAtMs": NOW + 1
+            "accountId": null,
+            "reason": "no_usable_account",
+            "skipped": [
+                { "accountId": "b", "reason": "cooldown", "retryAtMs": NOW + 1 },
+                { "accountId": "c", "reason": "cooldown", "retryAtMs": NOW + 2 }
+            ],
+            "retryAtMs": NOW + 1
         })
     );
     for (strategy, text) in [
@@ -356,5 +386,103 @@ fn decision_wire_format_is_stable() {
         (SelectionStrategy::Pinned, "pinned"),
     ] {
         assert_eq!(serde_json::to_value(strategy).unwrap(), json!(text));
+    }
+}
+
+#[test]
+fn cross_caller_parity_matches_ocx_core_wasm_across_all_features() {
+    let mut open_acct = account("open-circuit", 1.0, 1.0);
+    open_acct.circuit = Some(CircuitBreakerSnapshot {
+        state: CircuitState::Open,
+        consecutive_failures: 5,
+        half_open_successes: 0,
+        half_open_in_flight: 0,
+        generation: 2,
+        opened_at_ms: Some(NOW - 1_000),
+        open_until_ms: Some(NOW + 15_000),
+        last_transition_at_ms: Some(NOW - 1_000),
+    });
+
+    let mut refused_acct = account("refused", 0.9, 0.9);
+    refused_acct.quota.as_mut().unwrap().refused = Some(AccountRefusal {
+        until_ms: Some(NOW + 25_000),
+    });
+
+    let info_only_acct = PoolAccount {
+        id: "info-only".to_string(),
+        quota: Some(UnifiedAccountQuota {
+            provider: "claude".to_string(),
+            status: ocx_acp::QuotaStatus::Ok,
+            source: Some(ocx_acp::QuotaSource::ClaudeGetUsage),
+            checked_at_ms: NOW - 500,
+            groups: vec![QuotaGroup {
+                family: ModelFamily::Gemini,
+                name: "Informational".to_string(),
+                informational: true,
+                buckets: vec![ocx_acp::QuotaBucket {
+                    id: "info-5h".to_string(),
+                    window: QuotaWindow::FiveHour,
+                    remaining_fraction: 0.0,
+                    reset_at_ms: Some(NOW + 10_000),
+                }],
+            }],
+            refused: None,
+            detail: None,
+            stale: false,
+        }),
+        cooldown_until_ms: None,
+        circuit: None,
+    };
+
+    let mut expired_login = with_status("expired-login", "needs_login");
+    expired_login.quota.as_mut().unwrap().checked_at_ms = NOW - SIGN_IN_VERDICT_TTL_MS;
+
+    let base_accounts = vec![
+        open_acct,
+        refused_acct,
+        info_only_acct,
+        expired_login,
+        account("healthy-high", 0.8, 0.9),
+        account("healthy-low", 0.2, 0.3),
+    ];
+
+    for strategy in [
+        SelectionStrategy::StickyCache,
+        SelectionStrategy::RoundRobin,
+        SelectionStrategy::LeastUsed,
+        SelectionStrategy::Pinned,
+    ] {
+        let mut req = PoolSelectionRequest {
+            strategy,
+            now_ms: NOW,
+            target: QuotaTarget {
+                family: ModelFamily::Gemini,
+                window: None,
+            },
+            accounts: base_accounts.clone(),
+            sticky_account_id: Some("refused".to_string()),
+            last_account_id: Some("info-only".to_string()),
+            pinned_account_id: Some("healthy-low".to_string()),
+            conversation_account_id: Some("expired-login".to_string()),
+            attempted_account_ids: vec![],
+            max_failovers: DEFAULT_MAX_FAILOVERS,
+            circuit_config: Some(CircuitBreakerConfig::default()),
+        };
+
+        let acp_dec = select_account(&req).unwrap();
+        let core_dec = ocx_core_wasm::select_account(&req).unwrap();
+        assert_eq!(
+            acp_dec, core_dec,
+            "select_account mismatch for {strategy:?}"
+        );
+
+        if let Some(chosen) = acp_dec.account_id.clone() {
+            let mut core_req = req.clone();
+            let acp_fo = fail_over_after_429(&mut req, &chosen, NOW + 30_000).unwrap();
+            let core_fo =
+                ocx_core_wasm::fail_over_after_429(&mut core_req, &chosen, NOW + 30_000).unwrap();
+            assert_eq!(acp_fo, core_fo, "failover mismatch for {strategy:?}");
+            assert_eq!(req, core_req);
+        }
     }
 }

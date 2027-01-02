@@ -2,9 +2,9 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::usage_types::{ModelFamily, QuotaBucket, QuotaGroup, QuotaWindow};
 use goat2_usage::time;
 use goat2_usage::usage::{ProviderUsageWindow, UsageWindowKind};
+use ocx_core_wasm::quota::{ModelFamily, QuotaBucket, QuotaGroup, QuotaWindow};
 
 const FIVE_HOURS_MINS: u64 = 5 * 60;
 const WEEK_MINS: u64 = 7 * 24 * 60;

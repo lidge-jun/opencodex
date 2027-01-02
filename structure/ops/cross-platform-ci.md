@@ -142,7 +142,7 @@ runners on full dispatch and Linux for PRs: `cargo fmt` on Linux, then `cargo cl
 the live confinement tests compile only on macOS and Windows. The first filter also lists `ci.yml`.
 Both stay pull-request scope like `docs`, their outputs are validated before any job reads them, and the aggregate gate expects each job exactly when its filter output is `true`.
 The job's Linux leg also checks `native/ocx-child/`, so its filter names that crate, the crates it
-links (`native/ocx-acp/`), `native/ocx-protocol/`, and the unified workspace manifest and lockfile (`native/Cargo.toml`, `native/Cargo.lock`).
+links (`native/ocx-acp/`, `native/ocx-core-wasm/`), `native/ocx-protocol/`, and the unified workspace manifest and lockfile (`native/Cargo.toml`, `native/Cargo.lock`).
 
 `.github/workflows/rust-crates.yml` checks every other crate under `native/` with Rust 1.95: formatting,
 `cargo clippy -D warnings` and `cargo test`, and the two WebAssembly builds of `ocx-core-wasm`. It starts on

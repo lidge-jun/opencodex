@@ -13,7 +13,6 @@ use crate::contracts::ids::ProviderInstanceId;
 use crate::usage_cli::{
     CliLaunch, CliProbeSettings, JsonLines, ProbeFailure, account_quota, converse,
 };
-use crate::usage_types::{ModelFamily, QuotaGroup, QuotaSource, UnifiedAccountQuota};
 use crate::usage_wire::{now_ms, quota_groups, reset_ms};
 use goat2_usage::claude::usage::{
     ClaudeScopedLimitNames, ClaudeUsageProbeOutcome, claude_rate_limit_event_to_window,
@@ -21,6 +20,7 @@ use goat2_usage::claude::usage::{
 };
 use goat2_usage::time::rfc3339_ms;
 use goat2_usage::usage::ProviderUsageWindow;
+use ocx_core_wasm::quota::{ModelFamily, QuotaGroup, QuotaSource, UnifiedAccountQuota};
 
 pub const CLAUDE_PROVIDER: &str = "claude";
 

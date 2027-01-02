@@ -231,6 +231,7 @@ jobs:
               - 'native/remote-workspace-helper/**'
               - 'native/ocx-child/**'
               - 'native/ocx-acp/**'
+              - 'native/ocx-core-wasm/**'
               - 'native/ocx-protocol/**'
               - 'tests/fixtures/link/ocx-child-conformance.json'
             # The image copies and runs src/ and builds the GUI, so those inputs count. GUI tests and documentation do not.

@@ -2,7 +2,7 @@
 
 use ocx_acp::{
     ModelFamily, QuotaSource, QuotaStatus, QuotaWindow, UsageParseError, classify_usage_failure,
-    parse_usage_output,
+    ocx_core_wasm, parse_usage_output,
 };
 use serde_json::{Value, json};
 
@@ -75,6 +75,22 @@ fn both_commands_map_to_the_same_groups() {
         ]
     );
     assert_eq!(groups[1].name, "Claude and GPT models");
+    for (fixture, source) in [
+        (USAGE_JSON, QuotaSource::AgyUsageJson),
+        (PRINT_USAGE, QuotaSource::AgyPrintUsage),
+        (MODEL_TURN, QuotaSource::AgyPrintUsage),
+        (SIGNED_OUT, QuotaSource::AgyUsageJson),
+        (NOT_ELIGIBLE, QuotaSource::AgyUsageJson),
+    ] {
+        assert_eq!(
+            parse_usage_output(fixture, source),
+            ocx_core_wasm::parse_usage_output(fixture, source)
+        );
+        assert_eq!(
+            classify_usage_failure(fixture, ""),
+            ocx_core_wasm::classify_usage_failure(fixture, "")
+        );
+    }
 }
 
 #[test]

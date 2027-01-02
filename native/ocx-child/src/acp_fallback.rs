@@ -4,7 +4,7 @@
 //!
 //! When Home OpenCodex is temporarily unreachable (`UpstreamError::HomeUnreachable`, e.g.
 //! during a Home restart) and local fallback is explicitly enabled for this device
-//! (`OCX_CHILD_ACP_LOCAL_FALLBACK=1`), `ocx-child` consults `ocx_acp::account_pool` and
+//! (`OCX_CHILD_ACP_LOCAL_FALLBACK=1`), `ocx-child` consults `ocx_core_wasm::pool` and
 //! routes eligible text-only Antigravity turns locally via `ocx_acp::AcpRuntime`.
 //!
 //! Never triggers on `RelayAuthFailed`, credential errors, tool-bearing turns, or
@@ -19,16 +19,16 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use ocx_acp::SessionOwnerKey;
-use ocx_acp::account_pool::{
+use ocx_acp::ocx_core_wasm::pool::{
     DEFAULT_MAX_FAILOVERS, PoolAccount, PoolRequestError, PoolSelectionDecision,
     PoolSelectionRequest, QuotaTarget, SelectionReason, SelectionStrategy, fail_over_after_429,
     select_account,
 };
+use ocx_acp::ocx_core_wasm::quota::{ModelFamily, UnifiedAccountQuota};
 use ocx_acp::policy::PolicySignals;
 use ocx_acp::protocol::AcpFailureCode;
 use ocx_acp::session::AcpRuntime;
 use ocx_acp::types::{AcpClientConfig, AcpError, TurnOutcome, TurnRequest};
-use ocx_acp::usage_types::{ModelFamily, UnifiedAccountQuota};
 use tokio::sync::watch;
 
 use crate::OCX_PROTOCOL_COMPAT_VERSION;
@@ -279,7 +279,7 @@ impl Drop for ActiveTurnGuard<'_> {
     }
 }
 
-/// Stateful local ACP fallback router backed by `ocx_acp::account_pool` and `ocx_acp::AcpRuntime`.
+/// Stateful local ACP fallback router backed by `ocx_core_wasm::pool` and `ocx_acp::AcpRuntime`.
 pub struct AcpFallbackRouter {
     config: AcpFallbackConfig,
     pool_state: Mutex<FallbackPoolState>,
@@ -357,6 +357,7 @@ impl AcpFallbackRouter {
                 id: a.id.clone(),
                 quota: a.quota.clone(),
                 cooldown_until_ms: a.cooldown_until_ms,
+                circuit: None,
             })
             .collect();
         PoolSelectionRequest {
@@ -370,8 +371,10 @@ impl AcpFallbackRouter {
             sticky_account_id: state.sticky_account_id.clone(),
             last_account_id: state.last_account_id.clone(),
             pinned_account_id: self.config.pinned_account_id.clone(),
+            conversation_account_id: None,
             attempted_account_ids,
             max_failovers: self.config.max_failovers,
+            circuit_config: None,
         }
     }
 
@@ -448,7 +451,7 @@ impl AcpFallbackRouter {
         state.last_account_id = Some(account_id.to_owned());
     }
 
-    /// Evaluate eligibility, consult `ocx_acp::account_pool`, and execute an eligible turn locally.
+    /// Evaluate eligibility, consult `ocx_core_wasm::pool`, and execute an eligible turn locally.
     pub fn try_execute_http_turn(&self, req: &HttpRequestHead, body: &[u8]) -> FallbackDecision {
         self.execute_for_owner(req, body, None)
     }

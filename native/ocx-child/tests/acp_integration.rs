@@ -21,9 +21,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use ocx_acp::account_pool::{SelectionReason, SelectionStrategy};
-use ocx_acp::usage_types::{
-    ModelFamily, QuotaBucket, QuotaGroup, QuotaSource, QuotaStatus, QuotaWindow,
+use ocx_acp::ocx_core_wasm::pool::{
+    DEFAULT_MAX_FAILOVERS, PoolAccount, PoolSelectionRequest, QuotaTarget, SelectionReason,
+    SelectionStrategy, fail_over_after_429, select_account,
+};
+use ocx_acp::ocx_core_wasm::quota::{
+    AccountRefusal, ModelFamily, QuotaBucket, QuotaGroup, QuotaSource, QuotaStatus, QuotaWindow,
     UnifiedAccountQuota,
 };
 #[cfg(unix)]
@@ -99,6 +102,7 @@ fn sample_quota(gemini_rem: f64, claude_rem: f64, checked_at_ms: u64) -> Unified
         ],
         refused: None,
         detail: None,
+        stale: false,
     }
 }
 
@@ -358,6 +362,116 @@ fn account_pool_selection_failover_and_exhaustion_gating() {
             ..
         })
     ));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn home_and_child_pick_identical_accounts_for_shared_pool_inputs() {
+    let root = unique_temp_dir("parity");
+    let now = 1_796_000_000_000_u64;
+
+    let mut refused_quota = sample_quota(0.95, 0.95, now);
+    refused_quota.refused = Some(AccountRefusal {
+        until_ms: Some(now + 45_000),
+    });
+    let mut info_only_quota = sample_quota(0.50, 0.50, now);
+    info_only_quota.groups[0].informational = true;
+    info_only_quota.groups[0].buckets[0].remaining_fraction = 0.0;
+
+    let make_accounts = || {
+        vec![
+            AcpFallbackAccount {
+                id: "acct-refused".to_owned(),
+                binary: PathBuf::from("/nonexistent/r"),
+                quota: Some(refused_quota.clone()),
+                cooldown_until_ms: None,
+            },
+            AcpFallbackAccount {
+                id: "acct-zeta".to_owned(),
+                binary: PathBuf::from("/nonexistent/z"),
+                quota: Some(sample_quota(0.50, 0.25, now)),
+                cooldown_until_ms: None,
+            },
+            AcpFallbackAccount {
+                id: "acct-alpha".to_owned(),
+                binary: PathBuf::from("/nonexistent/a"),
+                quota: Some(sample_quota(0.50, 0.80, now)),
+                cooldown_until_ms: None,
+            },
+            AcpFallbackAccount {
+                id: "acct-info".to_owned(),
+                binary: PathBuf::from("/nonexistent/i"),
+                quota: Some(info_only_quota.clone()),
+                cooldown_until_ms: None,
+            },
+        ]
+    };
+
+    for strategy in [
+        SelectionStrategy::StickyCache,
+        SelectionStrategy::RoundRobin,
+        SelectionStrategy::LeastUsed,
+        SelectionStrategy::Pinned,
+    ] {
+        let accounts = make_accounts();
+        let mut cfg = AcpFallbackConfig::disabled(root.join("home"));
+        cfg.enabled = true;
+        cfg.strategy = strategy;
+        cfg.pinned_account_id = Some("acct-alpha".to_owned());
+        cfg.cooldown_duration = Duration::from_secs(60);
+        cfg.accounts = accounts.clone();
+        let router = AcpFallbackRouter::new(cfg);
+
+        let mut home_req = PoolSelectionRequest {
+            strategy,
+            now_ms: now,
+            target: QuotaTarget {
+                family: ModelFamily::Gemini,
+                window: None,
+            },
+            accounts: accounts
+                .iter()
+                .map(|a| PoolAccount {
+                    id: a.id.clone(),
+                    quota: a.quota.clone(),
+                    cooldown_until_ms: a.cooldown_until_ms,
+                    circuit: None,
+                })
+                .collect(),
+            sticky_account_id: None,
+            last_account_id: None,
+            pinned_account_id: Some("acct-alpha".to_owned()),
+            conversation_account_id: None,
+            attempted_account_ids: Vec::new(),
+            max_failovers: DEFAULT_MAX_FAILOVERS,
+            circuit_config: None,
+        };
+
+        let child_initial = router
+            .select_account_for_model("gemini-3.8-flash", now, &[])
+            .unwrap();
+        let home_initial = select_account(&home_req).unwrap();
+        assert_eq!(
+            child_initial, home_initial,
+            "initial selection diverged for {strategy:?}"
+        );
+
+        let mut attempted = Vec::new();
+        let mut current = child_initial;
+        while let Some(failed_id) = current.account_id.clone() {
+            let child_next = router
+                .record_429_and_failover("gemini-3.8-flash", &failed_id, now, &mut attempted)
+                .unwrap();
+            let home_next = fail_over_after_429(&mut home_req, &failed_id, now + 60_000).unwrap();
+            assert_eq!(
+                child_next, home_next,
+                "429 failover diverged for {strategy:?} after {failed_id}"
+            );
+            assert_eq!(attempted, home_req.attempted_account_ids);
+            current = child_next;
+        }
+    }
+
     let _ = std::fs::remove_dir_all(&root);
 }
 

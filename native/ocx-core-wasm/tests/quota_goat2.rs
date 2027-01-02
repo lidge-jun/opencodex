@@ -244,6 +244,7 @@ fn a_window_past_its_reset_is_read_and_no_longer_current() {
         source: Some(QuotaSource::AgyUsageJson),
         checked_at_ms: now_ms,
         groups: read,
+        refused: None,
         detail: None,
         stale: false,
     };

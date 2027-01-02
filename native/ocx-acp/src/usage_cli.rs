@@ -23,8 +23,8 @@ use crate::env::{ProxyConfig, agy_acp_network_env, current_host_env, host_lookup
 use crate::launch::WorkspaceGuard;
 use crate::process::{LaunchSpec, ManagedChild, ReapOptions, TurnWorkspace, resolve_program};
 use crate::usage_antigravity::{DEFAULT_USAGE_BUDGET, find_exe};
-use crate::usage_types::{QuotaGroup, QuotaSource, QuotaStatus, UnifiedAccountQuota};
 use crate::usage_wire::now_ms;
+use ocx_core_wasm::quota::{QuotaGroup, QuotaSource, QuotaStatus, UnifiedAccountQuota};
 
 /// How long a CLI that has answered may take to end by itself.
 const EXIT_WAIT: Duration = Duration::from_secs(3);
@@ -129,6 +129,7 @@ pub(crate) fn account_quota(
         groups,
         refused: None,
         detail,
+        stale: false,
     }
 }
 
