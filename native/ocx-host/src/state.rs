@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -11,11 +11,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use tokio::sync::{Notify, Semaphore};
+use tokio_util::sync::CancellationToken;
 
 use crate::combo_cooldown::ComboCooldowns;
 use crate::config::HostConfig;
 use crate::diagnostics;
-use crate::errors::{BindError, HostError};
+use crate::drain::ConnectionTracker;
+use crate::errors::HostError;
+use crate::identity::{RuntimePortRecord, remove_runtime_port_if_owned, write_runtime_port};
+use crate::lease::WriterLease;
+use crate::lifecycle::{LifecyclePhase, LifecycleState};
 use crate::peer_scope::ProxyDeclaration;
 use crate::secret::{
     REDACTED, SecretString, register_redacted_secret, register_url_userinfo_secret,
@@ -32,8 +37,6 @@ pub const USAGE_READ_FLUSH_TIMEOUT: Duration = Duration::from_millis(150);
 pub const USAGE_SHUTDOWN_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 const USAGE_DROP_TIMEOUT: Duration = Duration::from_millis(500);
 const USAGE_WRITER_QUEUE_CAP: usize = 4096;
-/// Held exclusively by the host serving a home directory.
-pub const HOME_LOCK_FILE: &str = "ocx-host.lock";
 /// P1-H2: MSB bit in `turn_state` atomically marks draining alongside active turn count.
 const DRAINING_BIT: usize = 1usize << (usize::BITS - 1);
 
@@ -384,15 +387,18 @@ impl UsageLogWriter {
         }
         q.completed_seq >= target
     }
-}
-
-impl Drop for UsageLogWriter {
-    fn drop(&mut self) {
-        let deadline = Instant::now() + USAGE_DROP_TIMEOUT;
-        let mut timed_out_unconfirmed = 0;
+    /// Seal the queue (rejecting any subsequent enqueues), optionally discard
+    /// unstarted queued lines, and wait boundedly for the writer thread to finish
+    /// any in-flight write and exit before `WriterLease` is released.
+    pub fn close_bounded(&self, timeout: Duration, discard_queued: bool) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut timed_out_unconfirmed = 0u64;
         let exited = {
             let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
             q.shutdown = true;
+            if discard_queued {
+                q.lines.clear();
+            }
             self.shared.work_cv.notify_all();
             while !q.worker_exited {
                 let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
@@ -408,16 +414,25 @@ impl Drop for UsageLogWriter {
             }
             q.worker_exited
         };
-        if timed_out_unconfirmed > 0 {
+        if !exited {
+            if !discard_queued {
+                self.shared.write_failures.fetch_add(1, Ordering::Relaxed);
+            }
             diagnostics::emit(format!(
                 "usage.jsonl shutdown timed out with {timed_out_unconfirmed} unconfirmed entries"
             ));
         }
-        if let Some(handle) = self.worker.lock().unwrap_or_else(|e| e.into_inner()).take()
-            && exited
+        if exited && let Some(handle) = self.worker.lock().unwrap_or_else(|e| e.into_inner()).take()
         {
             let _ = handle.join();
         }
+        exited
+    }
+}
+
+impl Drop for UsageLogWriter {
+    fn drop(&mut self) {
+        let _ = self.close_bounded(USAGE_DROP_TIMEOUT, false);
     }
 }
 
@@ -428,16 +443,20 @@ pub struct HostState {
     pub home_dir: PathBuf,
     pub admin_token: SecretString,
     pub bound_port: AtomicUsize,
+    bound_hostname: Mutex<String>,
     sse_idle_timeout_ms: AtomicU64,
     turn_state: AtomicUsize,
+    lifecycle: LifecycleState,
     drain_notify: Notify,
+    conn_cancel: CancellationToken,
+    connections: Arc<ConnectionTracker>,
     next_request_seq: AtomicU64,
     logs: Mutex<LogStore>,
     usage_writer: Arc<UsageLogWriter>,
     started_at: Instant,
-    /// Exclusive `ocx-host.lock` in the home directory while this host serves.
-    home_lock: Mutex<Option<fs::File>>,
-    /// Generated at construction, published by `publish_attestation_secret` after bind.
+    /// Non-cloneable cross-engine writer lease (`home-lease.sqlite` + `spend-ledger-owner.sqlite`).
+    writer_lease: Mutex<Option<WriterLease>>,
+    /// Generated at construction, published into `runtime-port.json` after bind.
     attestation_pending: Mutex<Option<SecretString>>,
     attestation_secret: OnceLock<SecretString>,
     combo_cooldowns: ComboCooldowns,
@@ -452,6 +471,7 @@ impl fmt::Debug for HostState {
             .field("home_dir", &self.home_dir)
             .field("admin_token", &self.admin_token)
             .field("bound_port", &self.port())
+            .field("lifecycle_phase", &self.lifecycle_phase())
             .field("active_turns", &self.active_turn_count())
             .field("draining", &self.is_draining())
             .field("attestation_secret", &REDACTED)
@@ -542,21 +562,26 @@ impl HostState {
         };
         let proxy_declaration =
             ProxyDeclaration::from_config(config.dashboard_trusted_proxy.as_ref());
+        let initial_hostname = config.hostname.clone();
         Arc::new(Self {
             upstream: crate::upstream_http::UpstreamClient::default(),
             config,
             home_dir,
             admin_token,
             bound_port: AtomicUsize::new(port as usize),
+            bound_hostname: Mutex::new(initial_hostname),
             request_bytes: Semaphore::new(crate::config::request_body_budget()),
             sse_idle_timeout_ms: AtomicU64::new(resolve_sse_idle_timeout_ms()),
             turn_state: AtomicUsize::new(0),
+            lifecycle: LifecycleState::new(),
             drain_notify: Notify::new(),
+            conn_cancel: CancellationToken::new(),
+            connections: Arc::new(ConnectionTracker::default()),
             next_request_seq: AtomicU64::new(1),
             logs: Mutex::new(logs),
             usage_writer,
             started_at: Instant::now(),
-            home_lock: Mutex::new(None),
+            writer_lease: Mutex::new(None),
             attestation_pending: Mutex::new(attestation_pending),
             attestation_secret: OnceLock::new(),
             combo_cooldowns: ComboCooldowns::default(),
@@ -581,26 +606,72 @@ impl HostState {
         self.combo_write_fence.as_deref()
     }
 
-    /// Take exclusive ownership of the home directory for as long as this host serves.
-    /// A second host on the same home, on any port, is refused before it binds or
-    /// publishes anything, so it cannot replace a running host's attestation secret.
+    /// Acquire the cross-engine `WriterLease` (`home-lease.sqlite` then `spend-ledger-owner.sqlite`)
+    /// and reload `usage.jsonl` under exclusive ownership.
     pub fn acquire_home_lock(&self) -> Result<(), HostError> {
-        fs::create_dir_all(&self.home_dir)?;
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(self.home_dir.join(HOME_LOCK_FILE))?;
-        match file.try_lock() {
-            Ok(()) => {}
-            Err(fs::TryLockError::WouldBlock) => {
-                return Err(HostError::Bind(BindError::HomeAlreadyLocked));
-            }
-            Err(fs::TryLockError::Error(err)) => return Err(HostError::Io(err)),
-        }
-        *self.home_lock.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
-        self.reload_usage_history_owned();
+        let lease = WriterLease::acquire(&self.home_dir)?;
+        self.attach_writer_lease(lease);
         Ok(())
+    }
+
+    /// Install a `WriterLease` already acquired before token/state initialization
+    /// (so a losing startup exits before creating or repairing `admin-api-token`).
+    pub fn attach_writer_lease(&self, lease: WriterLease) {
+        *self.writer_lease.lock().unwrap_or_else(|e| e.into_inner()) = Some(lease);
+        let _ = self.lifecycle.transition(LifecyclePhase::LeaseHeld);
+        self.reload_usage_history_owned();
+    }
+
+    pub fn has_writer_lease(&self) -> bool {
+        self.writer_lease
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
+    pub fn lifecycle_phase(&self) -> LifecyclePhase {
+        self.lifecycle.phase()
+    }
+
+    pub fn advance_lifecycle(
+        &self,
+        next: LifecyclePhase,
+    ) -> Result<LifecyclePhase, LifecyclePhase> {
+        self.lifecycle.transition(next)
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.lifecycle.is_ready() && !self.is_draining()
+    }
+
+    pub fn mark_ready(&self) -> Result<LifecyclePhase, LifecyclePhase> {
+        self.lifecycle.transition(LifecyclePhase::Ready)
+    }
+
+    pub fn mark_stopped(&self) {
+        if self.lifecycle.phase() == LifecyclePhase::Ready {
+            let _ = self.lifecycle.transition(LifecyclePhase::Draining);
+        }
+        if self.lifecycle.phase() == LifecyclePhase::Draining {
+            let _ = self.lifecycle.transition(LifecyclePhase::Flushing);
+        }
+        let _ = self.lifecycle.transition(LifecyclePhase::Stopped);
+    }
+
+    pub fn writer_epoch(&self) -> Option<i64> {
+        self.writer_lease
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(WriterLease::writer_epoch)
+    }
+
+    pub fn lease_home_id(&self) -> Option<String> {
+        self.writer_lease
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|l| l.home_id().to_owned())
     }
 
     /// Re-read `usage.jsonl` now that this host owns the home. The load in `new` can
@@ -610,7 +681,7 @@ impl HostState {
     /// in-memory store is kept instead when any line this writer was given is not on
     /// disk (unconfirmed flush, or a dropped or failed write at any point, which the
     /// writer counts), or when the file cannot be read back.
-    fn reload_usage_history_owned(&self) {
+    pub(crate) fn reload_usage_history_owned(&self) {
         if !self
             .usage_writer
             .flush_bounded(USAGE_SHUTDOWN_FLUSH_TIMEOUT)
@@ -638,21 +709,35 @@ impl HostState {
         *self.logs.lock().unwrap_or_else(|e| e.into_inner()) = report_history_load(loaded);
     }
 
-    /// Release the home directory once this host stops serving.
+    /// Release the `WriterLease` once this host stops serving.
     pub fn release_home_lock(&self) {
         let held = self
-            .home_lock
+            .writer_lease
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        if let Some(file) = held {
-            let _ = file.unlock();
+        if let Some(lease) = held {
+            lease.release();
         }
     }
 
-    /// Write the attestation secret for local verifiers once this process owns its
-    /// listener, then start signing `/healthz` proofs with it. Until then, and if the
-    /// write fails, no proof is served, so a verifier never sees a proof it cannot check.
+    pub fn set_bound_hostname(&self, hostname: String) {
+        *self
+            .bound_hostname
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = hostname;
+    }
+
+    pub fn bound_hostname(&self) -> String {
+        self.bound_hostname
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Write `runtime-port.json` (carrying `attestationSecret` and `RuntimeIdentity`)
+    /// for local verifiers once this process holds the lease and owns its listener,
+    /// then start signing `/healthz` proofs with it.
     pub fn publish_attestation_secret(&self) {
         let pending = self
             .attestation_pending
@@ -662,13 +747,25 @@ impl HostState {
         let Some(secret) = pending else {
             return;
         };
-        match crate::attestation::store_secret(&self.home_dir, secret.expose_secret()) {
+        let record = RuntimePortRecord::for_current_process(
+            self.port(),
+            &self.bound_hostname(),
+            secret.expose_secret().to_owned(),
+        );
+        match write_runtime_port(&self.home_dir, &record) {
             Ok(()) => {
                 let _ = self.attestation_secret.set(secret);
             }
             Err(err) => {
-                diagnostics::emit(format!("attestation secret unavailable: {err}"));
+                diagnostics::emit(format!("runtime-port.json publish failed: {err}"));
             }
+        }
+    }
+
+    /// Remove `runtime-port.json` if it still belongs to this process and secret.
+    pub fn remove_runtime_port(&self) {
+        if let Some(secret) = self.attestation_secret() {
+            remove_runtime_port_if_owned(&self.home_dir, std::process::id(), secret);
         }
     }
 
@@ -721,6 +818,7 @@ impl HostState {
     }
 
     pub fn start_draining(&self) {
+        let _ = self.lifecycle.transition(LifecyclePhase::Draining);
         let prev = self.turn_state.fetch_or(DRAINING_BIT, Ordering::AcqRel);
         self.upstream.shutdown();
         if (prev & !DRAINING_BIT) == 0 {
@@ -759,6 +857,8 @@ impl HostState {
     pub async fn wait_until_drained(&self) {
         loop {
             let notified = self.drain_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             if self.active_turn_count() == 0 {
                 return;
             }
@@ -814,11 +914,30 @@ impl HostState {
         }
     }
 
+    pub fn conn_cancel(&self) -> &CancellationToken {
+        &self.conn_cancel
+    }
+
+    pub fn connections(&self) -> &Arc<ConnectionTracker> {
+        &self.connections
+    }
+
     pub async fn flush_usage_log_bounded(&self, timeout: Duration) -> bool {
         let writer = Arc::clone(&self.usage_writer);
         tokio::task::spawn_blocking(move || writer.flush_bounded(timeout))
             .await
             .unwrap_or(false)
+    }
+
+    pub async fn close_usage_log_bounded(&self, timeout: Duration, discard_queued: bool) -> bool {
+        let writer = Arc::clone(&self.usage_writer);
+        tokio::task::spawn_blocking(move || writer.close_bounded(timeout, discard_queued))
+            .await
+            .unwrap_or(false)
+    }
+
+    pub fn close_usage_log_sync(&self, timeout: Duration, discard_queued: bool) -> bool {
+        self.usage_writer.close_bounded(timeout, discard_queued)
     }
 
     pub async fn flush_usage_log_async(&self) {

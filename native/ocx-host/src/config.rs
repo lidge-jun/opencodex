@@ -250,6 +250,9 @@ pub struct HostConfig {
     /// `dashboardTrustedProxy` (#8338); parsed by `peer_scope`, refused when malformed.
     #[serde(default)]
     pub dashboard_trusted_proxy: Option<serde_json::Value>,
+    /// Graceful shutdown turn-drain budget in milliseconds (default 5000ms, matching TS).
+    #[serde(default, alias = "shutdown_timeout_ms")]
+    pub shutdown_timeout_ms: Option<u64>,
 }
 
 impl fmt::Debug for HostConfig {
@@ -268,6 +271,7 @@ impl fmt::Debug for HostConfig {
             .field("providers", &self.providers)
             .field("combos", &self.combos)
             .field("dashboard_trusted_proxy", &proxy_debug)
+            .field("shutdown_timeout_ms", &self.shutdown_timeout_ms)
             .finish()
     }
 }
@@ -288,6 +292,7 @@ impl Default for HostConfig {
             providers: BTreeMap::new(),
             combos: BTreeMap::new(),
             dashboard_trusted_proxy: None,
+            shutdown_timeout_ms: None,
         }
     }
 }
@@ -608,6 +613,16 @@ pub fn request_body_budget() -> usize {
 )]
 pub(crate) fn sse_idle_timeout_from_env() -> Option<String> {
     env::var("OCX_SSE_IDLE_TIMEOUT_MS").ok()
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Read the service-manager lifecycle marker at startup"
+)]
+pub fn service_managed_from_env() -> bool {
+    env::var("OCX_SERVICE_MANAGED")
+        .ok()
+        .is_some_and(|v| v.trim() == "1")
 }
 
 #[expect(

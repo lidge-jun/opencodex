@@ -69,8 +69,9 @@ const BARE_OVERLOAD: &[u8] = b"event: error\ndata: {\"type\":\"error\",\"status\
 async fn r2_c1_same_home_second_host_on_another_port_is_refused() {
     let home = TestHome::new("r2_home_lock");
     let first = spawn_host(&home, make_host_config(1, 1)).await;
-    let secret_path = home.dir.join(attestation::SECRET_FILE);
-    let published = fs::read_to_string(&secret_path).unwrap();
+    let published = ocx_host::identity::read_runtime_port(&home.dir)
+        .expect("runtime-port.json")
+        .attestation_secret;
 
     let second = HostState::new(
         make_host_config(1, 1),
@@ -83,7 +84,12 @@ async fn r2_c1_same_home_second_host_on_another_port_is_refused() {
         .err()
         .expect("refused");
     assert!(err.to_string().contains("already serving"), "{err}");
-    assert_eq!(fs::read_to_string(&secret_path).unwrap(), published);
+    assert_eq!(
+        ocx_host::identity::read_runtime_port(&home.dir)
+            .expect("runtime-port.json")
+            .attestation_secret,
+        published
+    );
 
     // The running host's proofs still verify against the file.
     let challenge = attestation::create_secret().unwrap();
@@ -93,10 +99,22 @@ async fn r2_c1_same_home_second_host_on_another_port_is_refused() {
         attestation::proof(&published, &challenge, std::process::id(), first.port()).unwrap();
     assert_eq!(headers[attestation::PROOF_HEADER], expected.as_str());
 
-    // Ownership ends with the first host: the home can be served again.
+    // Ownership ends with the first host: runtime-port.json is removed and the home can be served again.
     first.shutdown().await;
+    assert!(
+        !home
+            .dir
+            .join(ocx_host::identity::RUNTIME_PORT_FILE)
+            .exists(),
+        "runtime-port.json must be removed on clean shutdown"
+    );
     let third = spawn_host(&home, make_host_config(1, 1)).await;
-    assert_ne!(fs::read_to_string(&secret_path).unwrap(), published);
+    assert_ne!(
+        ocx_host::identity::read_runtime_port(&home.dir)
+            .expect("runtime-port.json")
+            .attestation_secret,
+        published
+    );
     third.shutdown().await;
 }
 

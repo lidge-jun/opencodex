@@ -44,6 +44,8 @@ pub enum AuthError {
     TokenSymlinkRace,
     TokenInsecurePermissions,
     TokenInvalidUtf8,
+    TokenLegacyHexFormat,
+    TokenInvalidFormat,
     Unauthorized,
     ForbiddenHost,
     ForbiddenOrigin,
@@ -53,6 +55,9 @@ pub enum AuthError {
 pub enum BindError {
     NonLoopbackAddress { host: String },
     HomeAlreadyLocked,
+    SpendLedgerBusy,
+    HomeHolderRunning,
+    HomeLeaseUnavailable { detail: String },
     BindFailed(io::Error),
     LocalAddrFailed(io::Error),
 }
@@ -222,6 +227,8 @@ impl HostError {
                 | AuthError::TokenSymlinkRace
                 | AuthError::TokenInsecurePermissions
                 | AuthError::TokenInvalidUtf8
+                | AuthError::TokenLegacyHexFormat
+                | AuthError::TokenInvalidFormat
                 | AuthError::ForbiddenHost
                 | AuthError::ForbiddenOrigin
                 | AuthError::ForbiddenPeer,
@@ -342,7 +349,9 @@ impl AuthError {
             | Self::TokenNotRegularFile
             | Self::TokenTooLarge { .. }
             | Self::TokenSymlinkRace
-            | Self::TokenInvalidUtf8 => io::ErrorKind::InvalidData,
+            | Self::TokenInvalidUtf8
+            | Self::TokenLegacyHexFormat
+            | Self::TokenInvalidFormat => io::ErrorKind::InvalidData,
             Self::TokenInsecurePermissions
             | Self::Unauthorized
             | Self::ForbiddenHost
@@ -360,7 +369,9 @@ impl AuthError {
             | Self::TokenTooLarge { .. }
             | Self::TokenSymlinkRace
             | Self::TokenInsecurePermissions
-            | Self::TokenInvalidUtf8 => StatusCode::INTERNAL_SERVER_ERROR,
+            | Self::TokenInvalidUtf8
+            | Self::TokenLegacyHexFormat
+            | Self::TokenInvalidFormat => StatusCode::INTERNAL_SERVER_ERROR,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::ForbiddenHost | Self::ForbiddenOrigin | Self::ForbiddenPeer => {
                 StatusCode::FORBIDDEN
@@ -377,7 +388,9 @@ impl AuthError {
             | Self::TokenTooLarge { .. }
             | Self::TokenSymlinkRace
             | Self::TokenInsecurePermissions
-            | Self::TokenInvalidUtf8 => "auth_config_error",
+            | Self::TokenInvalidUtf8
+            | Self::TokenLegacyHexFormat
+            | Self::TokenInvalidFormat => "auth_config_error",
             Self::Unauthorized => "unauthorized",
             Self::ForbiddenHost => "forbidden_host",
             Self::ForbiddenOrigin => "forbidden_origin",
@@ -395,6 +408,8 @@ impl AuthError {
             Self::TokenSymlinkRace => "admin_token_symlink_race",
             Self::TokenInsecurePermissions => "admin_token_insecure_permissions",
             Self::TokenInvalidUtf8 => "admin_token_invalid_utf8",
+            Self::TokenLegacyHexFormat => "admin_token_legacy_hex",
+            Self::TokenInvalidFormat => "admin_token_invalid_format",
             Self::Unauthorized => "unauthorized",
             Self::ForbiddenHost => "forbidden_host",
             Self::ForbiddenOrigin => "forbidden_origin",
@@ -407,7 +422,10 @@ impl BindError {
     pub fn kind(&self) -> io::ErrorKind {
         match self {
             Self::NonLoopbackAddress { .. } => io::ErrorKind::InvalidInput,
-            Self::HomeAlreadyLocked => io::ErrorKind::Other,
+            Self::HomeAlreadyLocked
+            | Self::SpendLedgerBusy
+            | Self::HomeHolderRunning
+            | Self::HomeLeaseUnavailable { .. } => io::ErrorKind::Other,
             Self::BindFailed(err) | Self::LocalAddrFailed(err) => err.kind(),
         }
     }
@@ -416,6 +434,9 @@ impl BindError {
         match self {
             Self::NonLoopbackAddress { .. }
             | Self::HomeAlreadyLocked
+            | Self::SpendLedgerBusy
+            | Self::HomeHolderRunning
+            | Self::HomeLeaseUnavailable { .. }
             | Self::BindFailed(_)
             | Self::LocalAddrFailed(_) => StatusCode::SERVICE_UNAVAILABLE,
         }
@@ -424,7 +445,10 @@ impl BindError {
     pub fn error_type(&self) -> &'static str {
         match self {
             Self::NonLoopbackAddress { .. } => "invalid_bind_address",
-            Self::HomeAlreadyLocked => "home_locked",
+            Self::HomeAlreadyLocked
+            | Self::SpendLedgerBusy
+            | Self::HomeHolderRunning
+            | Self::HomeLeaseUnavailable { .. } => "home_locked",
             Self::BindFailed(_) | Self::LocalAddrFailed(_) => "bind_error",
         }
     }
@@ -433,6 +457,9 @@ impl BindError {
         match self {
             Self::NonLoopbackAddress { .. } => "non_loopback_bind",
             Self::HomeAlreadyLocked => "home_already_locked",
+            Self::SpendLedgerBusy => "spend_ledger_busy",
+            Self::HomeHolderRunning => "home_holder_running",
+            Self::HomeLeaseUnavailable { .. } => "home_lease_unavailable",
             Self::BindFailed(_) => "bind_failed",
             Self::LocalAddrFailed(_) => "local_addr_failed",
         }
@@ -680,6 +707,8 @@ impl fmt::Display for AuthError {
                 "admin-api-token has insecure permissions (must not be group/world accessible); replace token file".to_owned()
             }
             Self::TokenInvalidUtf8 => "admin-api-token is not valid UTF-8".to_owned(),
+            Self::TokenLegacyHexFormat => "admin-api-token contains a legacy 64-character hex token; remove admin-api-token to regenerate an ocx_admin_ token or set OPENCODEX_ADMIN_AUTH_TOKEN".to_owned(),
+            Self::TokenInvalidFormat => "admin-api-token is invalid (expected ocx_admin_ followed by 43 base64url characters); remove admin-api-token to regenerate or set OPENCODEX_ADMIN_AUTH_TOKEN".to_owned(),
             Self::Unauthorized => "opencodex admin token required".to_owned(),
             Self::ForbiddenHost => "Non-loopback or invalid Host header rejected".to_owned(),
             Self::ForbiddenOrigin => "Cross-origin request rejected".to_owned(),
@@ -696,7 +725,16 @@ impl fmt::Display for BindError {
                 format!("refusing non-loopback bind address '{host}'")
             }
             Self::HomeAlreadyLocked => {
-                "another ocx-host is already serving this home directory".to_owned()
+                "another OpenCodex process is already serving this home directory".to_owned()
+            }
+            Self::SpendLedgerBusy => {
+                "another OpenCodex process already owns this spend ledger (spend-ledger-owner.sqlite)".to_owned()
+            }
+            Self::HomeHolderRunning => {
+                "the previous owner of this OpenCodex home is still running although its lock is gone; stop that process and retry".to_owned()
+            }
+            Self::HomeLeaseUnavailable { detail } => {
+                format!("the OpenCodex home lease could not be opened safely: {detail}")
             }
             Self::BindFailed(err) => format!("failed to bind listener: {err}"),
             Self::LocalAddrFailed(err) => format!("failed to inspect listener address: {err}"),

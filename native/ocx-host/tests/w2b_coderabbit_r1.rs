@@ -321,8 +321,9 @@ async fn relayed_get(port: u16, path: &str) -> (StatusCode, hyper::HeaderMap, By
 async fn r1_07_failed_start_leaves_the_running_hosts_secret_in_place() {
     let home = TestHome::new("r1_secret");
     let first = spawn_host(&home, make_host_config(1, 1)).await;
-    let secret_path = home.dir.join(attestation::SECRET_FILE);
-    let published = fs::read_to_string(&secret_path).unwrap();
+    let published = ocx_host::identity::read_runtime_port(&home.dir)
+        .expect("runtime-port.json")
+        .attestation_secret;
 
     // A second host with the same home cannot bind the occupied port.
     let second = HostState::new(
@@ -336,7 +337,12 @@ async fn r1_07_failed_start_leaves_the_running_hosts_secret_in_place() {
             .await
             .is_err()
     );
-    assert_eq!(fs::read_to_string(&secret_path).unwrap(), published);
+    assert_eq!(
+        ocx_host::identity::read_runtime_port(&home.dir)
+            .expect("runtime-port.json")
+            .attestation_secret,
+        published
+    );
 
     // The running host's proofs still verify against the published file.
     let challenge = attestation::create_secret().unwrap();

@@ -129,19 +129,19 @@ fn percent_decode_path(raw: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// `GET /readyz`: `ready` is 200; `pending` (draining) is 503 with `Retry-After: 1`.
-/// This host has no startup sync gate, so it is ready once it serves requests.
+/// `GET /readyz`: returns 200 `ready` only when in `LifecyclePhase::Ready`;
+/// returns 503 `pending` with `Retry-After: 1` before `Ready` and during `Draining`/`Flushing`/`Stopped`.
 pub fn handle_readyz(state: &HostState, headers: &HeaderMap) -> Response<RespBody> {
-    let draining = state.is_draining();
+    let ready = state.is_ready();
     let management_url = headers
         .get(HOST)
         .and_then(|v| v.to_str().ok())
         .map(|host| format!("http://{host}"));
     let mut resp = json_response(
-        if draining {
-            StatusCode::SERVICE_UNAVAILABLE
-        } else {
+        if ready {
             StatusCode::OK
+        } else {
+            StatusCode::SERVICE_UNAVAILABLE
         },
         &json!({
             "service": "opencodex",
@@ -149,14 +149,14 @@ pub fn handle_readyz(state: &HostState, headers: &HeaderMap) -> Response<RespBod
             "uptime": state.uptime_secs(),
             "pid": std::process::id(),
             "port": state.port(),
-            "status": if draining { "pending" } else { "ready" },
+            "status": if ready { "ready" } else { "pending" },
             "protocol": 1,
             "minimumClientProtocol": 1,
             "managementUrl": management_url,
             "features": [],
         }),
     );
-    if draining {
+    if !ready {
         resp.headers_mut()
             .insert(RETRY_AFTER, HeaderValue::from_static("1"));
     }
