@@ -211,10 +211,12 @@ export function listStateDocs<T>(
 }
 
 function nextPrefixBound(prefix: string): string | null {
-  for (let i = prefix.length - 1; i >= 0; i -= 1) {
-    const code = prefix.charCodeAt(i);
-    if (code < 0xffff) {
-      return `${prefix.slice(0, i)}${String.fromCharCode(code + 1)}`;
+  const codePoints = Array.from(prefix);
+  for (let i = codePoints.length - 1; i >= 0; i -= 1) {
+    const cp = codePoints[i]!.codePointAt(0)!;
+    if (cp < 0x10ffff) {
+      const nextCp = cp === 0xd7ff ? 0xe000 : cp + 1;
+      return `${codePoints.slice(0, i).join("")}${String.fromCodePoint(nextCp)}`;
     }
   }
   return null;

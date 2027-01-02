@@ -15,9 +15,16 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { sameFileIdentity } from "../../../lib/file-identity";
-import { assertPrivateSqliteEntryOrMissing } from "../../../lib/private-sqlite-path";
+import {
+  isWindowsReparsePoint,
+  nativeReparseProbeApplies,
+} from "../../../lib/private-sqlite-path";
 import { assertNotRealHomeUnderTest } from "../../../lib/test-home-guard";
-import { hardenSecretDir, hardenSecretPath } from "../../../lib/windows-secret-acl";
+import {
+  forgetEphemeralSecretPath,
+  hardenSecretDir,
+  hardenSecretPath,
+} from "../../../lib/windows-secret-acl";
 
 export const CODEX_AFFINITY_KEY_FILENAME = "codex-affinity.key";
 export const QUOTA_TAG_SALT_FILENAME = "quota-tag.salt";
@@ -59,13 +66,40 @@ function readExactFromFd(fd: number, maxBytes: number): Buffer {
   throw new ExternalSecretFileError("external secret file exceeds maximum allowed size");
 }
 
-function readVerifiedSecretOnce(path: string, minBytes: number, maxBytes: number): Buffer | "retry-link" | null {
-  if (process.platform === "win32") {
-    if (!assertPrivateSqliteEntryOrMissing(path)) return null;
+function inspectWindowsSecretBeforeOpen(
+  path: string,
+): { readonly dev: bigint; readonly ino: bigint } | "retry-link" | null {
+  let stat: ReturnType<typeof lstatSync>;
+  try {
+    stat = lstatSync(path, { bigint: true });
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return null;
+    throw new ExternalSecretFileError(`cannot inspect external secret file: ${errorCode(error) ?? "IO"}`);
   }
+  let reparse = false;
+  if (nativeReparseProbeApplies(process.platform, process.arch)) {
+    try {
+      reparse = isWindowsReparsePoint(path);
+    } catch {
+      throw new ExternalSecretFileError("external secret file reparse probe failed");
+    }
+  }
+  if (reparse || !stat.isFile() || stat.isSymbolicLink()) {
+    throw new ExternalSecretFileError("refusing symbolic link or reparse point at external secret file");
+  }
+  if (stat.nlink === 2n) return "retry-link";
+  if (stat.nlink !== 1n) {
+    throw new ExternalSecretFileError("external secret file must have exactly one hard link");
+  }
+  return { dev: stat.dev as bigint, ino: stat.ino as bigint };
+}
+
+function readVerifiedSecretOnce(path: string, minBytes: number, maxBytes: number): Buffer | "retry-link" | null {
   let beforeWin: { readonly dev: bigint; readonly ino: bigint } | undefined;
   if (process.platform === "win32") {
-    beforeWin = lstatSync(path, { bigint: true });
+    const inspected = inspectWindowsSecretBeforeOpen(path);
+    if (inspected === null || inspected === "retry-link") return inspected;
+    beforeWin = inspected;
   }
   const flags =
     constants.O_RDONLY
@@ -176,6 +210,7 @@ function publishExternalSecretAtomic(path: string, payload: Buffer): boolean {
     } catch {
       /* best-effort cleanup */
     }
+    forgetEphemeralSecretPath(temp);
   }
 }
 

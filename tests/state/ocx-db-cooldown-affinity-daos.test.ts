@@ -405,6 +405,33 @@ describe("ocx.db Codex & Anthropic affinity DAOs (P10-21 & P10-22)", () => {
       StateStoreForwardFormatError,
     );
 
+    // Regression (Trap T10): dirty crashed ocx.db rows must never be laundered into clean = 1 by legacy import.
+    const launderHome = join(root, "launder-home");
+    const launderHandle = openOcxDb({ path: ocxDbPathForHome(launderHome) });
+    const crashedSession = openCodexAffinitySession(launderHandle, launderHome, { nowMs: now });
+    const rkDirty = deriveCodexAffinityRowKey(crashedSession.hmacKey, "conversation", "codex", "dirty-thread");
+    const rkClean = deriveCodexAffinityRowKey(crashedSession.hmacKey, "conversation", "codex", "clean-thread");
+    bindCodexThreadAffinity(
+      launderHandle,
+      { rowKey: rkDirty, scope: "shared", accountId: "acct-dirty", fence: "f-dirty", createdAtMs: now, lastUsedAtMs: now },
+      { nowMs: now },
+    );
+    const cleanPeerSqlite = join(root, "legacy-clean-peer.sqlite");
+    createLegacyCodexAffinitySqlite(
+      cleanPeerSqlite,
+      crashedSession.hmacKey,
+      1,
+      [[rkClean, "shared", "acct-clean", "f-clean", now, now]],
+      [],
+    );
+    const importAfterDirty = importLegacyCodexAffinitySqlite(launderHandle, launderHome, cleanPeerSqlite, { nowMs: now });
+    expect(importAfterDirty.importedThreads).toBe(1);
+    const postImportSession = openCodexAffinitySession(launderHandle, launderHome, { nowMs: now + 10 });
+    expect(postImportSession.discardedDirty).toBe(false);
+    expect(getCodexThreadAffinityRows(launderHandle, rkDirty, now + 10)).toEqual([]);
+    expect(getCodexThreadAffinityRows(launderHandle, rkClean, now + 10)).toHaveLength(1);
+    launderHandle.close();
+
     adoptHandle.close();
     handle.close();
   });

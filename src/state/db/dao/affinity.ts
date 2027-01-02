@@ -330,7 +330,7 @@ export function setCodexIssuerAffinity(
   const row: CodexIssuerAffinityRow = {
     rowKey: entry.rowKey,
     accountId: entry.accountId,
-    fence: entry.fence ?? null,
+    fence: entry.fence ? entry.fence : null,
     lastUsedAtMs: normalizeTimestampMs(entry.lastUsedAtMs, "lastUsedAtMs"),
   };
   withWriteTransaction(handle, db => {
@@ -356,7 +356,7 @@ export function getCodexIssuerAffinity(
   const row = readStateDoc<CodexIssuerAffinityRow>(handle, CODEX_AFFINITY_STORE_ID, issuerDocKey(rowKey))?.payload;
   if (!row || isIssuerRowExpired(row, cutoff)) return null;
   const issuer =
-    row.fence !== null && resolveFence(row.accountId) === row.fence
+    row.fence && resolveFence(row.accountId) === row.fence
       ? row.accountId
       : CODEX_UNKNOWN_CONVERSATION_STATE_ISSUER;
   return { issuer, storedAccountId: row.accountId, storedFence: row.fence, lastUsedAtMs: row.lastUsedAtMs };
@@ -479,6 +479,10 @@ export function importLegacyCodexAffinitySqlite(
       throw new CodexAffinityKeyMismatchError("refusing legacy codex affinity import: ocx.db keyCheck mismatch");
     }
     if (legacy.clean !== 1) return { importedThreads: 0, importedIssuers: 0, discardedDirty: true, adoptedExternalKey };
+    if (!existingMeta || existingMeta.clean !== 1) {
+      deleteStateDocsByPrefixOnDb(db, CODEX_AFFINITY_STORE_ID, CODEX_THREAD_PREFIX);
+      deleteStateDocsByPrefixOnDb(db, CODEX_AFFINITY_STORE_ID, CODEX_ISSUER_PREFIX);
+    }
     let importedThreads = 0;
     for (const row of legacy.threads) {
       if (isThreadRowExpired(row, nowMs)) continue;

@@ -17,6 +17,7 @@ import { withWriteTransaction, type OcxDbEngine, type OcxDbHandle } from "../con
 import {
   deleteStateDocOnDb,
   extractExtraFields,
+  isHex64,
   isPlainObject,
   normalizeNonNegativeInt,
   normalizeTimestampMs,
@@ -54,6 +55,8 @@ const RECEIPT_TOP_KEYS: ReadonlySet<string> = new Set([
   "models",
 ]);
 const LINK_ID_RE = /^lnk_[0-9a-f]{16}$/;
+const VALID_RECEIPT_SOURCES: ReadonlySet<string> = new Set(["builtin", "default", "device", "native", "local"]);
+const VALID_RECEIPT_OUTCOMES: ReadonlySet<string> = new Set(["current", "stale", "not_installed", "conflict", "failed"]);
 
 export interface RouteIntentDaoWriteOptions {
   readonly nowMs?: number;
@@ -327,28 +330,88 @@ export function clearRouteIntentUnappliedProofDoc(handle: OcxDbHandle): number {
   return withWriteTransaction(handle, db => deleteStateDocOnDb(db, ROUTE_INTENT_STORE_ID, ROUTE_UNAPPLIED_DOC_KEY));
 }
 
+function validateReceiptOutcomes(outcomes: unknown): RouteIntentReceipt["outcomes"] {
+  if (!Array.isArray(outcomes) || outcomes.length !== ROUTE_CLIENT_IDS.length) {
+    throw new Error("invalid route intent receipt outcomes");
+  }
+  const seen = new Set<string>();
+  for (const row of outcomes) {
+    if (!isPlainObject(row) || !isRouteClientId(row.client) || seen.has(row.client)) {
+      throw new Error("invalid route intent receipt outcome client");
+    }
+    if (typeof row.outcome !== "string" || !VALID_RECEIPT_OUTCOMES.has(row.outcome)) {
+      throw new Error("invalid route intent receipt outcome value");
+    }
+    seen.add(row.client);
+  }
+  return outcomes as RouteIntentReceipt["outcomes"];
+}
+
+function validateReceiptModels(models: unknown): RouteIntentReceipt["models"] {
+  if (models === undefined) return undefined;
+  if (!Array.isArray(models)) throw new Error("invalid route intent receipt models");
+  for (const row of models) {
+    if (
+      !isPlainObject(row)
+      || typeof row.namespaced !== "string"
+      || typeof row.provider !== "string"
+      || typeof row.id !== "string"
+    ) {
+      throw new Error("invalid route intent receipt model entry");
+    }
+  }
+  return models as RouteIntentReceipt["models"];
+}
+
 function stripReceiptToStrictLegacy(raw: RouteIntentReceipt): RouteIntentReceipt {
+  if (!isPlainObject(raw) || raw.version !== 1) throw new Error("invalid route intent receipt");
   const document = parseHomeRouteIntentDocument(raw.document, { allowNative: true });
   if (!document) throw new Error("invalid route intent receipt document");
+  if (!isPlainObject(raw.clients) || !isPlainObject(raw.sources)) {
+    throw new Error("invalid route intent receipt clients or sources");
+  }
   const clients = {} as RouteIntentReceipt["clients"];
   const sources = {} as RouteIntentReceipt["sources"];
   for (const id of ROUTE_CLIENT_IDS) {
     const parsedClient = parseRouteClientIntent(raw.clients[id], id);
-    if (!parsedClient) throw new Error(`invalid route intent receipt client: ${id}`);
+    const source = raw.sources[id];
+    if (!parsedClient || typeof source !== "string" || !VALID_RECEIPT_SOURCES.has(source)) {
+      throw new Error(`invalid route intent receipt client or source: ${id}`);
+    }
     clients[id] = parsedClient;
-    sources[id] = raw.sources[id];
+    sources[id] = source as RouteIntentReceipt["sources"][RouteClientId];
   }
+  const selectedClients = ROUTE_CLIENT_IDS.filter(id => clients[id].enabled);
+  if (
+    !Array.isArray(raw.selectedClients)
+    || new Set(raw.selectedClients).size !== raw.selectedClients.length
+    || raw.selectedClients.some(id => !isRouteClientId(id))
+    || ROUTE_CLIENT_IDS.some(id => raw.selectedClients.includes(id) !== clients[id].enabled)
+  ) {
+    throw new Error("invalid route intent receipt selectedClients");
+  }
+  if (typeof raw.appliedAt !== "string" || !Number.isFinite(Date.parse(raw.appliedAt))) {
+    throw new Error("invalid route intent receipt appliedAt");
+  }
+  if (raw.appliedRouteIntentDigest !== null && !isHex64(raw.appliedRouteIntentDigest)) {
+    throw new Error("invalid route intent receipt appliedRouteIntentDigest");
+  }
+  if (raw.linkId !== undefined && (typeof raw.linkId !== "string" || !LINK_ID_RE.test(raw.linkId))) {
+    throw new Error("invalid route intent receipt linkId");
+  }
+  const outcomes = validateReceiptOutcomes(raw.outcomes);
+  const models = validateReceiptModels(raw.models);
   return {
     version: 1,
     document,
     clients,
     sources,
-    selectedClients: ROUTE_CLIENT_IDS.filter(id => clients[id].enabled),
-    outcomes: raw.outcomes,
+    selectedClients,
+    outcomes,
     appliedAt: raw.appliedAt,
-    appliedRouteIntentDigest: raw.appliedRouteIntentDigest ?? null,
+    appliedRouteIntentDigest: raw.appliedRouteIntentDigest,
     ...(raw.linkId !== undefined ? { linkId: raw.linkId } : {}),
-    ...(raw.models !== undefined ? { models: raw.models } : {}),
+    ...(models !== undefined ? { models } : {}),
   };
 }
 

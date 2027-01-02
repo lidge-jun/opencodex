@@ -419,6 +419,34 @@ describe("ocx.db companion, route-intent, and advisor-budget DAOs (P10-24 & P10-
     writeFileSync(join(localOffDir, "receipt.json"), serializeRouteIntentReceiptForLegacyMirror(receiptStored));
     expect(readRouteIntentReceiptStrict(localOffDir)?.linkId).toBe("lnk_0123456789abcdef");
 
+    expect(() =>
+      importLegacyRouteIntentReceiptJson(
+        handle,
+        JSON.stringify({ ...receipt, appliedRouteIntentDigest: "not-a-hex-digest" }),
+        { nowMs: now },
+      ),
+    ).toThrow("appliedRouteIntentDigest");
+    expect(() =>
+      importLegacyRouteIntentReceiptJson(handle, JSON.stringify({ ...receipt, appliedAt: "not-a-date" }), { nowMs: now }),
+    ).toThrow("appliedAt");
+    expect(() =>
+      importLegacyRouteIntentReceiptJson(handle, JSON.stringify({ ...receipt, linkId: "bad-link" }), { nowMs: now }),
+    ).toThrow("linkId");
+    expect(() =>
+      importLegacyRouteIntentReceiptJson(
+        handle,
+        JSON.stringify({ ...receipt, sources: { ...receipt.sources, codex: "invalid-source" } }),
+        { nowMs: now },
+      ),
+    ).toThrow("client or source");
+    expect(() =>
+      importLegacyRouteIntentReceiptJson(
+        handle,
+        JSON.stringify({ ...receipt, outcomes: receipt.outcomes.slice(1) }),
+        { nowMs: now },
+      ),
+    ).toThrow("outcomes");
+
     const initialStored = importLegacyInitialRouteIntentJson(
       handle,
       JSON.stringify({

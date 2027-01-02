@@ -327,9 +327,11 @@ export function saveJevPacingBucketDoc(
     });
     const all = listCacheDocsOnDb<JevPacingBucketRecord>(db, JEV_PACING_HISTORY_NAMESPACE);
     if (all.length > JEV_PACING_HISTORY_LIMITS.accounts) {
-      all.sort((a, b) => newestJevBucketAt(a.content) - newestJevBucketAt(b.content));
-      for (const victim of all.slice(0, all.length - JEV_PACING_HISTORY_LIMITS.accounts)) {
-        if (victim.docKey !== docKey) deleteCacheDocOnDb(db, JEV_PACING_HISTORY_NAMESPACE, victim.docKey);
+      const candidates = all
+        .filter(row => row.docKey !== docKey)
+        .sort((a, b) => newestJevBucketAt(a.content) - newestJevBucketAt(b.content));
+      for (const victim of candidates.slice(0, all.length - JEV_PACING_HISTORY_LIMITS.accounts)) {
+        deleteCacheDocOnDb(db, JEV_PACING_HISTORY_NAMESPACE, victim.docKey);
       }
     }
   });
