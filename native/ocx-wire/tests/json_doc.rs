@@ -345,6 +345,9 @@ fn crate_manifest_forbids_serde_json_preserve_order_and_sets_layer_1() {
     );
     assert!(manifest.contains("[package.metadata.ocx]"));
     assert!(manifest.contains("layer = 1"));
-    assert!(manifest.contains("unsafe_code = \"forbid\""));
-    assert!(manifest.contains("disallowed_methods = \"deny\""));
+    assert!(manifest.contains("[lints]"));
+    assert!(manifest.contains("workspace = true"));
+    let workspace_manifest = include_str!("../../Cargo.toml");
+    assert!(workspace_manifest.contains("unsafe_code = \"forbid\""));
+    assert!(workspace_manifest.contains("disallowed_methods = \"deny\""));
 }

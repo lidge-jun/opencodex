@@ -48,6 +48,8 @@
     "native/ocx-wire/src",
     "native/ocx-providers/Cargo.toml",
     "native/ocx-providers/src",
+    "native/ocx-config/Cargo.toml",
+    "native/ocx-config/src",
     "native/ocx-core-wasm/Cargo.toml",
     "native/ocx-core-wasm/src",
     "native/ocx-host/Cargo.toml",

@@ -191,6 +191,7 @@ pub fn make_host_config(p1_port: u16, p2_port: u16) -> HostConfig {
         providers,
         combos,
         dashboard_trusted_proxy: None,
+        ..HostConfig::default()
     }
 }
 
