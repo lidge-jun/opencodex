@@ -146,6 +146,67 @@ describe("launchd ExitTimeOut shutdown budget", () => {
     const extremePlist = buildPlist([], { selector: null, shutdownTimeoutMs: 1e25 });
     const extremeMatch = /<key>ExitTimeOut<\/key><integer>(\d+)<\/integer>/.exec(extremePlist);
     expect(extremeMatch).not.toBeNull();
+    expect(Number(extremeMatch![1])).toBeGreaterThanOrEqual(305);
     expect(Number(extremeMatch![1])).toBeLessThanOrEqual(310);
+  });
+
+  test("installLaunchd shares one bounded recovery deadline derived from the loaded plist ExitTimeOut", async () => {
+    const { buildPlist, installLaunchd } = await import("../../src/service/launchd");
+    const longLoaded = buildPlist([], { selector: null, shutdownTimeoutMs: 120_000 });
+    expect(longLoaded).toContain("<key>ExitTimeOut</key><integer>125</integer>");
+
+    const plistFile = join(fs.mkdtempSync(join(tmpdir(), "ocx-launchd-budget-")), "com.opencodex.proxy.plist");
+    fs.writeFileSync(plistFile, longLoaded, "utf8");
+    const sleeps: number[] = [];
+    let elapsedMs = 0;
+    let loaded = false;
+    const launchctl = ((args: string[]) => {
+      const [verb, target = ""] = args;
+      if (verb === "bootout") {
+        return target.startsWith("gui/") && elapsedMs === 0
+          ? { ok: true, stdout: "", stderr: "", status: 0 }
+          : { ok: false, stdout: "", stderr: "Boot-out failed: 3: No such process", status: 3 };
+      }
+      if (verb === "print") {
+        return target.startsWith("gui/") && elapsedMs < 60_000
+          ? { ok: true, stdout: "exiting", stderr: "", status: 0 }
+          : { ok: false, stdout: "", stderr: "Could not find service", status: 113 };
+      }
+      if (verb === "bootstrap") {
+        if (elapsedMs < 120_000) return { ok: false, stdout: "", stderr: "Bootstrap failed: 5: Input/output error", status: 5 };
+        loaded = true;
+        return { ok: true, stdout: "", stderr: "", status: 0 };
+      }
+      return { ok: true, stdout: "", stderr: "", status: 0 };
+    }) as never;
+    const probe = (() => loaded
+      ? { state: "loaded-current" as const, domain: "gui/501" }
+      : { state: "loaded-stale" as const, domain: "gui/501" }) as never;
+
+    const outcome = installLaunchd({
+      launchctl,
+      plistPath: plistFile,
+      probe,
+      sleepSync: ms => { sleeps.push(ms); elapsedMs += ms; },
+    });
+    expect(outcome.reloaded).toBe(true);
+    expect(elapsedMs).toBe(120_000);
+    expect(sleeps.length).toBeGreaterThan(300);
+
+    const wedgedPlist = longLoaded.replace("<integer>125</integer>", "<integer>999999</integer>");
+    fs.writeFileSync(plistFile, wedgedPlist, "utf8");
+    let wedgedElapsedMs = 0;
+    expect(() => installLaunchd({
+      launchctl: ((args: string[]) => {
+        if (args[0] === "bootout") return { ok: false, stdout: "", stderr: "No such process", status: 3 };
+        if (args[0] === "bootstrap") return { ok: false, stdout: "", stderr: "Bootstrap failed: 5: Input/output error", status: 5 };
+        return { ok: false, stdout: "", stderr: "Could not find service", status: 113 };
+      }) as never,
+      plistPath: plistFile,
+      probe: (() => ({ state: "not-loaded" as const })) as never,
+      sleepSync: ms => { wedgedElapsedMs += ms; },
+    })).toThrow(/could not bootstrap/);
+    expect(wedgedElapsedMs).toBeGreaterThanOrEqual(305_000);
+    expect(wedgedElapsedMs).toBeLessThanOrEqual(310_000);
   });
 });

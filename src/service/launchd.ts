@@ -6,7 +6,7 @@ import { sh } from "./guards";
 import { plistPath } from "./state";
 import { getConfigDir, readConfigDiagnostics } from "../config";
 import { BUN_RUNTIME_PATH_ENV, BUN_RUNTIME_SOURCE_ENV, durableBunRuntime, type DurableBunRuntime } from "../lib/bun-runtime";
-import { launchdExitTimeoutSeconds } from "../lib/shutdown-budget";
+import { MAX_SHUTDOWN_TIMEOUT_MS, launchdExitTimeoutSeconds } from "../lib/shutdown-budget";
 import { serviceApiTokenFilePath } from "../lib/service-secrets";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { writeServiceApiTokenFile, assertLiveServiceManagerAllowed } from "./guards";
@@ -14,7 +14,7 @@ import { resolveServiceListenPort, buildServiceShellCommand, buildServiceLaunche
 import { SERVICE_MANAGED_ENV, LABEL, cliEntry, filterTransientServicePath, logPath, serviceStatePath, currentCodexSqliteHomeAbsolute, currentCodexHome, currentOpenCodexHome, type ServiceInstallState, writeServiceInstallState, readServiceInstallState } from "./state";
 import { writeServiceDefinitionFile } from "./windows-ops";
 import { readTextOrNull } from "./windows-taskxml";
-import { encodePlistString, plistKeyedString, stripPlistMigrationPolicies } from "./plist-xml";
+import { createLaunchdRecoveryBudget, encodePlistString, type LaunchdRecoveryBudget, plistKeyedString, stripPlistMigrationPolicies } from "./plist-xml";
 import { publishServiceSelector, serviceSelector, withStartupSelector, type ServiceSelector } from "./startup-selector";
 
 /** Encode a plist value; `field` names it if it holds a character XML cannot carry. */
@@ -366,39 +366,20 @@ function launchctlBootstrapRacedTeardown(result: {
   return /\b(?:Bootstrap failed: (?:5|37)|Load failed)\b/i.test(result.stderr);
 }
 
-/**
- * Up to 50 attempts with 49 waits of 500 ms between them (24.5 s), past launchd's 20 s
- * `ExitTimeOut`, so an unregistered-but-draining job gets the patience the eviction settle
- * loop gives a registered one.
- */
-const LAUNCHD_BOOTSTRAP_TEARDOWN_ATTEMPTS = 50;
-
 const LAUNCHD_BOOTSTRAP_TEARDOWN_DELAY_MS = 500;
 
-/**
- * Bootstrap, waiting out a teardown `launchctl print` cannot see (#8362).
- *
- * `bootout` is asynchronous, and a job booted out BY HAND an instant before this command is
- * in the same window: the label is already UNREGISTERED, so `launchctl print` answers 113
- * and the eviction settle loop returns at once — yet `bootstrap` keeps failing 5/EIO until
- * the previous process is gone. The old recovery retried ONCE, back-to-back, which landed
- * inside that very window: the first `ocx service restart`/`repair` printed
- * `installed, not loaded ... no proxy is answering`, and the second run found the domain
- * quiet and succeeded.
- *
- * This waits between attempts instead, and is BOUNDED so a genuinely wedged domain still
- * reaches the diagnosable throw instead of hanging. `sleepSync` is the same seam the
- * eviction settle loop uses.
- */
+/** Bootstrap while waiting out a teardown `launchctl print` cannot see, within the shared recovery budget. */
 function bootstrapWaitingOutTeardown(
   run: typeof runLaunchctl,
   domain: string,
   plist: string,
   sleepSync: (ms: number) => void,
+  budget: LaunchdRecoveryBudget,
 ): ReturnType<typeof runLaunchctl> {
   let result = run(["bootstrap", domain, plist]);
-  for (let attempt = 1; attempt < LAUNCHD_BOOTSTRAP_TEARDOWN_ATTEMPTS; attempt += 1) {
+  while (budget.remainingMs > LAUNCHD_BOOTSTRAP_TEARDOWN_DELAY_MS) {
     if (!launchctlBootstrapRacedTeardown(result)) return result;
+    budget.remainingMs -= LAUNCHD_BOOTSTRAP_TEARDOWN_DELAY_MS;
     sleepSync(LAUNCHD_BOOTSTRAP_TEARDOWN_DELAY_MS);
     result = run(["bootstrap", domain, plist]);
   }
@@ -493,17 +474,6 @@ export function probeLaunchdLoadState(deps: {
   return { state: "not-loaded" };
 }
 
-/**
- * Up to 125 × 200 ms = 25 s: long enough for an evicted job to finish EXITING. Measured on
- * macOS 26: `bootout` returns at once, the label stays registered (`state = SIGTERMed`) until
- * the process exits, and `bootstrap` fails with 5 for that whole window. The proxy drains on
- * SIGTERM (`shutdownTimeoutMs`, 5 s default) behind a launcher that waits for it, so a 1 s
- * settle bootstrapped into that window, the retry and the rollback raced it too, and the old
- * job then exited leaving nothing loaded. launchd SIGKILLs at its default `ExitTimeOut` of
- * 20 s, which bounds this wait.
- */
-const LAUNCHD_SETTLE_ATTEMPTS = 125;
-
 const LAUNCHD_SETTLE_DELAY_MS = 200;
 
 /** Bounded on purpose: a genuinely wedged domain must reach the diagnosable throw rather than hang. */
@@ -511,9 +481,11 @@ function settleLaunchdEviction(
   run: typeof runLaunchctl,
   target: string,
   sleepSync: (ms: number) => void,
+  budget: LaunchdRecoveryBudget,
 ): void {
-  for (let attempt = 0; attempt < LAUNCHD_SETTLE_ATTEMPTS; attempt += 1) {
+  while (budget.remainingMs >= LAUNCHD_SETTLE_DELAY_MS) {
     if (!run(["print", target]).ok) return;
+    budget.remainingMs -= LAUNCHD_SETTLE_DELAY_MS;
     sleepSync(LAUNCHD_SETTLE_DELAY_MS);
   }
 }
@@ -711,28 +683,14 @@ export function installLaunchd(deps: {
   // Absence is fine: booting out a job that is not there exits 3 ("No such process"), and
   // a real failure is reported by the verification below with a better message than a raw
   // eviction error would carry.
+  const recoveryBudget = createLaunchdRecoveryBudget([rollbackPlist, previousPlist], launchdExitTimeoutSeconds(MAX_SHUTDOWN_TIMEOUT_MS));
   const evictEveryDomain = (): void => {
     for (const target of evictionTargets) {
-      // Settle only where something was actually evicted. `bootout` is asynchronous, so a
-      // job it DID remove needs waiting for; one it never held (exit 3) has nothing to
-      // wait on, and probing it would only add a round trip per install.
-      if (run(["bootout", target]).status === 0) settleLaunchdEviction(run, target, sleepSync);
+      if (run(["bootout", target]).status === 0) settleLaunchdEviction(run, target, sleepSync, recoveryBudget);
     }
   };
-  const evictThenBootstrap = (): { ok: boolean; stdout: string; stderr: string; status: number | null } => {
-    evictEveryDomain();
-    return run(["bootstrap", guiDomain, p]);
-  };
-  // The recovery round is where a teardown that `launchctl print` cannot see has to be
-  // waited out: a job booted out BY HAND a moment ago is already unregistered, so the
-  // settle loop above returned at once while `bootstrap` keeps failing 5/EIO until the old
-  // process exits (#8362). The FIRST attempt stays a single call so its stderr reaches the
-  // operator unchanged; only the recovery path spends the bounded wait.
-  /** Retry a transient teardown only after evicting registrations in both user domains. */
-  const evictThenBootstrapSettling = () => {
-    evictEveryDomain();
-    return bootstrapWaitingOutTeardown(run, guiDomain, p, sleepSync);
-  };
+  const evictThenBootstrap = () => { evictEveryDomain(); return run(["bootstrap", guiDomain, p]); };
+  const evictThenBootstrapSettling = () => { evictEveryDomain(); return bootstrapWaitingOutTeardown(run, guiDomain, p, sleepSync, recoveryBudget); };
 
   let loaded = evictThenBootstrap();
   verdict = probeLive();

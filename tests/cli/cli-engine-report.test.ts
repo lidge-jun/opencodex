@@ -151,4 +151,57 @@ describe("ocx engine report", () => {
     expect(exitBad).toBe(64);
     expect(errors.join("\n")).toContain("Usage: ocx engine report");
   });
+
+  test("redacts sensitive queries and credentials on bracketed IPv6 URLs and home-path URLs", async () => {
+    const { runEngineCommand } = await import("../../src/cli/engine-report");
+    const plantedConfigDir = join(root, "ipv6-home");
+    mkdirSync(plantedConfigDir, { recursive: true });
+    const ipv6Token = "ipv6_query_secret_9911";
+    const ipv6Frag = "ipv6_frag_secret_2233";
+    const ipv6Creds = "v6user:v6pass8877";
+    const fileQuerySecret = "home_url_query_secret_5544";
+    const homeRoot = "/srv/alice_v6_user/work";
+
+    const deps = {
+      configDir: plantedConfigDir,
+      homeRoots: [homeRoot],
+      usernames: ["alice_v6_user"],
+      readConfig: () => ({ source: "file", config: { port: 10100, engine: "ts" } } as never),
+      readServiceStatus: async () => ({
+        schemaVersion: 1 as const,
+        platform: "linux" as const,
+        supported: true,
+        backend: "systemd" as const,
+        label: "opencodex-proxy.service",
+        installed: true,
+        enabled: true,
+        running: false,
+        viable: true,
+        stale: false,
+        conflict: false,
+        serving: { probed: true, ok: false, port: 10100 },
+        summary: `connect http://[::1]:8080/v1?token=${ipv6Token}#${ipv6Frag} and https://${ipv6Creds}@[2001:db8::1]:8443/v1?sig=${ipv6Token} and file://${homeRoot}/state.db?sig=${fileQuerySecret}`,
+        logPath: "/var/log/ocx.log",
+        ownershipLease: null,
+        desktopLogin: null,
+      }),
+      observeStartupRefusal: async () => null,
+    };
+
+    const jsonLines: string[] = [];
+    const textLines: string[] = [];
+    expect(await runEngineCommand(["report", "--json"], { deps, stdout: line => jsonLines.push(line), stderr: () => {} })).toBe(0);
+    expect(await runEngineCommand(["report"], { deps, stdout: line => textLines.push(line), stderr: () => {} })).toBe(0);
+
+    for (const rendered of [jsonLines.join("\n"), textLines.join("\n")]) {
+      expect(rendered).toContain("http://[::1]:8080/v1");
+      expect(rendered).toContain("https://[2001:db8::1]:8443/v1");
+      expect(rendered).toContain("file://[HOME]/state.db");
+      expect(rendered).not.toContain(ipv6Token);
+      expect(rendered).not.toContain(ipv6Frag);
+      expect(rendered).not.toContain(ipv6Creds);
+      expect(rendered).not.toContain(fileQuerySecret);
+      expect(rendered).not.toContain(homeRoot);
+    }
+  });
 });

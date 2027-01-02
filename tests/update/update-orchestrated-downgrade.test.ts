@@ -69,6 +69,56 @@ test("the observed plan carries the request's downgrade permission", async () =>
   })).toMatchObject({ canApply: false, reason: "desktop-app-owned" });
 });
 
+test("bun and pnpm orchestrated plans enforce recorded home manifest and package rollbackFloor", async () => {
+  const { readEffectiveRollbackFloor } = await import("../../src/update/state-compatibility.mjs");
+  const root = mkdtempSync(join(tmpdir(), "ocx-orchestrated-floor-"));
+  const home = join(root, "home");
+  const pkg = join(root, "pkg");
+  mkdirSync(home, { recursive: true });
+  mkdirSync(pkg, { recursive: true });
+  try {
+    writeFileSync(join(home, "state-manifest.json"), JSON.stringify({
+      schema: 1,
+      writtenBy: { version: "2.98.0", engine: "ts" },
+      rollbackFloor: "2.97.5",
+      stores: {},
+    }));
+    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@bitkyc08/opencodex", version: "2.98.0" }));
+    writeFileSync(join(pkg, "update-contract.json"), JSON.stringify({
+      schema: 1,
+      version: "2.98.0",
+      buildSha: "a".repeat(40),
+      engines: ["ts"],
+      rollbackFloor: "2.97.6",
+      reads: { config: [1, 1] },
+      writes: { config: 1 },
+    }));
+    const readFloor = (cliRoot: string): string | null => {
+      const resolved = readEffectiveRollbackFloor({ stateHome: home, currentPackageDir: cliRoot });
+      if (!resolved.ok) throw new Error(resolved.reason);
+      return resolved.floor;
+    };
+    for (const installer of ["bun", "pnpm"] as const) {
+      const deps: OrchestratedPlanDeps = {
+        install: () => ({ installer, cliRoot: pkg, desktopPath: false }),
+        currentVersion: () => "2.98.0",
+        identity: async () => ({ kind: "absent" }),
+        ownership: () => ({ runtimeOwner: "none", permits: true }),
+        target: selector => selector,
+        inFlight: () => false,
+        children: async () => ({ blocked: false, notice: null }),
+        rollbackFloor: readFloor,
+      };
+      expect(await observeOrchestratedPlan({ ok: true, mode: "plan", version: "2.97.5", allowDowngrade: true }, deps))
+        .toMatchObject({ canApply: false, reason: "downgrade-refused" });
+      expect(await observeOrchestratedPlan({ ok: true, mode: "plan", version: "2.97.6", allowDowngrade: true }, deps))
+        .toMatchObject({ canApply: true, targetVersion: "2.97.6" });
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a downgrade that would leave a linked Child behind is refused, and stderr says how to go on", async () => {
   const asked: string[][] = [], lines: string[] = [];
   const guard = { blocked: true, notice: "Downgrade the Children first" };

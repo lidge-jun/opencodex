@@ -10,7 +10,7 @@ export { DEFAULT_SHUTDOWN_TIMEOUT_MS, PROXY_STOP_EXIT_GRACE_MS };
 /** Leave one second of the controller's grace for listener teardown and process exit. */
 export const OPTIONAL_SHUTDOWN_GRACE_MS = PROXY_STOP_EXIT_GRACE_MS - 1_000;
 
-const MAX_SHUTDOWN_TIMEOUT_MS = 300_000;
+export const MAX_SHUTDOWN_TIMEOUT_MS = 300_000;
 
 export function resolveShutdownTimeoutMs(configured?: number): number {
   if (typeof configured !== "number" || !Number.isFinite(configured) || configured < 0) {

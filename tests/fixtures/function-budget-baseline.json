@@ -611,7 +611,7 @@
   "src/server/system-env.ts::injectSystemEnv": {"lines":123,"branches":54},
   "src/service/cli.ts::serviceCommand": {"lines":247,"branches":8},
   "src/service/cli.ts::serviceCommand/execute": {"lines":221,"branches":70},
-  "src/service/launchd.ts::installLaunchd": {"lines":151,"branches":63},
+  "src/service/launchd.ts::installLaunchd": {"lines":146,"branches":63},
   "src/service/repair.ts::repairServiceWith": {"lines":373,"branches":117},
   "src/service/windows-checked-stop.ts::stopWindowsServiceChecked": {"lines":299,"branches":137},
   "src/service/windows-taskxml.ts::buildWindowsServiceScript": {"lines":116,"branches":72},

@@ -66,3 +66,31 @@ const PLIST_MIGRATION_ONLY_POLICIES = [
 export function stripPlistMigrationPolicies(plist: string): string {
   return PLIST_MIGRATION_ONLY_POLICIES.reduce((acc, pattern) => acc.replace(pattern, ""), plist);
 }
+
+const DEFAULT_LAUNCHD_EXIT_TIMEOUT_S = 20;
+const LAUNCHD_RECOVERY_MARGIN_MS = 5_000;
+
+export interface LaunchdRecoveryBudget {
+  remainingMs: number;
+}
+
+function plistExitTimeoutSeconds(plist: string | null | undefined): number | null {
+  if (!plist) return null;
+  const match = /<key>\s*ExitTimeOut\s*<\/key>\s*<integer>(\d+)<\/integer>/.exec(plist);
+  if (!match) return null;
+  const value = Number(match[1]);
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+export function createLaunchdRecoveryBudget(
+  loadedPlists: readonly (string | null | undefined)[],
+  maxExitTimeoutSeconds: number,
+): LaunchdRecoveryBudget {
+  let exitTimeoutSeconds = DEFAULT_LAUNCHD_EXIT_TIMEOUT_S;
+  for (const plist of loadedPlists) {
+    const parsed = plistExitTimeoutSeconds(plist);
+    if (parsed !== null && parsed > exitTimeoutSeconds) exitTimeoutSeconds = parsed;
+  }
+  const boundedSeconds = Math.min(maxExitTimeoutSeconds, exitTimeoutSeconds);
+  return { remainingMs: boundedSeconds * 1000 + LAUNCHD_RECOVERY_MARGIN_MS };
+}
