@@ -38,7 +38,7 @@ pub struct PreflightReady {
 // One outcome per attempt, moved straight into the relay; boxing buys nothing.
 #[allow(clippy::large_enum_variant)]
 pub enum PreflightOutcome {
-    RetryableFail(PreOutputSseError),
+    RetryableFail(PreOutputSseError, Option<UsageTotals>),
     Committed(PreflightReady),
     Cancelled,
 }
@@ -53,7 +53,7 @@ impl PreflightReady {
 const FINAL_ERROR_GRACE: Duration = Duration::from_millis(100);
 
 struct PreflightAcc {
-    final_attempt: bool,
+    final_target: bool,
     pending_error: Option<PreOutputSseError>,
     boundary: TerminalBoundary,
     decoder: SseDecoder,
@@ -71,7 +71,7 @@ struct PreflightAcc {
 impl PreflightAcc {
     fn new() -> Self {
         Self {
-            final_attempt: false,
+            final_target: false,
             pending_error: None,
             boundary: TerminalBoundary::new(),
             decoder: SseDecoder::new(),
@@ -216,6 +216,9 @@ impl PreflightAcc {
                 // CR-R2#4: Never let `event: error` override a conflicting typed Responses event.
                 let is_bare_error = is_bare_error_event(ev.event.as_deref(), ev_type);
 
+                if let Some(usage) = parsed.as_ref().and_then(extract_usage_from_json) {
+                    self.observed_usage = Some(usage);
+                }
                 if is_bare_error {
                     let veto = is_body_replay_veto(&ev.data);
                     let replay_unsafe = parsed.as_ref().is_some_and(json_is_replay_unsafe);
@@ -228,7 +231,7 @@ impl PreflightAcc {
                             classify_pre_output_sse_error(ev.event.as_deref(), &ev.data)
                         && pre_err.retryable
                     {
-                        if !self.final_attempt {
+                        if !self.final_target {
                             return Err(pre_err);
                         }
                         self.pending_error = Some(pre_err);
@@ -260,9 +263,6 @@ impl PreflightAcc {
                 }
 
                 if let Some(ref val) = parsed {
-                    if let Some(u) = extract_usage_from_json(val) {
-                        self.observed_usage = Some(u);
-                    }
                     if ev_type == Some("response.incomplete") {
                         self.incomplete_reason = extract_incomplete_reason_from_json(val);
                         self.terminal_error_status = extract_error_status_from_json(val);
@@ -299,10 +299,10 @@ pub async fn preflight_sse_stream(
     coord: &mut TurnCoordinatorState,
     cancel: &CancellationToken,
     idle_timeout: Duration,
-    final_attempt: bool,
+    final_target: bool,
 ) -> PreflightOutcome {
     let mut acc = PreflightAcc::new();
-    acc.final_attempt = final_attempt;
+    acc.final_target = final_target;
     let mut deadline = tokio::time::Instant::now() + idle_timeout;
 
     loop {
@@ -314,7 +314,7 @@ pub async fn preflight_sse_stream(
             }
             _ = tokio::time::sleep_until(deadline) => {
                 if let Some(error) = acc.pending_error.take() {
-                    return PreflightOutcome::RetryableFail(error);
+                    return PreflightOutcome::RetryableFail(error, acc.observed_usage);
                 }
                 // CR#7: Bound stalled preflight SSE stream; seal non-replayable (M1 forbids retryOnReset).
                 coord.seal_non_replayable();
@@ -334,10 +334,12 @@ pub async fn preflight_sse_stream(
         match next {
             None => match acc.boundary.finish_eof() {
                 Ok((tail_frames, close)) => match acc.process_batch(tail_frames, coord) {
-                    Err(error) => return PreflightOutcome::RetryableFail(error),
+                    Err(error) => {
+                        return PreflightOutcome::RetryableFail(error, acc.observed_usage);
+                    }
                     Ok(committed) => {
                         if !committed && let Some(error) = acc.pending_error {
-                            return PreflightOutcome::RetryableFail(error);
+                            return PreflightOutcome::RetryableFail(error, acc.observed_usage);
                         }
                         // P1-H5: Clean post-200 EOF without explicit retryable error must
                         // NOT replay to p2 when retryOnReset is disabled — seal & settle.
@@ -401,7 +403,9 @@ pub async fn preflight_sse_stream(
                 };
 
                 match acc.process_batch(frames, coord) {
-                    Err(error) => return PreflightOutcome::RetryableFail(error),
+                    Err(error) => {
+                        return PreflightOutcome::RetryableFail(error, acc.observed_usage);
+                    }
                     Ok(true) => {
                         return PreflightOutcome::Committed(
                             acc.into_ready(upstream, None, None, false),
@@ -411,7 +415,7 @@ pub async fn preflight_sse_stream(
                         if acc.boundary.done_seen()
                             && let Some(error) = acc.pending_error.take()
                         {
-                            return PreflightOutcome::RetryableFail(error);
+                            return PreflightOutcome::RetryableFail(error, acc.observed_usage);
                         }
                         deadline = deadline.min(tokio::time::Instant::now() + FINAL_ERROR_GRACE);
                     }
@@ -448,7 +452,7 @@ mod named_frame_tests {
     #[test]
     fn preflight_cap_commits_instead_of_replaying_pending_error() {
         let mut acc = PreflightAcc::new();
-        acc.final_attempt = true;
+        acc.final_target = true;
         let mut coord = TurnCoordinatorState::new();
         let frames = acc
             .boundary

@@ -244,7 +244,7 @@ async fn r2_03_output_after_a_retryable_error_is_not_cooled() {
         ],
     )
     .await;
-    let server = spawn_host(&home, single_target_config(p1)).await;
+    let server = spawn_host(&home, retry_config(p1)).await;
     let (st, body) = stream_turn(server.port()).await;
     assert_eq!(st, StatusCode::OK);
     assert!(String::from_utf8_lossy(&body).contains("\"delta\":\"hi\""));
@@ -355,4 +355,61 @@ async fn final_overload_settles_while_the_stream_stays_open() {
         assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
         server.shutdown().await;
     }
+}
+
+fn retry_config(port: u16) -> HostConfig {
+    let mut config = single_target_config(port);
+    config
+        .providers
+        .get_mut("p1")
+        .unwrap()
+        .transient_retry_on_5xx = Some(ocx_host::config::TransientRetryConfig {
+        enabled: true,
+        attempts: 2,
+    });
+    config
+}
+
+#[tokio::test]
+async fn metered_failure_retains_usage_in_attempt_and_final_log() {
+    let home = TestHome::new("metered_failure");
+    let p1 = sse_upstream(Arc::default(), "", &[br#"event: response.failed
+data: {"type":"response.failed","response":{"status":"failed","output":[],"error":{"code":"server_is_overloaded"},"usage":{"input_tokens":17,"output_tokens":3,"total_tokens":20}}}
+
+"#]).await;
+    let server = spawn_host(&home, single_target_config(p1)).await;
+    let (st, body) = stream_turn(server.port()).await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        serde_json::from_slice::<Value>(&body)
+            .unwrap()
+            .get("usage")
+            .is_none()
+    );
+    let logs = get_admin_json(server.port(), "/api/logs").await;
+    let row = &logs["logs"][0];
+    assert_eq!(row["attempts"][0]["usage"]["totalTokens"], 20);
+    assert_eq!(row["usage"]["totalTokens"], 20);
+    assert_eq!(row["terminalSource"], "upstream");
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn rate_limit_skips_same_target_5xx_retries() {
+    let home = TestHome::new("sse_429");
+    let hits = Arc::new(AtomicUsize::new(0));
+    let p1 = sse_upstream(
+        hits.clone(),
+        "",
+        &[br#"event: error
+data: {"type":"error","status":429,"error":{"code":"rate_limit_exceeded"}}
+
+"#],
+    )
+    .await;
+    let server = spawn_host(&home, retry_config(p1)).await;
+    let (st, _) = stream_turn(server.port()).await;
+    assert_eq!(st, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    server.shutdown().await;
 }

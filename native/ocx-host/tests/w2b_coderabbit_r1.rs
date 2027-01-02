@@ -395,6 +395,8 @@ async fn r1_08_final_target_pre_output_sse_failure_cools_it() {
     assert_eq!(error["code"], "server_is_overloaded");
     assert_eq!(error["type"], "server_error");
     assert!(error["message"].as_str().unwrap().contains("busy"));
+    let logs = get_admin_json(server.port(), "/api/logs").await;
+    assert_eq!(logs["logs"][0]["terminalSource"], "synthetic");
     assert_eq!(hits(&h1, &h2), (1, 1));
 
     // Both pre-output failures cooled: refused locally with no upstream send.

@@ -39,6 +39,7 @@ pub(super) struct Failure {
     pub headers: Option<HeaderMap>,
     pub body: Bytes,
     pub code: Option<String>,
+    pub terminal_source: Option<&'static str>,
 }
 
 impl Failure {
@@ -50,6 +51,11 @@ impl Failure {
                 headers: None,
                 body: Bytes::from(body),
                 code: error.code,
+                terminal_source: Some(if error.is_bare {
+                    "synthetic"
+                } else {
+                    "upstream"
+                }),
             },
             Err(err) => {
                 crate::diagnostics::emit(format!("Could not encode preflight failure: {err}"));
@@ -127,6 +133,7 @@ impl Failure {
             headers: None,
             body: Bytes::from(body.to_string()),
             code: Some(code.to_owned()),
+            terminal_source: None,
         }
     }
 }
@@ -341,6 +348,7 @@ impl Attempt<'_> {
                     status,
                     content_type,
                     headers: Some(headers),
+                    terminal_source: None,
                     body,
                     code,
                 });

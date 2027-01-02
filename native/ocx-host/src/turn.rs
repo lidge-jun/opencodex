@@ -16,8 +16,8 @@ use crate::relay::start_sse_response;
 use crate::state::HostState;
 use crate::turn_guard::{
     InFlightAttempt, PreResponseGuard, build_coordinator, build_passthrough_response,
-    combo_target_send_allowance, error_with_request_id, failed_attempt, max_attempts_for_target,
-    record_non_stream_final, rewrite_model_field,
+    combo_target_send_allowance, error_with_request_id, failed_preflight_attempt,
+    max_attempts_for_target, record_non_stream_final, rewrite_model_field,
 };
 use crate::upstream_http::post_responses;
 
@@ -249,25 +249,26 @@ async fn dispatch(
                     &mut coord,
                     &cancel,
                     state.sse_idle_timeout(),
-                    !has_more_targets && !has_more_local_retries,
+                    !has_more_targets,
                 )
                 .await
                 {
-                    PreflightOutcome::RetryableFail(error) => {
+                    PreflightOutcome::RetryableFail(error, usage) => {
                         guard.in_flight = None;
                         cooldown_retry_after = sse_retry_after;
-                        guard.attempts.push(failed_attempt(
+                        guard.attempts.push(failed_preflight_attempt(
                             ordinal,
                             target,
-                            error.status,
                             attempt_start,
-                            false,
-                            error.code.clone(),
+                            &error,
+                            usage,
                         ));
+                        let retry_local =
+                            has_more_local_retries && (500..=599).contains(&error.status);
                         last_error_response = Some(Failure::preflight(error));
                         // Discard uncommitted output before the next attempt.
                         let _ = coord.reset_attempt_commit_gate();
-                        if coord.can_replay() && has_more_local_retries {
+                        if coord.can_replay() && retry_local {
                             continue;
                         }
                         break;
@@ -329,6 +330,7 @@ fn finish_failed_turn(
         headers,
         body,
         code,
+        terminal_source,
     } = last_error_response.unwrap_or_else(|| Failure {
         status: StatusCode::BAD_GATEWAY,
         content_type: "application/json".to_owned(),
@@ -338,17 +340,19 @@ fn finish_failed_turn(
                 .to_string(),
         ),
         code: Some("all_targets_failed".to_owned()),
+        terminal_source: None,
     });
     let (_turn_guard, attempts) = guard.disarm();
+    let usage = terminal_source.and_then(|_| attempts.last()?.usage.clone());
     record_non_stream_final(
         state,
         request_id,
         plan,
         status.as_u16(),
-        None,
-        None,
+        terminal_source.map(|_| "failed".to_owned()),
+        terminal_source.map(str::to_owned),
         code,
-        None,
+        usage,
         attempts,
     );
     build_passthrough_response(status, &content_type, request_id, headers.as_ref(), body)

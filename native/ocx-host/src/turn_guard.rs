@@ -276,6 +276,29 @@ pub fn failed_attempt(
     }
 }
 
+pub(crate) fn failed_preflight_attempt(
+    ordinal: usize,
+    target: &ResolvedTarget,
+    started_at: Instant,
+    error: &crate::sse_helpers::PreOutputSseError,
+    usage: Option<UsageTotals>,
+) -> AttemptLog {
+    let mut attempt = failed_attempt(
+        ordinal,
+        target,
+        error.status,
+        started_at,
+        false,
+        error.code.clone(),
+    );
+    if let Some(usage) = usage {
+        attempt.usage_status = "reported".to_owned();
+        attempt.total_tokens = Some(usage.total_tokens);
+        attempt.usage = Some(usage);
+    }
+    attempt
+}
+
 /// CR#16: Pre-connect policy rejections (SSRF default-deny, invalid URL,
 /// cleartext credential block) never reach upstream, so `send_count` is 0.
 pub fn policy_rejected_attempt(
