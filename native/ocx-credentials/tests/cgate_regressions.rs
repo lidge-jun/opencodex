@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 
-use ocx_credentials::auth_store::{AUTH_STORE_FILENAME, read_auth_store, write_auth_store_atomic};
+use ocx_credentials::auth_store::{
+    AUTH_STORE_FILENAME, AuthCasOutcome, AuthCasUpdate, cas_update_auth_account, read_auth_store,
+    write_auth_store_atomic,
+};
 use ocx_credentials::codex_store::{
     CODEX_ACCOUNTS_FILENAME, read_codex_accounts, write_codex_accounts_atomic,
 };
@@ -646,4 +649,121 @@ fn cgate_r2_refused_request_partial_same_token_and_retained_wal_regressions() {
     .unwrap();
     let _ = recover_all_wal_records(home, &OwnershipClaim::new("rust", 1)).unwrap();
     assert!(is_grant_retired(home, &unv_grant).unwrap());
+
+    // 7) R4 P1 #1: Marking needsReauth on an account with synthetic usedTokenPause sets the `l` bit
+    // so subsequent reads see needs_reauth == true and TerminalOAuth cleanly settles the WAL.
+    let tmp3 = TempDir::new().unwrap();
+    let home3 = tmp3.path();
+    initialize_or_claim_ownership(home3, "rust", 1).unwrap();
+    let shim_rt = "rt-shim-terminal-1";
+    let shim_digest = ocx_credentials::used_token_digest(shim_rt);
+    let mut shim_root = Map::new();
+    shim_root.insert(
+        "kimi".to_owned(),
+        json!({
+            "activeAccountId": "sh-1",
+            "accounts": [{
+                "id": "sh-1",
+                "loginId": "lsh-1",
+                "needsReauth": true,
+                "paused": true,
+                "pauseDetails": { "reason": "account_permission_denied", "pausedAt": 1000 },
+                "pauseRevision": format!("ocx-used-token:{shim_digest}::orig-rev"),
+                "credential": { "refresh": shim_rt, "access": "at-sh-1", "expires": 1000 }
+            }]
+        }),
+    );
+    write_auth_store_atomic(home3, &shim_root).unwrap();
+    assert!(
+        !read_auth_store(home3)
+            .unwrap()
+            .find_account("kimi", "sh-1")
+            .unwrap()
+            .needs_reauth
+    );
+
+    let proto3 = RefreshProtocol::new(home3, OwnershipClaim::new("rust", 1));
+    let RecoveryStepOutcome::Clean(c_sh) = proto3
+        .check_ownership(RefreshTarget::auth("kimi", "sh-1", shim_rt))
+        .unwrap()
+        .acquire_lock()
+        .unwrap()
+        .recover_wal()
+        .unwrap()
+    else {
+        panic!("clean");
+    };
+    let ReloadOutcome::Ready(r_sh) = c_sh.reload_from_disk().unwrap() else {
+        panic!("ready");
+    };
+    let p_sh = r_sh.persist_dispatched_wal().unwrap();
+    let sh_grant = p_sh.base_grant().to_owned();
+    let sh_err = p_sh
+        .send_once(|_| {
+            Err(TransportError::TerminalOAuth {
+                status: 400,
+                oauth_error: Some("invalid_grant".to_owned()),
+                message: "revoked".to_owned(),
+            })
+        })
+        .expect_err("terminal refusal");
+    assert!(matches!(sh_err, CredentialError::TerminalRefusal { .. }));
+    let sh_after = read_auth_store(home3).unwrap();
+    assert!(sh_after.find_account("kimi", "sh-1").unwrap().needs_reauth);
+    assert_eq!(
+        sh_after.raw["kimi"]["accounts"][0]["pauseRevision"],
+        json!(format!("ocx-used-token:{shim_digest}:l:orig-rev"))
+    );
+    assert_eq!(read_wal_record(home3, &sh_grant).unwrap(), WalRead::Absent);
+
+    // 8) R4 P1 #1b: cas_update_auth_account with same token + needs_login=true must clear synthetic
+    // usedTokenPause rather than returning AlreadyApplied with effective needs_reauth == false.
+    let cas_rt = "rt-shim-cas-1";
+    let cas_digest = ocx_credentials::used_token_digest(cas_rt);
+    let mut cas_root = Map::new();
+    cas_root.insert(
+        "kimi".to_owned(),
+        json!({
+            "activeAccountId": "sc-1",
+            "accounts": [{
+                "id": "sc-1",
+                "loginId": "lsc-1",
+                "needsReauth": true,
+                "paused": true,
+                "pauseRevision": format!("ocx-used-token:{cas_digest}::"),
+                "credential": { "refresh": cas_rt, "access": "at-sc-1", "expires": 1000 }
+            }]
+        }),
+    );
+    write_auth_store_atomic(home3, &cas_root).unwrap();
+    let cas_snap = read_auth_store(home3).unwrap();
+    let cas_acc = cas_snap.find_account("kimi", "sc-1").unwrap();
+    assert!(!cas_acc.needs_reauth);
+    let cas_out = cas_update_auth_account(
+        home3,
+        &AuthCasUpdate {
+            provider: "kimi",
+            account_id: "sc-1",
+            expected_login_id: Some("lsc-1"),
+            expected_generation: &cas_acc.generation,
+            expected_base_grant: None,
+            new_refresh: cas_rt,
+            new_access: "at-sc-1",
+            new_expires: 1000,
+            partial: false,
+            clear_mark: false,
+            needs_login: true,
+            extra: None,
+            ownership: None,
+        },
+    )
+    .unwrap();
+    assert!(matches!(cas_out, AuthCasOutcome::Applied { .. }));
+    assert!(
+        read_auth_store(home3)
+            .unwrap()
+            .find_account("kimi", "sc-1")
+            .unwrap()
+            .needs_reauth
+    );
 }

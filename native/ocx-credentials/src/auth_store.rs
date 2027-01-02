@@ -220,7 +220,29 @@ fn parse_used_token_pause(rev: &str) -> Option<(&str, bool, bool, &str)> {
     {
         return None;
     }
-    Some((digest, flags.contains('l'), flags.contains('p'), orig))
+    let (real_needs_login, by_user) = match flags {
+        "" => (false, false),
+        "l" => (true, false),
+        "p" => (false, true),
+        "lp" => (true, true),
+        _ => return None,
+    };
+    Some((digest, real_needs_login, by_user, orig))
+}
+
+fn effective_needs_reauth(account_obj: &Map<String, Value>, refresh: &str) -> bool {
+    let mut needs_reauth = account_obj
+        .get("needsReauth")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if let Some(rev) = account_obj.get("pauseRevision").and_then(Value::as_str)
+        && let Some((digest, real_needs_login, _by_user, _orig)) = parse_used_token_pause(rev)
+        && digest == used_token_digest(refresh)
+        && !real_needs_login
+    {
+        needs_reauth = false;
+    }
+    needs_reauth
 }
 
 fn parse_account_entry(entry: &Value) -> Result<Option<AuthAccount>, CredentialError> {
@@ -429,6 +451,11 @@ pub fn cas_update_auth_account(
             return Ok(AuthCasOutcome::AccountMissing);
         }
         let current_gen = credential_generation(&current_cred)?;
+        if update.expected_login_id.is_some() {
+            return Ok(AuthCasOutcome::GenerationMismatch {
+                current_generation: current_gen,
+            });
+        }
         let already_matches = current_cred.refresh == update.new_refresh
             && current_cred.access == update.new_access
             && current_cred.expires == update.new_expires
@@ -535,15 +562,17 @@ pub fn cas_update_auth_account(
         });
     }
 
-    let needs_reauth_already = account_obj.get("needsReauth") == Some(&Value::Bool(true));
     let needs_verification_already =
         account_obj.get("needsReauthReason").and_then(Value::as_str) == Some("verify_account");
-    let Some(cred_val) = account_obj.get_mut("credential") else {
+    let Some(current_cred) = account_obj.get("credential").and_then(parse_credential) else {
         return Ok(AuthCasOutcome::AccountMissing);
     };
-    let Some(current_cred) = parse_credential(cred_val) else {
-        return Ok(AuthCasOutcome::AccountMissing);
-    };
+    let needs_reauth_already = effective_needs_reauth(account_obj, &current_cred.refresh);
+    let has_synthetic_pause = account_obj
+        .get("pauseRevision")
+        .and_then(Value::as_str)
+        .and_then(parse_used_token_pause)
+        .is_some();
     let current_gen = credential_generation(&current_cred)?;
 
     let already_matches = current_cred.refresh == update.new_refresh
@@ -554,7 +583,11 @@ pub fn cas_update_auth_account(
         && !update.needs_login
         && needs_reauth_already
         && !needs_verification_already;
-    if already_matches && (!update.needs_login || needs_reauth_already) && !should_clear_reauth {
+    if already_matches
+        && (!update.needs_login || needs_reauth_already)
+        && !should_clear_reauth
+        && !has_synthetic_pause
+    {
         return Ok(AuthCasOutcome::AlreadyApplied {
             generation: current_gen,
         });
@@ -572,6 +605,9 @@ pub fn cas_update_auth_account(
         });
     }
 
+    let Some(cred_val) = account_obj.get_mut("credential") else {
+        return Ok(AuthCasOutcome::AccountMissing);
+    };
     let Some(cred_obj) = cred_val.as_object_mut() else {
         return Ok(AuthCasOutcome::AccountMissing);
     };
@@ -697,7 +733,7 @@ pub fn mark_auth_account_needs_reauth_with_grant(
             current_cred.email.as_deref(),
             &current_cred.refresh,
         );
-        if derived_id != account_id {
+        if derived_id != account_id || expected_login_id.is_some() {
             return Ok(false);
         }
         let current_gen = credential_generation(&current_cred)?;
@@ -754,6 +790,20 @@ pub fn mark_auth_account_needs_reauth_with_grant(
         return Ok(false);
     }
     account_obj.insert("needsReauth".to_owned(), Value::Bool(true));
+    if let Some(rev) = account_obj
+        .get("pauseRevision")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned)
+        && let Some((digest, real_needs_login, by_user, orig_rev)) = parse_used_token_pause(&rev)
+        && digest == used_token_digest(&cred.refresh)
+        && !real_needs_login
+    {
+        let p_flag = if by_user { "p" } else { "" };
+        account_obj.insert(
+            "pauseRevision".to_owned(),
+            Value::String(format!("ocx-used-token:{digest}:l{p_flag}:{orig_rev}")),
+        );
+    }
     let _ownership_guard = match ownership {
         Some(claim) => Some(hold_shared_ownership(home, claim)?),
         None => None,

@@ -454,6 +454,9 @@ pub fn mark_codex_account_needs_reauth_with_grant(
     let Some(cred) = parsed.credential.as_ref() else {
         return Ok(false);
     };
+    if cred.source_auth_path.is_some() {
+        return Ok(false);
+    }
     let holds_base = expected_base_grant.is_some_and(|(issuer, base)| {
         !cred.refresh_token.is_empty()
             && credential_grant(issuer, &cred.refresh_token)
