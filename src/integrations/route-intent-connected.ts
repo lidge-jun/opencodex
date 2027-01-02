@@ -61,6 +61,8 @@ function servedCapabilities(row: object): Partial<ExportModel> {
     return kept.length > 0 ? canonicalizeReasoningEfforts(kept) : undefined;
   };
   const contextWindow = limit(top.context_window) ?? limit(top.context_length) ?? limit(capabilities.context_length);
+  const maxInputTokens = limit(top.max_input_tokens) ?? limit(capabilities.max_input_tokens);
+  const supportsTools = flag(capabilities.tools) ?? flag(capabilities.supports_tools) ?? flag(capabilities.supports_tool_use);
   const maxTokens = limit(top.max_output_tokens) ?? limit(capabilities.max_output_tokens);
   const inputModalities = modalities(capabilities.input_modalities);
   const reasoningEfforts = efforts(top.reasoning_efforts) ?? efforts(capabilities.reasoning_effort);
@@ -78,6 +80,8 @@ function servedCapabilities(row: object): Partial<ExportModel> {
   return {
     ...(contextWindow !== undefined ? { contextWindow } : {}),
     ...(maxTokens !== undefined ? { maxTokens } : {}),
+    ...(maxInputTokens !== undefined ? { maxInputTokens } : {}),
+    ...(supportsTools !== undefined ? { supportsTools } : {}),
     ...(inputModalities ? { inputModalities } : {}),
     ...(reasoningEfforts ? { reasoningEfforts } : {}),
     ...(supportsReasoning !== undefined ? { supportsReasoning } : {}),
