@@ -1,20 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  closeSync,
-  constants as fsConstants,
-  fstatSync,
-  fsyncSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
+  closeSync, constants as fsConstants, fstatSync, fsyncSync, lstatSync, mkdirSync,
+  openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { isMissingPathError, nextAtomicTempSequence, syncParentDirectory } from "../config/atomic-write";
 import { getConfigDir } from "../config/paths";
 import { isWindowsReparsePoint, nativeReparseProbeApplies } from "../lib/private-sqlite-path";
@@ -29,9 +18,11 @@ const MAX_SEGMENT_UTF8_BYTES = 255;
 const ITEM_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const WINDOWS_RESERVED_STEM_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
 const WINDOWS_DRIVE_PREFIX_RE = /^[A-Za-z]:/;
+const WINDOWS_FORBIDDEN_CHAR_RE = /[<>:"|?*]/;
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const READ_CHUNK_BYTES = 64 * 1024;
 const NATIVE_REPARSE_PROBE = nativeReparseProbeApplies(process.platform, process.arch);
+const DARWIN_OS_SYMLINKS = new Set(["/tmp", "/var", "/etc"]);
 
 export type HubSkillPathErrorCode =
   | "EMPTY_PATH" | "INVALID_ITEM_ID" | "INVALID_CHARACTER" | "PATH_TRAVERSAL"
@@ -49,37 +40,31 @@ export class HubSkillPathError extends Error {
   }
 }
 
-export interface SkillFileEntry {
-  readonly relativePath: string;
-  readonly content: string | Uint8Array;
-}
-
-export interface NormalizedSkillFileEntry {
-  readonly relativePath: string;
-  readonly bytes: Uint8Array;
-}
-
+export interface SkillFileEntry { readonly relativePath: string; readonly content: string | Uint8Array }
+export interface NormalizedSkillFileEntry { readonly relativePath: string; readonly bytes: Uint8Array }
 export interface StoredSkillSnapshot {
-  readonly itemId: string;
-  readonly skillDir: string;
-  readonly treeSha256: string;
-  readonly fileCount: number;
-  readonly totalBytes: number;
-  readonly files: readonly string[];
+  readonly itemId: string; readonly skillDir: string; readonly treeSha256: string;
+  readonly fileCount: number; readonly totalBytes: number; readonly files: readonly string[];
 }
-
-export interface LoadedSkillSnapshot extends StoredSkillSnapshot {
-  readonly entries: readonly NormalizedSkillFileEntry[];
-}
-
+export interface LoadedSkillSnapshot extends StoredSkillSnapshot { readonly entries: readonly NormalizedSkillFileEntry[] }
 export interface SkillFrontmatterResult {
-  readonly hasFrontmatter: boolean;
-  readonly fields: Readonly<Record<string, string>>;
-  readonly body: string;
+  readonly hasFrontmatter: boolean; readonly fields: Readonly<Record<string, string>>; readonly body: string;
+}
+export interface SwapDirectoryResult {
+  readonly swapped: boolean; readonly conflict?: "foreign" | "drifted"; readonly observedSha256?: string;
 }
 
 const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-const isReparseEntry = (targetPath: string): boolean => NATIVE_REPARSE_PROBE && isWindowsReparsePoint(targetPath);
+
+function escapesRelative(rel: string): boolean {
+  return rel === ".." || rel.startsWith(`..${sep}`) || rel.startsWith("../") || isAbsolute(rel);
+}
+
+function isReparseEntry(targetPath: string): boolean {
+  if (!NATIVE_REPARSE_PROBE) return false;
+  try { return isWindowsReparsePoint(targetPath); }
+  catch { throw new HubSkillPathError("SYMLINK_REJECTED", `unable to verify reparse attributes: "${targetPath}"`, targetPath); }
+}
 
 export function isWindowsReservedSegment(segment: string): boolean {
   if (segment.length === 0) return false;
@@ -90,15 +75,11 @@ export function isWindowsReservedSegment(segment: string): boolean {
 }
 
 function validatePathSegment(segment: string, fullPath: string): void {
-  if (segment.length === 0) throw new HubSkillPathError("PATH_TRAVERSAL", `empty path segment in "${fullPath}"`, fullPath);
-  if (segment === "." || segment === "..") {
-    throw new HubSkillPathError("PATH_TRAVERSAL", `path traversal segment "${segment}" is forbidden`, fullPath);
+  if (segment.length === 0 || segment === "." || segment === "..") {
+    throw new HubSkillPathError("PATH_TRAVERSAL", `forbidden path segment "${segment}" in "${fullPath}"`, fullPath);
   }
-  if (CONTROL_CHAR_RE.test(segment)) {
-    throw new HubSkillPathError("INVALID_CHARACTER", `control character in path "${fullPath}"`, fullPath);
-  }
-  if (segment.includes(":")) {
-    throw new HubSkillPathError("INVALID_CHARACTER", `colon/ADS character is forbidden in "${fullPath}"`, fullPath);
+  if (CONTROL_CHAR_RE.test(segment) || WINDOWS_FORBIDDEN_CHAR_RE.test(segment)) {
+    throw new HubSkillPathError("INVALID_CHARACTER", `disallowed character in path "${fullPath}"`, fullPath);
   }
   if (Buffer.byteLength(segment, "utf8") > MAX_SEGMENT_UTF8_BYTES) {
     throw new HubSkillPathError("SEGMENT_TOO_LONG", `path segment exceeds 255 UTF-8 bytes in "${fullPath}"`, fullPath);
@@ -109,19 +90,14 @@ function validatePathSegment(segment: string, fullPath: string): void {
 }
 
 export function validateSkillItemId(itemId: string): string {
-  if (typeof itemId !== "string" || itemId.length === 0) {
-    throw new HubSkillPathError("INVALID_ITEM_ID", "skill item id must be a non-empty string", itemId);
-  }
-  if (itemId.length > MAX_ITEM_ID_LENGTH) {
-    throw new HubSkillPathError("INVALID_ITEM_ID", `skill item id exceeds ${MAX_ITEM_ID_LENGTH} characters`, itemId);
+  if (typeof itemId !== "string" || itemId.length === 0 || itemId.length > MAX_ITEM_ID_LENGTH) {
+    throw new HubSkillPathError("INVALID_ITEM_ID", `skill item id must be 1..=${MAX_ITEM_ID_LENGTH} chars`, itemId);
   }
   if (itemId.includes("/") || itemId.includes("\\")) {
     throw new HubSkillPathError("PATH_TRAVERSAL", `skill item id must not contain path separators: "${itemId}"`, itemId);
   }
   validatePathSegment(itemId, itemId);
-  if (!ITEM_ID_RE.test(itemId)) {
-    throw new HubSkillPathError("INVALID_ITEM_ID", `invalid skill item id: "${itemId}"`, itemId);
-  }
+  if (!ITEM_ID_RE.test(itemId)) throw new HubSkillPathError("INVALID_ITEM_ID", `invalid skill item id: "${itemId}"`, itemId);
   return itemId;
 }
 
@@ -165,7 +141,6 @@ export function normalizeAndValidateSkillFiles(files: readonly SkillFileEntry[])
   const seenDirs = new Set<string>();
   const childrenByDir = new Map<string, Set<string>>();
   const normalized: NormalizedSkillFileEntry[] = [];
-
   const registerChild = (dirKey: string, name: string): void => {
     let bucket = childrenByDir.get(dirKey);
     if (!bucket) { bucket = new Set<string>(); childrenByDir.set(dirKey, bucket); }
@@ -189,7 +164,6 @@ export function normalizeAndValidateSkillFiles(files: readonly SkillFileEntry[])
     const bytes = typeof entry.content === "string" ? Buffer.from(entry.content, "utf8") : new Uint8Array(entry.content);
     normalized.push({ relativePath: rel, bytes });
   }
-
   for (const [dirKey, names] of childrenByDir.entries()) assertNoCaseOrUnicodeCollision(dirKey, [...names]);
   normalized.sort((a, b) => compareCodeUnits(a.relativePath, b.relativePath));
   return normalized;
@@ -197,7 +171,7 @@ export function normalizeAndValidateSkillFiles(files: readonly SkillFileEntry[])
 
 export function isPathInsideRoot(rootRealPath: string, candidateRealPath: string): boolean {
   const rel = relative(rootRealPath, candidateRealPath);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  return rel === "" || !escapesRelative(rel);
 }
 
 export function assertNoSymlinkAtPath(targetPath: string): boolean {
@@ -210,13 +184,41 @@ export function assertNoSymlinkAtPath(targetPath: string): boolean {
   return true;
 }
 
+/** Walks from filesystem root down to the deepest existing component, refusing any symlink/reparse ancestor. */
+export function findNearestExistingAncestor(targetPath: string): string {
+  const resolved = resolve(targetPath);
+  const { root } = parse(resolved);
+  const segments = resolved.slice(root.length).split(sep).filter(Boolean);
+  let cursor = root;
+  let lastExisting = root;
+  for (let i = 0; i < segments.length; i += 1) {
+    cursor = join(cursor, segments[i]!);
+    let stat;
+    try { stat = lstatSync(cursor); }
+    catch (error) {
+      if (isMissingPathError(error)) return lastExisting;
+      throw error;
+    }
+    const darwinOsAlias = process.platform === "darwin" && i === 0 && DARWIN_OS_SYMLINKS.has(cursor);
+    if (!darwinOsAlias && (stat.isSymbolicLink() || isReparseEntry(cursor))) {
+      throw new HubSkillPathError("SYMLINK_REJECTED", `symlink or reparse point in ancestor chain: "${cursor}"`, cursor);
+    }
+    if (i < segments.length - 1 && !darwinOsAlias && !stat.isDirectory()) {
+      throw new HubSkillPathError("UNSUPPORTED_FILE_TYPE", `non-directory ancestor component: "${cursor}"`, cursor);
+    }
+    lastExisting = cursor;
+  }
+  return lastExisting;
+}
+
 export function assertNoSymlinkInChain(rootDir: string, targetPath: string): string {
   const resolvedRoot = resolve(rootDir);
   const resolvedTarget = resolve(targetPath);
   const relFromRoot = relative(resolvedRoot, resolvedTarget);
-  if (relFromRoot.startsWith("..") || isAbsolute(relFromRoot)) {
+  if (escapesRelative(relFromRoot)) {
     throw new HubSkillPathError("ESCAPES_ROOT", `target path "${targetPath}" escapes root "${rootDir}"`, targetPath);
   }
+  findNearestExistingAncestor(resolvedRoot);
   const rootExists = assertNoSymlinkAtPath(resolvedRoot);
   if (rootExists && !lstatSync(resolvedRoot).isDirectory()) {
     throw new HubSkillPathError("UNSUPPORTED_FILE_TYPE", `root path is not a directory: "${resolvedRoot}"`, resolvedRoot);
@@ -238,54 +240,47 @@ export function assertNoSymlinkInChain(rootDir: string, targetPath: string): str
   return lastExisting;
 }
 
-export function ensureSafeDirectoryChain(rootDir: string, targetDir: string, mode = 0o755): string {
-  const resolvedRoot = resolve(rootDir);
-  const resolvedTarget = resolve(targetDir);
-  const relFromRoot = relative(resolvedRoot, resolvedTarget);
-  if (relFromRoot.startsWith("..") || isAbsolute(relFromRoot)) {
-    throw new HubSkillPathError("ESCAPES_ROOT", `directory "${targetDir}" escapes root "${rootDir}"`, targetDir);
-  }
-  if (!assertNoSymlinkAtPath(resolvedRoot)) mkdirSync(resolvedRoot, { recursive: true, mode });
-  const rootStat = lstatSync(resolvedRoot);
-  if (rootStat.isSymbolicLink() || isReparseEntry(resolvedRoot) || !rootStat.isDirectory()) {
-    throw new HubSkillPathError("SYMLINK_REJECTED", `root path must be a real directory: "${resolvedRoot}"`, resolvedRoot);
-  }
-  const realRoot = realpathSync.native(resolvedRoot);
-  if (relFromRoot === "") return realRoot;
-
-  let cursor = resolvedRoot;
-  for (const seg of relFromRoot.split(sep).filter(Boolean)) {
+function createSubdirsNoSymlink(baseExistingDir: string, targetDir: string, mode: number): string {
+  const rel = relative(baseExistingDir, targetDir);
+  if (escapesRelative(rel)) throw new HubSkillPathError("ESCAPES_ROOT", `directory "${targetDir}" escapes "${baseExistingDir}"`, targetDir);
+  const realBase = realpathSync.native(baseExistingDir);
+  if (rel === "") return realBase;
+  let cursor = baseExistingDir;
+  for (const seg of rel.split(sep).filter(Boolean)) {
     cursor = join(cursor, seg);
     if (!assertNoSymlinkAtPath(cursor)) mkdirSync(cursor, { mode });
     else if (!lstatSync(cursor).isDirectory()) {
       throw new HubSkillPathError("UNSUPPORTED_FILE_TYPE", `expected directory at "${cursor}"`, cursor);
     }
-    if (!isPathInsideRoot(realRoot, realpathSync.native(cursor))) {
-      throw new HubSkillPathError("ESCAPES_ROOT", `directory "${cursor}" escapes root "${realRoot}"`, cursor);
+    if (!isPathInsideRoot(realBase, realpathSync.native(cursor))) {
+      throw new HubSkillPathError("ESCAPES_ROOT", `directory "${cursor}" escapes root "${realBase}"`, cursor);
     }
   }
-  return realpathSync.native(resolvedTarget);
+  return realpathSync.native(targetDir);
 }
 
-export function findNearestExistingAncestor(targetPath: string): string {
-  let cursor = resolve(targetPath);
-  for (;;) {
-    try { lstatSync(cursor); return cursor; }
-    catch (error) {
-      if (!isMissingPathError(error)) throw error;
-      const parent = dirname(cursor);
-      if (parent === cursor) return cursor;
-      cursor = parent;
-    }
+export function ensureSafeDirectoryChain(rootDir: string, targetDir: string, mode = 0o755): string {
+  const resolvedRoot = resolve(rootDir);
+  const resolvedTarget = resolve(targetDir);
+  if (escapesRelative(relative(resolvedRoot, resolvedTarget))) {
+    throw new HubSkillPathError("ESCAPES_ROOT", `directory "${targetDir}" escapes root "${rootDir}"`, targetDir);
   }
+  const existingAncestor = findNearestExistingAncestor(resolvedRoot);
+  if (!assertNoSymlinkAtPath(resolvedRoot)) createSubdirsNoSymlink(existingAncestor, resolvedRoot, mode);
+  if (!lstatSync(resolvedRoot).isDirectory()) {
+    throw new HubSkillPathError("UNSUPPORTED_FILE_TYPE", `root path must be a real directory: "${resolvedRoot}"`, resolvedRoot);
+  }
+  return createSubdirsNoSymlink(resolvedRoot, resolvedTarget, mode);
 }
 
 export function readRegularFileNoFollow(filePath: string): { readonly bytes: Uint8Array; readonly mode: number } {
-  // SECURITY: O_NOFOLLOW closes the lstat-to-open TOCTOU gap against swapped symlinks on POSIX.
-  const flags = fsConstants.O_RDONLY | (typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0);
+  // SECURITY: O_NOFOLLOW closes lstat-to-open TOCTOU; O_NONBLOCK prevents FIFO open hangs.
+  const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
+  const nonBlock = typeof fsConstants.O_NONBLOCK === "number" ? fsConstants.O_NONBLOCK : 0;
+  if (noFollow === 0) assertNoSymlinkAtPath(filePath);
   let fd: number;
   try {
-    fd = openSync(filePath, flags);
+    fd = openSync(filePath, fsConstants.O_RDONLY | noFollow | nonBlock);
   } catch (error) {
     if ((error as NodeJS.ErrnoException | undefined)?.code === "ELOOP") {
       throw new HubSkillPathError("SYMLINK_REJECTED", `symlink rejected during open: "${filePath}"`, filePath);
@@ -337,21 +332,15 @@ function scanSafeSkillTree(dirPath: string): ScannedTree {
       else throw new HubSkillPathError("UNSUPPORTED_FILE_TYPE", `unsupported file type at "${childRel}"`, childRel);
     }
   };
-
   walk(dirPath, "");
   dirs.sort(compareCodeUnits);
   files.sort((a, b) => compareCodeUnits(a.relativePath, b.relativePath));
   return { dirs, files };
 }
 
-export function assertSafeSkillDirectoryTree(dirPath: string): void {
-  scanSafeSkillTree(dirPath);
-}
+export function assertSafeSkillDirectoryTree(dirPath: string): void { scanSafeSkillTree(dirPath); }
 
-function hashTreeManifest(
-  dirs: readonly string[],
-  files: readonly { readonly relativePath: string; readonly bytes: Uint8Array }[],
-): string {
+function hashTreeManifest(dirs: readonly string[], files: readonly { readonly relativePath: string; readonly bytes: Uint8Array }[]): string {
   const hash = createHash("sha256");
   hash.update(`${HUB_SKILL_TREE_HASH_VERSION}\n`, "utf8");
   for (const dirRel of dirs) hash.update(`D\0${dirRel}\n`, "utf8");
@@ -364,10 +353,7 @@ function hashTreeManifest(
 
 export function computeSkillTreeSha256(dirPath: string): string {
   const { dirs, files } = scanSafeSkillTree(dirPath);
-  return hashTreeManifest(
-    dirs,
-    files.map(file => ({ relativePath: file.relativePath, bytes: readRegularFileNoFollow(file.fullPath).bytes })),
-  );
+  return hashTreeManifest(dirs, files.map(f => ({ relativePath: f.relativePath, bytes: readRegularFileNoFollow(f.fullPath).bytes })));
 }
 
 export function computeSkillFilesSha256(files: readonly SkillFileEntry[]): string {
@@ -416,29 +402,53 @@ export function swapStagedDirectoryAtomic(
   stageDir: string,
   targetDir: string,
   slug: string,
-  hooks: { readonly onBeforePromoteRename?: (stageDir: string, targetDir: string, backupDir: string | null) => void } = {},
-): void {
+  options: {
+    readonly allowReplace?: boolean;
+    readonly expectedWrittenSha256?: string | null;
+    readonly onBeforePromoteRename?: (stageDir: string, targetDir: string, backupDir: string | null) => void;
+  } = {},
+): SwapDirectoryResult {
+  const allowReplace = options.allowReplace ?? true;
   const parentDir = dirname(targetDir);
   let backupDir: string | null = null;
-  if (assertNoSymlinkAtPath(targetDir)) {
-    if (!lstatSync(targetDir).isDirectory()) {
-      throw new HubSkillPathError("UNSUPPORTED_FILE_TYPE", `target path is not a directory: "${targetDir}"`, targetDir);
-    }
-    backupDir = join(parentDir, `.ocx-bak.${slug}.${process.pid}.${nextAtomicTempSequence()}.${randomUUID()}`);
-    retryWindowsFileOperation({ run: () => renameSync(targetDir, backupDir!) });
-  }
+  const rollbackBackup = (): void => {
+    if (backupDir === null) return;
+    try { retryWindowsFileOperation({ run: () => renameSync(backupDir!, targetDir) }); syncParentDirectory(targetDir); }
+    catch { /* rollback best-effort */ }
+  };
+
   try {
-    hooks.onBeforePromoteRename?.(stageDir, targetDir, backupDir);
+    const targetExists = assertNoSymlinkAtPath(targetDir);
+    if (targetExists) {
+      if (!lstatSync(targetDir).isDirectory()) {
+        throw new HubSkillPathError("UNSUPPORTED_FILE_TYPE", `target path is not a directory: "${targetDir}"`, targetDir);
+      }
+      if (!allowReplace) {
+        const observedSha256 = computeSkillTreeSha256(targetDir);
+        rmSync(stageDir, { recursive: true, force: true });
+        return { swapped: false, conflict: "foreign", observedSha256 };
+      }
+      backupDir = join(parentDir, `.ocx-bak.${slug}.${process.pid}.${nextAtomicTempSequence()}.${randomUUID()}`);
+      retryWindowsFileOperation({ run: () => renameSync(targetDir, backupDir!) });
+      if (options.expectedWrittenSha256 !== undefined && options.expectedWrittenSha256 !== null) {
+        const observedSha256 = computeSkillTreeSha256(backupDir);
+        if (observedSha256 !== options.expectedWrittenSha256) {
+          rollbackBackup();
+          rmSync(stageDir, { recursive: true, force: true });
+          return { swapped: false, conflict: "drifted", observedSha256 };
+        }
+      }
+    }
+    options.onBeforePromoteRename?.(stageDir, targetDir, backupDir);
     retryWindowsFileOperation({ run: () => renameSync(stageDir, targetDir) });
   } catch (error) {
-    if (backupDir !== null) {
-      try { retryWindowsFileOperation({ run: () => renameSync(backupDir!, targetDir) }); } catch { /* rollback best-effort */ }
-    }
+    rollbackBackup();
     rmSync(stageDir, { recursive: true, force: true });
     throw error;
   }
   syncParentDirectory(targetDir);
   if (backupDir !== null) rmSync(backupDir, { recursive: true, force: true });
+  return { swapped: true };
 }
 
 export function writeCanonicalSkill(homeDir: string, itemId: string, files: readonly SkillFileEntry[]): StoredSkillSnapshot {
@@ -447,18 +457,19 @@ export function writeCanonicalSkill(homeDir: string, itemId: string, files: read
   const skillsRoot = hubSkillsRootForHome(homeDir);
   ensureSafeDirectoryChain(homeDir, skillsRoot, 0o700);
   const skillDir = join(skillsRoot, safeId);
-  assertNoSymlinkInChain(skillsRoot, skillDir);
+  assertNoSymlinkInChain(homeDir, skillDir);
   const { stageDir, treeSha256, totalBytes } = stageSkillDirectory(skillsRoot, safeId, normalized);
-  swapStagedDirectoryAtomic(stageDir, skillDir, safeId);
+  swapStagedDirectoryAtomic(stageDir, skillDir, safeId, { allowReplace: true });
   return { itemId: safeId, skillDir, treeSha256, fileCount: normalized.length, totalBytes, files: normalized.map(e => e.relativePath) };
 }
 
 export function readCanonicalSkill(homeDir: string, itemId: string): LoadedSkillSnapshot | null {
   const safeId = validateSkillItemId(itemId);
   const skillsRoot = hubSkillsRootForHome(homeDir);
+  assertNoSymlinkInChain(homeDir, skillsRoot);
   if (!assertNoSymlinkAtPath(skillsRoot)) return null;
   const skillDir = join(skillsRoot, safeId);
-  assertNoSymlinkInChain(skillsRoot, skillDir);
+  assertNoSymlinkInChain(homeDir, skillDir);
   if (!assertNoSymlinkAtPath(skillDir)) return null;
   const { dirs, files } = scanSafeSkillTree(skillDir);
   let totalBytes = 0;
@@ -467,17 +478,20 @@ export function readCanonicalSkill(homeDir: string, itemId: string): LoadedSkill
     totalBytes += bytes.byteLength;
     return { relativePath: file.relativePath, bytes };
   });
-  const treeSha256 = hashTreeManifest(dirs, entries);
-  return { itemId: safeId, skillDir, treeSha256, fileCount: entries.length, totalBytes, files: entries.map(e => e.relativePath), entries };
+  return { itemId: safeId, skillDir, treeSha256: hashTreeManifest(dirs, entries), fileCount: entries.length, totalBytes, files: entries.map(e => e.relativePath), entries };
 }
 
 export function removeCanonicalSkill(homeDir: string, itemId: string): boolean {
   const safeId = validateSkillItemId(itemId);
   const skillsRoot = hubSkillsRootForHome(homeDir);
+  assertNoSymlinkInChain(homeDir, skillsRoot);
   if (!assertNoSymlinkAtPath(skillsRoot)) return false;
   const skillDir = join(skillsRoot, safeId);
-  assertNoSymlinkInChain(skillsRoot, skillDir);
+  assertNoSymlinkInChain(homeDir, skillDir);
   if (!assertNoSymlinkAtPath(skillDir)) return false;
+  if (!lstatSync(skillDir).isDirectory()) {
+    throw new HubSkillPathError("UNSUPPORTED_FILE_TYPE", `canonical skill path is not a directory: "${skillDir}"`, skillDir);
+  }
   const trashDir = join(skillsRoot, `.ocx-trash.${safeId}.${process.pid}.${nextAtomicTempSequence()}.${randomUUID()}`);
   retryWindowsFileOperation({ run: () => renameSync(skillDir, trashDir) });
   syncParentDirectory(skillDir);
@@ -487,6 +501,7 @@ export function removeCanonicalSkill(homeDir: string, itemId: string): boolean {
 
 export function listCanonicalSkills(homeDir: string): string[] {
   const skillsRoot = hubSkillsRootForHome(homeDir);
+  assertNoSymlinkInChain(homeDir, skillsRoot);
   if (!assertNoSymlinkAtPath(skillsRoot)) return [];
   const result: string[] = [];
   for (const entry of readdirSync(skillsRoot).sort(compareCodeUnits)) {

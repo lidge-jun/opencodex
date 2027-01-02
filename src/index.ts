@@ -198,6 +198,7 @@ export {
   type SkillFileEntry,
   type SkillFrontmatterResult,
   type StoredSkillSnapshot,
+  type SwapDirectoryResult,
 } from "./hub/skills";
 export {
   observeProjectedSkill,

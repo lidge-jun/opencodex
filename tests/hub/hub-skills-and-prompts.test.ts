@@ -26,6 +26,7 @@ import {
   detectAgentsOverrideShadow,
   findPromptFences,
   hubSkillDirForHome,
+  isPathInsideRoot,
   listCanonicalSkills,
   normalizeAndValidateSkillFiles,
   normalizeVisibilityClientId,
@@ -111,11 +112,16 @@ describe("hub skill storage and path hardening (P11-14 T8-T10)", () => {
       "C:evil.md",
       "C:\\evil.md",
       "notes:stream.txt",
+      "bad<name>.md",
+      "bad|name?.md",
+      "bad*name.md",
       "bad\x00name.md",
       "bad\nname.md",
     ]) {
       expect(() => validateSkillRelativePath(badPath)).toThrow(HubSkillPathError);
     }
+    expect(isPathInsideRoot("/workspace/root", "/workspace/root/..cache")).toBe(true);
+    expect(isPathInsideRoot("/workspace/root", "/workspace/other")).toBe(false);
 
     for (const reserved of [
       "CON",
@@ -201,6 +207,11 @@ describe("hub skill storage and path hardening (P11-14 T8-T10)", () => {
 
     const symlinkParent = join(tempDir, "linked-parent");
     symlinkSync(outsideDir, symlinkParent);
+    mkdirSync(join(outsideDir, "skills", "existing"), { recursive: true });
+    writeFileSync(join(outsideDir, "skills", "existing", "SKILL.md"), "# Outside\n");
+    mkdirSync(join(outsideDir, "sub"), { recursive: true });
+    writeFileSync(join(outsideDir, "sub", "AGENTS.md"), "# Outside agents\n");
+
     expect(() =>
       projectSkillToTarget({
         skillName: "escape-via-ancestor",
@@ -208,6 +219,34 @@ describe("hub skill storage and path hardening (P11-14 T8-T10)", () => {
         files: [{ relativePath: "SKILL.md", content: "# No escape\n" }],
       }),
     ).toThrow(HubSkillPathError);
+    expect(() =>
+      projectSkillToTarget({
+        skillName: "escape-existing",
+        targetRootDir: join(symlinkParent, "skills"),
+        files: [{ relativePath: "SKILL.md", content: "# No escape\n" }],
+      }),
+    ).toThrow(HubSkillPathError);
+    expect(() => observeProjectedSkill(join(symlinkParent, "skills"), "existing")).toThrow(HubSkillPathError);
+    expect(() =>
+      removeProjectedSkill({
+        skillName: "existing",
+        targetRootDir: join(symlinkParent, "skills"),
+        expectedWrittenSha256: computeSkillTreeSha256(join(outsideDir, "skills", "existing")),
+      }),
+    ).toThrow(HubSkillPathError);
+    expect(existsSync(join(outsideDir, "skills", "existing", "SKILL.md"))).toBe(true);
+    expect(() =>
+      writeCanonicalSkill(join(symlinkParent, "new-ocx-home"), "escape-skill", [{ relativePath: "SKILL.md", content: "# No\n" }]),
+    ).toThrow(HubSkillPathError);
+
+    const poisonedHome = join(tempDir, "poisoned-home");
+    mkdirSync(poisonedHome, { recursive: true });
+    symlinkSync(outsideDir, join(poisonedHome, "hub"));
+    expect(() => listCanonicalSkills(poisonedHome)).toThrow(HubSkillPathError);
+    expect(() => readCanonicalSkill(poisonedHome, "existing")).toThrow(HubSkillPathError);
+    expect(() => removeCanonicalSkill(poisonedHome, "existing")).toThrow(HubSkillPathError);
+    expect(existsSync(join(outsideDir, "skills", "existing", "SKILL.md"))).toBe(true);
+
     expect(() => assertNoSymlinkInChain(skillsRoot, outsideDir)).toThrow(HubSkillPathError);
   });
 });
@@ -318,6 +357,51 @@ describe("hub atomic skill projection and hash-checked cleanup (P11-14)", () => 
     expect(cleanDisable.removed).toBe(true);
     expect(existsSync(updated.targetDir)).toBe(false);
     expect(readdirSync(targetRoot)).toEqual([]);
+
+    // Create-race: foreign dir appearing after staging must be preserved and staging cleaned up.
+    const racedForeign = projectSkillToTarget({
+      skillName: "raced-create",
+      targetRootDir: targetRoot,
+      files: v1Files,
+      onAfterStage: (_stageDir, targetDir) => {
+        mkdirSync(targetDir, { recursive: true });
+        writeFileSync(join(targetDir, "SKILL.md"), "# User foreign raced\n");
+      },
+    });
+    expect(racedForeign.state).toBe("foreign");
+    expect(racedForeign.action).toBe("noop");
+    expect(readFileSync(join(targetRoot, "raced-create", "SKILL.md"), "utf8")).toBe("# User foreign raced\n");
+    expect(readdirSync(targetRoot)).toEqual(["raced-create"]);
+
+    // Update-race & remove-race: concurrent user edit after initial check triggers rollback & drift preservation.
+    const deployed = projectSkillToTarget({ skillName: "raced-edit", targetRootDir: targetRoot, files: v1Files });
+    const racedUpdate = projectSkillToTarget({
+      skillName: "raced-edit",
+      targetRootDir: targetRoot,
+      expectedWrittenSha256: deployed.writtenSha256,
+      files: v2Files,
+      onAfterStage: (_stageDir, targetDir) => {
+        writeFileSync(join(targetDir, "SKILL.md"), "# Concurrent edit before update\n");
+      },
+    });
+    expect(racedUpdate.state).toBe("drifted");
+    expect(racedUpdate.action).toBe("preserve");
+    expect(readFileSync(join(deployed.targetDir, "SKILL.md"), "utf8")).toBe("# Concurrent edit before update\n");
+    expect(readdirSync(targetRoot).filter(n => n.startsWith(".ocx-"))).toEqual([]);
+
+    const freshForDelete = projectSkillToTarget({ skillName: "raced-del", targetRootDir: targetRoot, files: v1Files });
+    const racedDelete = removeProjectedSkill({
+      skillName: "raced-del",
+      targetRootDir: targetRoot,
+      expectedWrittenSha256: freshForDelete.writtenSha256,
+      onBeforeTrashRename: targetDir => {
+        writeFileSync(join(targetDir, "SKILL.md"), "# Concurrent edit before delete\n");
+      },
+    });
+    expect(racedDelete.state).toBe("drifted");
+    expect(racedDelete.removed).toBe(false);
+    expect(readFileSync(join(freshForDelete.targetDir, "SKILL.md"), "utf8")).toBe("# Concurrent edit before delete\n");
+    expect(readdirSync(targetRoot).filter(n => n.startsWith(".ocx-"))).toEqual([]);
   });
 });
 
@@ -348,15 +432,23 @@ describe("hub client skill visibility calculator (P11-14)", () => {
     });
 
     const rogueTarget = join(tempDir, "rogue");
-    mkdirSync(rogueTarget, { recursive: true });
+    mkdirSync(join(rogueTarget, "skills", "leaked"), { recursive: true });
+    writeFileSync(join(rogueTarget, "skills", "leaked", "SKILL.md"), "---\nname: leaked\n---\n");
     symlinkSync(rogueTarget, join(projectDir, ".claude", "skills", "symlinked-skill"));
+
+    const symlinkMdDir = join(projectDir, ".claude", "skills", "linked-entrypoint");
+    mkdirSync(symlinkMdDir, { recursive: true });
+    symlinkSync(join(rogueTarget, "skills", "leaked", "SKILL.md"), join(symlinkMdDir, "SKILL.md"));
+
+    // Symlinked intermediate root (.grok -> rogueTarget) must not traverse outside projectDir.
+    symlinkSync(rogueTarget, join(projectDir, ".grok"));
 
     expect(normalizeVisibilityClientId("claude-code")).toBe("claude");
 
     const report = calculateClientSkillVisibility({
       projectDir,
       userHomeDir: userHome,
-      clients: ["claude-code", "codex", "cursor", "gemini-cli"],
+      clients: ["claude-code", "codex", "cursor", "gemini-cli", "grok"],
     });
 
     const cursorSummary = report.clients.cursor;
@@ -380,6 +472,8 @@ describe("hub client skill visibility calculator (P11-14)", () => {
     const claudeSummary = report.clients.claude;
     expect(claudeSummary.visibleSkills.map(s => s.skillName)).toEqual(["Review"]);
     expect(claudeSummary.skills.find(s => s.skillName === "symlinked-skill")?.status).toBe("rejected-symlink");
+    expect(claudeSummary.skills.find(s => s.skillName === "linked-entrypoint")?.status).toBe("rejected-symlink");
+    expect(report.clients.grok.visibleSkills).toEqual([]);
   });
 });
 
@@ -415,6 +509,29 @@ describe("hub managed prompt fences (P11-15 T11-T12)", () => {
     expect(() =>
       upsertPromptFence("# ok\n", "bad", "inject\n<!-- opencodex:end -->\nsneaky"),
     ).toThrow(HubPromptFenceError);
+
+    // Symlinked prompt target or intermediate ancestor must always throw HubPromptFenceError (even with allowedRootDir).
+    const outsideDir = join(tempDir, "prompt-outside");
+    mkdirSync(join(outsideDir, "sub"), { recursive: true });
+    const outsideAgents = join(outsideDir, "sub", "AGENTS.md");
+    writeFileSync(outsideAgents, "# Outside\n");
+    const linkedParent = join(tempDir, "prompt-linked-parent");
+    symlinkSync(outsideDir, linkedParent);
+    const symlinkFile = join(tempDir, "symlink-agents.md");
+    symlinkSync(outsideAgents, symlinkFile);
+
+    for (const [targetPath, allowedRootDir] of [
+      [join(linkedParent, "sub", "AGENTS.md"), undefined],
+      [symlinkFile, tempDir],
+    ] as const) {
+      let caught: unknown;
+      try {
+        projectPromptFile({ targetPath, allowedRootDir, entries: [{ id: "r1", content: "hi" }] });
+      } catch (err) { caught = err; }
+      expect(caught).toBeInstanceOf(HubPromptFenceError);
+      expect((caught as HubPromptFenceError).code).toBe("SYMLINK_REJECTED");
+    }
+    expect(readFileSync(outsideAgents, "utf8")).toBe("# Outside\n");
   });
 
   test("T12: guarantees exact 0-byte diff on ON->OFF round-trip across LF, no-EOF-newline, CRLF, BOM, empty, and new files", () => {
@@ -606,6 +723,42 @@ describe("hub managed prompt fences (P11-15 T11-T12)", () => {
     expect(sameDirShadow.shadowed).toBe(true);
     expect(sameDirShadow.shadowedByPath).toBe(sameDirOverride);
     expect(sameDirShadow.scope).toBe("same-dir");
+
+    // Partial disable under AGENTS.override.md removes disabled fence while keeping active fence shadowed.
+    const partialAgents = join(siblingDir, "AGENTS.md");
+    const seeded = projectPromptFile({
+      targetPath: partialAgents,
+      writeWhenShadowed: true,
+      entries: [
+        { id: "a", content: "Rule A" },
+        { id: "b", content: "Rule B" },
+      ],
+      shadowOptions: { projectRoot: repoRoot },
+    });
+    expect(seeded.activeIds).toEqual(["a", "b"]);
+
+    const partialDisable = projectPromptFile({
+      targetPath: partialAgents,
+      provenance: seeded.provenance,
+      entries: [
+        { id: "a", enabled: false, content: "Rule A" },
+        { id: "b", enabled: true, content: "Rule B" },
+      ],
+      shadowOptions: { projectRoot: repoRoot },
+    });
+    expect(partialDisable.changed).toBe(true);
+    expect(partialDisable.activeIds).toEqual(["b"]);
+    expect(partialDisable.entries).toEqual([
+      { id: "a", enabled: false, order: 0, state: "absent", shadowedByPath: sameDirOverride, shadowScope: "same-dir" },
+      { id: "b", enabled: true, order: 0, state: "shadowed", shadowedByPath: sameDirOverride, shadowScope: "same-dir" },
+    ]);
+
+    // Non-ancestor stopDir must not disable .git boundary and walk outside repoRoot.
+    const unrelatedStop = join(tempDir, "unrelated");
+    mkdirSync(unrelatedStop, { recursive: true });
+    writeFileSync(join(tempDir, "AGENTS.override.md"), "# Above git root\n");
+    const bounded = detectAgentsOverrideShadow(subAgentsPath, { stopDir: unrelatedStop });
+    expect(bounded.shadowedByPath).toBe(ancestorOverride);
 
     // Non-AGENTS.md files (e.g. CLAUDE.md) are not shadowed by AGENTS.override.md.
     const claudeMd = join(siblingDir, "CLAUDE.md");

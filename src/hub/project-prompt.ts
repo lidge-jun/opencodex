@@ -6,7 +6,6 @@ import { isWindowsReparsePoint, nativeReparseProbeApplies } from "../lib/private
 import { retryWindowsFileOperation } from "../lib/windows-atomic-replace";
 import {
   HubSkillPathError,
-  assertNoSymlinkAtPath,
   assertNoSymlinkInChain,
   ensureSafeDirectoryChain,
   findNearestExistingAncestor,
@@ -40,112 +39,76 @@ export class HubPromptFenceError extends Error {
 }
 
 export interface PromptFenceSpan {
-  readonly id: string;
-  readonly start: number;
-  readonly end: number;
-  readonly contentStart: number;
-  readonly contentEnd: number;
+  readonly id: string; readonly start: number; readonly end: number;
+  readonly contentStart: number; readonly contentEnd: number;
 }
-
 export interface PromptFileProvenance {
-  readonly version: 1;
-  readonly createdByOcx: boolean;
-  readonly absentEofNewlineSha256: string | null;
-  readonly eol: "\n" | "\r\n";
+  readonly version: 1; readonly createdByOcx: boolean;
+  readonly absentEofNewlineSha256: string | null; readonly eol: "\n" | "\r\n";
 }
-
 export interface ManagedPromptEntry {
-  readonly id: string;
-  readonly content: string;
-  readonly order?: number;
-  readonly enabled?: boolean;
+  readonly id: string; readonly content: string; readonly order?: number; readonly enabled?: boolean;
 }
-
 export interface PromptSizeWarning {
-  readonly code: "AGGREGATE_SIZE_WARNING";
-  readonly managedBytes: number;
-  readonly totalBytes: number;
-  readonly thresholdBytes: number;
-  readonly message: string;
+  readonly code: "AGGREGATE_SIZE_WARNING"; readonly managedBytes: number;
+  readonly totalBytes: number; readonly thresholdBytes: number; readonly message: string;
 }
-
 export interface PromptFenceTransformResult {
-  readonly text: string;
-  readonly changed: boolean;
-  readonly provenance: PromptFileProvenance;
+  readonly text: string; readonly changed: boolean; readonly provenance: PromptFileProvenance;
 }
-
 export interface ReconcilePromptFencesOptions {
-  readonly provenance?: PromptFileProvenance | null;
-  readonly reorder?: boolean;
-  readonly removeIds?: readonly string[];
-  readonly removeUnlisted?: boolean;
-  readonly warnThresholdBytes?: number;
+  readonly provenance?: PromptFileProvenance | null; readonly reorder?: boolean;
+  readonly removeIds?: readonly string[]; readonly removeUnlisted?: boolean; readonly warnThresholdBytes?: number;
 }
-
 export interface ReconcilePromptFencesResult {
-  readonly text: string;
-  readonly changed: boolean;
-  readonly orderedIds: readonly string[];
-  readonly activeIds: readonly string[];
-  readonly removedIds: readonly string[];
-  readonly managedBytes: number;
-  readonly totalBytes: number;
-  readonly warnings: readonly PromptSizeWarning[];
-  readonly provenance: PromptFileProvenance;
+  readonly text: string; readonly changed: boolean; readonly orderedIds: readonly string[];
+  readonly activeIds: readonly string[]; readonly removedIds: readonly string[];
+  readonly managedBytes: number; readonly totalBytes: number;
+  readonly warnings: readonly PromptSizeWarning[]; readonly provenance: PromptFileProvenance;
 }
-
 export interface ProjectPromptEntryOutcome {
-  readonly id: string;
-  readonly enabled: boolean;
-  readonly order: number;
+  readonly id: string; readonly enabled: boolean; readonly order: number;
   readonly state: "applied" | "absent" | "shadowed";
-  readonly shadowedByPath: string | null;
-  readonly shadowScope: "same-dir" | "ancestor" | null;
+  readonly shadowedByPath: string | null; readonly shadowScope: "same-dir" | "ancestor" | null;
 }
-
 export interface ProjectPromptFileOptions {
-  readonly targetPath: string;
-  readonly allowedRootDir?: string;
-  readonly entries: readonly ManagedPromptEntry[];
-  readonly provenance?: PromptFileProvenance | null;
-  readonly reorder?: boolean;
-  readonly removeIds?: readonly string[];
-  readonly removeUnlisted?: boolean;
-  readonly warnThresholdBytes?: number;
-  readonly writeWhenShadowed?: boolean;
+  readonly targetPath: string; readonly allowedRootDir?: string; readonly entries: readonly ManagedPromptEntry[];
+  readonly provenance?: PromptFileProvenance | null; readonly reorder?: boolean;
+  readonly removeIds?: readonly string[]; readonly removeUnlisted?: boolean;
+  readonly warnThresholdBytes?: number; readonly writeWhenShadowed?: boolean;
   readonly shadowOptions?: AgentsOverrideSearchOptions;
 }
-
 export interface ProjectPromptFileResult {
-  readonly targetPath: string;
-  readonly changed: boolean;
-  readonly deleted: boolean;
-  readonly shadowed: boolean;
-  readonly shadowedByPath: string | null;
-  readonly shadowScope: "same-dir" | "ancestor" | null;
-  readonly text: string;
-  readonly sha256: string;
-  readonly orderedIds: readonly string[];
-  readonly activeIds: readonly string[];
-  readonly removedIds: readonly string[];
-  readonly entries: readonly ProjectPromptEntryOutcome[];
-  readonly managedBytes: number;
-  readonly totalBytes: number;
-  readonly warnings: readonly PromptSizeWarning[];
-  readonly provenance: PromptFileProvenance;
+  readonly targetPath: string; readonly changed: boolean; readonly deleted: boolean;
+  readonly shadowed: boolean; readonly shadowedByPath: string | null; readonly shadowScope: "same-dir" | "ancestor" | null;
+  readonly text: string; readonly sha256: string; readonly orderedIds: readonly string[];
+  readonly activeIds: readonly string[]; readonly removedIds: readonly string[];
+  readonly entries: readonly ProjectPromptEntryOutcome[]; readonly managedBytes: number;
+  readonly totalBytes: number; readonly warnings: readonly PromptSizeWarning[]; readonly provenance: PromptFileProvenance;
 }
 
 const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const sha256Text = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
-const isReparseEntry = (targetPath: string): boolean => NATIVE_REPARSE_PROBE && isWindowsReparsePoint(targetPath);
+
+function isReparseEntry(targetPath: string): boolean {
+  if (!NATIVE_REPARSE_PROBE) return false;
+  try { return isWindowsReparsePoint(targetPath); }
+  catch { throw new HubPromptFenceError("SYMLINK_REJECTED", `unable to verify reparse attributes: "${targetPath}"`, targetPath); }
+}
+
+function translatePathError(error: unknown, targetPath: string): never {
+  if (error instanceof HubSkillPathError) {
+    const code = error.code === "UNSUPPORTED_FILE_TYPE" ? "NOT_REGULAR_FILE" : "SYMLINK_REJECTED";
+    throw new HubPromptFenceError(code, error.message, targetPath);
+  }
+  throw error;
+}
 
 export function decodeStrictUtf8(bytes: Uint8Array, targetPath?: string): string {
   // SECURITY: ignoreBOM preserves offset-0 UTF-8 BOM verbatim for exact 0-byte ON->OFF round-trips.
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-  try {
-    return decoder.decode(bytes);
-  } catch {
+  try { return decoder.decode(bytes); }
+  catch {
     throw new HubPromptFenceError("INVALID_UTF8", `refusing non-UTF-8 prompt file${targetPath ? `: "${targetPath}"` : ""}`, targetPath);
   }
 }
@@ -165,9 +128,7 @@ export function validatePromptId(id: string): string {
   if (typeof id !== "string" || id.length === 0 || id.length > MAX_PROMPT_ID_LENGTH) {
     throw new HubPromptFenceError("INVALID_PROMPT_ID", `prompt id must be 1..=${MAX_PROMPT_ID_LENGTH} ASCII characters`);
   }
-  if (!PROMPT_ID_RE.test(id)) {
-    throw new HubPromptFenceError("INVALID_PROMPT_ID", `prompt id "${id}" contains disallowed characters`);
-  }
+  if (!PROMPT_ID_RE.test(id)) throw new HubPromptFenceError("INVALID_PROMPT_ID", `prompt id "${id}" contains disallowed characters`);
   return id;
 }
 
@@ -192,8 +153,8 @@ function stripLineEnding(line: string): string {
   return noLf.endsWith("\r") ? noLf.slice(0, -1) : noLf;
 }
 
-function parseBeginLine(bareLine: string): string | null {
-  const trimmed = bareLine.startsWith(UTF8_BOM) ? bareLine.slice(1) : bareLine;
+function parseBeginLine(bareLine: string, allowBom: boolean): string | null {
+  const trimmed = allowBom && bareLine.startsWith(UTF8_BOM) ? bareLine.slice(1) : bareLine;
   if (trimmed.startsWith(PROMPT_FENCE_BEGIN_PREFIX)) {
     if (!trimmed.endsWith(PROMPT_FENCE_BEGIN_SUFFIX)) {
       throw new HubPromptFenceError("MALFORMED_FENCE", "malformed opencodex prompt begin marker");
@@ -206,8 +167,8 @@ function parseBeginLine(bareLine: string): string | null {
   return null;
 }
 
-function isEndLine(bareLine: string): boolean {
-  const trimmed = bareLine.startsWith(UTF8_BOM) ? bareLine.slice(1) : bareLine;
+function isEndLine(bareLine: string, allowBom: boolean): boolean {
+  const trimmed = allowBom && bareLine.startsWith(UTF8_BOM) ? bareLine.slice(1) : bareLine;
   if (trimmed === PROMPT_FENCE_END_MARKER) return true;
   if (trimmed.includes("<!-- opencodex:end")) {
     throw new HubPromptFenceError("MALFORMED_FENCE", "malformed opencodex prompt end marker");
@@ -229,16 +190,17 @@ export function findPromptFences(text: string): PromptFenceSpan[] {
 
     const line = text.slice(lineStart, lineEnd);
     const bare = stripLineEnding(line);
-    const beginId = parseBeginLine(bare);
+    const atFileStart = lineStart === 0;
+    const beginId = parseBeginLine(bare, atFileStart);
     if (beginId !== null) {
       if (open !== null) throw new HubPromptFenceError("MALFORMED_FENCE", "nested opencodex prompt fence is not allowed");
       if (seenIds.has(beginId)) throw new HubPromptFenceError("DUPLICATE_FENCE", `duplicate opencodex prompt fence "${beginId}"`);
       seenIds.add(beginId);
-      const effectiveStart = lineStart === 0 && line.startsWith(UTF8_BOM) ? UTF8_BOM.length : lineStart;
+      const effectiveStart = atFileStart && line.startsWith(UTF8_BOM) ? UTF8_BOM.length : lineStart;
       open = { id: beginId, start: effectiveStart, contentStart: lineEnd };
       continue;
     }
-    if (isEndLine(bare)) {
+    if (isEndLine(bare, atFileStart)) {
       if (open === null) throw new HubPromptFenceError("MALFORMED_FENCE", "orphan opencodex prompt end marker");
       fences.push({ id: open.id, start: open.start, end: lineEnd, contentStart: open.contentStart, contentEnd: lineStart });
       open = null;
@@ -265,12 +227,7 @@ function resolveInitialProvenance(
 ): PromptFileProvenance {
   if (existingProvenance) return existingProvenance;
   const needsSyntheticEol = text.length > 0 && text !== UTF8_BOM && !text.endsWith("\n");
-  return {
-    version: 1,
-    createdByOcx,
-    absentEofNewlineSha256: needsSyntheticEol ? sha256Text(text) : null,
-    eol: detectDominantEol(text),
-  };
+  return { version: 1, createdByOcx, absentEofNewlineSha256: needsSyntheticEol ? sha256Text(text) : null, eol: detectDominantEol(text) };
 }
 
 export const serializePromptProvenance = (provenance: PromptFileProvenance): string => JSON.stringify(provenance);
@@ -295,10 +252,7 @@ function maybeStripSyntheticEofNewline(text: string, provenance: PromptFileProve
 }
 
 export function upsertPromptFence(
-  text: string,
-  id: string,
-  content: string,
-  provenance?: PromptFileProvenance | null,
+  text: string, id: string, content: string, provenance?: PromptFileProvenance | null,
 ): PromptFenceTransformResult {
   validatePromptId(id);
   assertValidUtf16String(text, "target prompt file");
@@ -319,9 +273,7 @@ export function upsertPromptFence(
 }
 
 export function removePromptFence(
-  text: string,
-  id: string,
-  provenance?: PromptFileProvenance | null,
+  text: string, id: string, provenance?: PromptFileProvenance | null,
 ): PromptFenceTransformResult {
   validatePromptId(id);
   assertValidUtf16String(text, "target prompt file");
@@ -338,8 +290,7 @@ const compareManagedEntries = (a: ManagedPromptEntry, b: ManagedPromptEntry): nu
   ((a.order ?? 0) - (b.order ?? 0)) || compareCodeUnits(a.id, b.id);
 
 function stripAllFencesPreservingUserText(text: string, fences: readonly PromptFenceSpan[]): {
-  readonly userText: string;
-  readonly insertionOffset: number;
+  readonly userText: string; readonly insertionOffset: number;
 } {
   if (fences.length === 0) return { userText: text, insertionOffset: text.length };
   let out = "";
@@ -362,9 +313,7 @@ function sumManagedBytes(text: string, fences: readonly PromptFenceSpan[]): numb
 }
 
 export function reconcilePromptFences(
-  text: string,
-  entries: readonly ManagedPromptEntry[],
-  options: ReconcilePromptFencesOptions = {},
+  text: string, entries: readonly ManagedPromptEntry[], options: ReconcilePromptFencesOptions = {},
 ): ReconcilePromptFencesResult {
   assertValidUtf16String(text, "target prompt file");
   const seenInputIds = new Set<string>();
@@ -391,11 +340,9 @@ export function reconcilePromptFences(
 
   let nextText = text;
   if (options.reorder) {
-    const survivingUnlisted = options.removeUnlisted
-      ? []
-      : initialFences
-        .filter(f => !activeIdSet.has(f.id) && !explicitRemovals.has(f.id))
-        .map(f => ({ id: f.id, content: text.slice(f.contentStart, f.contentEnd) }));
+    const survivingUnlisted = options.removeUnlisted ? [] : initialFences
+      .filter(f => !activeIdSet.has(f.id) && !explicitRemovals.has(f.id))
+      .map(f => ({ id: f.id, content: text.slice(f.contentStart, f.contentEnd) }));
     const orderedBlocks = [...activeEntries.map(e => ({ id: e.id, content: e.content })), ...survivingUnlisted];
     const { userText, insertionOffset } = stripAllFencesPreservingUserText(text, initialFences);
     if (orderedBlocks.length === 0) {
@@ -417,10 +364,7 @@ export function reconcilePromptFences(
   const thresholdBytes = options.warnThresholdBytes ?? DEFAULT_PROMPT_AGGREGATE_WARN_BYTES;
   const warnings: PromptSizeWarning[] = totalBytes > thresholdBytes
     ? [{
-      code: "AGGREGATE_SIZE_WARNING",
-      managedBytes,
-      totalBytes,
-      thresholdBytes,
+      code: "AGGREGATE_SIZE_WARNING", managedBytes, totalBytes, thresholdBytes,
       message: `prompt file aggregate size (${totalBytes} bytes) exceeds warning threshold (${thresholdBytes} bytes)`,
     }]
     : [];
@@ -445,23 +389,17 @@ function readExistingPromptFileRaw(targetPath: string): { readonly exists: boole
     const { bytes, mode } = readRegularFileNoFollow(targetPath);
     return { exists: true, bytes, mode };
   } catch (error) {
-    if (error instanceof HubSkillPathError) {
-      const code = error.code === "SYMLINK_REJECTED" ? "SYMLINK_REJECTED" : "NOT_REGULAR_FILE";
-      throw new HubPromptFenceError(code, error.message, targetPath);
-    }
-    throw error;
+    translatePathError(error, targetPath);
   }
 }
 
 function writePromptFileAtomicPreservingMode(targetPath: string, text: string, mode: number, allowedRootDir?: string): void {
   const parentDir = dirname(targetPath);
-  if (allowedRootDir !== undefined) {
-    ensureSafeDirectoryChain(allowedRootDir, parentDir, 0o755);
-  } else {
-    const ancestor = findNearestExistingAncestor(parentDir);
-    assertNoSymlinkAtPath(ancestor);
-    ensureSafeDirectoryChain(ancestor, parentDir, 0o755);
-  }
+  try {
+    if (allowedRootDir !== undefined) ensureSafeDirectoryChain(allowedRootDir, parentDir, 0o755);
+    else ensureSafeDirectoryChain(findNearestExistingAncestor(parentDir), parentDir, 0o755);
+  } catch (error) { translatePathError(error, targetPath); }
+
   const tmpPath = join(parentDir, `.ocx-prompt.${process.pid}.${nextAtomicTempSequence()}.${randomUUID()}.tmp`);
   const fd = openSync(tmpPath, "wx", mode);
   try {
@@ -474,43 +412,48 @@ function writePromptFileAtomicPreservingMode(targetPath: string, text: string, m
     throw error;
   }
   closeSync(fd);
-  try {
-    retryWindowsFileOperation({ run: () => renameSync(tmpPath, targetPath) });
-  } catch (error) {
-    try { unlinkSync(tmpPath); } catch { /* cleanup best-effort */ }
-    throw error;
-  }
+  try { retryWindowsFileOperation({ run: () => renameSync(tmpPath, targetPath) }); }
+  catch (error) { try { unlinkSync(tmpPath); } catch { /* cleanup best-effort */ } throw error; }
   syncParentDirectory(targetPath);
 }
 
 export function projectPromptFile(options: ProjectPromptFileOptions): ProjectPromptFileResult {
   const resolvedTarget = resolve(options.targetPath);
-  if (options.allowedRootDir) assertNoSymlinkInChain(options.allowedRootDir, resolvedTarget);
-  else assertNoSymlinkAtPath(findNearestExistingAncestor(dirname(resolvedTarget)));
+  try {
+    if (options.allowedRootDir) assertNoSymlinkInChain(options.allowedRootDir, resolvedTarget);
+    else findNearestExistingAncestor(resolvedTarget);
+  } catch (error) { translatePathError(error, resolvedTarget); }
 
   const raw = readExistingPromptFileRaw(resolvedTarget);
   const originalText = raw.exists ? decodeStrictUtf8(raw.bytes, resolvedTarget) : "";
   const initialProvenance = resolveInitialProvenance(originalText, options.provenance, !raw.exists);
   const shadow = detectAgentsOverrideShadow(resolvedTarget, options.shadowOptions);
-  const reconciled = reconcilePromptFences(originalText, options.entries, {
+  const fullReconciled = reconcilePromptFences(originalText, options.entries, {
     provenance: initialProvenance, reorder: options.reorder, removeIds: options.removeIds,
     removeUnlisted: options.removeUnlisted, warnThresholdBytes: options.warnThresholdBytes,
   });
 
-  const isPureRemoval = reconciled.activeIds.length === 0 && reconciled.removedIds.length > 0;
-  const shouldWrite = reconciled.changed && (!shadow.shadowed || options.writeWhenShadowed === true || isPureRemoval);
+  // When shadowed without writeWhenShadowed, permit only removal of disabled/unlisted fences.
+  const effectiveReconciled = shadow.shadowed && options.writeWhenShadowed !== true
+    ? (fullReconciled.removedIds.length > 0
+      ? reconcilePromptFences(originalText, [], {
+        provenance: initialProvenance, removeIds: fullReconciled.removedIds,
+        warnThresholdBytes: options.warnThresholdBytes,
+      })
+      : { ...fullReconciled, text: originalText, changed: false, removedIds: [] })
+    : fullReconciled;
 
   let finalText = originalText;
   let deleted = false;
   let changed = false;
-  if (shouldWrite) {
-    if (initialProvenance.createdByOcx && reconciled.text.length === 0 && reconciled.activeIds.length === 0) {
+  if (effectiveReconciled.changed) {
+    if (initialProvenance.createdByOcx && effectiveReconciled.text.length === 0 && effectiveReconciled.activeIds.length === 0) {
       if (raw.exists) { unlinkSync(resolvedTarget); syncParentDirectory(resolvedTarget); deleted = true; }
       finalText = "";
       changed = raw.exists;
     } else {
-      writePromptFileAtomicPreservingMode(resolvedTarget, reconciled.text, raw.mode, options.allowedRootDir);
-      finalText = reconciled.text;
+      writePromptFileAtomicPreservingMode(resolvedTarget, effectiveReconciled.text, raw.mode, options.allowedRootDir);
+      finalText = effectiveReconciled.text;
       changed = true;
     }
   }
@@ -532,10 +475,10 @@ export function projectPromptFile(options: ProjectPromptFileOptions): ProjectPro
   return {
     targetPath: resolvedTarget, changed, deleted, shadowed: shadow.shadowed,
     shadowedByPath: shadow.shadowedByPath, shadowScope: shadow.scope,
-    text: finalText, sha256: sha256Text(finalText), orderedIds: reconciled.orderedIds,
-    activeIds: [...activeSet], removedIds: shouldWrite ? reconciled.removedIds : [],
+    text: finalText, sha256: sha256Text(finalText), orderedIds: fullReconciled.orderedIds,
+    activeIds: [...activeSet], removedIds: effectiveReconciled.removedIds,
     entries: entryOutcomes, managedBytes: sumManagedBytes(finalText, finalFences),
-    totalBytes: Buffer.byteLength(finalText, "utf8"), warnings: reconciled.warnings,
+    totalBytes: Buffer.byteLength(finalText, "utf8"), warnings: fullReconciled.warnings,
     provenance: initialProvenance,
   };
 }

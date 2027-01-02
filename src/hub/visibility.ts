@@ -1,9 +1,15 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isMissingPathError } from "../config/atomic-write";
 import { isWindowsReparsePoint, nativeReparseProbeApplies } from "../lib/private-sqlite-path";
-import { HUB_SKILL_ENTRYPOINT, parseSkillFrontmatter } from "./skills";
+import {
+  HUB_SKILL_ENTRYPOINT,
+  HubSkillPathError,
+  assertNoSymlinkInChain,
+  parseSkillFrontmatter,
+  readRegularFileNoFollow,
+} from "./skills";
 
 export const VISIBILITY_CLIENT_IDS = [
   "claude", "codex", "cursor", "gemini-cli", "opencode",
@@ -33,6 +39,7 @@ export interface ClientSkillSearchRootSpec {
 export interface ClientSkillSearchRoot extends ClientSkillSearchRootSpec {
   readonly clientId: VisibilityClientId;
   readonly precedenceIndex: number;
+  readonly baseDir: string;
   readonly resolvedDir: string;
 }
 
@@ -158,11 +165,23 @@ const NATIVE_REPARSE_PROBE = nativeReparseProbeApplies(process.platform, process
 
 const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const defaultCaseInsensitive = (): boolean => process.platform === "win32" || process.platform === "darwin";
-const isReparseEntry = (targetPath: string): boolean => NATIVE_REPARSE_PROBE && isWindowsReparsePoint(targetPath);
+
+function isReparseEntrySafe(targetPath: string): boolean {
+  if (!NATIVE_REPARSE_PROBE) return false;
+  try { return isWindowsReparsePoint(targetPath); } catch { return true; }
+}
 
 function normalizeRootKey(dirPath: string, caseInsensitive: boolean): string {
   const normalized = resolve(dirPath).replaceAll("\\", "/").replace(/\/+$/, "");
   return caseInsensitive ? normalized.toLowerCase() : normalized;
+}
+
+function isAncestorDir(ancestorDir: string, descendantDir: string, caseInsensitive: boolean): boolean {
+  const normA = normalizeRootKey(ancestorDir, caseInsensitive);
+  const normD = normalizeRootKey(descendantDir, caseInsensitive);
+  if (normA === normD) return true;
+  const rel = relative(normA, normD);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !rel.startsWith("../") && !isAbsolute(rel);
 }
 
 export function normalizeVisibilityClientId(clientId: string): VisibilityClientId | null {
@@ -183,21 +202,29 @@ export function resolveSkillSearchRootsForClient(
   const resolved: ClientSkillSearchRoot[] = [];
   let precedenceIndex = 0;
   for (const spec of specs) {
-    const baseDir = spec.scope === "project"
+    const rawBase = spec.scope === "project"
       ? options.projectDir
       : (options.userHomeDir === undefined ? homedir() : options.userHomeDir);
-    if (!baseDir) continue;
-    resolved.push({ ...spec, clientId: canonical, precedenceIndex, resolvedDir: resolve(baseDir, spec.relativePath) });
+    if (!rawBase) continue;
+    const baseDir = resolve(rawBase);
+    resolved.push({ ...spec, clientId: canonical, precedenceIndex, baseDir, resolvedDir: resolve(baseDir, spec.relativePath) });
     precedenceIndex += 1;
   }
   return resolved;
 }
 
 function scanSkillRootFromFs(root: ClientSkillSearchRoot): DiscoveredSkillEntry[] {
+  // SECURITY: Verify every intermediate component from baseDir through resolvedDir has no symlinks.
+  try {
+    assertNoSymlinkInChain(root.baseDir, root.resolvedDir);
+  } catch (error) {
+    if (error instanceof HubSkillPathError) return [];
+    throw error;
+  }
   let rootStat;
   try { rootStat = lstatSync(root.resolvedDir); }
   catch (error) { if (isMissingPathError(error)) return []; throw error; }
-  if (rootStat.isSymbolicLink() || isReparseEntry(root.resolvedDir) || !rootStat.isDirectory()) return [];
+  if (rootStat.isSymbolicLink() || isReparseEntrySafe(root.resolvedDir) || !rootStat.isDirectory()) return [];
 
   const discovered: DiscoveredSkillEntry[] = [];
   for (const name of readdirSync(root.resolvedDir).sort(compareCodeUnits)) {
@@ -206,7 +233,7 @@ function scanSkillRootFromFs(root: ClientSkillSearchRoot): DiscoveredSkillEntry[
     let entryStat;
     try { entryStat = lstatSync(skillDir); }
     catch (error) { if (isMissingPathError(error)) continue; throw error; }
-    if (entryStat.isSymbolicLink() || isReparseEntry(skillDir)) {
+    if (entryStat.isSymbolicLink() || isReparseEntrySafe(skillDir)) {
       discovered.push({
         skillName: name, rootDir: root.resolvedDir, skillDir, scope: root.scope,
         shared: root.shared, precedenceIndex: root.precedenceIndex, frontmatterName: null, description: null, isSymlink: true,
@@ -216,20 +243,25 @@ function scanSkillRootFromFs(root: ClientSkillSearchRoot): DiscoveredSkillEntry[
     if (!entryStat.isDirectory()) continue;
     let frontmatterName: string | null = null;
     let description: string | null = null;
+    let entrypointSymlink = false;
     const skillMdPath = join(skillDir, HUB_SKILL_ENTRYPOINT);
     try {
       const mdStat = lstatSync(skillMdPath);
-      if (mdStat.isFile() && !mdStat.isSymbolicLink() && !isReparseEntry(skillMdPath)) {
-        const parsed = parseSkillFrontmatter(readFileSync(skillMdPath, "utf8"));
+      if (mdStat.isSymbolicLink() || isReparseEntrySafe(skillMdPath)) {
+        entrypointSymlink = true;
+      } else if (mdStat.isFile()) {
+        const { bytes } = readRegularFileNoFollow(skillMdPath);
+        const parsed = parseSkillFrontmatter(Buffer.from(bytes).toString("utf8"));
         frontmatterName = parsed.fields.name ?? null;
         description = parsed.fields.description ?? null;
       }
     } catch (error) {
-      if (!isMissingPathError(error)) throw error;
+      if (error instanceof HubSkillPathError && error.code === "SYMLINK_REJECTED") entrypointSymlink = true;
+      else if (!isMissingPathError(error)) throw error;
     }
     discovered.push({
-      skillName: name, rootDir: root.resolvedDir, skillDir, scope: root.scope,
-      shared: root.shared, precedenceIndex: root.precedenceIndex, frontmatterName, description, isSymlink: false,
+      skillName: name, rootDir: root.resolvedDir, skillDir, scope: root.scope, shared: root.shared,
+      precedenceIndex: root.precedenceIndex, frontmatterName, description, isSymlink: entrypointSymlink,
     });
   }
   return discovered;
@@ -289,7 +321,6 @@ export function calculateClientSkillVisibility(options: SkillVisibilityOptions =
         const foldedKey = effectiveKey.normalize("NFC").toLowerCase();
         let status: SkillVisibilityStatus = "visible";
         let shadowedBy: EffectiveSkillVisibility["shadowedBy"] = null;
-
         if (entry.isSymlink) {
           status = "rejected-symlink";
         } else {
@@ -301,7 +332,6 @@ export function calculateClientSkillVisibility(options: SkillVisibilityOptions =
             shadowedBy = winnerRef(foldedWinner);
           }
         }
-
         const record: EffectiveSkillVisibility = {
           clientId, skillName: entry.skillName, effectiveKey, status, scope: entry.scope,
           shared: entry.shared, precedenceIndex: entry.precedenceIndex, rootDir: entry.rootDir,
@@ -323,6 +353,11 @@ export function calculateClientSkillVisibility(options: SkillVisibilityOptions =
   return { clients: summaries, clientOrder: requestedClients };
 }
 
+function isUnreadableDirError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "ENOENT" || code === "EACCES" || code === "EPERM" || code === "ENOTDIR";
+}
+
 function findOverrideInDirectory(
   dirPath: string,
   caseInsensitive: boolean,
@@ -342,7 +377,7 @@ function findOverrideInDirectory(
 
   let names: string[];
   try { names = readdirSync(dirPath).sort(compareCodeUnits); }
-  catch (error) { if (isMissingPathError(error)) return null; throw error; }
+  catch (error) { if (isUnreadableDirError(error)) return null; throw error; }
 
   for (const name of names) {
     if ((caseInsensitive ? name.toLowerCase() : name) !== targetName) continue;
@@ -368,14 +403,16 @@ export function detectAgentsOverrideShadow(
   if (!isAgentsMd) return { shadowed: false, shadowedByPath: null, scope: null, searchedDirs: [] };
 
   const ignoreEmptyOverride = options.ignoreEmptyOverride ?? false;
+  const startDir = resolve(dirname(targetPath));
   const stopBoundary = options.stopDir ?? options.projectRoot ?? null;
-  const resolvedStop = stopBoundary ? resolve(stopBoundary) : null;
+  const candidateStop = stopBoundary ? resolve(stopBoundary) : null;
+  const resolvedStop = candidateStop !== null && isAncestorDir(candidateStop, startDir, caseInsensitive) ? candidateStop : null;
   const resolvedHome = options.userHomeDir !== undefined
     ? (options.userHomeDir ? resolve(options.userHomeDir) : null)
     : resolve(homedir());
 
   const searchedDirs: string[] = [];
-  let cursor = resolve(dirname(targetPath));
+  let cursor = startDir;
   for (let depth = 0; depth < 128; depth += 1) {
     searchedDirs.push(cursor);
     const hit = findOverrideInDirectory(cursor, caseInsensitive, ignoreEmptyOverride, options.existingFiles);
