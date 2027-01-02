@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -7,7 +7,13 @@ import {
   readPersistedAccountQuotas,
   readPersistedKiroVerdicts,
   schedulePersistAccountQuotas,
+  settleAccountQuotaPersistForTests,
 } from "../../src/providers/account-quota-disk";
+import { setWindowsHardeningForTests } from "../../src/config/atomic-write";
+import { pendingBackgroundWork } from "../../src/lib/background-work";
+import { resetHardenedStateForTests, setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests, setPlatformForTests } from "../../src/lib/windows-secret-acl";
+import { setSyntheticWindowsPrincipalForTests } from "../../src/lib/windows-user-principal";
+import { clearAccountQuotaCache, forgetCachedProviderAccountQuota } from "../../src/providers/quota/account-cache";
 import type { ProviderQuota } from "../../src/providers/quota-types";
 import { kiroEvidenceIdentity } from "../../src/providers/kiro-account-state-disk";
 import type { ProviderAccount } from "../../src/oauth/types";
@@ -17,16 +23,32 @@ const previousHome = process.env.OPENCODEX_HOME;
 let home: string;
 const FILE = "provider-account-quota-cache.json";
 const KEY = "cursor\u0000acct-a";
+const aclSuccess = { success: true, exitCode: 0, timedOut: false, stdout: "" };
 
-const settle = () => new Promise(resolve => setTimeout(resolve, 400));
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const pause = () => wait(400);
+const settle = async () => { await pause(); await settleAccountQuotaPersistForTests(); };
+/** Waits for the condition itself, so a slow runner only makes the case slower. */
+async function until(reached: () => boolean) {
+  for (let i = 0; i < 400 && !reached(); i++) await wait(5);
+  expect(reached()).toBe(true);
+}
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "ocx-quota-persist-"));
   process.env.OPENCODEX_HOME = home;
+  // A Windows save runs its permission commands as children; real ones outlast these timers.
+  setSyntheticWindowsPrincipalForTests("*S-1-5-21-1-2-3-1001");
+  setIcaclsRunnerForTests(() => aclSuccess);
+  setAsyncIcaclsRunnerForTests(async () => aclSuccess);
 });
 
-afterEach(() => {
+afterEach(async () => {
   cancelPendingAccountQuotaPersist();
+  await settleAccountQuotaPersistForTests();
+  setIcaclsRunnerForTests(null);
+  setAsyncIcaclsRunnerForTests(null);
+  setSyntheticWindowsPrincipalForTests(null);
   if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
   else process.env.OPENCODEX_HOME = previousHome;
   removeTreeWithRetry(home);
@@ -129,17 +151,18 @@ describe("provider quota snapshot deadlines", () => {
     jest.useRealTimers();
   });
 
-  test("a short burst keeps the 250 ms idle debounce", () => {
+  test("a short burst keeps the 250 ms idle debounce", async () => {
     schedulePersistAccountQuotas(() => [[KEY, quota(10)]]);
     advance(100);
     schedulePersistAccountQuotas(() => [[KEY, quota(20)]]);
     advance(249);
     expect(existsSync(join(home, FILE))).toBe(false);
     advance(1);
+    await settleAccountQuotaPersistForTests();
     expect(readPersistedAccountQuotas().get(KEY)?.monthlyPercent).toBe(20);
   });
 
-  test("sustained updates persist the latest row and verdict callbacks every second", () => {
+  test("sustained updates persist the latest row and verdict callbacks every second", async () => {
     const key = "kiro\u0000acct-a";
     const identity = "a".repeat(64);
     for (let batch = 0; batch < 2; batch++) {
@@ -149,12 +172,13 @@ describe("provider quota snapshot deadlines", () => {
           () => [[key, { exhausted: percent >= 20, identity, observedAt: Date.now() }]]);
         advance(100);
       }
+      await settleAccountQuotaPersistForTests();
       expect(readPersistedAccountQuotas().get(key)?.monthlyPercent).toBe((batch + 1) * 10);
       expect(readPersistedKiroVerdicts().get(key)?.exhausted).toBe(batch === 1);
     }
   });
 
-  test("cancellation resets the deadline before the next home schedules a write", () => {
+  test("cancellation resets the deadline before the next home schedules a write", async () => {
     const oldHome = home;
     for (let update = 0; update < 9; update++) {
       schedulePersistAccountQuotas(() => [[KEY, quota(update)]]);
@@ -169,22 +193,32 @@ describe("provider quota snapshot deadlines", () => {
       expect(existsSync(join(home, FILE))).toBe(false);
       expect(existsSync(join(oldHome, FILE))).toBe(false);
       advance(1);
+      await settleAccountQuotaPersistForTests();
       expect([...readPersistedAccountQuotas().keys()]).toEqual(["cursor\u0000new-account"]);
     } finally {
       removeTreeWithRetry(oldHome);
     }
   });
 
-  test("a failed write remains best-effort and the next update gets a fresh debounce", () => {
+  test("a failed write remains best-effort and the next update gets a fresh debounce", async () => {
     mkdirSync(join(home, FILE));
     schedulePersistAccountQuotas(() => [[KEY, quota(10)]]);
     expect(() => advance(250)).not.toThrow();
+    // Windows retries the refused replacement on timers, which are fake here.
+    let settled = false;
+    void settleAccountQuotaPersistForTests().then(() => { settled = true; });
+    for (let i = 0; i < 500 && !settled; i++) {
+      for (let k = 0; k < 100; k++) await Promise.resolve();
+      if (!settled) advance(25);
+    }
+    expect(settled).toBe(true);
     rmdirSync(join(home, FILE));
     advance(1_000);
     schedulePersistAccountQuotas(() => [[KEY, quota(20)]]);
     advance(249);
     expect(existsSync(join(home, FILE))).toBe(false);
     advance(1);
+    await settleAccountQuotaPersistForTests();
     expect(readPersistedAccountQuotas().get(KEY)?.monthlyPercent).toBe(20);
   });
 });
@@ -208,7 +242,7 @@ test("a snapshot write waits for an in-flight config-root ACL flight, then lands
     await started;
     try {
       schedulePersistAccountQuotas(() => [[KEY, quota(15)]]);
-      await settle();
+      await pause();
       expect(existsSync(join(home, FILE))).toBe(false);
     } finally { release(); await flight; }
     await settle();
@@ -239,7 +273,7 @@ test("a snapshot still waiting for ACL admission is dropped by cancellation", as
     await started;
     try {
       schedulePersistAccountQuotas(() => [[KEY, quota(15)]]);
-      await settle();
+      await pause();
       // The timer fired and the write is waiting; a clear must still win.
       cancelPendingAccountQuotaPersist();
     } finally { release(); await flight; }
@@ -251,5 +285,69 @@ test("a snapshot still waiting for ACL admission is dropped by cancellation", as
     acl.setPlatformForTests(null);
     setSyntheticWindowsPrincipalForTests(null);
     acl.resetHardenedStateForTests();
+  }
+});
+
+test("a Windows save runs its permission commands off the event loop, one save at a time", async () => {
+  const acl = await import("../../src/lib/windows-secret-acl");
+  const onThread: string[] = [];
+  const saves = new Set<string>();
+  let gate = Promise.withResolvers<void>();
+  const harden = acl.hardenSecretPathAsync;
+  // Held before the permission step registers, so only the writer's own order keeps the next save out.
+  const spy = spyOn(acl, "hardenSecretPathAsync").mockImplementation(async (target, options) => {
+    if (target.includes(`${FILE}.ocx.`)) { saves.add(target); await gate.promise; }
+    return harden(target, options);
+  });
+  const saved = () => readPersistedAccountQuotas().get(KEY)?.monthlyPercent;
+  resetHardenedStateForTests();
+  setPlatformForTests("win32");
+  setSyntheticWindowsPrincipalForTests("*S-1-5-21-1-2-3-1001");
+  setWindowsHardeningForTests(true);
+  setIcaclsRunnerForTests(args => { onThread.push(args[0]!); return aclSuccess; });
+  const fire = async (percent: number, running: number) => {
+    const before = settleAccountQuotaPersistForTests();
+    schedulePersistAccountQuotas(() => [[KEY, quota(percent)]]);
+    await until(() => settleAccountQuotaPersistForTests() !== before);
+    await until(() => saves.size === running);
+  };
+  const dropped = async (drop: () => void) => {
+    gate = Promise.withResolvers<void>();
+    await fire(55, saves.size + 1);
+    drop();
+    gate.resolve();
+    await settleAccountQuotaPersistForTests();
+    // Rows dropped after the save started are not published by it.
+    expect(saved()).not.toBe(55);
+    await settle();
+  };
+  try {
+    for (const percent of [15, 20, 25]) await fire(percent, 1);
+    expect({ onThread, saves: saves.size, file: existsSync(join(home, FILE)) }).toEqual({ onThread: [], saves: 1, file: false });
+    expect(pendingBackgroundWork()).toContain("provider-quota-cache-save");
+    gate.resolve();
+    await settleAccountQuotaPersistForTests();
+    // Two saves were waiting; the newest covers both.
+    expect({ saves: saves.size, saved: saved() }).toEqual({ saves: 2, saved: 25 });
+
+    gate = Promise.withResolvers<void>();
+    await fire(35, 3);
+    await fire(45, 3);
+    cancelPendingAccountQuotaPersist();
+    gate.resolve();
+    await settleAccountQuotaPersistForTests();
+    // The running save is refused at its rename and the waiting one never starts.
+    expect({ saves: saves.size, saved: saved(), temps: readdirSync(home).filter(name => name.endsWith(".tmp")) })
+      .toEqual({ saves: 3, saved: 25, temps: [] });
+
+    await dropped(() => clearAccountQuotaCache("cursor"));
+    await dropped(() => forgetCachedProviderAccountQuota("cursor", "acct-a"));
+  } finally {
+    gate.resolve();
+    spy.mockRestore();
+    clearAccountQuotaCache();
+    setPlatformForTests(null);
+    setWindowsHardeningForTests(null);
+    resetHardenedStateForTests();
   }
 });

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { clearAccountQuota, setAccountQuotaFromParsed, settleQuotaPersistenceForTests } from "../../src/codex/quota";
 import * as quotaPersistence from "../../src/codex/quota-persistence";
+import * as providerQuotaDisk from "../../src/providers/account-quota-disk";
 import * as backgroundWork from "../../src/lib/background-work";
 import { setWindowsHardeningForTests } from "../../src/config/atomic-write";
 import { heldHomeId } from "../../src/runtime/home-lease";
@@ -241,6 +242,73 @@ test("server.stop(true) resolves promptly when no flight is in progress", async 
     drainSpy.mockRestore();
     spy.mockRestore();
     setWindowsHardeningForTests(null);
+    clearAccountQuota();
+  }
+});
+
+test("server.stop(true) keeps the writer lease until a running provider quota save lands", async () => {
+  const owner = startServer(0);
+  const path = join(testDir, "provider-account-quota-cache.json");
+  const codexPath = join(testDir, "codex-quota-cache.json");
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const codexEntered = Promise.withResolvers<void>();
+  const resumeCodex = Promise.withResolvers<void>();
+  const harden = windowsAcl.hardenSecretPathAsync;
+  const spy = spyOn(windowsAcl, "hardenSecretPathAsync").mockImplementation(async (target, options) => {
+    if (target.startsWith(path + ".ocx.")) {
+      entered.resolve();
+      await resume.promise;
+    }
+    if (target.startsWith(codexPath + ".ocx.")) {
+      codexEntered.resolve();
+      await resumeCodex.promise;
+    }
+    return harden(target, options);
+  });
+  const drainStarted = Promise.withResolvers<string>();
+  const drain = providerQuotaDisk.drainAccountQuotaPersistence;
+  const drainSpy = spyOn(providerQuotaDisk, "drainAccountQuotaPersistence").mockImplementation(() => {
+    const pending = drain();
+    drainStarted.resolve("draining");
+    return pending;
+  });
+  const codexDrain = Promise.withResolvers<string>();
+  let codexDrains = 0;
+  const drainCodex = quotaPersistence.drainQuotaPersistence;
+  const codexDrainSpy = spyOn(quotaPersistence, "drainQuotaPersistence").mockImplementation(dir => {
+    if (++codexDrains === 2) codexDrain.resolve("draining again");
+    return drainCodex(dir);
+  });
+  setWindowsHardeningForTests(true);
+  try {
+    providerQuotaDisk.schedulePersistAccountQuotas(() => [["cursor\u0000acct-a", { monthlyPercent: 37, updatedAt: Date.now() }]]);
+    await entered.promise;
+    const stopping = owner.stop(true);
+    expect(await Promise.race([stopping.then(() => "stopped"), drainStarted.promise])).toBe("draining");
+    expect(heldHomeId(testDir)).not.toBeNull();
+    // A Codex save that starts during the provider wait is drained before the lease goes too.
+    setAccountQuotaFromParsed("pool-a", { weeklyPercent: 48 });
+    await codexEntered.promise;
+    resume.resolve();
+    expect(await Promise.race([stopping.then(() => "stopped"), codexDrain.promise])).toBe("draining again");
+    expect(heldHomeId(testDir)).not.toBeNull();
+    resumeCodex.resolve();
+    await stopping;
+    expect(JSON.parse(readFileSync(path, "utf8")).rows["cursor\u0000acct-a"].monthlyPercent).toBe(37);
+    expect(JSON.parse(readFileSync(codexPath, "utf8")).quotas["pool-a"].weeklyPercent).toBe(48);
+    expect(heldHomeId(testDir)).toBeNull();
+  } finally {
+    resume.resolve();
+    resumeCodex.resolve();
+    await providerQuotaDisk.settleAccountQuotaPersistForTests();
+    await settleQuotaPersistenceForTests();
+    await owner.stop(true);
+    codexDrainSpy.mockRestore();
+    drainSpy.mockRestore();
+    spy.mockRestore();
+    setWindowsHardeningForTests(null);
+    providerQuotaDisk.cancelPendingAccountQuotaPersist();
     clearAccountQuota();
   }
 });

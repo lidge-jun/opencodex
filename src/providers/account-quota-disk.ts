@@ -1,13 +1,17 @@
 /** Last-known per-account provider quota, kept across restarts. */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { atomicWriteFile, getConfigDir } from "../config";
+import { atomicWriteFile, atomicWriteFileAsync, getConfigDir } from "../config";
+import { windowsHardeningApplies } from "../config/atomic-write";
 import { withConfigDirHardeningSettled } from "../config/paths";
+import { pendingBackgroundWork, trackBackgroundWork } from "../lib/background-work";
+import { recordOwnedConfigPath } from "../lib/config-ownership";
 import type { ProviderQuota } from "./quota-types";
 import type { KiroPersistedQuota, KiroPersistedVerdict } from "./kiro-account-state-disk";
 import { ACCOUNT_QUOTA_TTL_MS } from "./quota-wire";
 
 const FILENAME = "provider-account-quota-cache.json";
+const SAVE_LABEL = "provider-quota-cache-save";
 
 /** Older than this and the snapshot is discarded on load. */
 const DISK_MAX_AGE_MS = 6 * 60 * 60_000;
@@ -31,7 +35,25 @@ let persistStartedAt: number | null = null;
 /** Bumped by cancellation so a fired callback still waiting for ACL admission writes nothing. */
 let persistGeneration = 0;
 let persistWrite: Promise<void> = Promise.resolve();
+/** The newest snapshot waiting for each file; an older one behind a running save writes nothing. */
+const queued = new Map<string, symbol>();
 export function settleAccountQuotaPersistForTests(): Promise<void> { return persistWrite; }
+
+/**
+ * Waits for the newest fired save, which itself waits for the ones before it. True when one was
+ * running, so a caller that also drains the other quota writer knows to look at both again.
+ */
+export async function drainAccountQuotaPersistence(): Promise<boolean> {
+  const running = pendingBackgroundWork().includes(SAVE_LABEL);
+  await persistWrite;
+  return running;
+}
+
+/** A save that has not landed holds rows its caller dropped: a waiting one never starts, a running one is refused at its rename. */
+function dropUnlandedSaves(): void {
+  persistGeneration += 1;
+  queued.clear();
+}
 
 /** Read the snapshot. Missing, corrupt or stale files supply no quota rows. */
 export function readPersistedAccountQuotaSnapshot(now = Date.now()): {
@@ -92,7 +114,9 @@ export function readPersistedKiroVerdicts(now = Date.now()): Map<string, KiroPer
 export function schedulePersistAccountQuotas(
   rows: () => Iterable<PersistedQuotaRow>,
   verdicts: () => Iterable<[string, KiroPersistedVerdict]> = () => [],
+  dropUnlanded = false,
 ): void {
+  if (dropUnlanded) dropUnlandedSaves();
   const now = performance.now();
   persistStartedAt ??= now;
   const delay = Math.max(0, Math.min(PERSIST_DEBOUNCE_MS,
@@ -104,9 +128,12 @@ export function schedulePersistAccountQuotas(
     // Writes under the config root wait out an overlapping optional config-root ACL flight, whose
     // inheritance can drop the fresh file's explicit grant.
     const dir = getConfigDir();
+    const path = join(dir, FILENAME);
     const generation = persistGeneration;
-    persistWrite = withConfigDirHardeningSettled(dir, () => {
-      if (generation !== persistGeneration) return;
+    const earlier = persistWrite;
+    const ticket = Symbol();
+    persistWrite = trackBackgroundWork(SAVE_LABEL, withConfigDirHardeningSettled(dir, () => {
+      if (generation !== persistGeneration) return null;
       const out: Record<string, ProviderQuota> = {};
       const anthropicCredentialKeys: Record<string, string> = {};
       for (const [key, quota, anthropicCredentialKey] of rows()) {
@@ -120,10 +147,27 @@ export function schedulePersistAccountQuotas(
       const body: DiskFile = { version: 1, rows: out, kiroVerdicts,
         ...(Object.keys(anthropicCredentialKeys).length ? { anthropicCredentialKeys } : {}),
       };
-      atomicWriteFile(join(dir, FILENAME), `${JSON.stringify(body)}\n`);
+      const json = `${JSON.stringify(body)}\n`;
+      if (!windowsHardeningApplies()) {
+        atomicWriteFile(path, json);
+        return null;
+      }
+      // The Windows permission steps are child processes. Run from this callback they hold every
+      // request until they exit, which takes seconds where starting a process is slow. Awaited
+      // after it, the private temporary file's own step is still ordered against folder work.
+      recordOwnedConfigPath(dir, path);
+      queued.set(path, ticket);
+      return json;
+    }).catch(() => null).then(async json => {
+      await earlier;
+      if (json === null || queued.get(path) !== ticket) return;
+      queued.delete(path);
+      await atomicWriteFileAsync(path, json, undefined, { validateBeforeRename: () => {
+        if (generation !== persistGeneration) throw new Error("provider quota cache cleared during its save");
+      } });
     }).catch(() => {
       // Best-effort persistence only.
-    });
+    }));
   }, delay);
 }
 
@@ -132,5 +176,5 @@ export function cancelPendingAccountQuotaPersist(): void {
   if (persistTimer) clearTimeout(persistTimer);
   persistTimer = null;
   persistStartedAt = null;
-  persistGeneration += 1;
+  dropUnlandedSaves();
 }
