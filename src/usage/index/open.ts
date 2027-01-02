@@ -402,9 +402,14 @@ export function openUsageIndexForWrite(configDir: string, dbPath = usageIndexPat
 }
 
 export function openUsageIndexForRead(dbPath = usageIndexPath()): Database {
+  let readonlyDb: Database | undefined;
   try {
-    return new Database(dbPath, { readonly: true });
+    readonlyDb = new Database(dbPath, { readonly: true });
+    // Probe page 1 immediately so WAL databases missing -shm on macOS fall back cleanly here instead of on caller query.
+    readonlyDb.query("SELECT 1 FROM sqlite_master LIMIT 1").get();
+    return readonlyDb;
   } catch (error) {
+    try { readonlyDb?.close(); } catch { /* already closed */ }
     if (!existsSync(dbPath)) throw error;
     assertPrivateSqliteEntryOrMissing(dbPath);
     assertPrivateSqliteSidecars(dbPath);

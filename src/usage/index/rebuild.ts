@@ -281,7 +281,9 @@ export async function rebuildUsageIndex(options: UsageIndexRebuildOptions = {}):
     await options.onStage?.("after-secondary-indexes", { buildPath, db: buildDb });
     options.signal?.throwIfAborted();
 
-    buildDb.exec("PRAGMA journal_mode = WAL");
+    // Leave the rebuilt file in DELETE mode before atomic swap so read-only openers on macOS/Windows
+    // do not fail with SQLITE_CANTOPEN when -wal/-shm sidecars are absent; writers enable WAL with PERSIST_WAL.
+    buildDb.exec("PRAGMA journal_mode = DELETE");
     buildDb.close();
     buildDb = null;
 
