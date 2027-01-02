@@ -82,9 +82,9 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "POST", path: "/api/codex-auth/accounts/refresh", module: "codex/auth-api/routes", mutates: true },
   // codex/main-device-reauth-api (#3898): the native-main device reauth namespace;
   // /api/codex-auth/login stays pool-only and keeps rejecting __main__.
-  { method: "POST", path: "/api/codex-auth/main/reauth-device", module: "codex/main-device-reauth-api", mutates: true },
-  { method: "GET", path: "/api/codex-auth/main/reauth-device", module: "codex/main-device-reauth-api", mutates: false },
-  { method: "DELETE", path: "/api/codex-auth/main/reauth-device", module: "codex/main-device-reauth-api", mutates: true },
+  { method: "POST", path: "/api/codex-auth/main/reauth-device", module: "codex/main-device-reauth-api", mutates: true, mechanism: "path-constant" },
+  { method: "GET", path: "/api/codex-auth/main/reauth-device", module: "codex/main-device-reauth-api", mutates: false, mechanism: "path-constant" },
+  { method: "DELETE", path: "/api/codex-auth/main/reauth-device", module: "codex/main-device-reauth-api", mutates: true, mechanism: "path-constant" },
   { method: "POST", path: "/api/codex-auth/login", module: "codex/auth-api/routes", mutates: true },
   { method: "POST", path: "/api/codex-auth/login/cancel", module: "codex/auth-api/routes", mutates: true },
   { method: "POST", path: "/api/codex-auth/login/code", module: "codex/auth-api/routes", mutates: true },
@@ -493,6 +493,8 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   // server/management/feature-safety-routes
   { method: "GET", path: "/api/feature-safety", module: "server/management/feature-safety-routes", mutates: false },
   { method: "PUT", path: "/api/feature-safety", module: "server/management/feature-safety-routes", mutates: true, exempt: { reason: "local-transport", why: "ocx safety enable and disable edit feature-safety.json directly, so they also work while the proxy is stopped or not answering. The proxy reads the file again before each use." } },
+  // server/management/runtime-routes
+  { method: "GET", path: "/api/system/runtime", module: "server/management/runtime-routes", mutates: false },
   // server/management/system-routes
   { method: "GET", path: "/api/system/capabilities", module: "server/management/system-routes", mutates: false },
   { method: "GET", path: "/api/system/health", module: "server/management/system-routes", mutates: false },

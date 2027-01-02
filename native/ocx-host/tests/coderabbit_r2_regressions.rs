@@ -16,11 +16,10 @@ use ocx_host::config::{
 };
 use ocx_host::management::BUILD_SHA_SOURCE;
 use ocx_host::relay::{LiveRelayContext, run_live_sse_relay};
-use ocx_host::relay_settle::is_responses_terminal_raw;
 use ocx_host::state::UsageLogWriter;
-use ocx_host::upstream_http::{build_responses_url, post_responses};
+use ocx_host::upstream_http::build_responses_url;
 use ocx_host::{HostState, start_server};
-use ocx_protocol::{SseDecoder, TerminalBoundary, TurnCoordinatorState};
+use ocx_protocol::{TerminalBoundary, TurnCoordinatorState};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
@@ -189,7 +188,11 @@ async fn r2_04_error_event_name_never_overrides_completed_response() {
 #[tokio::test]
 async fn r2_05_out_of_range_json_number_preserves_terminal_and_usage_on_early_close() {
     let raw = b"data: {\"type\":\"response.completed\",\"extra\":1e400}\n\n";
-    assert!(is_responses_terminal_raw(raw));
+    assert!(
+        TerminalBoundary::new().feed_observed(raw).unwrap()[0]
+            .terminal
+            .is_some()
+    );
 
     let home = TestHome::new("r2_05");
     let p1 = start_raw_upstream(move |mut sock, _req| async move {
@@ -408,7 +411,7 @@ async fn r2_08_combo_local_retry_streak_reserves_sends_for_later_targets() {
                 adapter: "openai-responses".to_owned(),
                 base_url: format!("http://127.0.0.1:{port}/v1"),
                 auth_mode: Some("key".to_owned()),
-                api_key: Some(format!("key-{id}")),
+                api_key: Some(format!("key-{id}").into()),
                 models: None,
                 transient_retry_on_5xx: Some(TransientRetryConfig {
                     enabled: attempts > 1,
@@ -506,16 +509,21 @@ async fn r2_10_deterministic_cancel_and_control_at_synthetic_terminal_send() {
         };
         let state = HostState::new(cfg, home.dir.clone(), "test-admin-token".to_owned(), 0);
         let cancel = CancellationToken::new();
-        let upstream = post_responses(
-            &target.provider.base_url,
-            target.provider.api_key.as_deref(),
-            Some(true),
-            Bytes::from_static(b"{}"),
-            true,
-            &cancel,
-        )
-        .await
-        .expect("connect upstream");
+        let upstream = state
+            .upstream
+            .post_responses(
+                &target.provider.base_url,
+                target
+                    .provider
+                    .api_key
+                    .as_ref()
+                    .map(ocx_host::SecretString::expose_secret),
+                Some(true),
+                Bytes::from_static(b"{}"),
+                &cancel,
+            )
+            .await
+            .expect("connect upstream");
 
         // Capacity 1: delta `"hi"` occupies the sole slot, forcing the synthetic
         // `adapter_eof` terminal send to block until the receiver drops or drains.
@@ -525,25 +533,19 @@ async fn r2_10_deterministic_cancel_and_control_at_synthetic_terminal_send() {
             state: Arc::clone(&state),
             turn_guard,
             request_id: format!("req_{tag}"),
+            request_start: Instant::now(),
             requested_model: "p1/m1".to_owned(),
             log_provider: "p1".to_owned(),
             log_model: "m1".to_owned(),
             combo_id: None,
-            retryable_pre_output_error: false,
             prior_attempts: Vec::new(),
             target,
             attempt_ordinal: 1,
             attempt_start: Instant::now(),
             coord: TurnCoordinatorState::default(),
             boundary: TerminalBoundary::new(),
-            decoder: SseDecoder::new(),
             held_frames: Vec::new(),
-            observed_usage: None,
-            bare_error: None,
-            terminal_error_type: None,
-            terminal_error_code: None,
-            terminal_error_status: None,
-            incomplete_reason: None,
+            evidence: Default::default(),
             preflight_eof_close: None,
             preflight_reset_detail: None,
             preflight_stall_timeout: false,
@@ -584,11 +586,11 @@ async fn r2_10_deterministic_cancel_and_control_at_synthetic_terminal_send() {
 
     let cancelled = run_case(true, "r2_10_cancel").await;
     assert_eq!(cancelled.status, 499);
-    assert_eq!(cancelled.close_reason, "client_cancel");
+    assert_eq!(cancelled.close_reason.as_deref(), Some("client_cancel"));
 
     let control = run_case(false, "r2_10_control").await;
     assert_eq!(control.status, 502);
-    assert_eq!(control.close_reason, "terminal");
+    assert_eq!(control.close_reason.as_deref(), Some("terminal"));
     assert_eq!(control.terminal_status.as_deref(), Some("incomplete"));
     assert_eq!(control.error_code.as_deref(), Some("adapter_eof"));
 }

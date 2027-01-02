@@ -4,7 +4,13 @@ import { createHash } from "node:crypto";
 const workflow = ".github/workflows/rust-crates.yml";
 const config = "native/clippy.toml";
 const platform = "native/ocx-child/src/platform.rs";
-export const PORT_INPUTS = [config, "scripts/ci/rust-port-policy.ts", "scripts/ci/check-port-lints.ts"];
+export const PORT_INPUTS = [
+  config,
+  "native/deny.toml",
+  "scripts/check-rust-layers.ts",
+  "scripts/ci/rust-port-policy.ts",
+  "scripts/ci/check-port-lints.ts",
+];
 const methods = [
   "tokio::spawn", "std::process::exit", "std::env::var", "std::process::Command::new",
   "std::os::unix::process::CommandExt::pre_exec",
@@ -51,11 +57,44 @@ export function checkPortPolicy(paths: readonly string[], owned: readonly string
       throw new Error(`${config} must disallow ${method}`);
     }
   }
+  type ParsedManifest = {
+    workspace?: {
+      members?: unknown;
+      exclude?: unknown;
+      lints?: { clippy?: { disallowed_methods?: unknown } };
+    };
+    lints?: { workspace?: unknown; clippy?: { disallowed_methods?: unknown } };
+  };
+  const parsedCache = new Map<string, ParsedManifest>();
+  const parseManifest = (manifestPath: string): ParsedManifest => {
+    const cached = parsedCache.get(manifestPath);
+    if (cached) return cached;
+    const parsed = Bun.TOML.parse(read(manifestPath)) as ParsedManifest;
+    parsedCache.set(manifestPath, parsed);
+    return parsed;
+  };
+  const resolveWorkspaceDisallowed = (crateDir: string): unknown => {
+    let cursor = crateDir;
+    while (cursor === "native" || cursor.startsWith("native/")) {
+      const candidate = cursor + "/Cargo.toml";
+      if (paths.includes(candidate)) {
+        const manifest = parseManifest(candidate);
+        if (manifest.workspace && typeof manifest.workspace === "object") {
+          return manifest.workspace.lints?.clippy?.disallowed_methods;
+        }
+      }
+      const slash = cursor.lastIndexOf("/");
+      if (slash < 0) break;
+      cursor = cursor.slice(0, slash);
+    }
+    return undefined;
+  };
   for (const dir of owned) {
     const file = dir + "/Cargo.toml";
-    const { lints } = Bun.TOML.parse(read(file)) as { lints?: { clippy?: { disallowed_methods?: unknown } } };
-    if (lints?.clippy?.disallowed_methods !== "deny") {
-      throw new Error(`${file} must set [lints.clippy] disallowed_methods = "deny"`);
+    const { lints } = parseManifest(file);
+    const effective = lints?.workspace === true ? resolveWorkspaceDisallowed(dir) : lints?.clippy?.disallowed_methods;
+    if (effective !== "deny") {
+      throw new Error(`${file} must set [lints.clippy] disallowed_methods = "deny" or inherit workspace lints`);
     }
     const shadow = paths.find(path => path !== config && /\/\.?clippy\.toml$/.test(path) && (dir + "/").startsWith(path.slice(0, path.lastIndexOf("/") + 1)));
     if (shadow) throw new Error(`${shadow} shadows ${config}`);

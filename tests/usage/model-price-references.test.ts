@@ -1,16 +1,25 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
+import { buildRouteDecisionTrace } from "../../src/routing/trace";
 import {
   estimateAttemptCost,
   estimateRequestCost,
   resolveMatchedPrice,
 } from "../../src/usage/cost";
 import { computeEntryCost } from "../../src/usage/entry-cost";
-import { appendUsageEntry, readUsageEntries, type PersistedUsageEntry } from "../../src/usage/log";
+import { analyzeUsageLedgerFields } from "../../src/usage/ledger-field-report";
+import {
+  appendUsageEntry,
+  readUsageEntries,
+  usageAttemptCount,
+  usageLogPath,
+  usageTotalTokens,
+  type PersistedUsageEntry,
+} from "../../src/usage/log";
 import { summarizeUsage } from "../helpers/usage-summary";
 import { refreshUserCostOverlays, userCostOverlayVersion } from "../../src/usage/user-cost-overlays";
 import { costResult } from "../../src/server/management/request-log-metrics";
@@ -308,5 +317,127 @@ describe("providers.<name>.modelPriceReferences (#10231)", () => {
     expect(dto.providers["litellm-vps"]?.modelPriceReferences).toEqual({
       "cursor/composer-2.5": { provider: "cursor", modelId: "composer-2.5" },
     });
+  });
+
+  test("omits redundant pricing and default trace fields on newly written rows with full read/cost/token/attempt parity", () => {
+    const now = Date.now();
+    configure({
+      "litellm-vps": {
+        modelPriceReferences: {
+          "cursor/composer-2.5": { provider: "cursor", modelId: "composer-2.5" },
+        },
+      },
+    });
+    const composerCatalog = resolveMatchedPrice("cursor", "composer-2.5")!;
+    const expectedTotal = composerCatalog.cost4.input + composerCatalog.cost4.output;
+
+    const defaultTrace = buildRouteDecisionTrace({
+      requestedModel: "cursor/composer-2.5",
+      routeKind: "explicit-provider",
+      selected: { provider: "litellm-vps", model: "cursor/composer-2.5", reason: "explicit-provider-namespace" },
+      now,
+    });
+    const nonDefaultTrace = buildRouteDecisionTrace({
+      requestedModel: "combo/work",
+      routeKind: "combo",
+      requirements: [{ id: "tools", expected: true, actual: true, outcome: "satisfied" }],
+      candidates: [
+        { provider: "openai", model: "gpt-5", eligible: false, exclusions: [{ code: "cooldown" }] },
+        { provider: "litellm-vps", model: "cursor/composer-2.5", eligible: true, exclusions: [] },
+      ],
+      selected: { provider: "litellm-vps", model: "cursor/composer-2.5", reason: "combo-pick", candidateIndex: 1 },
+      now,
+    });
+
+    appendUsageEntry({
+      requestId: "req-attempts-compact",
+      timestamp: now,
+      provider: "litellm-vps",
+      model: "cursor/composer-2.5",
+      status: 200,
+      durationMs: 420,
+      usageStatus: "reported",
+      usage: USAGE,
+      totalTokens: 2_000_000,
+      attempts: [
+        { ordinal: 1, provider: "litellm-vps", model: "cursor/composer-2.5", adapter: "openai-responses", status: 429, durationMs: 80, sendCount: 1, recoveryKinds: [], usageStatus: "unreported" },
+        { ordinal: 2, provider: "litellm-vps", model: "cursor/composer-2.5", adapter: "openai-responses", status: 200, durationMs: 340, sendCount: 1, recoveryKinds: [], usageStatus: "reported", usage: USAGE, totalTokens: 2_000_000 },
+      ],
+      routeDecision: defaultTrace,
+    });
+
+    appendUsageEntry({
+      requestId: "req-non-default-preserved",
+      timestamp: now + 1,
+      provider: "litellm-vps",
+      model: "cursor/composer-2.5",
+      status: 200,
+      durationMs: 300,
+      usageStatus: "reported",
+      usage: USAGE,
+      totalTokens: 2_000_000,
+      attempts: [
+        { ordinal: 1, provider: "litellm-vps", model: "cursor/composer-2.5", adapter: "openai-responses", status: 200, durationMs: 300, sendCount: 2, recoveryKinds: ["rate-limit-429"], usageStatus: "reported", usage: USAGE, totalTokens: 2_000_000 },
+      ],
+      routeDecision: nonDefaultTrace,
+    });
+
+    appendUsageEntry({
+      requestId: "req-no-attempts-unmeasured",
+      timestamp: now + 2,
+      provider: "litellm-vps",
+      model: "cursor/composer-2.5",
+      status: 503,
+      durationMs: 50,
+      usageStatus: "unreported",
+    });
+
+    const rawLines = readFileSync(usageLogPath(), "utf8").trim().split("\n").map(line => JSON.parse(line));
+    const rawCompact = rawLines[0]!;
+    expect(rawCompact.priceReferenceSnapshot).toBeUndefined();
+    expect(rawCompact.attempts[0].priceReferenceSnapshot).toBeUndefined();
+    expect(rawCompact.attempts[0].recoveryKinds).toBeUndefined();
+    expect(rawCompact.attempts[1].priceReferenceSnapshot).toBeDefined();
+    expect(rawCompact.attempts[1].recoveryKinds).toBeUndefined();
+    expect(rawCompact.routeDecision.requirements).toBeUndefined();
+    expect(rawCompact.routeDecision.candidates[0].exclusions).toBeUndefined();
+    expect(rawCompact.routeDecision.selected.candidateIndex).toBeUndefined();
+
+    const rawNonDefault = rawLines[1]!;
+    expect(rawNonDefault.attempts[0].recoveryKinds).toEqual(["rate-limit-429"]);
+    expect(rawNonDefault.routeDecision.requirements).toHaveLength(1);
+    expect(rawNonDefault.routeDecision.candidates[0].exclusions).toEqual([{ code: "cooldown" }]);
+    expect(rawNonDefault.routeDecision.candidates[1].exclusions).toBeUndefined();
+    expect(rawNonDefault.routeDecision.selected.candidateIndex).toBe(1);
+
+    expect(rawLines[2]!.priceReferenceSnapshot).toBeUndefined();
+
+    const report = analyzeUsageLedgerFields({ ledgerPath: usageLogPath() });
+    expect(report.fields.find(f => f.field === "priceReferenceSnapshot")).toBeUndefined();
+
+    // Clear live config so pricing must come from persisted snapshots.
+    configure({});
+    const rows = readUsageEntries();
+    expect(rows).toHaveLength(3);
+    const compactRow = rows[0]!;
+    expect(compactRow.routeDecision).toEqual(defaultTrace);
+    expect(compactRow.attempts![0]!.recoveryKinds).toEqual([]);
+    expect(compactRow.attempts![1]!.recoveryKinds).toEqual([]);
+    expect(usageAttemptCount(compactRow)).toBe(2);
+    expect(usageTotalTokens(compactRow.usage)).toBe(2_000_000);
+    expect(computeEntryCost(compactRow).costTotal).toBeCloseTo(expectedTotal, 9);
+
+    const nonDefaultRow = rows[1]!;
+    expect(nonDefaultRow.routeDecision).toEqual(nonDefaultTrace);
+    expect(nonDefaultRow.attempts![0]!.recoveryKinds).toEqual(["rate-limit-429"]);
+    expect(computeEntryCost(nonDefaultRow).costTotal).toBeCloseTo(expectedTotal, 9);
+    const nonDefaultMetric = costResult(nonDefaultRow);
+    expect(nonDefaultMetric.kind).toBe("value");
+    if (nonDefaultMetric.kind === "value") expect(nonDefaultMetric.estimate.cost.total).toBeCloseTo(expectedTotal, 9);
+
+    const summary = summarizeUsage(rows, "all", now + 2);
+    expect(summary.summary.pricedRequests).toBe(2);
+    expect(summary.summary.unmeteredRequests).toBe(1);
+    expect(summary.summary.estimatedCostUsd).toBeCloseTo(expectedTotal * 2, 9);
   });
 });

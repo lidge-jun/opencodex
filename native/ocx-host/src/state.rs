@@ -1,4 +1,5 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
+use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
@@ -7,14 +8,19 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 use tokio::sync::{Notify, Semaphore};
 
 use crate::combo_cooldown::ComboCooldowns;
 use crate::config::HostConfig;
 use crate::diagnostics;
+use crate::errors::{BindError, HostError};
 use crate::peer_scope::ProxyDeclaration;
-use crate::usage_store::{LoadedHistory, LogStore, UsageRange};
+use crate::secret::{
+    REDACTED, SecretString, register_redacted_secret, register_url_userinfo_secret,
+};
+use crate::usage_store::{LoadedHistory, LogStore, UsageLoadStats, UsageRange};
 pub use crate::usage_store::{now_iso8601_utc, unix_now_ms};
 
 /// P1-S2: Upper bound on retained in-memory request log rows (FIFO eviction).
@@ -31,26 +37,70 @@ pub const HOME_LOCK_FILE: &str = "ocx-host.lock";
 /// P1-H2: MSB bit in `turn_state` atomically marks draining alongside active turn count.
 const DRAINING_BIT: usize = 1usize << (usize::BITS - 1);
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageTotals {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub total_tokens: u64,
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, Value>,
+}
+
+impl<'de> Deserialize<'de> for UsageTotals {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct RawUsageTotals {
+            #[serde(default)]
+            input_tokens: u64,
+            #[serde(default)]
+            output_tokens: u64,
+            #[serde(default)]
+            total_tokens: Option<u64>,
+            #[serde(flatten)]
+            extra: BTreeMap<String, Value>,
+        }
+
+        let raw = RawUsageTotals::deserialize(deserializer)?;
+        let base = raw.input_tokens.saturating_add(raw.output_tokens);
+        let total_tokens = raw.total_tokens.map_or(base, |explicit| explicit.max(base));
+        Ok(Self {
+            input_tokens: raw.input_tokens,
+            output_tokens: raw.output_tokens,
+            total_tokens,
+            extra: raw.extra,
+        })
+    }
 }
 
 impl UsageTotals {
     pub fn from_counts(input: u64, output: u64, total: Option<u64>) -> Self {
-        let total_tokens = total.unwrap_or_else(|| input.saturating_add(output));
+        let base = input.saturating_add(output);
+        let total_tokens = total.map_or(base, |explicit| explicit.max(base));
         Self {
             input_tokens: input,
             output_tokens: output,
             total_tokens,
+            extra: BTreeMap::new(),
         }
+    }
+
+    pub fn effective_total_tokens(&self, stored_total: Option<u64>) -> u64 {
+        let base = self.input_tokens.saturating_add(self.output_tokens);
+        let explicit = self.total_tokens.max(stored_total.unwrap_or(0));
+        explicit.max(base)
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttemptLog {
     pub ordinal: usize,
@@ -60,15 +110,21 @@ pub struct AttemptLog {
     pub status: u16,
     pub duration_ms: u64,
     pub send_count: u32,
+    #[serde(default)]
+    pub recovery_kinds: Vec<String>,
     pub usage_status: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<UsageTotals>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "is_false")]
     pub stream_aborted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_code: Option<String>,
     #[serde(skip_serializing, default)]
     pub settled: bool,
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -77,32 +133,57 @@ pub struct SpendSummary {
     pub sends: u64,
     pub settled: u64,
     pub unresolved: u64,
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, Value>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+impl SpendSummary {
+    pub fn new(sends: u64, settled: u64, unresolved: u64) -> Self {
+        Self {
+            sends,
+            settled,
+            unresolved,
+            extra: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestLogEntry {
     pub request_id: String,
-    pub logical_request_id: String,
-    pub timestamp: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logical_request_id: Option<String>,
+    #[serde(deserialize_with = "crate::usage_store::deserialize_timestamp_ms")]
+    pub timestamp: i64,
     pub provider: String,
     pub model: String,
-    pub requested_model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_model: Option<String>,
     pub status: u16,
+    #[serde(default)]
+    pub duration_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_status: Option<String>,
-    pub close_reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_source: Option<String>,
     pub usage_status: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<UsageTotals>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total_tokens: Option<u64>,
+    #[serde(default)]
     pub attempts: Vec<AttemptLog>,
     /// Absent (`null` to readers) for a turn that never reached an attempt, such as a
     /// combo refused while every target cools, as TypeScript records it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend: Option<SpendSummary>,
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -138,8 +219,9 @@ struct UsageWriterShared {
 }
 
 /// CR-R2#7: Bounded background usage.jsonl writer whose enqueue, flush barrier,
-/// and Drop cleanup all enforce strict wall-clock deadlines so a stalled
-/// filesystem can never hang `/api/logs`, `/api/usage`, or server shutdown.
+/// and Drop cleanup all enforce strict wall-clock deadlines so a stalled or
+/// full filesystem can never hang `/api/logs`, `/api/usage`, active proxy turns,
+/// or server shutdown.
 pub struct UsageLogWriter {
     shared: Arc<UsageWriterShared>,
     worker: Mutex<Option<JoinHandle<()>>>,
@@ -156,9 +238,28 @@ impl UsageLogWriter {
                 dir_created = true;
             }
             let path = home_dir.join("usage.jsonl");
-            let mut file = crate::usage_store::open_usage_log(&path).map_err(|err| {
-                format!("failed to open usage.jsonl for request_id={request_id}: {err}")
-            })?;
+            let mut file = match crate::usage_store::open_usage_log(&path) {
+                Ok(file) => file,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    dir_created = false;
+                    fs::create_dir_all(&home_dir).map_err(|dir_err| {
+                        format!(
+                            "failed to recreate usage.jsonl dir for request_id={request_id}: {dir_err}"
+                        )
+                    })?;
+                    dir_created = true;
+                    crate::usage_store::open_usage_log(&path).map_err(|retry_err| {
+                        format!(
+                            "failed to open usage.jsonl for request_id={request_id}: {retry_err}"
+                        )
+                    })?
+                }
+                Err(err) => {
+                    return Err(format!(
+                        "failed to open usage.jsonl for request_id={request_id}: {err}"
+                    ));
+                }
+            };
             // Frame an unterminated tail before every append, through the handle that
             // appends: a partial earlier write or a replaced file can leave one at any
             // time. If framing fails nothing is appended.
@@ -321,10 +422,11 @@ impl Drop for UsageLogWriter {
 }
 
 pub struct HostState {
+    pub upstream: crate::upstream_http::UpstreamClient,
     pub config: HostConfig,
     pub(crate) request_bytes: Semaphore,
     pub home_dir: PathBuf,
-    pub admin_token: String,
+    pub admin_token: SecretString,
     pub bound_port: AtomicUsize,
     sse_idle_timeout_ms: AtomicU64,
     turn_state: AtomicUsize,
@@ -336,11 +438,26 @@ pub struct HostState {
     /// Exclusive `ocx-host.lock` in the home directory while this host serves.
     home_lock: Mutex<Option<fs::File>>,
     /// Generated at construction, published by `publish_attestation_secret` after bind.
-    attestation_pending: Mutex<Option<String>>,
-    attestation_secret: OnceLock<String>,
+    attestation_pending: Mutex<Option<SecretString>>,
+    attestation_secret: OnceLock<SecretString>,
     combo_cooldowns: ComboCooldowns,
     combo_write_fence: Option<String>,
     proxy_declaration: ProxyDeclaration,
+}
+
+impl fmt::Debug for HostState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HostState")
+            .field("config", &self.config)
+            .field("home_dir", &self.home_dir)
+            .field("admin_token", &self.admin_token)
+            .field("bound_port", &self.port())
+            .field("active_turns", &self.active_turn_count())
+            .field("draining", &self.is_draining())
+            .field("attestation_secret", &REDACTED)
+            .field("proxy_declaration", &self.proxy_declaration)
+            .finish()
+    }
 }
 
 /// Report a `usage.jsonl` read's skipped lines and I/O error, and hand back its store.
@@ -364,21 +481,58 @@ fn resolve_sse_idle_timeout_ms() -> u64 {
         .unwrap_or(DEFAULT_SSE_IDLE_TIMEOUT.as_millis() as u64)
 }
 
+fn register_host_secrets(
+    config: &HostConfig,
+    admin_token: &SecretString,
+    attestation_pending: Option<&SecretString>,
+) {
+    register_redacted_secret(admin_token);
+    if let Some(att) = attestation_pending {
+        register_redacted_secret(att);
+    }
+    for provider in config.providers.values() {
+        if let Some(key) = &provider.api_key {
+            register_redacted_secret(key);
+        }
+        register_url_userinfo_secret(&provider.base_url);
+    }
+    if let Some(proxy) = &config.dashboard_trusted_proxy
+        && let Some(origin) = proxy.get("origin").and_then(Value::as_str)
+    {
+        register_url_userinfo_secret(origin);
+    }
+}
+
 impl HostState {
-    pub fn new(config: HostConfig, home_dir: PathBuf, admin_token: String, port: u16) -> Arc<Self> {
+    pub fn new(
+        config: HostConfig,
+        home_dir: PathBuf,
+        admin_token: impl Into<SecretString>,
+        port: u16,
+    ) -> Arc<Self> {
+        let usage_writer = Arc::new(UsageLogWriter::spawn(home_dir.clone()));
+        Self::new_with_usage_writer(config, home_dir, admin_token, port, usage_writer)
+    }
+
+    pub fn new_with_usage_writer(
+        config: HostConfig,
+        home_dir: PathBuf,
+        admin_token: impl Into<SecretString>,
+        port: u16,
+        usage_writer: Arc<UsageLogWriter>,
+    ) -> Arc<Self> {
+        let admin_token = admin_token.into();
         // Read history before the writer can append to the same file.
         let usage_path = home_dir.join("usage.jsonl");
-        // Nothing is known yet, so whatever could be read is the starting history.
         let logs = report_history_load(LogStore::load_jsonl(&usage_path, unix_now_ms()));
-        // Without a stored secret /healthz omits the proof, as TS does for an invalid secret.
         let attestation_pending = match crate::attestation::create_secret() {
-            Ok(secret) => Some(secret),
+            Ok(secret) => Some(SecretString::new(secret)),
             Err(err) => {
                 diagnostics::emit(format!("attestation secret unavailable: {err}"));
                 None
             }
         };
-        // Without a fence the dashboard treats the list like one from an older server.
+        register_host_secrets(&config, &admin_token, attestation_pending.as_ref());
         let combo_write_fence = match crate::security::generate_uuid_v4() {
             Ok(fence) => Some(fence),
             Err(err) => {
@@ -388,8 +542,8 @@ impl HostState {
         };
         let proxy_declaration =
             ProxyDeclaration::from_config(config.dashboard_trusted_proxy.as_ref());
-        let usage_writer = Arc::new(UsageLogWriter::spawn(home_dir.clone()));
         Arc::new(Self {
+            upstream: crate::upstream_http::UpstreamClient::default(),
             config,
             home_dir,
             admin_token,
@@ -416,7 +570,9 @@ impl HostState {
     }
 
     pub fn attestation_secret(&self) -> Option<&str> {
-        self.attestation_secret.get().map(String::as_str)
+        self.attestation_secret
+            .get()
+            .map(SecretString::expose_secret)
     }
 
     /// The `writeFence` of `GET /api/combos`. A restarted host has a new one, like the
@@ -428,7 +584,7 @@ impl HostState {
     /// Take exclusive ownership of the home directory for as long as this host serves.
     /// A second host on the same home, on any port, is refused before it binds or
     /// publishes anything, so it cannot replace a running host's attestation secret.
-    pub fn acquire_home_lock(&self) -> std::io::Result<()> {
+    pub fn acquire_home_lock(&self) -> Result<(), HostError> {
         fs::create_dir_all(&self.home_dir)?;
         let file = OpenOptions::new()
             .create(true)
@@ -438,11 +594,9 @@ impl HostState {
         match file.try_lock() {
             Ok(()) => {}
             Err(fs::TryLockError::WouldBlock) => {
-                return Err(std::io::Error::other(
-                    "another ocx-host is already serving this home directory",
-                ));
+                return Err(HostError::Bind(BindError::HomeAlreadyLocked));
             }
-            Err(fs::TryLockError::Error(err)) => return Err(err),
+            Err(fs::TryLockError::Error(err)) => return Err(HostError::Io(err)),
         }
         *self.home_lock.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
         self.reload_usage_history_owned();
@@ -508,7 +662,7 @@ impl HostState {
         let Some(secret) = pending else {
             return;
         };
-        match crate::attestation::store_secret(&self.home_dir, &secret) {
+        match crate::attestation::store_secret(&self.home_dir, secret.expose_secret()) {
             Ok(()) => {
                 let _ = self.attestation_secret.set(secret);
             }
@@ -539,6 +693,21 @@ impl HostState {
         self.usage_writer.failures()
     }
 
+    pub fn usage_load_stats(&self) -> UsageLoadStats {
+        self.logs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .load_stats
+    }
+
+    pub fn usage_skipped_lines(&self) -> u64 {
+        self.usage_load_stats().skipped_lines
+    }
+
+    pub fn usage_malformed_lines(&self) -> u64 {
+        self.usage_load_stats().malformed_lines
+    }
+
     pub fn port(&self) -> u16 {
         self.bound_port.load(Ordering::Acquire) as u16
     }
@@ -553,6 +722,7 @@ impl HostState {
 
     pub fn start_draining(&self) {
         let prev = self.turn_state.fetch_or(DRAINING_BIT, Ordering::AcqRel);
+        self.upstream.shutdown();
         if (prev & !DRAINING_BIT) == 0 {
             self.drain_notify.notify_waiters();
         }
@@ -616,6 +786,7 @@ impl HostState {
                 input_tokens: a.input_tokens.saturating_add(b.input_tokens),
                 output_tokens: a.output_tokens.saturating_add(b.output_tokens),
                 total_tokens: a.total_tokens.saturating_add(b.total_tokens),
+                extra: BTreeMap::new(),
             })
         {
             entry.total_tokens = Some(usage.total_tokens);
@@ -699,9 +870,5 @@ pub fn compute_spend(attempts: &[AttemptLog]) -> SpendSummary {
             unresolved = unresolved.saturating_add(count);
         }
     }
-    SpendSummary {
-        sends,
-        settled,
-        unresolved,
-    }
+    SpendSummary::new(sends, settled, unresolved)
 }

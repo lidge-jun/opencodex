@@ -1,11 +1,14 @@
 use std::collections::BTreeMap;
 use std::env;
+use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::errors::{ConfigError, HostError};
+use crate::secret::{SecretString, redact_url_userinfo};
 pub use crate::security::load_or_create_admin_token;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,7 +152,7 @@ impl ProviderModelSpec {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderConfig {
     #[serde(default = "default_adapter")]
@@ -159,7 +162,7 @@ pub struct ProviderConfig {
     #[serde(default, alias = "auth_mode")]
     pub auth_mode: Option<String>,
     #[serde(default, alias = "api_key")]
-    pub api_key: Option<String>,
+    pub api_key: Option<SecretString>,
     /// `None` when the config does not set `models`; an explicit `[]` is kept as set,
     /// because `/api/config` echoes stored provider fields as written.
     #[serde(default)]
@@ -172,6 +175,22 @@ pub struct ProviderConfig {
     pub upstream_websocket: Option<bool>,
     #[serde(default, alias = "retry_on_reset")]
     pub retry_on_reset: Option<RetryOnResetValue>,
+}
+
+impl fmt::Debug for ProviderConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProviderConfig")
+            .field("adapter", &self.adapter)
+            .field("base_url", &redact_url_userinfo(&self.base_url))
+            .field("auth_mode", &self.auth_mode)
+            .field("api_key", &self.api_key)
+            .field("models", &self.models)
+            .field("transient_retry_on_5xx", &self.transient_retry_on_5xx)
+            .field("allow_private_network", &self.allow_private_network)
+            .field("upstream_websocket", &self.upstream_websocket)
+            .field("retry_on_reset", &self.retry_on_reset)
+            .finish()
+    }
 }
 
 fn default_adapter() -> String {
@@ -209,7 +228,7 @@ impl ComboConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HostConfig {
     #[serde(default = "default_hostname")]
@@ -233,6 +252,26 @@ pub struct HostConfig {
     pub dashboard_trusted_proxy: Option<serde_json::Value>,
 }
 
+impl fmt::Debug for HostConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let proxy_debug = self
+            .dashboard_trusted_proxy
+            .as_ref()
+            .map(|_| crate::secret::REDACTED);
+        f.debug_struct("HostConfig")
+            .field("hostname", &self.hostname)
+            .field("port", &self.port)
+            .field("default_provider", &self.default_provider)
+            .field("allow_private_network", &self.allow_private_network)
+            .field("upstream_websocket", &self.upstream_websocket)
+            .field("retry_on_reset", &self.retry_on_reset)
+            .field("providers", &self.providers)
+            .field("combos", &self.combos)
+            .field("dashboard_trusted_proxy", &proxy_debug)
+            .finish()
+    }
+}
+
 fn default_hostname() -> String {
     "127.0.0.1".to_owned()
 }
@@ -253,14 +292,24 @@ impl Default for HostConfig {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ResolvedTarget {
     pub provider_id: String,
     pub model: String,
     pub provider: ProviderConfig,
 }
 
-#[derive(Debug, Clone)]
+impl fmt::Debug for ResolvedTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ResolvedTarget")
+            .field("provider_id", &self.provider_id)
+            .field("model", &self.model)
+            .field("provider", &self.provider)
+            .finish()
+    }
+}
+
+#[derive(Clone)]
 pub struct RoutePlan {
     pub requested_model: String,
     pub log_provider: String,
@@ -269,6 +318,19 @@ pub struct RoutePlan {
     /// Canonical combo id (the `combos` key) for combo plans.
     pub combo_id: Option<String>,
     pub targets: Vec<ResolvedTarget>,
+}
+
+impl fmt::Debug for RoutePlan {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RoutePlan")
+            .field("requested_model", &self.requested_model)
+            .field("log_provider", &self.log_provider)
+            .field("log_model", &self.log_model)
+            .field("is_combo", &self.is_combo)
+            .field("combo_id", &self.combo_id)
+            .field("targets", &self.targets)
+            .finish()
+    }
 }
 
 impl HostConfig {
@@ -289,118 +351,110 @@ impl HostConfig {
     }
 
     pub fn validate(&self) -> io::Result<()> {
+        self.validate_typed()
+            .map_err(|err| HostError::from(err).into())
+    }
+
+    pub fn validate_typed(&self) -> Result<(), ConfigError> {
         if self.upstream_websocket == Some(true) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "unsupported in ocx-host M1: upstreamWebsocket",
-            ));
+            return Err(ConfigError::UnsupportedFeature {
+                feature: "upstreamWebsocket".to_owned(),
+            });
         }
         if self
             .retry_on_reset
             .as_ref()
             .is_some_and(RetryOnResetValue::is_enabled)
         {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "unsupported in ocx-host M1: retryOnReset",
-            ));
+            return Err(ConfigError::UnsupportedFeature {
+                feature: "retryOnReset".to_owned(),
+            });
         }
         if let Some(default_id) = self.default_provider.as_deref()
             && !self.providers.contains_key(default_id)
         {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("defaultProvider '{default_id}' does not exist in providers"),
-            ));
+            return Err(ConfigError::MissingDefaultProvider {
+                provider: default_id.to_owned(),
+            });
         }
         for (id, p) in &self.providers {
             if p.adapter != "openai-responses" {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!(
-                        "unsupported in ocx-host M1: provider '{id}' adapter '{}' (only 'openai-responses' is supported)",
+                return Err(ConfigError::UnsupportedFeature {
+                    feature: format!(
+                        "provider '{id}' adapter '{}' (only 'openai-responses' is supported)",
                         p.adapter
                     ),
-                ));
+                });
             }
             // P1-H7 & CR#23 (CWE-319): Fail closed on unsupported baseUrl schemes and
             // refuse cleartext HTTP with bearer credentials to non-loopback hosts.
             let parsed_url =
                 crate::upstream_http::build_responses_url(&p.base_url).map_err(|err| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        format!("unsupported in ocx-host M1: provider '{id}' baseUrl: {err}"),
-                    )
+                    ConfigError::InvalidProviderUrl {
+                        provider: id.clone(),
+                        detail: err.to_string(),
+                    }
                 })?;
-            let has_key = p.api_key.as_deref().is_some_and(|k| !k.trim().is_empty());
-            if has_key && crate::security::resolve_loopback_bind_ip(&parsed_url.host).is_err() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!(
-                        "refusing cleartext HTTP with bearer apiKey for non-loopback provider '{id}' host '{}'",
-                        parsed_url.host
-                    ),
-                ));
+            let has_key = p
+                .api_key
+                .as_ref()
+                .and_then(SecretString::trim_non_empty)
+                .is_some();
+            if has_key
+                && !parsed_url.https
+                && crate::security::resolve_loopback_bind_ip(&parsed_url.host).is_err()
+            {
+                return Err(ConfigError::CleartextCredentialRefused {
+                    provider: id.clone(),
+                    host: parsed_url.host,
+                });
             }
             if let Some(mode) = p.auth_mode.as_deref()
                 && mode != "key"
             {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!(
-                        "unsupported in ocx-host M1: provider '{id}' authMode '{mode}' (only 'key' is supported)"
-                    ),
-                ));
+                return Err(ConfigError::InvalidAuthMode {
+                    provider: id.clone(),
+                    mode: mode.to_owned(),
+                });
             }
             if p.upstream_websocket == Some(true) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("unsupported in ocx-host M1: provider '{id}' upstreamWebsocket"),
-                ));
+                return Err(ConfigError::UnsupportedFeature {
+                    feature: format!("provider '{id}' upstreamWebsocket"),
+                });
             }
             if p.retry_on_reset
                 .as_ref()
                 .is_some_and(RetryOnResetValue::is_enabled)
             {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("unsupported in ocx-host M1: provider '{id}' retryOnReset"),
-                ));
+                return Err(ConfigError::UnsupportedFeature {
+                    feature: format!("provider '{id}' retryOnReset"),
+                });
             }
             if let Some(retry) = &p.transient_retry_on_5xx
                 && (retry.attempts < 1 || retry.attempts > 10)
             {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!(
-                        "invalid provider '{id}' transientRetryOn5xx.attempts {} (must be 1..=10)",
-                        retry.attempts
-                    ),
-                ));
+                return Err(ConfigError::InvalidRetryAttempts {
+                    provider: id.clone(),
+                    attempts: retry.attempts,
+                });
             }
         }
         if let Some(raw) = &self.dashboard_trusted_proxy {
-            crate::peer_scope::parse_dashboard_trusted_proxy(raw).map_err(|err| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("dashboardTrustedProxy: {err}"),
-                )
-            })?;
+            crate::peer_scope::parse_dashboard_trusted_proxy(raw)
+                .map_err(|detail| ConfigError::InvalidTrustedProxy { detail })?;
         }
         for (id, c) in &self.combos {
             if let Some(strategy) = c.strategy.as_deref()
                 && !matches!(strategy, "fallback" | "failover" | "priority")
             {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("unsupported in ocx-host M1: combo '{id}' strategy '{strategy}'"),
-                ));
+                return Err(ConfigError::UnsupportedFeature {
+                    feature: format!("combo '{id}' strategy '{strategy}'"),
+                });
             }
             if c.wait_for_cooldown_ms.is_some_and(|ms| ms > 0) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("unsupported in ocx-host M1: combo '{id}' waitForCooldownMs > 0"),
-                ));
+                return Err(ConfigError::UnsupportedFeature {
+                    feature: format!("combo '{id}' waitForCooldownMs > 0"),
+                });
             }
         }
         Ok(())
@@ -525,8 +579,10 @@ impl HostConfig {
     clippy::disallowed_methods,
     reason = "Read the operator's token override at startup"
 )]
-pub fn admin_token_from_env() -> Option<String> {
-    env::var("OPENCODEX_ADMIN_AUTH_TOKEN").ok()
+pub fn admin_token_from_env() -> Option<SecretString> {
+    env::var("OPENCODEX_ADMIN_AUTH_TOKEN")
+        .ok()
+        .map(SecretString::new)
 }
 
 pub(crate) const MAX_REQUEST_BODY_BYTES: usize = 32 * 1024 * 1024;

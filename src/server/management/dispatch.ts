@@ -237,6 +237,12 @@ async function handleClaudeRemoteRoutesOnDemand(ctx: ManagementContext): Promise
   return handleClaudeRemoteRoutes(ctx);
 }
 
+async function handleRuntimeRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/system/runtime", false)) return null;
+  const { handleRuntimeRoutes } = await import("./runtime-routes");
+  return handleRuntimeRoutes(ctx);
+}
+
 export async function dispatchManagementRequest(ctx: ManagementContext) {
   return await handleClaudeInterceptRoutes(ctx)
     ?? (await handleClaudeRemoteRoutesOnDemand(ctx))
@@ -290,6 +296,7 @@ async function dispatchProviderAndSystemRoutes(ctx: ManagementContext) {
     ?? (await handleOauthAccountRoutes(ctx))
     ?? (await handleDecisionRoutes(ctx))
     ?? (await handleComboRoutes(ctx))
+    ?? (await handleRuntimeRoutesOnDemand(ctx))
     ?? (await handleSystemRoutes(ctx))
     ?? (await handleLabRoutesOnDemand(ctx))
     ?? (await handleTelemetryRoutesOnDemand(ctx))

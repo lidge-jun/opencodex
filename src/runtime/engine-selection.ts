@@ -29,11 +29,11 @@ export function resolveEngineSelection(requested = "ts", lockBlocked = false): E
 }
 
 /** A separate CLI cannot see the listener's in-process lease. The descriptor only adds a veto. */
-export function localEngineSelection(requested?: string): EngineSelection {
-  const descriptor = readHomeLeaseDescriptor(getConfigDir());
+export function localEngineSelection(requested?: string, configDir = getConfigDir()): EngineSelection {
+  const descriptor = readHomeLeaseDescriptor(configDir);
   // A clean release retains the epoch on filesystems without locks. The next writer
   // must try the lock again and check its own lease before changing the engine.
-  const restriction = homeLeaseSnapshot().engineSwitchBlocked
+  const restriction = homeLeaseSnapshot(configDir).engineSwitchBlocked
     ?? (descriptor?.released === true ? undefined : descriptor?.engineSwitchBlocked);
   return resolveEngineSelection(requested, restriction === HOME_LOCK_UNSUPPORTED);
 }

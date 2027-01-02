@@ -8,20 +8,20 @@ use http_body::{Body, Frame};
 use http_body_util::BodyExt;
 use hyper::header::{CACHE_CONTROL, CONTENT_TYPE, RETRY_AFTER};
 use hyper::{Response, StatusCode};
-use ocx_protocol::{BoundaryClose, SseDecoder, TerminalBoundary, TurnCoordinatorState};
+use ocx_protocol::{BoundaryClose, TerminalBoundary, TurnCoordinatorState};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::combo_cooldown::cool_relayed_target_after_failure;
 use crate::config::{ResolvedTarget, RoutePlan};
 use crate::management::RespBody;
+use crate::preflight::PreflightReady;
 use crate::relay_settle::{
-    Settlement, flush_tail_frames, is_responses_terminal_raw, observe_relayed_frame,
-    record_cancelled_relay, record_terminal_relay, send_chunk, settle_eof_close,
-    settle_synthetic_error,
+    RelayEvidence, Settlement, record_cancelled_relay, record_terminal_relay, relay_frames,
+    send_chunk, settle_eof_close, settle_synthetic_error,
 };
-use crate::sse_helpers::{BareErrorEvidence, frame_to_bytes};
-use crate::state::{ActiveTurnGuard, AttemptLog, HostState, UsageTotals};
+use crate::sse_helpers::HeldFrame;
+use crate::state::{ActiveTurnGuard, AttemptLog, HostState};
 use crate::turn_guard::{
     HEADER_REQUEST_ID, forward_safe_upstream_headers, sse_cache_control_header,
 };
@@ -65,28 +65,20 @@ pub struct LiveRelayContext {
     pub state: Arc<HostState>,
     pub turn_guard: ActiveTurnGuard,
     pub request_id: String,
+    pub request_start: Instant,
     pub requested_model: String,
     pub log_provider: String,
     pub log_model: String,
     /// Canonical combo id when this relay serves a combo's target.
     pub combo_id: Option<String>,
-    /// A relayed frame carried a retryable error before any committed output, and no
-    /// semantic output has followed it.
-    pub retryable_pre_output_error: bool,
     pub prior_attempts: Vec<AttemptLog>,
     pub target: ResolvedTarget,
     pub attempt_ordinal: usize,
     pub attempt_start: Instant,
     pub coord: TurnCoordinatorState,
     pub boundary: TerminalBoundary,
-    pub decoder: SseDecoder,
-    pub held_frames: Vec<Bytes>,
-    pub observed_usage: Option<UsageTotals>,
-    pub bare_error: Option<BareErrorEvidence>,
-    pub terminal_error_type: Option<String>,
-    pub terminal_error_code: Option<String>,
-    pub terminal_error_status: Option<u16>,
-    pub incomplete_reason: Option<String>,
+    pub held_frames: Vec<HeldFrame>,
+    pub evidence: RelayEvidence,
     pub preflight_eof_close: Option<BoundaryClose>,
     pub preflight_reset_detail: Option<String>,
     pub preflight_stall_timeout: bool,
@@ -100,27 +92,25 @@ pub fn start_sse_response(
     state: Arc<HostState>,
     turn_guard: ActiveTurnGuard,
     request_id: String,
+    request_start: Instant,
     plan: RoutePlan,
     prior_attempts: Vec<AttemptLog>,
     target: ResolvedTarget,
     attempt_ordinal: usize,
     attempt_start: Instant,
     coord: TurnCoordinatorState,
-    boundary: TerminalBoundary,
-    decoder: SseDecoder,
-    held_frames: Vec<Bytes>,
-    observed_usage: Option<UsageTotals>,
-    bare_error: Option<BareErrorEvidence>,
-    terminal_error_type: Option<String>,
-    terminal_error_code: Option<String>,
-    terminal_error_status: Option<u16>,
-    incomplete_reason: Option<String>,
-    preflight_eof_close: Option<BoundaryClose>,
-    preflight_reset_detail: Option<String>,
-    preflight_stall_timeout: bool,
-    upstream: UpstreamResponse,
+    ready: PreflightReady,
     cancel: CancellationToken,
 ) -> Response<RespBody> {
+    let PreflightReady {
+        upstream,
+        boundary,
+        held_frames,
+        evidence,
+        eof_close: preflight_eof_close,
+        reset_detail: preflight_reset_detail,
+        stall_timeout: preflight_stall_timeout,
+    } = ready;
     let (tx, rx) = mpsc::channel(32);
     let body = CancelOnDropBody::into_resp_body(rx, cancel.clone());
     let req_id_header = request_id.clone();
@@ -130,25 +120,19 @@ pub fn start_sse_response(
         state,
         turn_guard,
         request_id,
+        request_start,
         requested_model: plan.requested_model,
         log_provider: plan.log_provider,
         log_model: plan.log_model,
         combo_id: plan.combo_id,
-        retryable_pre_output_error: false,
         prior_attempts,
         target,
         attempt_ordinal,
         attempt_start,
         coord,
         boundary,
-        decoder,
         held_frames,
-        observed_usage,
-        bare_error,
-        terminal_error_type,
-        terminal_error_code,
-        terminal_error_status,
-        incomplete_reason,
+        evidence,
         preflight_eof_close,
         preflight_reset_detail,
         preflight_stall_timeout,
@@ -181,7 +165,10 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
     let mut read_error_detail: Option<String> = None;
 
     for chunk in std::mem::take(&mut ctx.held_frames) {
-        let is_term = is_responses_terminal_raw(&chunk);
+        let HeldFrame {
+            bytes: chunk,
+            terminal: is_term,
+        } = chunk;
         if send_chunk(&ctx.tx, &ctx.cancel, chunk).await {
             if is_term {
                 terminal_sent_to_client = true;
@@ -194,12 +181,6 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
             }
             break;
         }
-    }
-
-    // P1-HOST-1: If a Responses terminal was already seen during preflight,
-    // abort upstream immediately instead of waiting for upstream EOF.
-    if !cancelled && ctx.boundary.terminal_seen().is_some() {
-        ctx.upstream._conn_guard.abort_now();
     }
 
     if !cancelled
@@ -241,7 +222,7 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
                     if data.is_empty() {
                         continue;
                     }
-                    let framed = match ctx.boundary.feed(data) {
+                    let framed = match ctx.boundary.feed_observed(data) {
                         Ok(frames) => frames,
                         Err(err) => {
                             read_error = true;
@@ -249,46 +230,11 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
                             break;
                         }
                     };
-                    for sse_frame in framed {
-                        let raw = frame_to_bytes(&sse_frame);
-                        let is_term = !sse_frame.continuation && is_responses_terminal_raw(&raw);
-                        if !sse_frame.continuation {
-                            observe_relayed_frame(
-                                &mut ctx.decoder,
-                                &mut ctx.coord,
-                                &mut ctx.observed_usage,
-                                &mut ctx.bare_error,
-                                &mut ctx.terminal_error_type,
-                                &mut ctx.terminal_error_code,
-                                &mut ctx.terminal_error_status,
-                                &mut ctx.incomplete_reason,
-                                &mut ctx.retryable_pre_output_error,
-                                &raw,
-                            );
-                        }
-                        if send_chunk(&ctx.tx, &ctx.cancel, raw).await {
-                            if is_term {
-                                terminal_sent_to_client = true;
-                            }
-                        } else {
-                            // P1-H3: If client already received the terminal frame
-                            // (e.g. response.completed) and closed before [DONE],
-                            // preserve Complete settlement & usage instead of 499.
-                            if terminal_sent_to_client {
-                                ctx.upstream._conn_guard.abort_now();
-                            } else {
-                                cancelled = true;
-                            }
-                            break;
-                        }
-                    }
-                    if cancelled {
+                    if !relay_frames(&mut ctx, framed, &mut terminal_sent_to_client).await {
+                        cancelled = true;
                         break;
                     }
-                    // P1-HOST-1: As soon as a Responses terminal arrives, close
-                    // upstream immediately so a lingering socket never stalls completion.
-                    if terminal_sent_to_client || ctx.boundary.terminal_seen().is_some() {
-                        ctx.upstream._conn_guard.abort_now();
+                    if ctx.boundary.terminal_seen().is_some() {
                         break;
                     }
                     // Refresh idle deadline AFTER client send completes so slow-client
@@ -305,9 +251,12 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
         return;
     }
 
+    if !read_error && ctx.preflight_eof_close.is_none() {
+        ctx.upstream.finish_stream(&ctx.cancel).await;
+    }
     let settlement = if read_error {
-        let (tail_frames, close) = ctx.boundary.on_mid_stream_reset();
-        if !flush_tail_frames(&mut ctx, tail_frames, &mut terminal_sent_to_client).await {
+        let (tail_frames, close) = ctx.boundary.reset_observed();
+        if !relay_frames(&mut ctx, tail_frames, &mut terminal_sent_to_client).await {
             Settlement::Cancelled
         } else {
             settle_eof_close(
@@ -330,9 +279,9 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
         )
         .await
     } else {
-        match ctx.boundary.finish_eof() {
+        match ctx.boundary.finish_observed() {
             Ok((tail_frames, close)) => {
-                if !flush_tail_frames(&mut ctx, tail_frames, &mut terminal_sent_to_client).await {
+                if !relay_frames(&mut ctx, tail_frames, &mut terminal_sent_to_client).await {
                     Settlement::Cancelled
                 } else {
                     settle_eof_close(&mut ctx, close, None, false, terminal_sent_to_client).await
@@ -364,7 +313,7 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
                 &ctx.target,
                 ctx.upstream.headers.get(RETRY_AFTER),
                 terminal_status.as_deref(),
-                ctx.retryable_pre_output_error,
+                ctx.evidence.retryable_pre_output_error,
                 status,
             );
             record_terminal_relay(

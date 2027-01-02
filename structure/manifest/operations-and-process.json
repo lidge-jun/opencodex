@@ -54,6 +54,15 @@
     ]
   },
   {
+    "path": "ops/file-editor-worker.md",
+    "tier": 6,
+    "title": "On-Demand TS File-Editor Worker",
+    "scope": "Versioned NDJSON stdio worker delegating client and Codex file edits with CAS conflict protection, uncertain-write reporting, and stdout/lease isolation.",
+    "documents": [
+      "src/workers/"
+    ]
+  },
+  {
     "path": "ops/desktop-supervision.md",
     "tier": 6,
     "title": "Desktop Supervision",

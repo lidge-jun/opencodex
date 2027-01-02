@@ -216,6 +216,7 @@ Background service, docs, release, and design discipline.
 | [`desktop-terminal-command.md`](desktop-terminal-command.md) | Desktop-owned ocx command on PATH: record and journal, POSIX shim and shell blocks, Windows user Path, private-path ACL policy, and the local Terminal command page. |
 | [`desktop-start-at-login.md`](desktop-start-at-login.md) | macOS tray Start at Login judgment shared with Startup safety, its parity fixture, click rules, and the guarded launch-origin migration. |
 | [`ops/service-and-sidecars.md`](ops/service-and-sidecars.md) | Service install/repair, platform launchers, tray, and sidecar processes. |
+| [`ops/file-editor-worker.md`](ops/file-editor-worker.md) | Versioned NDJSON stdio worker delegating client and Codex file edits with CAS conflict protection, uncertain-write reporting, and stdout/lease isolation. |
 | [`ops/desktop-supervision.md`](ops/desktop-supervision.md) | Durable Desktop ownership read, takeover-consent handling, live-supervision evidence, the Windows probe's trusted system-directory acquisition, and the supervision latch blocking contract consumed by service and update guards. |
 | [`ops/desktop-update-channels.md`](ops/desktop-update-channels.md) | Stable and opt-in preview desktop updates: release lookup, checks before an offer, channel changes in the app and the release feed check. |
 | [`ops/service-logging.md`](ops/service-logging.md) | Service-only console timestamps and bounded copy-truncate log retention. Producer bounds for combo positions, target providers and effort diagnostics. |
@@ -361,6 +362,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/usage/` | [`runtime.md`](runtime.md)<br>[`data-planes/error-detail.md`](data-planes/error-detail.md)<br>[`remote-link.md`](remote-link.md)<br>[`providers/jev-decision.md`](providers/jev-decision.md)<br>[`gui-and-management-api.md`](gui-and-management-api.md)<br>[`dashboard-and-usage.md`](dashboard-and-usage.md)<br>[`usage-ledger-storage.md`](usage-ledger-storage.md)<br>[`request-history-index.md`](request-history-index.md)<br>[`usage-client-attribution.md`](usage-client-attribution.md)<br>[`pricing.md`](pricing.md)<br>[`companion.md`](companion.md) |
 | `src/vision/` | [`runtime.md`](runtime.md)<br>[`gui-and-management-api.md`](gui-and-management-api.md) |
 | `src/web-search/` | [`runtime.md`](runtime.md)<br>[`transports/timeouts.md`](transports/timeouts.md)<br>[`providers/anthropic-progress.md`](providers/anthropic-progress.md)<br>[`providers-and-adapters.md`](providers-and-adapters.md)<br>[`providers/anthropic-cache-lifecycle.md`](providers/anthropic-cache-lifecycle.md) |
+| `src/workers/` | [`ops/file-editor-worker.md`](ops/file-editor-worker.md) |
 | `tests/` | [`ops/test-sandbox-cleanup.md`](ops/test-sandbox-cleanup.md) |
 | `tests/fixtures/homes/` | [`ops/release-home-fixtures.md`](ops/release-home-fixtures.md) |
 

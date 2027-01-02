@@ -1,5 +1,5 @@
-use bytes::{Bytes, BytesMut};
-use ocx_protocol::{SseFrame, TerminalKind};
+use bytes::Bytes;
+use ocx_protocol::{EventError, ObservedFrame, TerminalKind};
 use serde_json::{Value, json};
 
 use crate::state::UsageTotals;
@@ -41,11 +41,21 @@ pub fn is_retryable_error_code(code: &str) -> bool {
     RETRYABLE_ERROR_CODES.iter().any(|c| *c == lower)
 }
 
-pub fn frame_to_bytes(frame: &SseFrame) -> Bytes {
-    let mut buf = BytesMut::with_capacity(frame.block.len() + frame.delimiter.len());
-    buf.extend_from_slice(&frame.block);
-    buf.extend_from_slice(frame.delimiter);
-    buf.freeze()
+#[derive(Debug)]
+pub struct HeldFrame {
+    pub bytes: Bytes,
+    pub terminal: bool,
+}
+
+impl From<ObservedFrame> for HeldFrame {
+    fn from(frame: ObservedFrame) -> Self {
+        let mut block = frame.frame.block;
+        block.extend_from_slice(frame.frame.delimiter);
+        Self {
+            bytes: Bytes::from(block),
+            terminal: frame.terminal.is_some(),
+        }
+    }
 }
 
 pub fn extract_usage_from_json(value: &Value) -> Option<UsageTotals> {
@@ -85,70 +95,6 @@ pub fn extract_error_code_from_json(value: &Value) -> Option<String> {
             && !code.trim().is_empty()
         {
             return Some(code.trim().to_owned());
-        }
-    }
-    None
-}
-
-pub fn extract_error_status_from_json(value: &Value) -> Option<u16> {
-    let candidates = [
-        value.get("status"),
-        value.get("error").and_then(|e| e.get("status")),
-        value
-            .get("response")
-            .and_then(|r| r.get("error"))
-            .and_then(|e| e.get("status")),
-    ];
-    for candidate in candidates {
-        if let Some(num) = candidate.and_then(Value::as_u64)
-            && (400..=599).contains(&num)
-        {
-            return Some(num as u16);
-        }
-    }
-    None
-}
-
-pub fn extract_error_type_from_json(value: &Value) -> Option<String> {
-    let candidates = [
-        value
-            .get("response")
-            .and_then(|r| r.get("error"))
-            .and_then(|e| e.get("type")),
-        value
-            .get("response")
-            .and_then(|r| r.get("last_error"))
-            .and_then(|e| e.get("type")),
-        value.get("error").and_then(|e| e.get("type")),
-        value.get("type"),
-    ];
-    for candidate in candidates {
-        if let Some(ty) = candidate.and_then(Value::as_str) {
-            let trimmed = ty.trim();
-            // P1-HOST-3: Filter flat SSE envelope `type: "error"` (combo-stream-preflight.ts:381).
-            if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("error") {
-                return Some(trimmed.to_owned());
-            }
-        }
-    }
-    None
-}
-
-pub fn extract_incomplete_reason_from_json(value: &Value) -> Option<String> {
-    let candidates = [
-        value
-            .get("response")
-            .and_then(|r| r.get("incomplete_details"))
-            .and_then(|d| d.get("reason")),
-        value
-            .get("incomplete_details")
-            .and_then(|d| d.get("reason")),
-    ];
-    for candidate in candidates {
-        if let Some(reason) = candidate.and_then(Value::as_str)
-            && !reason.trim().is_empty()
-        {
-            return Some(reason.trim().to_owned());
         }
     }
     None
@@ -244,78 +190,32 @@ fn classify_terminal_error_status(error_type: Option<&str>, error_code: Option<&
     502
 }
 
-/// CR-R2#4: Treat an SSE frame as a bare `error` event ONLY when the JSON payload
-/// either declares `type: "error"` or omits `type` while carrying `event: error`.
-/// Never let an `event: error` name override a conflicting typed Responses event
-/// (e.g. `type: "response.completed"`).
-pub fn is_bare_error_event(event_name: Option<&str>, ev_type: Option<&str>) -> bool {
-    ev_type == Some("error") || (ev_type.is_none() && event_name == Some("error"))
-}
-
-pub fn extract_bare_error_evidence(
-    event_name: Option<&str>,
-    data: &str,
-) -> Option<BareErrorEvidence> {
-    let parsed: Value = serde_json::from_str(data).ok()?;
-    let ev_type = parsed.get("type").and_then(Value::as_str);
-    if !is_bare_error_event(event_name, ev_type) {
+pub fn extract_bare_error_evidence(error: &EventError) -> Option<BareErrorEvidence> {
+    if !error.bare {
         return None;
     }
-    let err_obj = parsed
-        .get("error")
-        .filter(|v| v.is_object())
-        .unwrap_or(&parsed);
-    let code = extract_error_code_from_json(&parsed).unwrap_or_else(|| "upstream_error".to_owned());
-    let error_type = err_obj
-        .get("type")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("error"))
-        .unwrap_or("server_error")
-        .to_owned();
-    let message = err_obj
-        .get("message")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Upstream stream error")
-        .to_owned();
-    let status = extract_error_status_from_json(&parsed)
-        .unwrap_or_else(|| classify_terminal_error_status(Some(&error_type), Some(&code)));
+    let code = error.code.as_deref().unwrap_or("upstream_error");
+    let error_type = error.error_type.as_deref().unwrap_or("server_error");
     Some(BareErrorEvidence {
-        status,
-        error_type,
-        code,
-        message,
+        status: error
+            .status
+            .unwrap_or_else(|| classify_terminal_error_status(Some(error_type), Some(code))),
+        error_type: error_type.to_owned(),
+        code: code.to_owned(),
+        message: error
+            .message
+            .as_deref()
+            .unwrap_or("Upstream stream error")
+            .to_owned(),
     })
 }
 
-pub fn classify_pre_output_sse_error(
-    event_name: Option<&str>,
-    data: &str,
-) -> Option<PreOutputSseError> {
-    let parsed: Value = serde_json::from_str(data).ok()?;
-    let ev_type = parsed.get("type").and_then(Value::as_str);
-    let is_error_event = is_bare_error_event(event_name, ev_type);
-    let is_failed_event = ev_type == Some("response.failed");
-    if !is_error_event && !is_failed_event {
+pub fn classify_pre_output_sse_error(error: &EventError) -> Option<PreOutputSseError> {
+    if error.has_output {
         return None;
     }
-
-    let root_has_output = parsed
-        .get("output")
-        .and_then(Value::as_array)
-        .is_some_and(|arr| !arr.is_empty());
-    let nested_has_output = parsed
-        .get("response")
-        .and_then(|r| r.get("output"))
-        .and_then(Value::as_array)
-        .is_some_and(|arr| !arr.is_empty());
-    if root_has_output || nested_has_output {
-        return None;
-    }
-
-    let code = extract_error_code_from_json(&parsed);
-    let explicit_status = extract_error_status_from_json(&parsed);
+    let code = error.code.clone();
+    let explicit_status = error.status;
     let retryable = explicit_status.is_some_and(is_retryable_http_status)
         || code.as_deref().is_some_and(is_retryable_error_code);
     let status = explicit_status.unwrap_or_else(|| {
@@ -336,14 +236,9 @@ pub fn classify_pre_output_sse_error(
         }
     });
 
-    let detail = parsed
-        .pointer("/response/error/message")
-        .or_else(|| parsed.pointer("/error/message"))
-        .or_else(|| parsed.get("message"))
-        .and_then(Value::as_str)
-        .and_then(sanitize_reset_detail);
+    let detail = error.detail.as_deref().and_then(sanitize_reset_detail);
     Some(PreOutputSseError {
-        is_bare: is_error_event,
+        is_bare: error.bare,
         detail,
         status,
         code,
@@ -392,7 +287,7 @@ fn sanitize_reset_detail(raw: &str) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    let redacted = redact_secret_tokens(trimmed);
+    let redacted = crate::secret::redact_text(&redact_secret_tokens(trimmed));
     let mut out = String::new();
     for ch in redacted.chars().take(256) {
         out.push(ch);
@@ -495,18 +390,27 @@ mod tests {
     #[test]
     fn classifies_pre_output_overload_and_extracts_usage() {
         let overload = r#"{"type":"error","status":503,"error":{"type":"server_error","code":"server_is_overloaded","message":"busy"}}"#;
-        let pre = classify_pre_output_sse_error(Some("error"), overload).unwrap();
+        let error = |payload| {
+            ocx_protocol::TerminalBoundary::new()
+                .feed_observed(format!("data: {payload}\n\n").as_bytes())
+                .unwrap()
+                .remove(0)
+                .event
+                .unwrap()
+                .error
+                .unwrap()
+        };
+        let pre = classify_pre_output_sse_error(&error(overload)).unwrap();
         assert!(pre.retryable);
         assert_eq!(pre.status, 503);
         assert_eq!(pre.code.as_deref(), Some("server_is_overloaded"));
 
         let non_retryable = r#"{"type":"response.failed","response":{"status":"failed","output":[],"error":{"code":"invalid_request_error","message":"bad"}}}"#;
-        let pre_bad =
-            classify_pre_output_sse_error(Some("response.failed"), non_retryable).unwrap();
+        let pre_bad = classify_pre_output_sse_error(&error(non_retryable)).unwrap();
         assert!(!pre_bad.retryable);
         assert_eq!(pre_bad.status, 400);
 
-        let bare = extract_bare_error_evidence(Some("error"), overload).unwrap();
+        let bare = extract_bare_error_evidence(&error(overload)).unwrap();
         assert_eq!(bare.status, 503);
         assert_eq!(bare.code, "server_is_overloaded");
 

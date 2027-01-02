@@ -450,7 +450,13 @@ async fn retryable_503_with_truncated_body_still_fails_over_to_p2() {
 #[test]
 fn p1_host_3_and_4_flat_error_type_and_terminal_status_classification() {
     let flat = r#"{"type":"error","code":"server_is_overloaded","message":"busy"}"#;
-    let bare = extract_bare_error_evidence(Some("error"), flat).unwrap();
+    let event = ocx_protocol::TerminalBoundary::new()
+        .feed_observed(format!("event: error\ndata: {flat}\n\n").as_bytes())
+        .unwrap()
+        .remove(0)
+        .event
+        .unwrap();
+    let bare = extract_bare_error_evidence(&event.error.unwrap()).unwrap();
     assert_eq!(bare.error_type, "server_error");
     assert_eq!(bare.status, 503);
 
@@ -519,13 +525,19 @@ fn p1_host_3_and_4_flat_error_type_and_terminal_status_classification() {
         429
     );
 
-    // Also test non-retryable response.failed HTTP 400 logging end-to-end via JSON shape.
-    let parsed: Value = serde_json::from_str(
-        r#"{"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}"#,
-    )
-    .unwrap();
+    let raw = b"data: {\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}\n\n";
+    let incomplete = ocx_protocol::TerminalBoundary::new()
+        .feed_observed(raw)
+        .unwrap()
+        .remove(0);
     assert_eq!(
-        ocx_host::sse_helpers::extract_incomplete_reason_from_json(&parsed).as_deref(),
+        incomplete
+            .event
+            .unwrap()
+            .error
+            .unwrap()
+            .incomplete_reason
+            .as_deref(),
         Some("max_output_tokens")
     );
 }
@@ -623,7 +635,7 @@ async fn retries_preserve_original_bytes_and_rewrite_only_the_model() {
     let p1 = start_raw_upstream(move |mut sock, req| {
         tx.send(req.body).unwrap();
         async move {
-            sock.write_all(b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n")
+            sock.write_all(b"HTTP/1.1 503 Busy\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
                 .await
                 .unwrap();
         }

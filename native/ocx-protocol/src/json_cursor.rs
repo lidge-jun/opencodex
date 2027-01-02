@@ -20,18 +20,29 @@ fn parse_hex4_at(bytes: &[u8], pos: &mut usize) -> Option<u16> {
     Some(val)
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) struct JsonCursor<'a> {
     src: &'a str,
     bytes: &'a [u8],
     pos: usize,
+    pub(crate) nodes: usize,
+    pub(crate) max_depth: usize,
 }
 
 impl<'a> JsonCursor<'a> {
     pub(crate) fn new(input: &'a str) -> Self {
+        #[cfg(test)]
+        PARSES.with(|n| n.set(n.get() + 1));
         Self {
             src: input,
             bytes: input.as_bytes(),
             pos: 0,
+            nodes: 0,
+            max_depth: 0,
         }
     }
 
@@ -51,15 +62,25 @@ impl<'a> JsonCursor<'a> {
         self.pos
     }
 
+    pub(crate) fn count_value(&mut self, depth: usize) {
+        self.nodes += 1;
+        self.max_depth = self.max_depth.max(depth);
+    }
+
+    pub(crate) fn since(&self, start: usize) -> &'a str {
+        &self.src[start..self.pos]
+    }
+
     /// Iteratively skip any single RFC 8259 JSON value with no recursion and no
     /// depth/node cap. Returns `None` on malformed JSON.
-    pub(crate) fn skip_value(&mut self) -> Option<()> {
+    pub(crate) fn skip_value(&mut self, depth: usize) -> Option<()> {
         enum Container {
             Object,
             Array,
         }
         let mut stack: Vec<Container> = Vec::new();
         loop {
+            self.count_value(depth + stack.len());
             self.skip_ws();
             match self.peek()? {
                 b'{' => {
@@ -241,12 +262,6 @@ impl<'a> JsonCursor<'a> {
             }
         }
         None
-    }
-
-    pub(crate) fn parse_number(&mut self) -> Option<f64> {
-        let start = self.pos;
-        self.skip_number()?;
-        self.src[start..self.pos].parse().ok()
     }
 
     pub(crate) fn skip_number(&mut self) -> Option<()> {

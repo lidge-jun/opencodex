@@ -13,18 +13,19 @@ use crate::config::RoutePlan;
 use crate::management::RespBody;
 use crate::preflight::{PreflightOutcome, PreflightReady, preflight_sse_stream};
 use crate::relay::start_sse_response;
+use crate::secret::SecretString;
 use crate::state::HostState;
 use crate::turn_guard::{
     InFlightAttempt, PreResponseGuard, build_coordinator, build_passthrough_response,
     combo_target_send_allowance, error_with_request_id, failed_preflight_attempt,
     max_attempts_for_target, record_non_stream_final, target_body,
 };
-use crate::upstream_http::post_responses;
 
 mod response;
 use response::{Attempt, Failure, Outcome, cancelled};
 
 pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Response<RespBody> {
+    let request_start = Instant::now();
     let request_id = state.next_request_id();
 
     let payload_val: Value = match serde_json::from_slice::<Value>(&raw_body) {
@@ -70,7 +71,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
                 .combo_cooldowns()
                 .filter_plan(&combo_id, &mut plan, Instant::now())
     {
-        return refuse_cooling_combo(&state, &plan, &refusal, &request_id);
+        return refuse_cooling_combo(&state, &plan, &refusal, &request_id, request_start);
     }
 
     // Admission and the drain check must be atomic.
@@ -88,6 +89,7 @@ pub async fn handle_post_responses(state: Arc<HostState>, raw_body: Bytes) -> Re
         turn_guard,
         cancel.clone(),
         request_id.clone(),
+        request_start,
         plan.requested_model.clone(),
         plan.log_provider.clone(),
         plan.log_model.clone(),
@@ -114,10 +116,6 @@ async fn dispatch(
     mut guard: PreResponseGuard,
     cancel: CancellationToken,
 ) -> Response<RespBody> {
-    let expect_stream = payload_val
-        .get("stream")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
     let mut coord = build_coordinator(&plan);
     let mut ordinal = 0usize;
     let mut last_error_response: Option<Failure> = None;
@@ -186,15 +184,20 @@ async fn dispatch(
                 .provider
                 .allow_private_network
                 .or(state.config.allow_private_network);
-            let result = post_responses(
-                &target.provider.base_url,
-                target.provider.api_key.as_deref(),
-                allow_private,
-                upstream_body.clone(),
-                expect_stream,
-                &cancel,
-            )
-            .await;
+            let result = state
+                .upstream
+                .post_responses(
+                    &target.provider.base_url,
+                    target
+                        .provider
+                        .api_key
+                        .as_ref()
+                        .map(SecretString::expose_secret),
+                    allow_private,
+                    upstream_body.clone(),
+                    &cancel,
+                )
+                .await;
             if let Ok(upstream) = &result {
                 coord.observe_response_headers(upstream.should_retry_header());
             }
@@ -282,30 +285,20 @@ async fn dispatch(
                 PreflightReady::direct(upstream)
             };
             let target_owned = target.clone();
+            let request_start = guard.request_start();
             let (turn_guard, prior_attempts) = guard.disarm();
             return start_sse_response(
                 state,
                 turn_guard,
                 request_id,
+                request_start,
                 plan,
                 prior_attempts,
                 target_owned,
                 ordinal,
                 attempt_start,
                 coord,
-                ready.boundary,
-                ready.decoder,
-                ready.held_frames,
-                ready.observed_usage,
-                ready.bare_error,
-                ready.terminal_error_type,
-                ready.terminal_error_code,
-                ready.terminal_error_status,
-                ready.incomplete_reason,
-                ready.eof_close,
-                ready.reset_detail,
-                ready.stall_timeout,
-                ready.upstream,
+                ready,
                 cancel,
             );
         }
@@ -344,10 +337,12 @@ fn finish_failed_turn(
         code: Some("all_targets_failed".to_owned()),
         terminal_source: None,
     });
+    let request_start = guard.request_start();
     let (_turn_guard, attempts) = guard.disarm();
     record_non_stream_final(
         state,
         request_id,
+        request_start,
         plan,
         status.as_u16(),
         terminal_source.map(|_| "failed".to_owned()),

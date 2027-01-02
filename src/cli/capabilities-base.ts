@@ -196,14 +196,19 @@ export const CAPABILITIES: readonly Capability[] = [
       "--reset clears every override (including the API-only responsesCustomTools) with null and cannot be combined with other settings. A saved-but-catalog-refresh-failed receipt must not be mistaken for an unsaved change."],
     usage: "ocx models set <provider/model> [--context-window <tokens|0|->] [--modalities <text,image,audio|->] [--reasoning-efforts <levels|->] [--default-reasoning-effort <level|->] [--reset] [--json]" }),
 
-  // No management route: `collectStatus` identity-probes `/healthz` through
-  // `findLiveProxy` and reads local config. Declaring `GET /api/status` here was wrong
-  // -- that route does not exist, and the registry cross-check caught it.
   capability("status", "Proxy status, engine selection and blockers, injection state, and version skew between this CLI and the running proxy.", {
-    mutates: false, json: "envelope", flags: [jsonFlag("Emit the status envelope as JSON.")],
-    details: ["Reads /healthz plus local config; drives no management API route.",
+    mutates: false, json: "envelope", routes: [get("/api/system/runtime")],
+    flags: [
+      toggle("--runtime", "Read the passive runtime summary (engine, WASM core, helpers, storage, update and rollback) from the running proxy or offline local state."),
+      jsonFlag("Emit the status envelope or runtime summary as JSON."),
+    ],
+    usage: "ocx status [--runtime] [--json]",
+    details: [
+      "Reads /healthz plus local config; with --runtime, fetches GET /api/system/runtime over a bound local read and falls back to offline local metadata when no proxy answers.",
       "--json reports the local engineSelection (requested, engine, blockers) separately from the running proxy.engine.",
-      "--json includes install: {method: bun|npm|pnpm|mise|source|standalone|unknown, evidence: {basis, mise?, error?}} from the updater's install detector."] }),
+      "--json includes install: {method: bun|npm|pnpm|mise|source|standalone|unknown, evidence: {basis, mise?, error?}} from the updater's install detector.",
+    ],
+  }),
 
   capability("resolve", "One JSON document naming the config home, the effective port, and the identity-checked proxy liveness verdict.", {
     mutates: false, json: "envelope", routes: [get("/api/system/capabilities")], flags: [jsonFlag("Emit the resolve document as JSON (the shell contract).")],
@@ -332,14 +337,15 @@ export const CAPABILITIES: readonly Capability[] = [
     details: ["`policy set` never enables implicitly: omitting `--enabled` keeps the stored value.", "`policy run` forces a run regardless of schedule, so it needs `--yes`.",
       "Mixed family: show/default reads; set persists submitted fields; run requires --yes and starts immediate cleanup. At least one setting is required by set."],
     usage: "ocx storage policy [show] [--json] | ocx storage policy set [--enabled <true|false>] [--percent <1-100>] [--mode <quarantine|permanent>] [--schedule <startup|daily|weekly|manual>] [--json] | ocx storage policy run --yes [--json]" }),
-  capability("storage ledger", "Show, print or restore the compressed request history.", {
+  capability("storage ledger", "Show, analyze, print or restore the compressed request history.", {
     mutates: true, json: "payload",
     flags: [toggle("--yes", "Required for restore, which rewrites usage.jsonl."),
-      toggle("--ignore-running", "Restore although another OpenCodex command may be writing to the history."), jsonFlag("Emit the status or restore result as JSON.")],
-    details: ["Works on the files in the OpenCodex home; no management HTTP. Status and print also work while the proxy runs.",
+      toggle("--ignore-running", "Restore although another OpenCodex command may be writing to the history."), jsonFlag("Emit the status, field breakdown, or restore result as JSON.")],
+    details: ["Works on the files in the OpenCodex home; no management HTTP. Status, fields, and print also work while the proxy runs.",
+      "Fields streams the history and reports per-field byte and line counts using only static schema field names, never emitting field values or dynamic keys.",
       "Restore puts all rows back into one plain usage.jsonl. It refuses while the proxy or an `ocx batch` runs, and without --yes it only says what it would do. Run it before going back to a version that cannot read compressed history.",
       "Print writes the whole history to standard output, one JSON row per line, whether or not it is compressed."],
-    usage: "ocx storage ledger [status] [--json] | ocx storage ledger print | ocx storage ledger restore [--yes] [--ignore-running] [--json]" }),
+    usage: "ocx storage ledger [status] [--json] | ocx storage ledger fields [--json] | ocx storage ledger print | ocx storage ledger restore [--yes] [--ignore-running] [--json]" }),
 
   capability("inspect config", "The effective merged configuration the proxy is running.", {
     mutates: false, json: "payload", routes: [get("/api/config")], flags: [jsonFlag("Emit the config as JSON.")] }),
