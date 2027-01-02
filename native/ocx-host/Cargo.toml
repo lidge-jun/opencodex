@@ -9,6 +9,22 @@ publish = false
 [package.metadata.ocx]
 layer = 4
 
+[features]
+default = ["live-server"]
+live-server = [
+  "dep:getrandom",
+  "dep:http-body",
+  "dep:http-body-util",
+  "dep:hyper",
+  "dep:hyper-util",
+  "dep:idna",
+  "dep:tokio",
+  "dep:tokio-util",
+  "dep:tokio-rustls",
+  "dep:webpki-roots",
+]
+engine-replay = []
+
 [lib]
 name = "ocx_host"
 path = "src/lib.rs"
@@ -16,25 +32,107 @@ path = "src/lib.rs"
 [[bin]]
 name = "ocx-host"
 path = "src/main.rs"
+required-features = ["live-server"]
+
+[[bin]]
+name = "engine_replay"
+path = "src/bin/engine_replay.rs"
+required-features = ["engine-replay"]
+
+[[test]]
+name = "audit2_regressions"
+required-features = ["live-server"]
+
+[[test]]
+name = "coderabbit_r2_regressions"
+required-features = ["live-server"]
+
+[[test]]
+name = "coderabbit_r3_regressions"
+required-features = ["live-server"]
+
+[[test]]
+name = "coderabbit_regressions"
+required-features = ["live-server"]
+
+[[test]]
+name = "combo_and_cancel"
+required-features = ["live-server"]
+
+[[test]]
+name = "p13_05_redaction_and_errors"
+required-features = ["live-server"]
+
+[[test]]
+name = "p13_07_usage_parity"
+required-features = ["live-server"]
+
+[[test]]
+name = "p13_13_14_router_health"
+required-features = ["live-server"]
+
+[[test]]
+name = "p13_15_16_auth_session_caps"
+required-features = ["live-server"]
+
+[[test]]
+name = "provenance_and_config"
+required-features = ["live-server"]
+
+[[test]]
+name = "resets_and_management"
+required-features = ["live-server"]
+
+[[test]]
+name = "security_and_parity"
+required-features = ["live-server"]
+
+[[test]]
+name = "streaming_and_tools"
+required-features = ["live-server"]
+
+[[test]]
+name = "w2b_coderabbit_r1"
+required-features = ["live-server"]
+
+[[test]]
+name = "w2b_coderabbit_r2"
+required-features = ["live-server"]
+
+[[test]]
+name = "w2b_combo_cooldown"
+required-features = ["live-server"]
+
+[[test]]
+name = "w2b_dashboard_health"
+required-features = ["live-server"]
+
+[[test]]
+name = "w2d_coderabbit_9881"
+required-features = ["live-server"]
+
+[[test]]
+name = "w2d_coderabbit_r3"
+required-features = ["live-server"]
 
 [dependencies]
 bytes = "1"
-getrandom = "0.3"
-http-body = "1"
-http-body-util = "0.1"
-hyper = { version = "1", features = ["client", "http1", "server"] }
-hyper-util = { version = "0.1", features = ["http1", "tokio"] }
+getrandom = { version = "0.3", optional = true }
+http-body = { version = "1", optional = true }
+http-body-util = { version = "0.1", optional = true }
+hyper = { version = "1", features = ["client", "http1", "server"], optional = true }
+hyper-util = { version = "0.1", features = ["http1", "tokio"], optional = true }
 # WHATWG URL host processing (UTS #46 + Punycode), as `new URL` applies to
 # dashboardTrustedProxy origins. Same version the desktop and ocx-acp lockfiles use.
-idna = "1.1.0"
+idna = { version = "1.1.0", optional = true }
 ocx-protocol = { path = "../ocx-protocol" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
-tokio-util = "0.7"
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
-webpki-roots = "1"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"], optional = true }
+tokio-util = { version = "0.7", optional = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
+webpki-roots = { version = "1", optional = true }
 
 [dev-dependencies]
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
