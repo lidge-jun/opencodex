@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "contractSource": "contracts/management-routes.json",
-  "summary": {"totalRoutes":422,"totalNonRegistryPaths":38,"readOnlyGetMutatingHomeCount":32,"externalCatalogTouchCount":183,"passiveSafeGetCount":149},
+  "summary": {"totalRoutes":420,"totalNonRegistryPaths":38,"readOnlyGetMutatingHomeCount":32,"externalCatalogTouchCount":183,"passiveSafeGetCount":148},
   "routes": [
     {"method":"GET","path":"/api/stop","module":"server/management-api","declaredMutates":false,"mutatesHomeOnRead":false,"touchesExternalCatalog":false,"outboundBehavior":"none"},
     {"method":"POST","path":"/api/stop","module":"server/management-api","declaredMutates":true,"mutatesHomeOnRead":false,"touchesExternalCatalog":false,"outboundBehavior":"none"},
@@ -134,8 +134,6 @@
     {"method":"GET","path":"/api/combo-suggestions","module":"server/management/combo-suggestion-routes","declaredMutates":false,"mutatesHomeOnRead":false,"touchesExternalCatalog":false,"outboundBehavior":"none"},
     {"method":"PUT","path":"/api/combo-suggestions","module":"server/management/combo-suggestion-routes","declaredMutates":true,"mutatesHomeOnRead":false,"touchesExternalCatalog":false,"outboundBehavior":"none"},
     {"method":"POST","path":"/api/combo-suggestions/save","module":"server/management/combo-suggestion-routes","declaredMutates":true,"mutatesHomeOnRead":false,"touchesExternalCatalog":false,"outboundBehavior":"none"},
-    {"method":"GET","path":"/api/combo-reply-labels","module":"server/management/reply-label-routes","declaredMutates":false,"mutatesHomeOnRead":false,"touchesExternalCatalog":false,"outboundBehavior":"none"},
-    {"method":"PUT","path":"/api/combo-reply-labels","module":"server/management/reply-label-routes","declaredMutates":true,"mutatesHomeOnRead":false,"touchesExternalCatalog":false,"outboundBehavior":"none"},
     {"method":"GET","path":"/api/combos/decision-discovery","module":"server/management/decision-routes","declaredMutates":false,"mutatesHomeOnRead":true,"homeMutationEffect":"invokes listManagementModelRows which can persist model-discovery config and discovered-native-models.json unless passive","passiveReadGuarded":true,"touchesExternalCatalog":false,"outboundBehavior":"conditional-http"},
     {"method":"POST","path":"/api/combos/decision-test","module":"server/management/decision-routes","declaredMutates":true,"mutatesHomeOnRead":false,"touchesExternalCatalog":false,"outboundBehavior":"conditional-http"},
     {"method":"GET","path":"/api/config","module":"server/management/config-read-routes","declaredMutates":false,"mutatesHomeOnRead":false,"touchesExternalCatalog":false,"outboundBehavior":"none"},
