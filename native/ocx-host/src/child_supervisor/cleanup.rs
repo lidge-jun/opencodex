@@ -194,20 +194,24 @@ pub fn signal_owned_process_group(
 
 #[cfg(target_os = "linux")]
 pub(crate) fn probe_pid_eperm_or_alive_unix(pid: u32) -> bool {
-    if !super::identity::is_valid_pid(pid) || pid == std::process::id() {
+    if !super::identity::is_valid_pid(pid) {
         return false;
     }
+    if pid == std::process::id() {
+        return true;
+    }
     let Ok(bin) = resolve_unix_kill_binary() else {
-        return false;
+        return true;
     };
     let Ok(out) = build_signal_command(bin)
+        .env("LC_ALL", "C")
         .args(["-s", "0", "--", &pid.to_string()])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .output()
     else {
-        return false;
+        return true;
     };
     if out.status.success() {
         return true;
@@ -216,7 +220,7 @@ pub(crate) fn probe_pid_eperm_or_alive_unix(pid: u32) -> bool {
     stderr.contains("not permitted") || stderr.contains("eperm")
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn process_group_is_alive(leader_pid: u32) -> bool {
     if !is_valid_child_pid(leader_pid) || leader_pid == std::process::id() {
         return false;
@@ -426,11 +430,15 @@ pub fn terminate_live_child(
     grace_budget: Duration,
     kill_reap_budget: Duration,
 ) -> ShutdownOutcome {
-    if let Ok(Some(_)) = child.try_wait() {
-        return ShutdownOutcome::AlreadyExited;
+    let pid = child.id();
+    #[cfg(target_os = "linux")]
+    if in_own_process_group && super::identity::is_process_defunct_linux(pid) {
+        kill_pinned_group_before_reap(pid);
+    }
+    if let Ok(Some(status)) = child.try_wait() {
+        return ShutdownOutcome::GracefulExit(status);
     }
 
-    let pid = child.id();
     let poll_step = Duration::from_millis(10);
 
     if !grace_budget.is_zero() {
@@ -485,7 +493,7 @@ pub fn terminate_live_child(
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub(crate) fn kill_pinned_group_before_reap(leader_pid: u32) {
     if process_group_is_alive(leader_pid) {
         let _ = signal_owned_process_group(leader_pid, SignalKind::Kill);

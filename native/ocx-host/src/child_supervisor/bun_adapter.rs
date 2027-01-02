@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::io::{self, BufRead};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -282,4 +283,53 @@ impl BunAdapterWorker {
             None => ShutdownOutcome::AlreadyExited,
         }
     }
+}
+
+pub fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> Result<Option<String>, SupervisorError> {
+    let mut line = Vec::new();
+    loop {
+        let available = match reader.fill_buf() {
+            Ok(buf) => buf,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(SupervisorError::Io(format!("read child stdout: {err}"))),
+        };
+        if available.is_empty() {
+            if line.is_empty() {
+                return Ok(None);
+            }
+            break;
+        }
+        if let Some(nl_pos) = available.iter().position(|&b| b == b'\n') {
+            if line.len() + nl_pos > max_bytes {
+                reader.consume(nl_pos + 1);
+                return Err(SupervisorError::FrameTooLarge { limit: max_bytes });
+            }
+            line.extend_from_slice(&available[..nl_pos]);
+            reader.consume(nl_pos + 1);
+            break;
+        }
+        if line.len() + available.len() > max_bytes {
+            let consumed = available.len();
+            reader.consume(consumed);
+            return Err(SupervisorError::FrameTooLarge { limit: max_bytes });
+        }
+        line.extend_from_slice(available);
+        let consumed = available.len();
+        reader.consume(consumed);
+    }
+    if line.last() == Some(&b'\r') {
+        line.pop();
+    }
+    if line.contains(&0) {
+        return Err(SupervisorError::InvalidFrame(
+            "child stdout frame contained NUL byte".to_owned(),
+        ));
+    }
+    let text = String::from_utf8(line).map_err(|_| {
+        SupervisorError::InvalidFrame("child stdout frame is not valid UTF-8".into())
+    })?;
+    Ok(Some(text))
 }

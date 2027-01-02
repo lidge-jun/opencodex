@@ -35,7 +35,7 @@ pub use spawn::{
     DEFAULT_MAX_STDERR_BYTES, ManagedChildProfile, SpawnSpec, SupervisedChild,
 };
 
-use spawn::{LiveChildEntry, spawn_and_register};
+use spawn::{ExitPoll, LiveChildEntry, spawn_and_register};
 
 pub const DEFAULT_MAX_CONCURRENT_CHILDREN: usize = 16;
 pub const DEFAULT_SPAWN_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -279,11 +279,20 @@ impl ChildSupervisor {
         let mut remaining_entries: Vec<Arc<LiveChildEntry>> = entries;
         while !remaining_entries.is_empty() && Instant::now() < deadline {
             remaining_entries.retain(|entry| {
-                if entry.poll_exit_and_unregister(&self.registry).is_some() {
-                    report.graceful_exits += 1;
-                    false
-                } else {
-                    true
+                match entry.poll_exit_and_unregister(&self.registry) {
+                    ExitPoll::StillRunning => true,
+                    ExitPoll::ExitedNow => {
+                        report.graceful_exits += 1;
+                        false
+                    }
+                    ExitPoll::AlreadyDone => {
+                        report.already_exited += 1;
+                        false
+                    }
+                    ExitPoll::ReapTimedOut => {
+                        report.reap_timeouts += 1;
+                        false
+                    }
                 }
             });
             if remaining_entries.is_empty() || Instant::now() >= deadline {
@@ -300,11 +309,20 @@ impl ChildSupervisor {
             let kill_deadline = Instant::now() + DEFAULT_KILL_REAP_TIMEOUT;
             while !remaining_entries.is_empty() && Instant::now() < kill_deadline {
                 remaining_entries.retain(|entry| {
-                    if entry.poll_exit_and_unregister(&self.registry).is_some() {
-                        report.killed_after_grace += 1;
-                        false
-                    } else {
-                        true
+                    match entry.poll_exit_and_unregister(&self.registry) {
+                        ExitPoll::StillRunning => true,
+                        ExitPoll::ExitedNow => {
+                            report.killed_after_grace += 1;
+                            false
+                        }
+                        ExitPoll::AlreadyDone => {
+                            report.already_exited += 1;
+                            false
+                        }
+                        ExitPoll::ReapTimedOut => {
+                            report.reap_timeouts += 1;
+                            false
+                        }
                     }
                 });
                 if remaining_entries.is_empty() || Instant::now() >= kill_deadline {

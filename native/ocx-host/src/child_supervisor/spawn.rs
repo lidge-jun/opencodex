@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use tokio::sync::OwnedSemaphorePermit;
 
+pub use super::bun_adapter::read_bounded_line;
 use super::cleanup::{
     ShutdownOutcome, SignalKind, signal_owned_process_group, terminate_live_child,
 };
@@ -165,6 +166,12 @@ fn build_managed_command(spec: &SpawnSpec) -> Command {
     cmd
 }
 
+pub(crate) enum ChildHandleState {
+    Live(Child),
+    Exited(ExitStatus),
+    ReapTimedOut,
+}
+
 pub(crate) struct LiveChildEntry {
     pub id: u64,
     pub pid: u32,
@@ -173,9 +180,15 @@ pub(crate) struct LiveChildEntry {
     pub in_own_process_group: bool,
     pub grace_timeout: Duration,
     pub stdin: Mutex<Option<ChildStdin>>,
-    pub child: Mutex<Option<Child>>,
-    pub exited_status: Mutex<Option<ExitStatus>>,
+    pub state: Mutex<ChildHandleState>,
     pub permit: Mutex<Option<OwnedSemaphorePermit>>,
+}
+
+pub(crate) enum ExitPoll {
+    StillRunning,
+    ExitedNow,
+    AlreadyDone,
+    ReapTimedOut,
 }
 
 impl LiveChildEntry {
@@ -185,9 +198,15 @@ impl LiveChildEntry {
         }
     }
 
+    pub(crate) fn is_live(&self) -> bool {
+        self.state
+            .lock()
+            .ok()
+            .is_some_and(|guard| matches!(*guard, ChildHandleState::Live(_)))
+    }
+
     pub(crate) fn send_signal(&self, signal: SignalKind) {
-        let live = self.child.lock().ok().is_some_and(|guard| guard.is_some());
-        if !live {
+        if !self.is_live() {
             return;
         }
         if self.in_own_process_group {
@@ -199,40 +218,39 @@ impl LiveChildEntry {
 
     pub(crate) fn send_kill_signal(&self) {
         self.send_signal(SignalKind::Kill);
-        if let Ok(mut guard) = self.child.lock()
-            && let Some(child) = guard.as_mut()
+        if let Ok(mut guard) = self.state.lock()
+            && let ChildHandleState::Live(ref mut child) = *guard
         {
             let _ = child.kill();
         }
     }
 
-    pub(crate) fn poll_exit_and_unregister(
-        &self,
-        registry: &Mutex<ChildRegistry>,
-    ) -> Option<ExitStatus> {
-        let mut guard = self.child.lock().ok()?;
-        let child = guard.as_mut()?;
-        #[cfg(target_os = "linux")]
-        if self.in_own_process_group && super::identity::is_process_defunct_linux(self.pid) {
-            super::cleanup::kill_pinned_group_before_reap(self.pid);
-        }
-        let status = child.try_wait().ok().flatten()?;
-        let _ = guard.take();
+    pub(crate) fn poll_exit_and_unregister(&self, registry: &Mutex<ChildRegistry>) -> ExitPoll {
+        let Ok(mut guard) = self.state.lock() else {
+            return ExitPoll::ReapTimedOut;
+        };
+        let status = match *guard {
+            ChildHandleState::Exited(_) => return ExitPoll::AlreadyDone,
+            ChildHandleState::ReapTimedOut => return ExitPoll::ReapTimedOut,
+            ChildHandleState::Live(ref mut child) => {
+                #[cfg(target_os = "linux")]
+                if self.in_own_process_group && super::identity::is_process_defunct_linux(self.pid)
+                {
+                    super::cleanup::kill_pinned_group_before_reap(self.pid);
+                }
+                match child.try_wait().ok().flatten() {
+                    Some(st) => st,
+                    None => return ExitPoll::StillRunning,
+                }
+            }
+        };
+        *guard = ChildHandleState::Exited(status);
         drop(guard);
-        self.finish_confirmed_exit(Some(status), registry);
-        Some(status)
+        self.finish_confirmed_exit(registry);
+        ExitPoll::ExitedNow
     }
 
-    pub(crate) fn finish_confirmed_exit(
-        &self,
-        status: Option<ExitStatus>,
-        registry: &Mutex<ChildRegistry>,
-    ) {
-        if let Some(st) = status
-            && let Ok(mut cached) = self.exited_status.lock()
-        {
-            *cached = Some(st);
-        }
+    pub(crate) fn finish_confirmed_exit(&self, registry: &Mutex<ChildRegistry>) {
         self.close_stdin();
         if let Some(ref record) = self.record
             && let Ok(mut reg) = registry.lock()
@@ -251,24 +269,31 @@ impl LiveChildEntry {
         kill_reap_budget: Duration,
     ) -> ShutdownOutcome {
         self.close_stdin();
-        let mut child_opt = self.child.lock().ok().and_then(|mut guard| guard.take());
-        let outcome = match child_opt.as_mut() {
-            Some(child) => terminate_live_child(
+        let Ok(mut guard) = self.state.lock() else {
+            return ShutdownOutcome::ReapTimeout;
+        };
+        let outcome = match *guard {
+            ChildHandleState::Exited(_) => return ShutdownOutcome::AlreadyExited,
+            ChildHandleState::ReapTimedOut => return ShutdownOutcome::ReapTimeout,
+            ChildHandleState::Live(ref mut child) => terminate_live_child(
                 child,
                 self.in_own_process_group,
                 grace_override.unwrap_or(self.grace_timeout),
                 kill_reap_budget,
             ),
-            None => ShutdownOutcome::AlreadyExited,
         };
         match outcome {
             ShutdownOutcome::GracefulExit(status) | ShutdownOutcome::KilledAfterGrace(status) => {
-                self.finish_confirmed_exit(Some(status), registry);
+                *guard = ChildHandleState::Exited(status);
+                drop(guard);
+                self.finish_confirmed_exit(registry);
             }
             ShutdownOutcome::AlreadyExited => {
-                self.finish_confirmed_exit(None, registry);
+                drop(guard);
             }
             ShutdownOutcome::ReapTimeout => {
+                *guard = ChildHandleState::ReapTimedOut;
+                drop(guard);
                 if let Ok(mut reg) = registry.lock() {
                     reg.block();
                 }
@@ -354,7 +379,10 @@ pub(crate) fn spawn_and_register(
     };
 
     let entry_id = supervisor.next_entry_id();
-    let still_running = initial_exit.is_none() && record.is_some();
+    let (initial_state, still_running) = match initial_exit {
+        Some(status) => (ChildHandleState::Exited(status), false),
+        None => (ChildHandleState::Live(child), true),
+    };
     let entry = Arc::new(LiveChildEntry {
         id: entry_id,
         pid,
@@ -363,8 +391,7 @@ pub(crate) fn spawn_and_register(
         in_own_process_group,
         grace_timeout: spec.grace_timeout,
         stdin: Mutex::new(stdin),
-        child: Mutex::new(still_running.then_some(child)),
-        exited_status: Mutex::new(initial_exit),
+        state: Mutex::new(initial_state),
         permit: Mutex::new(still_running.then_some(permit)),
     });
     if still_running && let Err(err) = supervisor.insert_live_entry(Arc::clone(&entry)) {
@@ -477,43 +504,37 @@ impl SupervisedChild {
     }
 
     pub fn has_live_handle(&self) -> bool {
-        self.entry
-            .child
-            .lock()
-            .ok()
-            .is_some_and(|guard| guard.is_some())
+        self.entry.is_live()
     }
 
     pub fn try_wait(&mut self) -> Result<Option<ExitStatus>, SupervisorError> {
-        if let Ok(cached) = self.entry.exited_status.lock()
-            && let Some(status) = *cached
-        {
-            return Ok(Some(status));
-        }
         let mut guard = self
             .entry
-            .child
+            .state
             .lock()
-            .map_err(|_| SupervisorError::Io("child lock poisoned".to_owned()))?;
-        let Some(child) = guard.as_mut() else {
-            return Ok(self
-                .entry
-                .exited_status
-                .lock()
-                .ok()
-                .and_then(|cached| *cached));
-        };
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let _ = guard.take();
-                drop(guard);
-                self.supervisor.remove_live_entry(self.entry.id);
-                self.entry
-                    .finish_confirmed_exit(Some(status), &self.supervisor.registry);
-                Ok(Some(status))
+            .map_err(|_| SupervisorError::Io("child state lock poisoned".to_owned()))?;
+        match *guard {
+            ChildHandleState::Exited(status) => Ok(Some(status)),
+            ChildHandleState::ReapTimedOut => Ok(None),
+            ChildHandleState::Live(ref mut child) => {
+                #[cfg(target_os = "linux")]
+                if self.entry.in_own_process_group
+                    && super::identity::is_process_defunct_linux(self.entry.pid)
+                {
+                    super::cleanup::kill_pinned_group_before_reap(self.entry.pid);
+                }
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        *guard = ChildHandleState::Exited(status);
+                        drop(guard);
+                        self.supervisor.remove_live_entry(self.entry.id);
+                        self.entry.finish_confirmed_exit(&self.supervisor.registry);
+                        Ok(Some(status))
+                    }
+                    Ok(None) => Ok(None),
+                    Err(err) => Err(SupervisorError::Io(format!("try_wait child: {err}"))),
+                }
             }
-            Ok(None) => Ok(None),
-            Err(err) => Err(SupervisorError::Io(format!("try_wait child: {err}"))),
         }
     }
 
@@ -538,53 +559,4 @@ impl Drop for SupervisedChild {
             );
         }
     }
-}
-
-pub fn read_bounded_line<R: BufRead>(
-    reader: &mut R,
-    max_bytes: usize,
-) -> Result<Option<String>, SupervisorError> {
-    let mut line = Vec::new();
-    loop {
-        let available = match reader.fill_buf() {
-            Ok(buf) => buf,
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-            Err(err) => return Err(SupervisorError::Io(format!("read child stdout: {err}"))),
-        };
-        if available.is_empty() {
-            if line.is_empty() {
-                return Ok(None);
-            }
-            break;
-        }
-        if let Some(nl_pos) = available.iter().position(|&b| b == b'\n') {
-            if line.len() + nl_pos > max_bytes {
-                reader.consume(nl_pos + 1);
-                return Err(SupervisorError::FrameTooLarge { limit: max_bytes });
-            }
-            line.extend_from_slice(&available[..nl_pos]);
-            reader.consume(nl_pos + 1);
-            break;
-        }
-        if line.len() + available.len() > max_bytes {
-            let consumed = available.len();
-            reader.consume(consumed);
-            return Err(SupervisorError::FrameTooLarge { limit: max_bytes });
-        }
-        line.extend_from_slice(available);
-        let consumed = available.len();
-        reader.consume(consumed);
-    }
-    if line.last() == Some(&b'\r') {
-        line.pop();
-    }
-    if line.contains(&0) {
-        return Err(SupervisorError::InvalidFrame(
-            "child stdout frame contained NUL byte".to_owned(),
-        ));
-    }
-    let text = String::from_utf8(line).map_err(|_| {
-        SupervisorError::InvalidFrame("child stdout frame is not valid UTF-8".into())
-    })?;
-    Ok(Some(text))
 }
