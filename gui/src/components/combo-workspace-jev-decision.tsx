@@ -45,6 +45,7 @@ export function ComboJevDecisionSection({
   combo,
   combos,
   providers,
+  accountNamespaces,
   models,
   decisionProvider,
   decisionModel,
@@ -59,6 +60,7 @@ export function ComboJevDecisionSection({
   combo: { id: string; alias?: string | null; model?: string };
   combos: readonly { id: string; alias?: string | null; model: string; strategy: string; targets: readonly { provider: string }[] }[];
   providers: ProviderOption[];
+  accountNamespaces?: string[];
   models: ModelOption[];
   decisionProvider: string | null;
   decisionModel: string | null;
@@ -79,8 +81,8 @@ export function ComboJevDecisionSection({
   // identity fields affect the route list.
   const { id: comboId, alias: comboAlias, model: comboModel } = combo;
   const modelRoutes = useMemo(
-    () => jevDecisionModelOptions(models, providers, combos, { id: comboId, alias: comboAlias, model: comboModel }),
-    [models, providers, combos, comboId, comboAlias, comboModel],
+    () => jevDecisionModelOptions(models, providers, combos, { id: comboId, alias: comboAlias, model: comboModel }, accountNamespaces),
+    [models, providers, combos, comboId, comboAlias, comboModel, accountNamespaces],
   );
   // Each result remembers the selection it describes; a different selection shows no result.
   const [probe, setProbe] = useState<{ key: string; result: DecisionTestResult } | null>(null);

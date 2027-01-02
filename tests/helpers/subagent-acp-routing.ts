@@ -10,6 +10,7 @@ import { AUTO_COMPACTION_GPT6_LUNA_MODEL, AUTO_COMPACTION_MANUAL_REQUIRED_CODE }
 import { noteSubagentModelFailure } from "../../src/codex/subagent-model-fallback";
 import { isLaneSwitchedToAgy } from "../../src/task-delegation-combo/combo-agy-session-registry";
 import { sessionLaneIdFromRequest } from "../../src/server/request-log-conversation";
+import { beginRequestAttempt, type RequestLogContext } from "../../src/server/request-log";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import type { OcxConfig } from "../../src/types";
 import { handleResponsesLocal, makeTempDir, makeFakePool, makeConfig, spawnHeaders, restoreFixture } from "./subagent-acp-fixture";
@@ -134,11 +135,11 @@ async function assertDirectACPSubagentRechecksTheLiveDestinationScopeAtPrompt() 
       if (narrow) cfg.apiKeys![0] = { ...cfg.apiKeys![0]!, allowedModels: ["openai/gpt-6-luna"] };
     });
     setComboAgySessionPoolForTests(pool);
-    const dispatch = (lane: string) => handleResponsesLocal(
+    const dispatch = (lane: string, log: RequestLogContext = { model: "", provider: "" }) => handleResponsesLocal(
       new Request("http://localhost/v1/responses", { method: "POST", headers: spawnHeaders(lane),
         body: JSON.stringify({ model: "antigravity-acp/gemini-3.8-flash", metadata: { cwd: ws },
           input: [{ role: "user", content: "Inspect parser" }] }) }),
-      cfg, { model: "", provider: "" },
+      cfg, log,
       { admission: { kind: "configured", keyId: "scope-fixture", source: "dedicated" },
         replayPrincipal: { clientPrincipalId: "scope-owner" } },
     );
@@ -148,10 +149,12 @@ async function assertDirectACPSubagentRechecksTheLiveDestinationScopeAtPrompt() 
       expect(allowed.status).toBe(200);
       expect(calls).toHaveLength(1);
       narrow = true;
-      const denied = await dispatch("narrowed-scope");
+      const deniedLog: RequestLogContext = { model: "", provider: "" };
+      const denied = await dispatch("narrowed-scope", deniedLog);
       await denied.text();
       expect(denied.status).toBe(403);
       expect(calls).toHaveLength(1);
+      expect(deniedLog.attempts?.some(attempt => attempt.adapter === "agy-acp" && attempt.sendCount > 0) ?? false).toBe(false);
       expect(cfg.apiKeys![0]!.id).toBe("scope-fixture");
     } finally {
       releaseSpend();
@@ -268,6 +271,8 @@ async function assertIsThreadSpawnRequestDirectAntigravityAcpModelRunsViaACPSess
       const cfg = makeConfig(allowed);
       let firstOutputCalls = 0;
       const completedModels: string[] = [];
+      const previousAttempt = beginRequestAttempt(1, "openai", "prior-model", "openai-responses");
+      const directLog: RequestLogContext = { model: "", provider: "", attempts: [previousAttempt], activeAttempt: previousAttempt };
 
       // SSE success path
       const sseRes = await handleResponsesLocal(
@@ -282,7 +287,7 @@ async function assertIsThreadSpawnRequestDirectAntigravityAcpModelRunsViaACPSess
           }),
         }),
         cfg,
-        { model: "", provider: "" },
+        directLog,
         {
           replayPrincipal: { clientPrincipalId: "u1" },
           onFirstOutput: () => { firstOutputCalls++; },
@@ -324,6 +329,40 @@ async function assertIsThreadSpawnRequestDirectAntigravityAcpModelRunsViaACPSess
       expect(followRes.status).toBe(200);
       expect(calls[1]?.sessionId).toBe("sess-sub-1");
       expect(calls[1]?.task).toBe("Add regression test");
+
+      const strictHeaders = spawnHeaders("sub-lane-strict");
+      strictHeaders.set("thread-id", "sub-thread-strict");
+      const strictOptions = { replayPrincipal: { clientPrincipalId: "u1" }, plaintextV2Decision: true };
+      const strictFirst = await handleResponsesLocal(new Request("http://localhost/v1/responses", {
+        method: "POST", headers: strictHeaders,
+        body: JSON.stringify({ model: "antigravity-acp/gemini-3.8-flash", metadata: { cwd: allowed }, input: [{ role: "user", content: "Inspect strict" }] }),
+      }), cfg, { model: "", provider: "" }, strictOptions);
+      const strictFirstBody = await strictFirst.json() as { id: string };
+      expect(strictFirst.status).toBe(200);
+      const callsBeforeMismatch = calls.length;
+      const mismatchHeaders = new Headers(strictHeaders);
+      mismatchHeaders.set("thread-id", "different-thread");
+      for (const [headers, options] of [[strictHeaders, { ...strictOptions, replayPrincipal: { clientPrincipalId: "different-owner" } }], [mismatchHeaders, strictOptions]] as const) {
+        const mismatch = await handleResponsesLocal(new Request("http://localhost/v1/responses", {
+          method: "POST", headers,
+          body: JSON.stringify({ model: "antigravity-acp/gemini-3.8-flash", metadata: { cwd: allowed }, previous_response_id: strictFirstBody.id, input: [{ role: "user", content: "Continue strict" }] }),
+        }), cfg, { model: "", provider: "" }, options);
+        expect(mismatch.status).toBe(400);
+        expect((await mismatch.json() as { error: { code: string } }).error.code).toBe("previous_response_not_found");
+        expect(calls).toHaveLength(callsBeforeMismatch);
+      }
+      const strictFollow = await handleResponsesLocal(new Request("http://localhost/v1/responses", {
+        method: "POST", headers: strictHeaders,
+        body: JSON.stringify({ model: "antigravity-acp/gemini-3.8-flash", metadata: { cwd: allowed }, previous_response_id: strictFirstBody.id, input: [{ role: "user", content: "Continue strict" }] }),
+      }), cfg, { model: "", provider: "" }, strictOptions);
+      const strictFollowBody = await strictFollow.json();
+      expect({ status: strictFollow.status, body: strictFollowBody }).toMatchObject({ status: 200 });
+      expect(calls.at(-1)).toMatchObject({ sessionId: "sess-sub-1", task: "Continue strict" });
+      expect(directLog.attempts).toMatchObject([
+        { ordinal: 1, provider: "openai", sendCount: 0 },
+        { ordinal: 2, provider: "antigravity-acp", model: "gemini-3.8-flash", adapter: "agy-acp", sendCount: 1 },
+      ]);
+      expect(directLog.activeAttempt).toBe(directLog.attempts?.[1]);
 
       // Missing cwd -> 403
       const missingCwd = await handleResponsesLocal(
@@ -383,7 +422,7 @@ async function assertIsThreadSpawnRequestDirectAntigravityAcpModelRunsViaACPSess
       expect(optOutRes.status).toBe(403);
       expect((await optOutRes.json() as { error?: { code?: string } }).error?.code).toBe("agy_acp_interactive_only");
       expect(adapterSpy).not.toHaveBeenCalled();
-      expect(calls).toHaveLength(2);
+      expect(calls).toHaveLength(4);
     } finally {
       adapterSpy.mockRestore();
       releaseSpend();

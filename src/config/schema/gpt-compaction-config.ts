@@ -5,6 +5,7 @@ import { resolveProviderSelectorName } from "../../providers/provider-selector";
 import type { OcxProviderConfig } from "../../types";
 import { resolveComboId } from "../../combos/identifiers";
 import { codexAccountNamespaceAccountId } from "../../codex/account-namespace-match";
+import { decodeRoutedModelId } from "../../providers/slug-codec";
 
 const GPT_FAMILY_PATTERN = /^(?:gpt-|o1(?:$|[-.])|o3(?:$|[-.])|o4(?:$|[-.])|chatgpt-)/i;
 const SYNTHETIC_ROW_SUFFIX = /--(?:fast|minimal|low|medium|high|xhigh|max|none)$/i;
@@ -46,6 +47,8 @@ function resolvedComboTargetModel(rawConfig: Record<string, unknown>, providers:
   }
   const provider = resolvedProviderName && providers[resolvedProviderName];
   if (!isRecord(provider) || typeof target.model !== "string") return undefined;
+  if ((provider.alias != null && typeof provider.alias !== "string")
+    || (provider.aliasTemplate != null && typeof provider.aliasTemplate !== "string")) return undefined;
   const model = target.model.trim();
   const models = Array.isArray(provider.models) ? provider.models.filter((id): id is string => typeof id === "string") : [];
   const customModels = Array.isArray(rawConfig.customModels)
@@ -57,6 +60,8 @@ function resolvedComboTargetModel(rawConfig: Record<string, unknown>, providers:
     ...customModels,
     ...Object.keys(isRecord(provider.modelAliases) ? provider.modelAliases : {}),
   ])];
+  const decoded = decodeRoutedModelId(model, known);
+  if (known.includes(decoded)) return decoded;
   const aliases = effectiveModelAliases(
     { defaultModelAliases: rawConfig.defaultModelAliases === true },
     provider as never,

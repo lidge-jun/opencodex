@@ -491,8 +491,14 @@ export function extractRequestedWorkspaceCwd(body: unknown, headers: Headers): R
   const scanText = (text: string): string | undefined => {
     if (!isCodexMetadataUserText(text)) return undefined;
     let cwd: string | undefined;
-    for (const context of text.matchAll(/<environment_context(?:\s[^<>]*)?>[\s\S]*?<\/environment_context>/gi)) {
-      const found = ENV_CWD_RE.exec(context[0])?.[1]?.trim();
+    const opening = /<environment_context(?:\s[^<>]*)?>/gi;
+    const closing = /<\/environment_context>/gi;
+    for (let start = opening.exec(text); start; start = opening.exec(text)) {
+      closing.lastIndex = opening.lastIndex;
+      const end = closing.exec(text);
+      if (!end) break;
+      const found = ENV_CWD_RE.exec(text.slice(opening.lastIndex, end.index))?.[1]?.trim();
+      opening.lastIndex = closing.lastIndex;
       if (found) cwd = found;
     }
     return cwd;

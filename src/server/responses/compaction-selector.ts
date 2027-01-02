@@ -4,6 +4,7 @@ import { effectiveProviderAlias } from "../../providers/default-aliases";
 import { resolveComboId } from "../../combos/identifiers";
 import { resolvedComboDestination, routeComboTargetModel, routeConcreteModel, type RouteResult } from "../../router";
 import { isGptFamilyModelId } from "./gpt-model-family";
+import { resolvePolicyProfileId } from "../../routing/profile";
 
 /**
  * Qualify a model identifier with its provider prefix, preserving `providerName/`
@@ -64,6 +65,7 @@ export function resolveCompactionComboId(
 ): string | null {
   const trimmed = selector.trim();
   if (!trimmed) return null;
+  if (resolvePolicyProfileId(config, trimmed) !== null) return null;
   // Public Combo aliases take precedence over concrete model names. Bare Combo IDs
   // retain their separate meaning and only apply after exact model routing.
   const viaStandard = resolveComboId(config, trimmed);
@@ -81,15 +83,19 @@ export function resolveExactBareModelRoute(config: OcxConfig, selector: string):
   if (!selector || selector.includes("/")) return undefined;
   const comboId = resolveComboId(config, selector);
   if (comboId && config.combos?.[comboId]?.alias?.trim() === selector) return undefined;
+  const custom = config.customModels?.find(row => row.modelId === selector
+    && Object.hasOwn(config.providers, row.provider) && !config.providers[row.provider]?.disabled);
   try {
     const route = routeConcreteModel(config, selector);
-    if (route.routeReason === "configured-default-model" || route.routeReason === "configured-model-list") return route;
+    if (route.routeReason === "configured-default-model" || route.routeReason === "configured-model-list"
+      || (custom && route.routeReason === "native-family")) return route;
   } catch {
     // Keep the conservative candidate check for selectors without an exact route.
   }
-  const custom = config.customModels?.find(row => row.modelId === selector
-    && Object.hasOwn(config.providers, row.provider) && !config.providers[row.provider]?.disabled);
-  if (custom) return routeConcreteModel(config, qualifyProviderModel(custom.provider, selector));
+  if (custom) {
+    try { return routeConcreteModel(config, qualifyProviderModel(custom.provider, selector)); }
+    catch { return undefined; }
+  }
   return undefined;
 }
 

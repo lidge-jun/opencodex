@@ -7,6 +7,7 @@ export type CachedCombosPage = {
   /** Sent with each combo write. The proxy refuses a write that is older than the last verified reload. */
   writeFence?: string;
   providers: ProviderOption[];
+  accountNamespaces?: string[];
   models: ModelOption[];
   capabilityModels?: ModelOption[];
   cataloguedComboIds: string[];

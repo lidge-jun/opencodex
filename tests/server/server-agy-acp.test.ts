@@ -406,7 +406,7 @@ describe.skipIf(process.platform === "win32")("antigravity-acp through the serve
           const response = await send(server.url, item.body, item.headers);
           const content = await response.text();
           const missingLuna = item.status !== 400 && item.name.startsWith("automatic compaction");
-          const message = "upstream unavailable; retry later";
+          const message = "Automatic compaction is unavailable. Run /compact manually to compact this conversation.";
           const unavailable = gemini ? { error: { code: 503, message, status: "UNAVAILABLE" } } : { error: message };
           expect({ status: response.status, launches: recordedLaunches() }).toEqual({ status: missingLuna ? 503 : item.status, launches: [] });
           expect(JSON.parse(content)).toEqual(missingLuna ? unavailable : item.refusal);

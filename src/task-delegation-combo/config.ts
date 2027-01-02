@@ -23,10 +23,7 @@ const MAX_TASK_DELEGATION_COMBOS = 32;
 const MAX_TARGETS_PER_LIST = 16;
 
 const gptTargetSchema = z.object({
-  provider: z.string().trim().min(1).max(128).refine(
-    provider => !isAgyAcpProvider(provider, undefined),
-    { message: "GPT targets cannot use an Antigravity (agy-acp) provider" },
-  ),
+  provider: z.string().trim().min(1).max(128),
   model: z.string().trim().min(1).max(128).regex(GPT_FAMILY_PATTERN, {
     message: "must be a GPT-family model id",
   }),
@@ -84,9 +81,11 @@ function isAgyProvider(providers: Record<string, unknown>, providerName: string)
 /** Pure fail-closed reader for `config.taskDelegationCombos`. */
 export function resolveTaskDelegationCombosConfig(
   raw: unknown,
+  context: { providers?: unknown; codexAccountNamespaces?: unknown } = {},
 ): Record<string, OcxTaskDelegationComboConfig> {
   const parsed = taskDelegationCombosSchema.safeParse(raw);
   if (!parsed.success) return {};
+  if (taskDelegationCombosConfigError({ ...context, taskDelegationCombos: raw })) return {};
   return parsed.data as Record<string, OcxTaskDelegationComboConfig>;
 }
 

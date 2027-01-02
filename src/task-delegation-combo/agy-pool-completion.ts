@@ -182,7 +182,7 @@ export async function completePoolTurn(
   return {
     status: owner.promptGuardRefusal?.status ?? status,
     summary: outcome.outputText || owner.promptGuardRefusal?.message || finalMessage,
-    ...(keepSession ? { sessionId: delegationSessionId } : {}),
+    ...(keepSession && ctx.pool.sessions.has(delegationSessionId) ? { sessionId: delegationSessionId } : {}),
     sessionReused: reusingSession,
     changedFiles: gitDiff.changedFiles,
     observed: {

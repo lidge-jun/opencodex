@@ -24,6 +24,7 @@ const PROXY_QUOTA_TIMEOUT_MS = 800;
 
 interface ExternalGptQuotaEntry {
   scoped?: Record<string, { usedPercent?: number; exhausted: boolean }>;
+  accounts?: Array<{ usedPercent?: number; exhausted: boolean; scoped?: Record<string, { usedPercent?: number; exhausted: boolean }> }>;
   usedPercent?: number;
   exhausted: boolean;
   source: "proxy_api" | "disk_cache";
@@ -112,6 +113,12 @@ function accountQuota(acc: QuotaPool["providers"][number]["accounts"][number], n
   return { ...w, exhausted };
 }
 
+function scopedQuota(windows: readonly QuotaPoolWindow[] | undefined, now: number) {
+  return Object.fromEntries([...new Set((windows ?? []).flatMap(w => w?.scopeModel ? [w.scopeModel] : []))]
+    .map(scope => [scope, parseWindowWorst(windows, now, scope)] as const)
+    .filter(([, value]) => value.exhausted || value.usedPercent !== undefined));
+}
+
 function applyAccountQuota(out: ExternalGptQuotaSnapshot, prov: QuotaPool["providers"][number], aggregateAccounts: QuotaPool["providers"][number]["accounts"], now: number, scopedFields: { scoped?: NonNullable<ExternalGptQuotaSnapshot[string]["scoped"]> }): void {
       let bestPercent: number | undefined;
       let allKnown = aggregateAccounts.length > 0;
@@ -124,9 +131,11 @@ function applyAccountQuota(out: ExternalGptQuotaSnapshot, prov: QuotaPool["provi
           if (bestPercent === undefined || w.usedPercent < bestPercent) bestPercent = w.usedPercent;
         }
       }
-      if (allKnown || scopedFields.scoped) {
+      const accounts = aggregateAccounts.map(acc => ({ ...accountQuota(acc, now), scoped: scopedQuota(acc.windows, now) }));
+      if (allKnown || scopedFields.scoped || accounts.some(account => Object.keys(account.scoped).length)) {
         out[prov.provider] = {
           ...scopedFields,
+          accounts,
           ...(allKnown && bestPercent !== undefined ? { usedPercent: bestPercent } : {}),
           exhausted: allExhausted,
           source: "proxy_api",
@@ -153,9 +162,7 @@ function snapshotFromQuotaPool(
     const provider = config.providers[prov.provider];
     const usesAccounts = prov.provider === "openai" || provider?.adapter === "claude-cli" || provider?.authMode === "oauth";
     const windows = prov.pooled?.windows ?? [];
-    const scoped = Object.fromEntries([...new Set(windows.flatMap(w => w?.scopeModel ? [w.scopeModel] : []))]
-      .map(scope => [scope, parseWindowWorst(windows, now, scope)] as const)
-      .filter(([, value]) => value.exhausted || value.usedPercent !== undefined));
+    const scoped = scopedQuota(windows, now);
     const scopedFields = Object.keys(scoped).length ? { scoped } : {};
     if (usesAccounts && activeAccounts.length > 0) {
       const aggregateAccounts = prov.provider === "openai"
@@ -172,9 +179,11 @@ function snapshotFromQuotaPool(
         for (const acc of activeAccounts) {
           const accountId = acc.provider === "openai" ? configuredAccountRefs.get(acc.accountRef) : undefined;
           const w = accountQuota(acc, now);
-          if (accountId && (w.exhausted || w.usedPercent !== undefined)) {
+          const scoped = scopedQuota(acc.windows, now);
+          if (accountId && (w.exhausted || w.usedPercent !== undefined || Object.keys(scoped).length)) {
             out[`codexAccount:${accountId}`] = {
               ...(w.usedPercent !== undefined ? { usedPercent: w.usedPercent } : {}),
+              ...(Object.keys(scoped).length ? { scoped } : {}),
               exhausted: w.exhausted,
               source: "proxy_api",
             };
@@ -252,7 +261,7 @@ export async function loadExternalGptQuotaSnapshot(
   for (const [key, entry] of Object.entries({ ...codexDisk, ...providerDisk })) {
     const proxy = merged[key];
     if (!proxy) merged[key] = entry;
-    else if (proxy.usedPercent === undefined && !proxy.exhausted) merged[key] = { ...entry, scoped: proxy.scoped };
+    else if (proxy.usedPercent === undefined && !proxy.exhausted) merged[key] = { ...entry, scoped: proxy.scoped, accounts: proxy.accounts };
   }
 
   return Object.keys(merged).length > 0 ? merged : null;
@@ -267,14 +276,23 @@ export function externalQuotaForDestination(
   requestedProvider = providerName,
   model?: string,
 ) {
-  if (accountId) return snapshot[`codexAccount:${accountId}`];
-  if (providerName === "openai" && providerCodexAccountMode(providerName, provider) === "direct") {
-    return snapshot[`codexAccount:${MAIN_CODEX_ACCOUNT_ID}`];
-  }
-  const entry = snapshot[requestedProvider] ?? snapshot[providerName];
-  if (!entry?.scoped || !model) return entry;
+  const fixedAccount = accountId ?? (providerName === "openai" && providerCodexAccountMode(providerName, provider) === "direct" ? MAIN_CODEX_ACCOUNT_ID : undefined);
+  const entry = fixedAccount ? snapshot[`codexAccount:${fixedAccount}`] : snapshot[requestedProvider] ?? snapshot[providerName];
+  if (!entry || !model) return entry;
   const parts = model.toLowerCase().split(/[^a-z0-9]+/);
-  const scopes = [entry.scoped[model], ...parts.map(part => entry.scoped?.[`family:${part}`])].filter(scope => scope !== undefined);
+  const scopeNames = [model, ...parts.map(part => `family:${part}`)];
+  if (entry.accounts?.some(account => scopeNames.some(name => account.scoped?.[name]))) {
+    const accounts = entry.accounts.map(account => scopeNames.reduce((result, name) => {
+      const scope = account.scoped?.[name];
+      return scope ? { ...result, exhausted: result.exhausted || scope.exhausted,
+        usedPercent: scope.usedPercent === undefined ? result.usedPercent : Math.max(result.usedPercent ?? 0, scope.usedPercent) } : result;
+    }, scopeNames.some(name => account.scoped?.[name]) ? account : { ...account, usedPercent: undefined }));
+    const available = accounts.filter(account => !account.exhausted);
+    const known = available.every(account => account.usedPercent !== undefined);
+    return { ...entry, exhausted: available.length === 0,
+      usedPercent: known && available.length ? Math.min(...available.map(account => account.usedPercent!)) : undefined };
+  }
+  const scopes = scopeNames.map(name => entry.scoped?.[name]).filter(scope => scope !== undefined);
   return scopes.reduce<typeof entry>((result, scope) => ({
     ...result,
     exhausted: result.exhausted || scope.exhausted,

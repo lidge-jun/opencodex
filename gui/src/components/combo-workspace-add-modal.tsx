@@ -33,6 +33,7 @@ export function AddComboModal({
   providerMap,
   providerQuotaStates,
   providers,
+  accountNamespaces,
   models,
   capabilityModels = models,
   initialDraft,
@@ -51,6 +52,7 @@ export function AddComboModal({
   providerMap: Readonly<Record<string, JevDecisionRow>>;
   providerQuotaStates: ProviderQuotaStates;
   providers: ProviderOption[];
+  accountNamespaces?: string[];
   models: ModelOption[];
   capabilityModels?: ModelOption[];
   initialDraft?: ComboItem;
@@ -219,6 +221,7 @@ export function AddComboModal({
           </div>
           {draft.strategy === "jev" && (
             <ComboJevDecisionSection
+              accountNamespaces={accountNamespaces}
               idPrefix="cwi-new"
               apiBase={apiBase}
               combo={draft}

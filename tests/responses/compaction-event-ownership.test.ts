@@ -7,6 +7,15 @@ import type { AdapterEvent } from "../../src/types";
 
 const ciphertext = "fixture-中文-ciphertext";
 const sentinelBytes = 137;
+test("portable compaction rejects a stream without a completion terminal", async () => {
+  const budget = createTranslatorBudget({ maxTurnBytes: 4096 });
+  const adapter = createResponsesPassthroughAdapter({ adapter: "openai-responses", baseUrl: "https://fixture.invalid/v1" });
+  const events = [];
+  for await (const event of adapter.parseStream(new Response('data: {"type":"response.output_text.delta","delta":"partial"}\n\n'), budget)) events.push(event);
+  expect(events.some(event => event.type === "done" || event.type === "text_delta")).toBe(false);
+  expect(events.at(-1)).toMatchObject({ type: "incomplete" });
+  budget.dispose();
+});
 function budgetWithSentinel() {
   const budget = createTranslatorBudget({ maxTurnBytes: 4096 });
   budget.chargeRetained(sentinelBytes, { kind: "retained_collectors" });

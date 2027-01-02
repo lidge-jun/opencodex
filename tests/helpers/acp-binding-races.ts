@@ -10,6 +10,43 @@ import { handleChatCompletions } from "../../src/server/chat-completions";
 import { handleClaudeMessages } from "../../src/server/claude-messages";
 import { acquireSpendLedgerOwner } from "../../src/lib/spend-ledger-owner";
 import { locally, executeComboAgyDelegationLocal, executeComboResponsesLocal, makeTempDir, makeFakePool, makeConfig, result, activeSession, blocked, setup, restoreFixture } from "./combo-acp-fixture";
+import { getCombo } from "../../src/combos/types";
+import { routeComboTargetModel } from "../../src/router";
+import { tryComboAgyActiveFollowup } from "../../src/task-delegation-combo/combo-agy-delegation";
+
+async function assertRetainedFollowupEffortPolicy() {
+  const home = process.env.OPENCODEX_HOME;
+  try {
+    process.env.OPENCODEX_HOME = makeTempDir("ocx-effort-home-");
+    for (const [mode, ladder, caller, union, expected] of [
+      ["force", ["low", "high"], "low", false, "high"],
+      ["fallback", ["low", "high"], "low", false, "low"],
+      ["fallback", ["low", "high"], undefined, false, "high"],
+      ["force", undefined, "low", false, "low"],
+      ["fallback", ["low", "medium"], "high", true, "medium"],
+      ["force", undefined, "low", true, undefined],
+    ] as const) {
+      const { ws, old, pool, calls } = setup();
+      const config = makeConfig(ws, { combos: { mix: { strategy: "failover", targets: [{ provider: old.provider, model: old.model }], defaultEffort: "high", defaultEffortMode: mode, ...(union ? { capabilityPolicy: "union", reasoningEffortMode: "adaptive" } : {}) } } });
+      config.providers[old.provider]!.reasoningEfforts = ladder ? [...ladder] : undefined;
+      const combo = getCombo(config, "mix")!;
+      const response = await locally(() => tryComboAgyActiveFollowup({
+        req: new Request("http://localhost/v1/responses", { method: "POST" }),
+        body: { metadata: { cwd: ws }, previous_response_id: old.lastResponseId, ...(caller ? { reasoning: { effort: caller } } : {}), input: "Continue" },
+        comboId: "mix", combo, config, responseModel: "combo/mix", lane: old.lane, ownerPrincipal: "owner", pool,
+        resolveTarget: target => ({ ...routeComboTargetModel(config, target), provider: config.providers[old.provider]! }),
+      }));
+      expect(response?.status).toBe(200);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.sessionId).toBe("old");
+      expect({ mode, ladder, caller, union, effort: calls[0]?.reasoningEffort }).toEqual({ mode, ladder, caller, union, effort: expected });
+    }
+  } finally {
+    if (home === undefined) delete process.env.OPENCODEX_HOME;
+    else process.env.OPENCODEX_HOME = home;
+    restoreFixture();
+  }
+}
 
 async function assertExplicitFollowupEffort() {
   try {
@@ -511,6 +548,7 @@ async function assertLateCompletionNeverRetiresANewerBinding() {
 }
 
 export async function assertAcpBindingRaces() {
+  await assertRetainedFollowupEffortPolicy();
   await assertExplicitFollowupEffort();
   await assertCompletionDespiteCleanupFailure();
   assertARefusedFollowUpCompletesDeferredNativeRetirementAfterMinutes();

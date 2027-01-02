@@ -97,6 +97,7 @@ export async function handleResponsesInner(
     if (decisionRefusal) return decisionRefusal;
     const directSubagentAgy = await tryExecuteDirectSubagentAgyDelegation({
       req, config, route: requestState.route, parsed: requestState.parsed, logCtx, options,
+      replayStateOptions: requestState.responseStateOptions(true),
     });
     if (directSubagentAgy) {
       return wrapSessionInspectorResponse(logCtx, directSubagentAgy, "openai-responses");

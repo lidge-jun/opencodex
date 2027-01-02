@@ -1,7 +1,8 @@
 import type { OcxComboDefaultEffort, OcxConfig, OcxParsedRequest } from "../types";
 import type { RouteResult } from "../router";
 import { resolveWireProtocolOverride } from "../server/adapter-resolve";
-import { noteAttemptSend, type RequestLogContext } from "../server/request-log";
+import { beginRequestAttempt, noteAttemptSend, type RequestLogContext } from "../server/request-log";
+import type { ConnectionReplayScope } from "../responses/state/connection-scope";
 import type { HandleResponsesOptions } from "../server/responses/core-options";
 import { isThreadSpawnRequest } from "../server/effort-policy";
 import { AGY_ACP_INTERACTIVE_ONLY, isAutoCompactionTurn } from "../adapters/agy-acp/policy";
@@ -24,6 +25,7 @@ interface DirectSubagentAgyDelegationParams {
   parsed: OcxParsedRequest;
   logCtx: RequestLogContext;
   options: HandleResponsesOptions;
+  replayStateOptions?: { replayOwnerKey?: string | null; connectionScope?: ConnectionReplayScope; clientThreadId?: string };
   pool?: AgyDelegationSessionPool;
   configDir?: string;
   platform?: NodeJS.Platform;
@@ -128,7 +130,18 @@ export async function tryExecuteDirectSubagentAgyDelegation(
     effort: toComboEffort(parsed.options.reasoning),
     abortSignal: options.abortSignal ?? req.signal,
     sendBudget: options.sendBudget,
-    onPrompt: () => noteAttemptSend(logCtx.activeAttempt, undefined),
+    retainResponseState: params.replayStateOptions !== undefined,
+    replayOwnerKey: params.replayStateOptions?.replayOwnerKey,
+    replayConnectionScope: params.replayStateOptions?.connectionScope,
+    clientThreadId: params.replayStateOptions?.clientThreadId,
+    onPrompt: () => {
+      const attempts = logCtx.attempts ??= [];
+      const attempt = beginRequestAttempt(attempts.length + 1, route.providerName, route.modelId, "agy-acp");
+      noteAttemptSend(attempt, undefined);
+      attempts.push(attempt);
+      logCtx.activeAttempt = attempt;
+      logCtx.activeAttemptStartedAt = Date.now();
+    },
     onFirstOutput: options.onFirstOutput,
     ...(isFollowUp ? { activeSession: active } : { replacing: active }),
     ...(params.pool ? { pool: params.pool } : {}),

@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { buildStructuredAgyHandoffPrompt, classifyAgyLaneContinuation, evaluateComboAgySwitchBoundary } from "../../src/task-delegation-combo/combo-agy-handoff";
+import { buildStructuredAgyHandoffPrompt, classifyAgyLaneContinuation, evaluateComboAgySwitchBoundary, extractRequestedWorkspaceCwd } from "../../src/task-delegation-combo/combo-agy-handoff";
 
 function extractInstructions(instructions: string): string | undefined {
 return buildStructuredAgyHandoffPrompt({ instructions, input: [{ role: "user", content: "task" }] }, "active_agy_followup").contextSummary;
@@ -168,6 +168,8 @@ function assertPreservesUnmatchedAndMalformedTagsWhileRemovingTheFirstMatching()
 function assertHandlesManyUnmatchedOpenTagsWithoutRepeatedSuffixScans() {
   const input = `${"<environment_context>".repeat(10_000)}tail`;
   expect(extractInstructions(input)).toBe(`Task constraints:\n${input}`);
+  const metadata = `<environment_context><cwd>old</cwd></environment_context><environment_context id="2"><cwd>new</cwd></environment_context><system-reminder>${input}<cwd>ignored</cwd></system-reminder>`;
+  expect(extractRequestedWorkspaceCwd({ input: metadata }, new Headers()).cwd).toBe("new");
 }
 
 export async function assertAgyHandoffEnvelope() {

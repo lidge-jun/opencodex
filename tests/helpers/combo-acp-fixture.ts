@@ -12,7 +12,8 @@ import type { TransientSendBudget } from "../../src/lib/upstream-retry";
 import { executeComboAgyDelegation } from "../../src/task-delegation-combo/combo-agy-delegation";
 import { evaluateComboAgySwitchBoundary } from "../../src/task-delegation-combo/combo-agy-handoff";
 import { lookupComboAgyLane, rememberComboAgyLane } from "../../src/task-delegation-combo/combo-agy-session-registry";
-import type { AgyDelegationSessionPool, AgySessionTurnRequest } from "../../src/task-delegation-combo/agy-session-pool";
+import type { AgyDelegationSessionPool } from "../../src/task-delegation-combo/agy-session-pool";
+import type { AgySessionTurnRequest } from "../../src/task-delegation-combo/agy-pool-state";
 import type { AgyDelegationTaskResult } from "../../src/agy-delegation/types";
 import type { OcxConfig } from "../../src/types";
 import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
@@ -84,6 +85,7 @@ const pool: AgyDelegationSessionPool = {
     return res;
   },
   reclaimIdle: async () => true,
+  reclaimIdleOverlapping: async () => true,
   closeSession: async id => activeSessions.delete(id),
   closeAll: async () => { activeSessions.clear(); },
 };

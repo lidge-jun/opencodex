@@ -9,6 +9,11 @@ import { finishComboAgyDelegation } from "./combo-agy-result";
 import { errorResponse } from "./combo-agy-response";
 import type { OcxComboDefaultEffort, OcxConfig } from "../types";
 import { getCombo, resolveComboId, type NormalizedComboConfig, type NormalizedComboTarget } from "../combos/types";
+import { concreteComboRequestBody } from "../combos/request";
+import { comboAdvertisesEffortUnion } from "../combos/capability-policy";
+import { clampComboCallerEffort } from "../combos/request-capability";
+import { resolveComboTargetProvider } from "../combos/target-provider";
+import { supportedLadderFor } from "../server/effort-policy";
 import { jevDecisionBackendFor, type JevCandidate, type JevDecision } from "../combos/jev";
 import { resolveJevComboDecision, type ResolveJevComboDecisionOptions } from "../combos/jev-dispatch";
 import { jevQuotaSignalForTarget } from "../combos/jev-quota";
@@ -445,9 +450,16 @@ export async function tryComboAgyActiveFollowup(params: Pick<ExecuteComboAgyDele
   if (params.resolveTarget && (!route || (route.staticPolicy?.model.adapter ?? route.provider.adapter) !== "agy-acp")) {
     return unavailableSession();
   }
+  const provider = route?.provider ?? resolveComboTargetProvider(params.config, member).provider;
+  const ladder = provider ? supportedLadderFor({ provider, modelId: route?.modelId ?? member.model }) : undefined;
+  const body = concreteComboRequestBody(params.body, member, params.combo.defaultEffort, ladder,
+    params.combo.reasoningEffortMode, params.combo.defaultEffortMode);
+  if (comboAdvertisesEffortUnion(params.combo.capabilityPolicy, params.combo.reasoningEffortMode)) {
+    clampComboCallerEffort(body, ladder, member);
+  }
   const outcome = await executeComboAgyDelegation({
     req: params.req,
-    body: params.body,
+    body,
     comboId: params.comboId,
     config: params.config,
     target: { provider: member.provider, model: member.model },

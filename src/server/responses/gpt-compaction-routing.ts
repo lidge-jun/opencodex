@@ -247,7 +247,7 @@ export function autoCompactionAbortResponse(
     status: abort.status,
     headers: { "content-type": "application/json" },
   });
-  markProxyError(response);
+  markProxyError(response, undefined, abort.code === AUTO_COMPACTION_MANUAL_REQUIRED_CODE ? AUTO_COMPACTION_MANUAL_REQUIRED_CODE : undefined);
   markResponseNonReplayable(response);
   return response;
 }

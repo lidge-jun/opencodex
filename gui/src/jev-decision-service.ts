@@ -78,10 +78,12 @@ export function jevDecisionModelOptions(
     targets?: readonly { provider: string }[];
   }[],
   current?: { id: string; alias?: string | null; model?: string },
+  accountNamespaces: readonly string[] = [],
 ): string[] {
   const enabled = new Set(providers.filter(row => !row.disabled && row.adapter !== "jev-decision" && row.adapter !== "agy-acp" && row.adapter !== "vibe-acp").map(row => row.name));
   const targetsAcp = (target: { provider: string }) => {
     const selector = target.provider.trim();
+    if (accountNamespaces.includes(selector)) return false;
     const row = providers.find(p => p.name === selector)
       ?? providers.find(p => p.alias?.trim().toLowerCase() === selector.toLowerCase());
     return row?.adapter === "agy-acp" || row?.adapter === "vibe-acp";

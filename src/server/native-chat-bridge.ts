@@ -1,6 +1,7 @@
 import { markInternalRequestBody } from "./request-decompress";
 import { isAutoCompactionTurn, isUnattendedAgyAcpHttpTurn } from "../adapters/agy-acp/policy";
 import { parseRetryAfterMs } from "../combos";
+import { proxyErrorCode } from "../lib/client-error-body";
 import type { AdmissionLease } from "../lib/admission";
 import { WORKFLOW_LOCAL_REFUSAL_HEADER } from "../lib/workflow-budget";
 import type { OcxConfig } from "../types";
@@ -103,8 +104,8 @@ export function applyLocalRefusalCode(native: Response, code: string | undefined
 }
 
 /**
- * Native error text is chosen by status only. The inner body can carry upstream-authored text,
- * which may echo a credential no pattern recognizes, so it is drained and never forwarded.
+ * Native error text is chosen by status or an in-process refusal code. The inner body can carry
+ * upstream-authored text, so it is drained and never forwarded.
  */
 const INNER_ERROR_MESSAGES: Readonly<Record<number, string>> = {
   400: "request rejected",
@@ -130,6 +131,9 @@ export function nativeInnerErrorMessage(status: number): string {
 
 export async function drainedInnerErrorMessage(response: Response): Promise<string> {
   await response.body?.cancel().catch(() => {});
+  if (proxyErrorCode(response) === "auto_compaction_manual_required") {
+    return "Automatic compaction is unavailable. Run /compact manually to compact this conversation.";
+  }
   return nativeInnerErrorMessage(response.ok ? 502 : response.status);
 }
 

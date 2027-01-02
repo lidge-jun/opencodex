@@ -7,10 +7,9 @@ import type { ResolveJevComboDecisionOptions } from "../combos/jev-dispatch";
 import type { JevModelInvoke } from "../combos/jev-model-backend";
 import { getConfigDir } from "../config/paths";
 import { pinWorkspaceBeforeSpawn, validateAuthorizedWorkspace, type PinnedWorkspaceHandle } from "../agy-delegation/workspace";
+import { validateTaskRequest } from "../agy-delegation/prompt";
 import {
   isExecutionModeAllowed,
-  MAX_DELEGATION_TIMEOUT_MS,
-  MIN_DELEGATION_TIMEOUT_MS,
   resolveAgyDelegationConfig,
   type ResolvedAgyDelegationConfig,
 } from "../agy-delegation/config";
@@ -71,7 +70,7 @@ function resolveComboEntry(
   config: OcxConfig,
   requestedId?: string,
 ): { comboId: string; combo: OcxTaskDelegationComboConfig } | null {
-  const combos = resolveTaskDelegationCombosConfig(config.taskDelegationCombos);
+  const combos = resolveTaskDelegationCombosConfig(config.taskDelegationCombos, config);
   const ids = Object.keys(combos);
   if (ids.length === 0) return null;
   if (requestedId) {
@@ -213,21 +212,14 @@ export async function runTaskDelegationCombo(
     };
   }
 
-  if (
-    request.timeoutMs !== undefined
-    && (
-      typeof request.timeoutMs !== "number"
-      || !Number.isSafeInteger(request.timeoutMs)
-      || request.timeoutMs < MIN_DELEGATION_TIMEOUT_MS
-      || request.timeoutMs > MAX_DELEGATION_TIMEOUT_MS
-    )
-  ) {
+  const validated = validateTaskRequest(request);
+  if (!validated.ok) {
     return {
       ...emptyResultBase(
         startedAt,
         "invalid_request",
         "invalid_task_request",
-        `timeoutMs must be an integer between ${MIN_DELEGATION_TIMEOUT_MS} and ${MAX_DELEGATION_TIMEOUT_MS}.`,
+        validated.message,
         { retryable: false },
       ),
       backend: "gpt",
@@ -238,6 +230,7 @@ export async function runTaskDelegationCombo(
       sessionReused: false,
     };
   }
+  request = { ...validated.request, comboId: request.comboId, sessionId: request.sessionId };
 
   const { combo } = resolvedEntry;
   const activeComboId = resolvedEntry.comboId;

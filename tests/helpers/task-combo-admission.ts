@@ -29,7 +29,7 @@ function assertValidatesConfigTaskDelegationCombosSeparatelyFromTurnLevelCombos(
     expect(taskDelegationCombosConfigError(collision)).toContain("cannot use an Antigravity");
 
     const bad = structuredClone(cfg);
-    bad.taskDelegationCombos!.default!.gptTargets = [{ provider: "antigravity-acp", model: "gemini-3.8-flash" }];
+    bad.taskDelegationCombos!.default!.gptTargets = [{ provider: "antigravity-acp", model: "gpt-5" }];
     expect(taskDelegationCombosConfigError(bad)).toContain("cannot use an Antigravity");
     expect(validateConfigCandidate(bad).ok).toBe(false);
     const key = "sk-" + "example".repeat(4);

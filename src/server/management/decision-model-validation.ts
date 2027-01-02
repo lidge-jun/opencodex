@@ -91,6 +91,13 @@ export function decisionModelProviderPatchError(config: OcxConfig, name: string,
     const slash = selector.indexOf("/");
     const prefix = slash > 0 ? selector.slice(0, slash).toLowerCase() : "";
     const explicit = !!prefix && (prefix === name.toLowerCase() || prefix === config.providers[name]?.alias?.toLowerCase());
+    const exactPrefix = slash > 0 ? selector.slice(0, slash) : "";
+    if (exactPrefix !== name && Object.hasOwn(config.providers, exactPrefix)) {
+      try {
+        if (previewRouteModel(config, selector).providerName !== name
+          && previewRouteModel(prospective, selector).providerName !== name) continue;
+      } catch { /* Preserve dependency checks when routing is unavailable. */ }
+    }
     try {
       const route = previewRouteModel(config, selector);
       if (route.routeKind === "explicit-account" && route.providerName !== name) continue;

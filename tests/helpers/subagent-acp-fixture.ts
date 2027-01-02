@@ -8,7 +8,8 @@ import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/c
 import { handleResponses } from "../../src/server/responses";
 import { resetSubagentModelFallbackStateForTests } from "../../src/codex/subagent-model-fallback";
 
-import type { AgyDelegationSessionPool, AgySessionTurnRequest } from "../../src/task-delegation-combo/agy-session-pool";
+import type { AgyDelegationSessionPool } from "../../src/task-delegation-combo/agy-session-pool";
+import type { AgySessionTurnRequest } from "../../src/task-delegation-combo/agy-pool-state";
 import type { AgyDelegationTaskResult } from "../../src/agy-delegation/types";
 import type { OcxConfig } from "../../src/types";
 import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
@@ -86,6 +87,7 @@ const pool: AgyDelegationSessionPool = {
     return res;
   },
   reclaimIdle: async () => true,
+  reclaimIdleOverlapping: async () => true,
   closeSession: async id => activeSessions.delete(id),
   closeAll: async () => { activeSessions.clear(); },
 };

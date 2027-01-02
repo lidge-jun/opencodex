@@ -177,11 +177,11 @@ export async function handleChatCompletions(
   try {
     let response = await handleChatCompletionsWithBudget(req, config, logCtx, translatorBudget, logIds);
     if (isInternalCallCapability(req.headers.get(ADVISOR_INTERNAL_CAPABILITY_HEADER))) response = attachAdvisorReasoning(response, logCtx);
-    return finalizeTranslatorBudgetResponse(
+    return carryProxyError(response, finalizeTranslatorBudgetResponse(
       response,
       translatorBudget,
       req.signal,
-    );
+    ));
   } catch (error) {
     translatorBudget.dispose();
     if (isTranslatorBudgetExceededError(error)) {

@@ -706,6 +706,10 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
             yield { type: "heartbeat" };
           }
         }
+        if (!completedSeen) {
+          yield { type: "incomplete", reason: "missing_terminal_event" };
+          return;
+        }
         // Gateways differ in which of these they emit; prefer the authoritative
         // completed snapshot so text is never double-counted.
         const text = snapshot || doneText || deltas;

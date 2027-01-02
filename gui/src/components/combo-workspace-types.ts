@@ -39,6 +39,7 @@ export interface ComboWorkspaceProps {
   combos: ComboItem[];
   providerQuotaStates: ProviderQuotaStates;
   providers: ProviderOption[];
+  accountNamespaces?: string[];
   models: ModelOption[];
   /** Full catalog metadata, including rows hidden from the new-member picker. */
   capabilityModels?: ModelOption[];

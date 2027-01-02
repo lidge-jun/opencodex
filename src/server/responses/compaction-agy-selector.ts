@@ -17,6 +17,7 @@ export function selectorTargetsAgy(config: OcxConfig, selector: string): boolean
     // Unresolved selectors still need the conservative provider check.
     const exactRoute = resolveExactBareModelRoute(config, trimmed);
     if (exactRoute) return isAgyDirectRoute(config, exactRoute);
+    if (config.customModels?.some(row => row.modelId === trimmed && isAgyProviderTarget(config, row.provider))) return true;
   }
   const candidates = selectorCandidateProviders(config, trimmed);
   for (const name of candidates) {

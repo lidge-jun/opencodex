@@ -24,6 +24,7 @@ export default function ComboWorkspace({
   combos,
   providerQuotaStates,
   providers,
+  accountNamespaces,
   models,
   capabilityModels = models,
   cataloguedComboIds,
@@ -269,6 +270,7 @@ export default function ComboWorkspace({
             providerMap={providerMap}
             providerQuotaStates={providerQuotaStates}
             providers={providers}
+            accountNamespaces={accountNamespaces}
             models={models}
             capabilityModels={capabilityModels}
             visionEnabled={visionEnabled}
@@ -305,6 +307,7 @@ export default function ComboWorkspace({
             providerMap={providerMap}
             providerQuotaStates={providerQuotaStates}
             providers={providers}
+            accountNamespaces={accountNamespaces}
             models={models}
             capabilityModels={capabilityModels}
             visionEnabled={visionEnabled}
@@ -343,6 +346,7 @@ export default function ComboWorkspace({
           providerMap={providerMap}
           providerQuotaStates={providerQuotaStates}
           providers={providers}
+          accountNamespaces={accountNamespaces}
           models={models}
           capabilityModels={capabilityModels}
           initialDraft={addDraft}

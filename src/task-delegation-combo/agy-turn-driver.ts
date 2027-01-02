@@ -162,6 +162,11 @@ export async function drivePoolTurn(params: PoolTurnParams): Promise<PoolTurnOut
     stdin?.off("error", onStdinError);
     stdout?.off("end", onStdoutEnd);
     stderr?.off("data", scanStderr);
+    if (!flushGates && kind === "failed") {
+      turn.stream.invalidEnvelope.finish();
+      turn.stream.quotaBanner.finishAsQuotaExhausted();
+      flushGates = true;
+    }
     if (flushGates) turn.stream.flush();
     const { permissionRefusals, harnessFailed, sessionId, selectedModel, promptReplyUsage, state, nextId, guardError, resetAtMs } = turn;
     const { outputText, outputTruncated, toolCallsObserved, provisionalUsage } = turn.stream;

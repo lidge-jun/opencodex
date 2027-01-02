@@ -210,6 +210,7 @@ export function safeConfigDTO(config: OcxConfig): unknown {
     oauthOpenBrowser: config.oauthOpenBrowser !== false,
     showCodexCredits: config.showCodexCredits === true,
     subscriptionReserve: config.subscriptionReserve,
+    codexAccountNamespaceNames: Object.keys(config.codexAccountNamespaces ?? {}),
     providers,
   };
 }

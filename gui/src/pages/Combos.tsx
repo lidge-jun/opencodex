@@ -62,7 +62,7 @@ type ProviderDto = {
   knownSubscriptionOAuth?: boolean;
   vertexCredentialKind?: "marker" | "ambient" | "reference" | "api-key";
 };
-type ConfigDto = { providers?: Record<string, ProviderDto> };
+type ConfigDto = { providers?: Record<string, ProviderDto>; codexAccountNamespaceNames?: unknown };
 type ProviderQuotasDto = { reports?: unknown };
 type ReadMode = "ordinary" | "verify" | "settle";
 type WorkspaceRead = {
@@ -424,7 +424,8 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
 
     // /api/config omits redirects, so each successful poll invalidates the route snapshot.
     const writeFence = typeof combosRecord?.writeFence === "string" ? combosRecord.writeFence : undefined;
-    const next = { combos, combosPayloadValid, writeFence, providers, models, capabilityModels, hiddenModels, cataloguedComboIds: [...catalogued], routingRevision: String(++routingGeneration.current) } satisfies CachedCombosPage;
+    const accountNamespaces = Array.isArray(configJson.codexAccountNamespaceNames) ? configJson.codexAccountNamespaceNames.filter((value): value is string => typeof value === "string") : [];
+    const next = { combos, combosPayloadValid, writeFence, providers, accountNamespaces, models, capabilityModels, hiddenModels, cataloguedComboIds: [...catalogued], routingRevision: String(++routingGeneration.current) } satisfies CachedCombosPage;
     const notAdopted = Array.isArray(combosRecord?.notAdopted)
       ? combosRecord.notAdopted.filter((id): id is string => typeof id === "string") : [];
     if (signal?.aborted || superseded()) return { workspace: next, published: false, notAdopted };
@@ -875,6 +876,7 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
           combos={combos}
           providerQuotaStates={providerQuotaStates}
           providers={providers}
+          accountNamespaces={data?.accountNamespaces}
           models={models}
           capabilityModels={capabilityModels}
           cataloguedComboIds={cataloguedComboIds}
