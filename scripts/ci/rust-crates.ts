@@ -20,7 +20,7 @@ import { withoutGitRepositoryEnv } from "../git-repository-env";
 export const CHECKED_BY_CI_YML: readonly string[] = ["native/ocx-child", "native/remote-workspace-helper"];
 /** Discovery must find these. Moving one out of its place fails the job instead of dropping its check. */
 export const REQUIRED_CRATES: readonly string[] = [
-  "native/ocx-acp", "native/ocx-core-wasm", "native/ocx-host", "native/ocx-protocol", "native/ocx-wire",
+  "native/ocx-acp", "native/ocx-core-wasm", "native/ocx-host", "native/ocx-protocol", "native/ocx-providers", "native/ocx-wire",
 ];
 export const FAMILY_ROOT = "native/goat2";
 /**
@@ -34,6 +34,8 @@ export const EXTRA_INPUTS: Readonly<Record<string, readonly string[]>> = {
   "native/ocx-acp": ["tests/fixtures/agy-acp/", ".github/actions/setup-project-bun/"],
   // native/ocx-core-wasm/tests/shared_vectors.rs reads the answers it shares with the Bun suite.
   "native/ocx-core-wasm": ["native/ocx-e2e/vectors/"],
+  // native/ocx-providers tests read data/providers/ registry, capability map, and engine state.
+  "native/ocx-providers": ["data/providers/"],
 };
 /** A change to the check itself selects every crate. */
 export const CHECK_INPUTS: readonly string[] = [

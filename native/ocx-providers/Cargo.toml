@@ -1,0 +1,18 @@
+[package]
+name = "ocx-providers"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[package.metadata.ocx]
+layer = 2
+
+[lints]
+workspace = true
+
+[dependencies]
+ocx-wire = { path = "../ocx-wire" }
+sha2 = "0.10"
+url = "2"
