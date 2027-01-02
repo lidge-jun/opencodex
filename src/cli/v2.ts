@@ -465,7 +465,7 @@ export async function cmdV2(args: string[], deps: V2CliDeps = {}, findPort?: () 
           config = loadConfig();
           // Revalidated once admitted: mode may have left v2 while admission waited.
           const result = requiresGlobalV2Disabled(config.multiAgentMode, true)
-            ? transitionMultiAgentV2(false, (next, env, validate) => runCodexFeatures(next ? "enable" : "disable", deps, env, validate), { mirrorV2Limit: multiAgentPinsSelectV2(config) })
+            ? transitionMultiAgentV2(false, (next, env, validate) => runCodexFeatures(next ? "enable" : "disable", deps, env, validate), { mirrorV2Limit: multiAgentPinsSelectV2(config), preferV2Discovery: multiAgentPinsAllV2(config) })
             : { ok: true as const, changed: false };
           if (result.ok) persistKeep();
           return result;
@@ -499,7 +499,7 @@ export async function cmdV2(args: string[], deps: V2CliDeps = {}, findPort?: () 
           v1ModelPin = true;
           return { ok: true as const, changed: false };
         }
-        return transitionMultiAgentV2(want, (next, env, validate) => runCodexFeatures(next ? "enable" : "disable", deps, env, validate), { mirrorV2Limit: !want && multiAgentPinsSelectV2(config) });
+        return transitionMultiAgentV2(want, (next, env, validate) => runCodexFeatures(next ? "enable" : "disable", deps, env, validate), { mirrorV2Limit: !want && multiAgentPinsSelectV2(config), preferV2Discovery: multiAgentPinsAllV2(config) });
       });
       if (incompatible) {
         if (config.multiAgentMode === "v2-plaintext") return emit(false, ["v2 on: incompatible with v2-plaintext. Its catalog selects V2 for new sessions while the global override stays OFF. Select another mode explicitly first."]);

@@ -28,6 +28,7 @@ import {
   type CodexWsCooldownDecision, type CodexWsCooldownOutcome,
 } from "./codex-ws-cooldown";
 export { CodexWsCooldownTurn } from "./codex-ws-cooldown";
+export { PRE_PARSED_CODEX_WS_BODY } from "./codex-ws-request";
 export { CODEX_WS_LIVENESS_PING_INTERVAL_MS, CODEX_WS_RESPONSE_PRELUDE_TIMEOUT_MS, MAX_CODEX_WS_FRAME_BYTES, MAX_CODEX_WS_QUEUE_BYTES,
   MAX_CODEX_WS_CREATE_FRAME_BYTES, CODEX_WS_CREATE_FRAME_LIMIT_BYTES, codexWsCreateFrameExceedsLimit,
   isCodexWsQuotaObservedResponse, isCodexWsUpstreamResponse, isCodexWsPreludeProjection } from "./codex-ws-wire";

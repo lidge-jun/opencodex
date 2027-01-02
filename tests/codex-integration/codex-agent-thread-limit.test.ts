@@ -394,6 +394,33 @@ describe("canonical management API thread limits", () => {
       expect(outOfRange?.status).toBe(502);
       expect(getAgentsMaxThreads(path)).toBe(12);
       expect(getMaxConcurrentThreads(path)).toBe(13);
+
+      // Non-decimal TOML integers decode and replace cleanly without duplicate keys,
+      // and v2-plaintext CLI commands preserve the authoritative V2 limit over stale [agents].
+      writeFileSync(path, "[agents]\nmax_concurrent_threads_per_session = 16\n\n[features.multi_agent_v2]\nenabled = false\nmax_concurrent_threads_per_session = 1_7\n");
+      expect(getMaxConcurrentThreads(path)).toBe(17);
+      const getUnderscored = await handleManagementAPI(new Request("http://localhost/api/v2", { headers: { Host: "localhost" } }), new URL("http://localhost/api/v2"), config, deps);
+      expect((await getUnderscored?.json())?.maxConcurrentThreadsPerSession).toBe(16);
+
+      writeFileSync(path, "[agents]\nmax_concurrent_threads_per_session = 16\n\n[features.multi_agent_v2]\nenabled = false\nmax_concurrent_threads_per_session = 0x11\n");
+      expect(getMaxConcurrentThreads(path)).toBe(17);
+      const v1Cfg = { providers: [], multiAgentMode: "v1" } as never;
+      saveConfig(v1Cfg);
+      const addPin = await handleManagementAPI(putReq({ multiAgentModeByModel: { "xai/grok-4.7": "v2" } }), new URL("http://localhost/api/v2"), v1Cfg, deps);
+      expect(addPin?.status).toBe(200);
+      expect(Bun.TOML.parse(readFileSync(path, "utf8"))).toBeDefined();
+
+      const syncStub = async () => ({ status: "applied", ok: true, added: 0, catalogPath: null, catalogExists: true, catalogWritten: false, cacheSynced: false, message: "fixture" });
+      const silentLog = { log: () => {}, error: () => {} };
+      writeFileSync(path, "[agents]\nmax_concurrent_threads_per_session = 16\n\n[features.multi_agent_v2]\nenabled = false\nmax_concurrent_threads_per_session = 5\n");
+      saveConfig(config);
+      expect(await cmdV2(["off"], { sync: syncStub, log: silentLog })).toBe(0);
+      expect(getMaxConcurrentThreads(path)).toBe(5);
+      expect(getAgentsMaxThreads(path)).toBe(4);
+      writeFileSync(path, "[agents]\nmax_concurrent_threads_per_session = 16\n\n[features.multi_agent_v2]\nenabled = false\nmax_concurrent_threads_per_session = 5\n");
+      expect(await cmdV2(["keep-native-v1", "on"], { sync: syncStub, log: silentLog })).toBe(0);
+      expect(getMaxConcurrentThreads(path)).toBe(5);
+      expect(getAgentsMaxThreads(path)).toBe(4);
     } finally {
       if (oldCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = oldCodexHome;
       if (oldOcxHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = oldOcxHome;

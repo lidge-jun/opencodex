@@ -28,6 +28,7 @@ import {
   maxConcurrentThreadsEdit,
   parsedTomlTable,
   plainTomlRecord,
+  readV2MaxConcurrentThreads,
   removeMaxConcurrentThreadsContent,
   tomlTableBody,
   transitionConfigError,
@@ -252,15 +253,7 @@ export function getAgentsMaxDepth(configPath?: string): number | null {
 
 export function getMaxConcurrentThreads(configPath?: string): number | null {
   const content = readConfigText(configPath);
-  if (content === null) return null;
-  const table = tomlTableBody(content, "features.multi_agent_v2");
-  const features = tomlTableBody(content, "features");
-  const inline = features?.match(/^\s*multi_agent_v2\s*=\s*\{([^}]*)\}/m);
-  const m = table?.match(/^\s*max_concurrent_threads_per_session\s*=\s*(\d+)\s*(?:#.*)?$/m)
-    ?? inline?.[1].match(/(?:^|,)\s*max_concurrent_threads_per_session\s*=\s*(\d+)\s*(?:,|$)/);
-  if (!m) return null;
-  const value = Number(m[1]);
-  return Number.isFinite(value) && value >= 1 ? value : null;
+  return content === null ? null : readV2MaxConcurrentThreads(content);
 }
 
 /** Largest V1 child limit we translate. Well below Number.MAX_SAFE_INTEGER and far

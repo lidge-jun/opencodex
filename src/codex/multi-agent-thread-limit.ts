@@ -82,6 +82,38 @@ export function agentsThreadLimitEntries(content: string) {
   return { lines, headerIdx, entries };
 }
 
+const TOML_INT_SOURCE = "(?:0x[0-9a-fA-F_]+|0o[0-7_]+|0b[01_]+|[+-]?\\d[\\d_]*)";
+const INLINE_MAX_THREADS_MATCH = new RegExp(`(?:^|,)\\s*max_concurrent_threads_per_session\\s*=\\s*(${TOML_INT_SOURCE})\\s*(?=,|$)`);
+const INLINE_MAX_THREADS_REPLACE = new RegExp(`(^|,)\\s*max_concurrent_threads_per_session\\s*=\\s*${TOML_INT_SOURCE}\\s*(?=,|$)`);
+const TABLE_MAX_THREADS_MATCH = new RegExp(`^(\\s*)max_concurrent_threads_per_session\\s*=\\s*(${TOML_INT_SOURCE})(\\s*#.*)?$`);
+const INLINE_MAX_THREADS_REMOVE_HEAD = new RegExp(`^\\s*max_concurrent_threads_per_session\\s*=\\s*${TOML_INT_SOURCE}\\s*,?\\s*`);
+const INLINE_MAX_THREADS_REMOVE_TAIL = new RegExp(`,\\s*max_concurrent_threads_per_session\\s*=\\s*${TOML_INT_SOURCE}\\s*(?=,|$)`);
+const TABLE_MAX_THREADS_COMMENT = new RegExp(`^\\s*max_concurrent_threads_per_session\\s*=\\s*${TOML_INT_SOURCE}([ \\t]*#.*)$`, "m");
+
+function parseTomlPositiveInt(raw: string): number | null {
+  try {
+    const parsed = Bun.TOML.parse(`v = ${raw}`) as { v?: unknown };
+    return typeof parsed.v === "number" && Number.isSafeInteger(parsed.v) && parsed.v >= 1 ? parsed.v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function readV2MaxConcurrentThreads(content: string): number | null {
+  const features = parsedTomlTable(content, "features");
+  const v2Table = features ? plainTomlRecord(features.multi_agent_v2) : null;
+  if (v2Table && Object.hasOwn(v2Table, "max_concurrent_threads_per_session")) {
+    const raw = v2Table.max_concurrent_threads_per_session;
+    return typeof raw === "number" && Number.isFinite(raw) && Number.isInteger(raw) && raw >= 1 ? raw : null;
+  }
+  const table = tomlTableBody(content, "features.multi_agent_v2");
+  const featuresBody = tomlTableBody(content, "features");
+  const inline = featuresBody?.match(/^\s*multi_agent_v2\s*=\s*\{([^}]*)\}/m);
+  const tableMatch = table?.match(new RegExp(`^\\s*max_concurrent_threads_per_session\\s*=\\s*(${TOML_INT_SOURCE})\\s*(?:#.*)?$`, "m"));
+  const raw = tableMatch?.[1] ?? inline?.[1].match(INLINE_MAX_THREADS_MATCH)?.[1];
+  return raw ? parseTomlPositiveInt(raw) : null;
+}
+
 export function maxConcurrentThreadsEdit(
   content: string,
   value: number,
@@ -108,10 +140,10 @@ export function maxConcurrentThreadsEdit(
       }
       const inline = lines[i].match(inlineRe);
       if (!inline) continue;
-      const existing = inline[2].match(/(?:^|,)\s*max_concurrent_threads_per_session\s*=\s*(\d+)\s*(?=,|$)/);
-      if (existing && Number(existing[1]) === value && (!migratedComment || migratedComment === inline[3])) return { next: content };
+      const existing = inline[2].match(INLINE_MAX_THREADS_MATCH);
+      if (existing && parseTomlPositiveInt(existing[1]!) === value && (!migratedComment || migratedComment === inline[3])) return { next: content };
       const body = existing
-        ? inline[2].replace(/(^|,)\s*max_concurrent_threads_per_session\s*=\s*\d+\s*(?=,|$)/, `$1 max_concurrent_threads_per_session = ${value}`)
+        ? inline[2].replace(INLINE_MAX_THREADS_REPLACE, `$1 max_concurrent_threads_per_session = ${value}`)
         : `${inline[2].trim()}${inline[2].trim() ? ", " : ""}max_concurrent_threads_per_session = ${value}`;
       lines[i] = `${inline[1]}multi_agent_v2 = { ${body.trim()} }${mergeTrailingComments(inline[3], migratedComment)}`;
       return { next: applyEol(lines.join("\n"), eol) };
@@ -122,11 +154,10 @@ export function maxConcurrentThreadsEdit(
   for (let i = headerIdx + 1; i < lines.length; i++) {
     if (/^\s*\[/.test(lines[i])) { end = i; break; }
   }
-  const keyRe = /^(\s*)max_concurrent_threads_per_session\s*=\s*(\d+)(\s*#.*)?$/;
   for (let i = headerIdx + 1; i < end; i++) {
-    const m = lines[i].match(keyRe);
+    const m = lines[i].match(TABLE_MAX_THREADS_MATCH);
     if (!m) continue;
-    if (Number(m[2]) === value && (!migratedComment || migratedComment === m[3])) return { next: content };
+    if (parseTomlPositiveInt(m[2]!) === value && (!migratedComment || migratedComment === m[3])) return { next: content };
     lines[i] = `${m[1]}max_concurrent_threads_per_session = ${value}${mergeTrailingComments(m[3], migratedComment)}`;
     return { next: applyEol(lines.join("\n"), eol) };
   }
@@ -193,8 +224,8 @@ export function removeMaxConcurrentThreadsContent(content: string): TomlEditOutc
     const inline = lines[i].match(inlineRe);
     if (!inline || !/(?:^|,)\s*max_concurrent_threads_per_session\s*=/.test(inline[2])) continue;
     const body = inline[2]
-      .replace(/^\s*max_concurrent_threads_per_session\s*=\s*\d+\s*,?\s*/, "")
-      .replace(/,\s*max_concurrent_threads_per_session\s*=\s*\d+\s*(?=,|$)/, "")
+      .replace(INLINE_MAX_THREADS_REMOVE_HEAD, "")
+      .replace(INLINE_MAX_THREADS_REMOVE_TAIL, "")
       .trim();
     lines[i] = `${inline[1]}multi_agent_v2 = { ${body} }${inline[3] ?? ""}`;
     return { next: applyEol(lines.join("\n"), eol) };
@@ -222,10 +253,10 @@ export function activeThreadComment(content: string, v2Enabled: boolean): string
   let legacy = (entries.find(entry => entry.key === AGENTS_THREAD_LIMIT_KEY) ?? entries[0])?.comment;
   for (const entry of entries) legacy = mergeTrailingComments(legacy, entry.comment) || undefined;
   const dedicated = tomlTableBody(content, "features.multi_agent_v2")
-    ?.match(/^\s*max_concurrent_threads_per_session\s*=\s*\d+([ \t]*#.*)$/m)?.[1];
+    ?.match(TABLE_MAX_THREADS_COMMENT)?.[1];
   const features = tomlTableBody(content, "features");
   const inlineLine = features?.match(/^\s*multi_agent_v2\s*=\s*\{([^}]*)\}([ \t]*#.*)$/m);
-  const inline = inlineLine && /(?:^|,)\s*max_concurrent_threads_per_session\s*=\s*\d+\s*(?:,|$)/.test(inlineLine[1])
+  const inline = inlineLine && INLINE_MAX_THREADS_MATCH.test(inlineLine[1])
     ? inlineLine[2]
     : undefined;
   return v2Enabled ? dedicated ?? inline ?? legacy : legacy ?? dedicated ?? inline;

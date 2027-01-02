@@ -27,9 +27,7 @@ description: Multi-agent surface, guidance при делегировании, pr
 
 Управляйте surface через дашборд или `ocx v2 status|on|off|mode <v1|default|v2|v2-plaintext>|threads <n>`.
 Изменения закреплений каталога применяются к новым сессиям; компилятор открытого текста следует текущей настройке для подходящих запросов, включая последующие запросы существующих V2-сессий. `maxConcurrentThreadsPerSession` — это поле
-`PUT /api/v2`, а не ключ `config.json`; `ocx v2 threads <n>` записывает
-`max_concurrent_threads_per_session` в `[features.multi_agent_v2]` файла
-`$CODEX_HOME/config.toml` после включения v2.
+`PUT /api/v2`, а не ключ `config.json`; при включённом глобальном v2 команда `ocx v2 threads <n>` записывает `max_concurrent_threads_per_session` в `[features.multi_agent_v2]` файла `$CODEX_HOME/config.toml`, а когда пины каталога выбирают V2 при выключенном глобальном флаге (`v2-plaintext`, гибридный `v2` или по-модельные V2-пины), API и CLI сохраняют счётчик дочерних агентов (`N`) и зеркалируют `N` в `[agents]` и `N + 1` в `[features.multi_agent_v2]` (`enabled = false`), очищая зеркало при возврате на не-V2 поверхность.
 
 Management API предоставляет `GET`/`PUT /api/v2`, `/api/injection-model`, `/api/effort-caps`,
 `/api/subagent-models` и `/api/subagent-model-fallback`. Обновления injection-model частичные;

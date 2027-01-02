@@ -72,13 +72,20 @@ Manage the surface with the dashboard or
 `ocx v2 status|on|off|mode <v1|default|v2|v2-plaintext>|model-mode <model> <v1|v2|v2-plaintext|default>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>`; entering `v2-plaintext`, as the mode or for one model, requires `--acknowledge-plaintext-agent-messages`.
 Catalog pin changes apply to new sessions; the plaintext compiler follows the current setting for eligible requests, including later requests from existing V2 sessions. `maxConcurrentThreadsPerSession` is a `PUT /api/v2` field, not a
 `config.json` key; `ocx v2 threads <n>` writes `max_concurrent_threads_per_session` under
-`[features.multi_agent_v2]` in Codex's `$CODEX_HOME/config.toml` after v2 is enabled.
+`[features.multi_agent_v2]` in Codex's `$CODEX_HOME/config.toml` when global v2 is enabled,
+and mirrors both `[agents].max_concurrent_threads_per_session` (child units, `N`) and
+`[features.multi_agent_v2].max_concurrent_threads_per_session` (total units, `N + 1`, keeping
+`enabled = false`) whenever catalog pins select V2 while the global override stays off
+(`v2-plaintext`, hybrid `v2` with `keepNativeChatGptOnV1`, `v2` with per-model `v1` pins, or
+per-model `v2`/`v2-plaintext` pins).
 
 The Models page's sub-agent limit counts children. A stored V2 total of 1 is root-only
 and displays 0; setting one child saves a V2 total of 2. New child limits must be at least
 1, and both the child count and converted API value must be safe integers (at most
-9,007,199,254,740,991). With global V2 disabled, including hybrid mode, no root slot is added.
-The API rejects unsafe limits with 400 before changing the feature flag or configuration.
+9,007,199,254,740,991; mirrored V2 saves cap at 1,000,000 children). With global V2 disabled,
+API and CLI values stay in child units (`N`); when catalog pins select V2, OpenCodex mirrors
+`N + 1` into `[features.multi_agent_v2]` and cleans up that mirror when switching back to a
+non-V2 surface. The API rejects unsafe limits with 400 before changing the feature flag or configuration.
 
 **Always proactive delegation** in Subagents → Advanced (formerly **Ultra mode**) changes the
 delegation trigger without changing reasoning effort. Its preset preserves user instructions,
