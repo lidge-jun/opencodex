@@ -7,7 +7,7 @@ import {
   type ForgetTombstoneOutcome,
   type LinkTombstone,
 } from "../../../link/tombstones";
-import { withWriteTransaction, type OcxDbEngine, type OcxDbHandle, type OcxStorePhase } from "../connection";
+import { OcxDbReadOnlyError, withWriteTransaction, type OcxDbEngine, type OcxDbHandle, type OcxStorePhase } from "../connection";
 import {
   assertStrictSafeInt,
   assertStrictTimestampMs,
@@ -32,6 +32,7 @@ import {
   listLinkOperationRowsOnDb,
   listLinkRowsOnDb,
   listLinkTombstoneRowsOnDb,
+  reconcileLiveOrder,
   validateLinkOperation,
   validateLinkRecord,
   validateLinkTombstone,
@@ -115,7 +116,7 @@ function updateOrderMeta(db: Database, storeId: string, order: readonly string[]
   upsertStateDoc(db, {
     storeId,
     docKey: LINK_META_DOC_KEY,
-    payloadJson: JSON.stringify({ version: 1, order } satisfies OrderMetaEnvelope),
+    payloadJson: JSON.stringify({ version: 1, order: reconcileLiveOrder(db, storeId, order) } satisfies OrderMetaEnvelope),
     updatedAtMs,
     updatedByEngine: engine,
   });
@@ -125,7 +126,7 @@ function updateLinkMeta(db: Database, listenerPort: number | null, order: readon
   upsertStateDoc(db, {
     storeId: LINK_RECORD_STORE_ID,
     docKey: LINK_META_DOC_KEY,
-    payloadJson: JSON.stringify({ version: 1, listenerPort, order } satisfies LinkMetaEnvelope),
+    payloadJson: JSON.stringify({ version: 1, listenerPort, order: reconcileLiveOrder(db, LINK_RECORD_STORE_ID, order) } satisfies LinkMetaEnvelope),
     updatedAtMs,
     updatedByEngine: engine,
   });
@@ -161,14 +162,17 @@ function setListenerPortOnHandle(handle: OcxDbHandle, port: number | null, optio
 
 function putLinkOnHandle(handle: OcxDbHandle, record: LinkRecord, options: LinkRecordPutOptions): LinkRecordRow {
   const body = validateLinkRecord(record);
+  const expectedRevision = options.expectedRevision !== undefined
+    ? assertStrictSafeInt(options.expectedRevision, "expectedRevision", 0)
+    : undefined;
   const updatedAtMs = assertStrictTimestampMs(options.updatedAtMs ?? Date.now(), "updated_at_ms");
   const engine: OcxDbEngine = options.engine ?? "ts";
   return withWriteTransaction(handle, db => {
     ensureStoreState(db, LINK_RECORD_STORE_ID, updatedAtMs, engine);
     const existing = getStateDoc(db, LINK_RECORD_STORE_ID, body.id);
     const prevRev = existing ? decodeLinkRow(existing).revision : 0;
-    if (options.expectedRevision !== undefined && prevRev !== options.expectedRevision) {
-      throw new LinkDaoRevisionConflictError(body.id, options.expectedRevision, prevRev);
+    if (expectedRevision !== undefined && prevRev !== expectedRevision) {
+      throw new LinkDaoRevisionConflictError(body.id, expectedRevision, prevRev);
     }
     if (body.lease) {
       for (const other of listLinkRowsOnDb(db)) {
@@ -194,6 +198,7 @@ function putLinkOnHandle(handle: OcxDbHandle, record: LinkRecord, options: LinkR
 }
 
 function deleteLinkOnHandle(handle: OcxDbHandle, linkId: string, options: LinkWriteOptions): boolean {
+  if (handle.readOnly) throw new OcxDbReadOnlyError();
   if (linkId === LINK_META_DOC_KEY) return false;
   const updatedAtMs = assertStrictTimestampMs(options.updatedAtMs ?? Date.now(), "updated_at_ms");
   const engine: OcxDbEngine = options.engine ?? "ts";
@@ -229,6 +234,7 @@ function putOperationOnHandle(handle: OcxDbHandle, operation: LinkOperation, opt
 }
 
 function deleteOperationOnHandle(handle: OcxDbHandle, operationId: string, options: LinkWriteOptions): boolean {
+  if (handle.readOnly) throw new OcxDbReadOnlyError();
   if (operationId === LINK_META_DOC_KEY) return false;
   const updatedAtMs = assertStrictTimestampMs(options.updatedAtMs ?? Date.now(), "updated_at_ms");
   const engine: OcxDbEngine = options.engine ?? "ts";
@@ -266,6 +272,7 @@ function putTombstoneOnHandle(handle: OcxDbHandle, tombstone: LinkTombstone, opt
 }
 
 function removeTombstoneOnHandle(handle: OcxDbHandle, linkId: string, options: LinkWriteOptions): boolean {
+  if (handle.readOnly) throw new OcxDbReadOnlyError();
   if (linkId === LINK_META_DOC_KEY) return false;
   const updatedAtMs = assertStrictTimestampMs(options.updatedAtMs ?? Date.now(), "updated_at_ms");
   const engine: OcxDbEngine = options.engine ?? "ts";
@@ -281,6 +288,7 @@ function removeTombstoneOnHandle(handle: OcxDbHandle, linkId: string, options: L
 }
 
 function removeOwnTombstoneOnHandle(handle: OcxDbHandle, written: LinkTombstone, options: LinkWriteOptions): boolean {
+  if (handle.readOnly) throw new OcxDbReadOnlyError();
   if (written.attempt === undefined || written.linkId === LINK_META_DOC_KEY) return false;
   const updatedAtMs = assertStrictTimestampMs(options.updatedAtMs ?? Date.now(), "updated_at_ms");
   const engine: OcxDbEngine = options.engine ?? "ts";
@@ -297,6 +305,7 @@ function removeOwnTombstoneOnHandle(handle: OcxDbHandle, written: LinkTombstone,
 }
 
 function forgetTombstoneOnHandle(handle: OcxDbHandle, linkId: string, options: LinkWriteOptions): ForgetTombstoneOutcome {
+  if (handle.readOnly) throw new OcxDbReadOnlyError();
   if (linkId === LINK_META_DOC_KEY) return "not_found";
   const updatedAtMs = assertStrictTimestampMs(options.updatedAtMs ?? Date.now(), "updated_at_ms");
   const engine: OcxDbEngine = options.engine ?? "ts";

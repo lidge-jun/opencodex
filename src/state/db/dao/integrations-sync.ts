@@ -1,14 +1,18 @@
-import { chmodSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Database } from "bun:sqlite";
-import { atomicWriteFile, isMissingPathError } from "../../../config/atomic-write";
+import { atomicWriteFileNoFollow, isMissingPathError } from "../../../config/atomic-write";
 import { readBoundedRegularFileSync } from "../../../lib/bounded-file-read";
 import { assertNotRealHomeUnderTest } from "../../../lib/test-home-guard";
 import { withWriteTransaction, type OcxDbEngine, type OcxDbHandle } from "../connection";
 import {
+  assertNoSecretPayload,
+  assertNoSymlinkSegments,
+  assertNotSymlinkFile,
   assertStrictTimestampMs,
   canonicalJson,
   deleteStateDoc,
+  ensureSafePrivateSubdir,
   ensureStoreState,
   listStateDocs,
   recordStoreConflict,
@@ -50,15 +54,16 @@ interface LegacyRootSnapshot {
   readonly records: ReadonlyMap<string, IntegrationOwnershipBody>;
   readonly operations: readonly {
     readonly opId: string;
-    readonly seq: number;
+    readonly rank: number;
     readonly body: IntegrationJournalBody;
     readonly retiredJson: IntegrationTombstoneBody | null;
   }[];
+  readonly orphanTombstones: readonly IntegrationTombstoneBody[];
   readonly tornLines: number;
 }
 
-function rootDirPath(homeDir: string, root: string): string {
-  return join(homeDir, ...normalizeIntegrationRoot(root).split("/"));
+function rootSegments(root: string): string[] {
+  return normalizeIntegrationRoot(root).split("/");
 }
 
 function discoverRoots(homeDir: string, db: Database, explicit?: readonly string[]): string[] {
@@ -66,12 +71,16 @@ function discoverRoots(homeDir: string, db: Database, explicit?: readonly string
   const roots = new Set<string>([DEFAULT_INTEGRATION_ROOT]);
   for (const row of listIntegrationRecordsOnDb(db)) roots.add(row.root);
   for (const row of listStateDocs(db, INTEGRATION_OPERATION_STORE_ID)) roots.add(decodeIntegrationOperationRow(row).root);
+  assertNoSymlinkSegments(homeDir, ["integrations", "aside-profiles"]);
   const profilesDir = join(homeDir, "integrations", "aside-profiles");
   try {
     const stat = lstatSync(profilesDir);
     if (!stat.isSymbolicLink() && stat.isDirectory()) {
       for (const name of readdirSync(profilesDir)) {
-        if (/^(?:0|[1-9]\d*)$/.test(name)) roots.add(`${ASIDE_PROFILES_ROOT_PREFIX}${name}`);
+        if (/^(?:0|[1-9]\d*)$/.test(name)) {
+          assertNoSymlinkSegments(homeDir, ["integrations", "aside-profiles", name]);
+          roots.add(`${ASIDE_PROFILES_ROOT_PREFIX}${name}`);
+        }
       }
     }
   } catch (error) {
@@ -97,7 +106,9 @@ function isLegacyTombstoneRow(value: unknown): value is Record<string, unknown> 
 }
 
 function readLegacyRoot(homeDir: string, root: string): LegacyRootSnapshot {
-  const dir = rootDirPath(homeDir, root);
+  const segments = rootSegments(root);
+  assertNoSymlinkSegments(homeDir, segments);
+  const dir = join(homeDir, ...segments);
   const records = new Map<string, IntegrationOwnershipBody>();
   try {
     const raw = readBoundedRegularFileSync(join(dir, "records.json"), MAX_LEGACY_INTEGRATION_BYTES).toString("utf8");
@@ -130,9 +141,14 @@ function readLegacyRoot(homeDir: string, root: string): LegacyRootSnapshot {
       }
       if (isLegacyHistoryRow(parsed)) {
         const entry = validateIntegrationOperationBody(parsed);
-        if (!entriesByOpId.has(entry.opId)) orderedOpIds.push(entry.opId);
+        const existingIdx = orderedOpIds.indexOf(entry.opId);
+        if (existingIdx !== -1) orderedOpIds.splice(existingIdx, 1);
+        orderedOpIds.push(entry.opId);
         entriesByOpId.set(entry.opId, entry);
+        continue;
       }
+      assertNoSecretPayload(parsed, "journal.jsonl");
+      throw new IntegrationDaoError(`unrecognized journal.jsonl entry under ${root}`);
     }
   } catch (error) {
     if (!isMissingPathError(error)) throw error;
@@ -140,11 +156,12 @@ function readLegacyRoot(homeDir: string, root: string): LegacyRootSnapshot {
 
   const operations = orderedOpIds.map((opId, idx) => ({
     opId,
-    seq: idx + 1,
+    rank: idx + 1,
     body: entriesByOpId.get(opId)!,
     retiredJson: tombstonesByOpId.get(opId) ?? null,
   }));
-  return { root, records, operations, tornLines };
+  const orphanTombstones = [...tombstonesByOpId.values()].filter(t => !entriesByOpId.has(t.tombstone));
+  return { root, records, operations, orphanTombstones, tornLines };
 }
 
 function digestRecords(entries: readonly { root: string; clientId: string; body: IntegrationOwnershipBody }[]): string {
@@ -153,15 +170,15 @@ function digestRecords(entries: readonly { root: string; clientId: string; body:
 }
 
 function digestOperations(
-  entries: readonly { root: string; opId: string; seq: number; body: IntegrationJournalBody; retiredJson: IntegrationTombstoneBody | null }[],
+  entries: readonly { root: string; opId: string; rank: number; body: IntegrationJournalBody; retiredJson: IntegrationTombstoneBody | null }[],
 ): string {
-  const sorted = [...entries].sort((a, b) => a.root.localeCompare(b.root) || a.seq - b.seq || a.opId.localeCompare(b.opId));
-  return sha256Utf8(canonicalJson(sorted.map(item => [item.root, item.opId, item.seq, item.body, item.retiredJson])));
+  const sorted = [...entries].sort((a, b) => a.root.localeCompare(b.root) || a.rank - b.rank || a.opId.localeCompare(b.opId));
+  return sha256Utf8(canonicalJson(sorted.map(item => [item.root, item.opId, item.rank, item.body, item.retiredJson])));
 }
 
 export function exportIntegrationLegacyRoot(db: Database, root: string): IntegrationLegacyRootExport {
   const normRoot = normalizeIntegrationRoot(root);
-  const recordObj: Record<string, IntegrationOwnershipBody> = {};
+  const recordObj = Object.create(null) as Record<string, IntegrationOwnershipBody>;
   for (const row of listIntegrationRecordsOnDb(db, normRoot)) recordObj[row.clientId] = row.body;
   const ops = listIntegrationOperationsOnDb(db, normRoot);
   const lines: string[] = [];
@@ -187,17 +204,13 @@ export function writeIntegrationLegacyFiles(
     : discoverRoots(homeDir, handle.db);
   return roots.map(root => {
     const exported = exportIntegrationLegacyRoot(handle.db, root);
-    const dir = rootDirPath(homeDir, root);
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    if (process.platform !== "win32") chmodSync(dir, 0o700);
+    const dir = ensureSafePrivateSubdir(homeDir, rootSegments(root));
     const recPath = join(dir, "records.json");
     const jrnlPath = join(dir, "journal.jsonl");
-    atomicWriteFile(recPath, exported.recordsJson, undefined, { syncBeforeRename: true });
-    atomicWriteFile(jrnlPath, exported.journalJsonl, undefined, { syncBeforeRename: true });
-    if (process.platform !== "win32") {
-      chmodSync(recPath, 0o600);
-      chmodSync(jrnlPath, 0o600);
-    }
+    assertNotSymlinkFile(recPath);
+    assertNotSymlinkFile(jrnlPath);
+    atomicWriteFileNoFollow(recPath, exported.recordsJson, undefined, { syncBeforeRename: true });
+    atomicWriteFileNoFollow(jrnlPath, exported.journalJsonl, undefined, { syncBeforeRename: true });
     return exported;
   });
 }
@@ -235,35 +248,45 @@ function diffRootOperations(
   db: Database,
   legacy: LegacyRootSnapshot,
   diffs: IntegrationShadowDiff[],
-  legacyAll: { root: string; opId: string; seq: number; body: IntegrationJournalBody; retiredJson: IntegrationTombstoneBody | null }[],
-  sqliteAll: { root: string; opId: string; seq: number; body: IntegrationJournalBody; retiredJson: IntegrationTombstoneBody | null }[],
+  legacyAll: { root: string; opId: string; rank: number; body: IntegrationJournalBody; retiredJson: IntegrationTombstoneBody | null }[],
+  sqliteAll: { root: string; opId: string; rank: number; body: IntegrationJournalBody; retiredJson: IntegrationTombstoneBody | null }[],
 ): void {
-  const dbOpsList = listIntegrationOperationsOnDb(db, legacy.root);
+  const dbOpsList = listIntegrationOperationsOnDb(db, legacy.root).map((row, idx) => ({ ...row, rank: idx + 1 }));
   const dbOps = new Map(dbOpsList.map(row => [row.opId, row]));
   const legOps = new Map(legacy.operations.map(row => [row.opId, row]));
   for (const op of legacy.operations) {
     legacyAll.push({ root: legacy.root, ...op });
     const existing = dbOps.get(op.opId);
-    const legHash = sha256Utf8(canonicalJson({ seq: op.seq, body: op.body, retiredJson: op.retiredJson }));
+    const legHash = sha256Utf8(canonicalJson({ rank: op.rank, body: op.body, retiredJson: op.retiredJson }));
     if (!existing) {
       diffs.push({ storeId: INTEGRATION_OPERATION_STORE_ID, root: legacy.root, entityKey: compositeIntegrationKey(legacy.root, op.opId), kind: "missing_in_sqlite", legacySha256: legHash, sqliteSha256: null });
     } else {
-      const dbHash = sha256Utf8(canonicalJson({ seq: existing.seq, body: existing.body, retiredJson: existing.retiredJson }));
+      const dbHash = sha256Utf8(canonicalJson({ rank: existing.rank, body: existing.body, retiredJson: existing.retiredJson }));
       if (sha256Utf8(canonicalJson(op.body)) !== sha256Utf8(canonicalJson(existing.body))) {
         diffs.push({ storeId: INTEGRATION_OPERATION_STORE_ID, root: legacy.root, entityKey: compositeIntegrationKey(legacy.root, op.opId), kind: "payload_mismatch", legacySha256: legHash, sqliteSha256: dbHash });
       } else if (sha256Utf8(canonicalJson(op.retiredJson)) !== sha256Utf8(canonicalJson(existing.retiredJson))) {
         diffs.push({ storeId: INTEGRATION_OPERATION_STORE_ID, root: legacy.root, entityKey: compositeIntegrationKey(legacy.root, op.opId), kind: "retirement_mismatch", legacySha256: legHash, sqliteSha256: dbHash });
-      } else if (op.seq !== existing.seq) {
+      } else if (op.rank !== existing.rank) {
         diffs.push({ storeId: INTEGRATION_OPERATION_STORE_ID, root: legacy.root, entityKey: compositeIntegrationKey(legacy.root, op.opId), kind: "order_mismatch", legacySha256: legHash, sqliteSha256: dbHash });
       }
     }
   }
   for (const op of dbOpsList) {
-    sqliteAll.push({ root: legacy.root, opId: op.opId, seq: op.seq, body: op.body, retiredJson: op.retiredJson });
+    sqliteAll.push({ root: legacy.root, opId: op.opId, rank: op.rank, body: op.body, retiredJson: op.retiredJson });
     if (!legOps.has(op.opId)) {
-      const dbHash = sha256Utf8(canonicalJson({ seq: op.seq, body: op.body, retiredJson: op.retiredJson }));
+      const dbHash = sha256Utf8(canonicalJson({ rank: op.rank, body: op.body, retiredJson: op.retiredJson }));
       diffs.push({ storeId: INTEGRATION_OPERATION_STORE_ID, root: legacy.root, entityKey: compositeIntegrationKey(legacy.root, op.opId), kind: "extra_in_sqlite", legacySha256: null, sqliteSha256: dbHash });
     }
+  }
+  for (const orphan of legacy.orphanTombstones) {
+    diffs.push({
+      storeId: INTEGRATION_OPERATION_STORE_ID,
+      root: legacy.root,
+      entityKey: compositeIntegrationKey(legacy.root, orphan.tombstone),
+      kind: "orphan_tombstone",
+      legacySha256: sha256Utf8(canonicalJson(orphan)),
+      sqliteSha256: null,
+    });
   }
 }
 
@@ -272,17 +295,20 @@ export function shadowCompareIntegrations(
   homeDir: string,
   options: IntegrationDaoOptions = {},
 ): IntegrationShadowCompareReport {
+  const isFullScope = !(options.roots && options.roots.length > 0);
   const roots = discoverRoots(homeDir, handle.db, options.roots);
   const legacyRecordsAll: { root: string; clientId: string; body: IntegrationOwnershipBody }[] = [];
   const sqliteRecordsAll: { root: string; clientId: string; body: IntegrationOwnershipBody }[] = [];
-  const legacyOpsAll: { root: string; opId: string; seq: number; body: IntegrationJournalBody; retiredJson: IntegrationTombstoneBody | null }[] = [];
-  const sqliteOpsAll: { root: string; opId: string; seq: number; body: IntegrationJournalBody; retiredJson: IntegrationTombstoneBody | null }[] = [];
+  const legacyOpsAll: { root: string; opId: string; rank: number; body: IntegrationJournalBody; retiredJson: IntegrationTombstoneBody | null }[] = [];
+  const sqliteOpsAll: { root: string; opId: string; rank: number; body: IntegrationJournalBody; retiredJson: IntegrationTombstoneBody | null }[] = [];
   const diffs: IntegrationShadowDiff[] = [];
   let tornLegacyLines = 0;
+  let orphanLegacyTombstones = 0;
 
   for (const root of roots) {
     const legacy = readLegacyRoot(homeDir, root);
     tornLegacyLines += legacy.tornLines;
+    orphanLegacyTombstones += legacy.orphanTombstones.length;
     diffRootRecords(handle.db, legacy, diffs, legacyRecordsAll, sqliteRecordsAll);
     diffRootOperations(handle.db, legacy, diffs, legacyOpsAll, sqliteOpsAll);
   }
@@ -292,12 +318,17 @@ export function shadowCompareIntegrations(
   const legacyOperationsSha256 = digestOperations(legacyOpsAll);
   const sqliteOperationsSha256 = digestOperations(sqliteOpsAll);
 
-  if (options.recordConflicts && !handle.readOnly) {
+  if (options.recordConflicts) {
     const nowMs = assertStrictTimestampMs(options.nowUnixMs ?? Date.now(), "nowUnixMs");
     const engine: OcxDbEngine = options.engine ?? "ts";
     withWriteTransaction(handle, db => {
-      updateStoreStateDigests(db, INTEGRATION_RECORD_STORE_ID, legacyRecordsSha256, sqliteRecordsSha256, nowMs, engine);
-      updateStoreStateDigests(db, INTEGRATION_OPERATION_STORE_ID, legacyOperationsSha256, sqliteOperationsSha256, nowMs, engine);
+      if (isFullScope) {
+        updateStoreStateDigests(db, INTEGRATION_RECORD_STORE_ID, legacyRecordsSha256, sqliteRecordsSha256, nowMs, engine);
+        updateStoreStateDigests(db, INTEGRATION_OPERATION_STORE_ID, legacyOperationsSha256, sqliteOperationsSha256, nowMs, engine);
+      } else {
+        ensureStoreState(db, INTEGRATION_RECORD_STORE_ID, nowMs, engine);
+        ensureStoreState(db, INTEGRATION_OPERATION_STORE_ID, nowMs, engine);
+      }
       for (const diff of diffs) {
         recordStoreConflict(db, {
           storeId: diff.storeId,
@@ -312,7 +343,7 @@ export function shadowCompareIntegrations(
     });
   }
 
-  return { inSync: diffs.length === 0, roots, legacyRecordsSha256, sqliteRecordsSha256, legacyOperationsSha256, sqliteOperationsSha256, diffs, tornLegacyLines };
+  return { inSync: diffs.length === 0, roots, legacyRecordsSha256, sqliteRecordsSha256, legacyOperationsSha256, sqliteOperationsSha256, diffs, tornLegacyLines, orphanLegacyTombstones };
 }
 
 export function reconcileIntegrationsFromLegacy(
@@ -320,6 +351,7 @@ export function reconcileIntegrationsFromLegacy(
   homeDir: string,
   options: IntegrationDaoOptions = {},
 ): IntegrationReconcileReport {
+  const isFullScope = !(options.roots && options.roots.length > 0);
   const nowMs = assertStrictTimestampMs(options.nowUnixMs ?? Date.now(), "nowUnixMs");
   const engine: OcxDbEngine = options.engine ?? "ts";
   const roots = discoverRoots(homeDir, handle.db, options.roots);
@@ -333,11 +365,13 @@ export function reconcileIntegrationsFromLegacy(
     let operationsRetired = 0;
     let operationsDeleted = 0;
     let tornLegacyLines = 0;
+    let orphanLegacyTombstones = 0;
     const finalRecords: { root: string; clientId: string; body: IntegrationOwnershipBody }[] = [];
-    const finalOps: { root: string; opId: string; seq: number; body: IntegrationJournalBody; retiredJson: IntegrationTombstoneBody | null }[] = [];
+    const finalOps: { root: string; opId: string; rank: number; body: IntegrationJournalBody; retiredJson: IntegrationTombstoneBody | null }[] = [];
 
     for (const snap of snapshots) {
       tornLegacyLines += snap.tornLines;
+      orphanLegacyTombstones += snap.orphanTombstones.length;
       const existingRecords = new Map(listIntegrationRecordsOnDb(db, snap.root).map(r => [r.clientId, r]));
       for (const [clientId, body] of snap.records) {
         finalRecords.push({ root: snap.root, clientId, body });
@@ -366,7 +400,7 @@ export function reconcileIntegrationsFromLegacy(
         upsertStateDoc(db, {
           storeId: INTEGRATION_OPERATION_STORE_ID,
           docKey: compositeIntegrationKey(snap.root, op.opId),
-          payloadJson: JSON.stringify({ root: snap.root, op_id: op.opId, seq: op.seq, phase, body: op.body, retired_json: op.retiredJson } satisfies StoredOperationEnvelope),
+          payloadJson: JSON.stringify({ root: snap.root, op_id: op.opId, seq: op.rank, phase, body: op.body, retired_json: op.retiredJson } satisfies StoredOperationEnvelope),
           updatedAtMs: nowMs,
           updatedByEngine: engine,
         });
@@ -381,8 +415,10 @@ export function reconcileIntegrationsFromLegacy(
 
     const recordsSha256 = digestRecords(finalRecords);
     const operationsSha256 = digestOperations(finalOps);
-    updateStoreStateDigests(db, INTEGRATION_RECORD_STORE_ID, recordsSha256, recordsSha256, nowMs, engine);
-    updateStoreStateDigests(db, INTEGRATION_OPERATION_STORE_ID, operationsSha256, operationsSha256, nowMs, engine);
-    return { roots, recordsWritten, recordsDeleted, operationsWritten, operationsRetired, operationsDeleted, tornLegacyLines, recordsSha256, operationsSha256 };
+    if (isFullScope) {
+      updateStoreStateDigests(db, INTEGRATION_RECORD_STORE_ID, recordsSha256, recordsSha256, nowMs, engine);
+      updateStoreStateDigests(db, INTEGRATION_OPERATION_STORE_ID, operationsSha256, operationsSha256, nowMs, engine);
+    }
+    return { roots, recordsWritten, recordsDeleted, operationsWritten, operationsRetired, operationsDeleted, tornLegacyLines, orphanLegacyTombstones, recordsSha256, operationsSha256 };
   });
 }

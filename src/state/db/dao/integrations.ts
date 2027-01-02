@@ -100,14 +100,14 @@ export interface OcxIntegrationsDao {
   writeLegacyFiles(homeDir: string, options?: Pick<IntegrationDaoOptions, "roots">): IntegrationLegacyRootExport[];
 }
 
-function nextSequenceForRoot(db: Database, root: string): number {
+function maxSequenceForRoot(db: Database, root: string): number {
   const [lower, upper] = integrationRootBounds(root);
   const row = db.query<{ max_seq: number | null }, [string, string, string]>(
     `SELECT MAX(CAST(json_extract(payload_json, '$.seq') AS INTEGER)) AS max_seq
      FROM state_doc
      WHERE store_id = ?1 AND doc_key >= ?2 AND doc_key < ?3`,
   ).get(INTEGRATION_OPERATION_STORE_ID, lower, upper);
-  return assertStrictSafeInt((row?.max_seq ?? 0) + 1, "seq", 1);
+  return row?.max_seq ?? 0;
 }
 
 export function createOcxIntegrationsDao(handle: OcxDbHandle): OcxIntegrationsDao {
@@ -191,7 +191,7 @@ export function createOcxIntegrationsDao(handle: OcxDbHandle): OcxIntegrationsDa
       ) !== null;
     },
     listOperations(root, options = {}) {
-      const limit = options.limit ?? 50;
+      const limit = assertStrictSafeInt(options.limit ?? 50, "limit", 0);
       const includeRetired = options.includeRetired ?? false;
       return listIntegrationOperationsOnDb(handle.db, root)
         .filter(op => (includeRetired || op.phase !== "retired") && (!options.clientId || op.body.clientId === options.clientId))
@@ -212,9 +212,22 @@ export function createOcxIntegrationsDao(handle: OcxDbHandle): OcxIntegrationsDa
         const docKey = compositeIntegrationKey(normRoot, body.opId);
         const existing = getStateDoc(db, INTEGRATION_OPERATION_STORE_ID, docKey);
         const existingRow = existing ? decodeIntegrationOperationRow(existing) : null;
-        const seq = options.seq !== undefined
-          ? assertStrictSafeInt(options.seq, "seq", 1)
-          : (existingRow?.seq ?? nextSequenceForRoot(db, normRoot));
+        let seq: number;
+        if (options.seq !== undefined) {
+          seq = assertStrictSafeInt(options.seq, "seq", 1);
+          if (existingRow) {
+            if (seq !== existingRow.seq) {
+              throw new IntegrationDaoError(`cannot change seq for existing operation ${body.opId}`);
+            }
+          } else {
+            const currentMax = maxSequenceForRoot(db, normRoot);
+            if (seq <= currentMax) {
+              throw new IntegrationDaoError(`operation seq ${seq} must exceed current max ${currentMax} for root ${normRoot}`);
+            }
+          }
+        } else {
+          seq = existingRow?.seq ?? assertStrictSafeInt(maxSequenceForRoot(db, normRoot) + 1, "seq", 1);
+        }
         const finalRetired = retiredJson ?? existingRow?.retiredJson ?? null;
         const phase: IntegrationOperationPhase = finalRetired ? "retired" : "committed";
         const envelope: StoredOperationEnvelope = { root: normRoot, op_id: body.opId, seq, phase, body, retired_json: finalRetired };

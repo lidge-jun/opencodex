@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
+import { chmodSync, lstatSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 import type { Database } from "bun:sqlite";
+import { isMissingPathError } from "../../../config/atomic-write";
+import { hardenSecretDir } from "../../../lib/windows-secret-acl";
 import type { OcxDbEngine, OcxStorePhase } from "../connection";
 
 export class OcxDaoSecretError extends Error {
@@ -46,26 +50,35 @@ export interface StoreConflictInput {
 }
 
 const FORBIDDEN_SECRET_KEYS = new Set([
-  "accesstoken", "apikey", "authtoken", "authorization", "bearertoken",
-  "clientsecret", "cookie", "credential", "credentials", "idtoken",
-  "password", "privatekey", "rawapikey", "rawkey", "rawsecret",
-  "refreshtoken", "secret", "sessiontoken", "setcookie", "snapshotbytes",
-  "snapshotcontent", "snapshottext", "sshprivatekey", "token", "xapikey",
+  "accesstoken", "apikey", "apisecret", "authtoken", "authorization", "bearertoken",
+  "clientsecret", "cookie", "credential", "credentials", "idtoken", "oauthtoken",
+  "passphrase", "password", "privatekey", "privatekeypem", "proxyauthorization",
+  "rawapikey", "rawkey", "rawsecret", "refreshtoken", "secret", "secretkey",
+  "sessiontoken", "setcookie", "signingkey", "snapshotbytes", "snapshotcontent",
+  "snapshottext", "sshprivatekey", "token", "xapikey",
 ]);
 
-const ALLOWED_KEY_REF_NAMES = new Set(["apikeyid", "hostkeyfingerprint"]);
+const FORBIDDEN_SECRET_KEY_PATTERN =
+  /(?:apikey|apisecret|secretkey|secret|token|password|passphrase|privatekey|credential|authorization|cookie|signingkey|snapshottext|snapshotbytes|snapshotcontent)$|^(?:secret|privatekey|rawkey|rawsecret|xapikey|proxyauthorization)/;
+
+const ALLOWED_KEY_REF_NAMES = new Set(["apikeyid", "hostkeyfingerprint", "keyfingerprint"]);
 
 const SECRET_VALUE_PATTERNS = [
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,
   /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/i,
   /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}/,
-  /\bocx_(?:sk|key|tok|secret)_[A-Za-z0-9_-]{8,}/,
+  /\bocx_(?:sk|key|tok|secret|data|admin|session|device|proof|pair)_[A-Za-z0-9_-]{8,}/i,
   /\bgh[pousr]_[A-Za-z0-9]{20,}/,
   /\bAIza[0-9A-Za-z_-]{30,}/,
 ];
 
-function normalizeKeyName(key: string): string {
+export function normalizeSecretKeyName(key: string): string {
   return key.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function isForbiddenSecretKey(normalized: string): boolean {
+  if (ALLOWED_KEY_REF_NAMES.has(normalized)) return false;
+  return FORBIDDEN_SECRET_KEYS.has(normalized) || FORBIDDEN_SECRET_KEY_PATTERN.test(normalized);
 }
 
 function scanSecrets(value: unknown, path: string, seen: Set<unknown>): void {
@@ -82,11 +95,9 @@ function scanSecrets(value: unknown, path: string, seen: Set<unknown>): void {
     return;
   }
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-    const normalized = normalizeKeyName(key);
+    const normalized = normalizeSecretKeyName(key);
     const childPath = path ? `${path}.${key}` : key;
-    if (!ALLOWED_KEY_REF_NAMES.has(normalized) && FORBIDDEN_SECRET_KEYS.has(normalized)) {
-      throw new OcxDaoSecretError(childPath);
-    }
+    if (isForbiddenSecretKey(normalized)) throw new OcxDaoSecretError(childPath);
     scanSecrets(entry, childPath, seen);
   }
 }
@@ -95,22 +106,80 @@ export function assertNoSecretPayload(value: unknown, rootPath = "$"): void {
   scanSecrets(value, rootPath, new Set());
 }
 
+export function assertNoSymlinkSegments(homeDir: string, relativeSegments: readonly string[]): void {
+  let cursor = homeDir;
+  for (const segment of relativeSegments) {
+    cursor = join(cursor, segment);
+    try {
+      const stat = lstatSync(cursor);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) {
+        throw new Error(`refusing symlink or non-directory path segment: ${segment}`);
+      }
+    } catch (error) {
+      if (isMissingPathError(error)) return;
+      throw error;
+    }
+  }
+}
+
+export function assertNotSymlinkFile(filePath: string): void {
+  try {
+    const stat = lstatSync(filePath);
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      throw new Error(`refusing symlink or non-regular target file: ${filePath}`);
+    }
+  } catch (error) {
+    if (isMissingPathError(error)) return;
+    throw error;
+  }
+}
+
+export function ensureSafePrivateSubdir(
+  homeDir: string,
+  relativeSegments: readonly string[],
+  options: { readonly hardenWindowsAcl?: boolean } = {},
+): string {
+  let cursor = homeDir;
+  for (const segment of relativeSegments) {
+    cursor = join(cursor, segment);
+    try {
+      const stat = lstatSync(cursor);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) {
+        throw new Error(`refusing symlink or non-directory path segment: ${segment}`);
+      }
+    } catch (error) {
+      if (!isMissingPathError(error)) throw error;
+      mkdirSync(cursor, { mode: 0o700 });
+    }
+    const verified = lstatSync(cursor);
+    if (verified.isSymbolicLink() || !verified.isDirectory()) {
+      throw new Error(`refusing symlink or non-directory path segment: ${segment}`);
+    }
+    if (process.platform === "win32") {
+      if (options.hardenWindowsAcl) hardenSecretDir(cursor, { required: true });
+    } else {
+      chmodSync(cursor, 0o700);
+    }
+  }
+  return cursor;
+}
+
 export function assertStrictTimestampMs(value: number, label: string): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new RangeError(`${label} must be a finite number`);
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new RangeError(`${label} must be a non-negative finite number`);
   }
   const ceiled = Math.ceil(value);
   if (!Number.isSafeInteger(ceiled) || ceiled < 0) {
     throw new RangeError(`${label} must be a non-negative safe integer`);
   }
-  return ceiled;
+  return ceiled === 0 ? 0 : ceiled;
 }
 
 export function assertStrictSafeInt(value: number, label: string, min = 1): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min) {
     throw new RangeError(`${label} must be a safe integer >= ${min}`);
   }
-  return value;
+  return value === 0 ? 0 : value;
 }
 
 export function parseStrictIsoTimestampMs(iso: string, label: string): number {
@@ -170,12 +239,7 @@ export function clonePlainJsonObject(value: unknown, label: string): Record<stri
   return cloneJsonNode(value, new Set()) as Record<string, unknown>;
 }
 
-export function ensureStoreState(
-  db: Database,
-  storeId: string,
-  nowMs: number,
-  engine: OcxDbEngine = "ts",
-): void {
+export function ensureStoreState(db: Database, storeId: string, nowMs: number, engine: OcxDbEngine = "ts"): void {
   const ts = assertStrictTimestampMs(nowMs, "updated_at_ms");
   db.query(
     `INSERT OR IGNORE INTO store_state
@@ -235,22 +299,18 @@ export function updateStoreStateDigests(
   ).run(storeId, legacySha256, sqliteSha256, ts, engine);
 }
 
-export function getStateDoc(db: Database, storeId: string, docKey: string): StateDocRow | null {
-  const row = db.query<{
-    store_id: string;
-    doc_key: string;
-    schema_version: number;
-    generation: number;
-    payload_json: string;
-    content_sha256: string;
-    updated_at_ms: number;
-    updated_by_engine: OcxDbEngine;
-  }, [string, string]>(
-    `SELECT store_id, doc_key, schema_version, generation, payload_json,
-            content_sha256, updated_at_ms, updated_by_engine
-     FROM state_doc WHERE store_id = ?1 AND doc_key = ?2`,
-  ).get(storeId, docKey);
-  if (!row) return null;
+interface RawStateDocRow {
+  store_id: string;
+  doc_key: string;
+  schema_version: number;
+  generation: number;
+  payload_json: string;
+  content_sha256: string;
+  updated_at_ms: number;
+  updated_by_engine: OcxDbEngine;
+}
+
+function mapStateDocRow(row: RawStateDocRow): StateDocRow {
   return {
     storeId: row.store_id,
     docKey: row.doc_key,
@@ -263,63 +323,31 @@ export function getStateDoc(db: Database, storeId: string, docKey: string): Stat
   };
 }
 
+export function getStateDoc(db: Database, storeId: string, docKey: string): StateDocRow | null {
+  const row = db.query<RawStateDocRow, [string, string]>(
+    `SELECT store_id, doc_key, schema_version, generation, payload_json,
+            content_sha256, updated_at_ms, updated_by_engine
+     FROM state_doc WHERE store_id = ?1 AND doc_key = ?2`,
+  ).get(storeId, docKey);
+  return row ? mapStateDocRow(row) : null;
+}
+
 export function listStateDocs(db: Database, storeId: string): StateDocRow[] {
-  return db.query<{
-    store_id: string;
-    doc_key: string;
-    schema_version: number;
-    generation: number;
-    payload_json: string;
-    content_sha256: string;
-    updated_at_ms: number;
-    updated_by_engine: OcxDbEngine;
-  }, [string]>(
+  return db.query<RawStateDocRow, [string]>(
     `SELECT store_id, doc_key, schema_version, generation, payload_json,
             content_sha256, updated_at_ms, updated_by_engine
      FROM state_doc WHERE store_id = ?1 ORDER BY doc_key ASC`,
-  ).all(storeId).map(row => ({
-    storeId: row.store_id,
-    docKey: row.doc_key,
-    schemaVersion: row.schema_version,
-    generation: row.generation,
-    payloadJson: row.payload_json,
-    contentSha256: row.content_sha256,
-    updatedAtMs: row.updated_at_ms,
-    updatedByEngine: row.updated_by_engine,
-  }));
+  ).all(storeId).map(mapStateDocRow);
 }
 
-export function listStateDocsByPrefix(
-  db: Database,
-  storeId: string,
-  lowerInclusive: string,
-  upperExclusive: string,
-): StateDocRow[] {
-  return db.query<{
-    store_id: string;
-    doc_key: string;
-    schema_version: number;
-    generation: number;
-    payload_json: string;
-    content_sha256: string;
-    updated_at_ms: number;
-    updated_by_engine: OcxDbEngine;
-  }, [string, string, string]>(
+export function listStateDocsByPrefix(db: Database, storeId: string, lowerInclusive: string, upperExclusive: string): StateDocRow[] {
+  return db.query<RawStateDocRow, [string, string, string]>(
     `SELECT store_id, doc_key, schema_version, generation, payload_json,
             content_sha256, updated_at_ms, updated_by_engine
      FROM state_doc
      WHERE store_id = ?1 AND doc_key >= ?2 AND doc_key < ?3
      ORDER BY doc_key ASC`,
-  ).all(storeId, lowerInclusive, upperExclusive).map(row => ({
-    storeId: row.store_id,
-    docKey: row.doc_key,
-    schemaVersion: row.schema_version,
-    generation: row.generation,
-    payloadJson: row.payload_json,
-    contentSha256: row.content_sha256,
-    updatedAtMs: row.updated_at_ms,
-    updatedByEngine: row.updated_by_engine,
-  }));
+  ).all(storeId, lowerInclusive, upperExclusive).map(mapStateDocRow);
 }
 
 export function upsertStateDoc(
@@ -358,8 +386,7 @@ export function upsertStateDoc(
 }
 
 export function deleteStateDoc(db: Database, storeId: string, docKey: string): boolean {
-  const result = db.query("DELETE FROM state_doc WHERE store_id = ?1 AND doc_key = ?2").run(storeId, docKey);
-  return result.changes > 0;
+  return db.query("DELETE FROM state_doc WHERE store_id = ?1 AND doc_key = ?2").run(storeId, docKey).changes > 0;
 }
 
 export function recordStoreConflict(db: Database, input: StoreConflictInput): number {

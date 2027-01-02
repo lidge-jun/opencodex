@@ -1,22 +1,23 @@
-import { chmodSync, mkdirSync } from "node:fs";
 import type { Database } from "bun:sqlite";
-import { atomicWriteFile, isMissingPathError } from "../../../config/atomic-write";
+import { atomicWriteFileNoFollow, isMissingPathError } from "../../../config/atomic-write";
 import { readBoundedRegularFileSync } from "../../../lib/bounded-file-read";
 import { assertNotRealHomeUnderTest } from "../../../lib/test-home-guard";
-import { hardenSecretDir } from "../../../lib/windows-secret-acl";
 import {
   operationsJournalPath,
   parseOperationsJournal,
   type OperationsJournal,
 } from "../../../link/operations-journal";
-import { linkDir, linkStorePath } from "../../../link/paths";
+import { linkStorePath } from "../../../link/paths";
 import { emptyLinkStore, parseLinkStore, type LinkStore } from "../../../link/store";
 import { parseTombstones, tombstonesPath, type LinkTombstoneStore } from "../../../link/tombstones";
 import { withWriteTransaction, type OcxDbEngine, type OcxDbHandle } from "../connection";
 import {
+  assertNoSymlinkSegments,
+  assertNotSymlinkFile,
   assertStrictSafeInt,
   assertStrictTimestampMs,
   deleteStateDoc,
+  ensureSafePrivateSubdir,
   ensureStoreState,
   recordStoreConflict,
   sha256Utf8,
@@ -85,25 +86,21 @@ export function buildLinkLegacyExport(db: Database): LinkLegacyExport {
 export function writeLinkLegacyFiles(db: Database, homeDir: string): LinkLegacyExport {
   assertNotRealHomeUnderTest(homeDir);
   const exported = buildLinkLegacyExport(db);
-  const dir = linkDir(homeDir);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (process.platform === "win32") hardenSecretDir(dir, { required: true });
-  else chmodSync(dir, 0o700);
+  ensureSafePrivateSubdir(homeDir, ["link"], { hardenWindowsAcl: true });
   const linksFile = linkStorePath(homeDir);
   const opsFile = operationsJournalPath(homeDir);
   const tombsFile = tombstonesPath(homeDir);
-  atomicWriteFile(linksFile, exported.linksJson, undefined, { syncBeforeRename: true });
-  atomicWriteFile(opsFile, exported.operationsJson, undefined, { syncBeforeRename: true });
-  atomicWriteFile(tombsFile, exported.tombstonesJson, undefined, { syncBeforeRename: true });
-  if (process.platform !== "win32") {
-    chmodSync(linksFile, 0o600);
-    chmodSync(opsFile, 0o600);
-    chmodSync(tombsFile, 0o600);
-  }
+  assertNotSymlinkFile(linksFile);
+  assertNotSymlinkFile(opsFile);
+  assertNotSymlinkFile(tombsFile);
+  atomicWriteFileNoFollow(linksFile, exported.linksJson, undefined, { syncBeforeRename: true });
+  atomicWriteFileNoFollow(opsFile, exported.operationsJson, undefined, { syncBeforeRename: true });
+  atomicWriteFileNoFollow(tombsFile, exported.tombstonesJson, undefined, { syncBeforeRename: true });
   return exported;
 }
 
 function readLegacyFilesStrict(homeDir: string) {
+  assertNoSymlinkSegments(homeDir, ["link"]);
   let linkStore = emptyLinkStore();
   try {
     linkStore = parseLinkStore(readBoundedRegularFileSync(linkStorePath(homeDir), MAX_LEGACY_LINK_BYTES).toString("utf8"));
@@ -163,7 +160,8 @@ function compareEntityList<T>(
   }
   const legOrder = legacyItems.map(keyOf);
   const dbOrder = sqliteItems.map(keyOf);
-  if (legOrder.length === dbOrder.length && legOrder.some((id, idx) => dbOrder[idx] !== id)) {
+  const sameKeySet = legMap.size === dbMap.size && legOrder.every(id => dbMap.has(id));
+  if (sameKeySet && legOrder.some((id, idx) => dbOrder[idx] !== id)) {
     diffs.push({
       storeId,
       entityKey: LINK_META_DOC_KEY,
@@ -200,7 +198,7 @@ export function shadowCompareRemoteLinks(
   const legacyOperationsSha256 = sha256Utf8(legacy.operationsJson);
   const legacyTombstonesSha256 = sha256Utf8(legacy.tombstonesJson);
 
-  if (options.recordConflicts && !handle.readOnly) {
+  if (options.recordConflicts) {
     const nowMs = assertStrictTimestampMs(options.nowUnixMs ?? Date.now(), "nowUnixMs");
     const engine: OcxDbEngine = options.engine ?? "ts";
     withWriteTransaction(handle, db => {

@@ -1,4 +1,3 @@
-import { posix } from "node:path";
 import type { Database } from "bun:sqlite";
 import type { JournalEntry, JournalTombstone } from "../../../integrations/journal";
 import type { OwnershipRecord } from "../../../integrations/ownership";
@@ -9,6 +8,7 @@ import {
   clonePlainJsonObject,
   listStateDocs,
   listStateDocsByPrefix,
+  normalizeSecretKeyName,
   type StateDocRow,
 } from "./state-doc-codec";
 
@@ -16,7 +16,11 @@ export const INTEGRATION_RECORD_STORE_ID = "integration_record";
 export const INTEGRATION_OPERATION_STORE_ID = "integration_operation";
 export const DEFAULT_INTEGRATION_ROOT = "integrations";
 export const ASIDE_PROFILES_ROOT_PREFIX = "integrations/aside-profiles/";
-const SNAPSHOT_FORBIDDEN_FIELDS = new Set(["text", "bytes", "content", "raw", "data", "before", "nextText", "snapshotText"]);
+const FORBIDDEN_IDS = new Set(["__proto__", "constructor", "prototype"]);
+const SNAPSHOT_FORBIDDEN_FIELDS = new Set([
+  "text", "bytes", "content", "raw", "data", "before", "nexttext",
+  "snapshottext", "snapshotbytes", "snapshotcontent",
+]);
 
 export type IntegrationOperationPhase = "committed" | "retired";
 export type IntegrationOwnershipBody = OwnershipRecord & Record<string, unknown>;
@@ -50,7 +54,7 @@ export interface IntegrationShadowDiff {
   readonly storeId: typeof INTEGRATION_RECORD_STORE_ID | typeof INTEGRATION_OPERATION_STORE_ID;
   readonly root: string;
   readonly entityKey: string;
-  readonly kind: "missing_in_sqlite" | "extra_in_sqlite" | "payload_mismatch" | "retirement_mismatch" | "order_mismatch";
+  readonly kind: "missing_in_sqlite" | "extra_in_sqlite" | "payload_mismatch" | "retirement_mismatch" | "order_mismatch" | "orphan_tombstone";
   readonly legacySha256: string | null;
   readonly sqliteSha256: string | null;
 }
@@ -64,6 +68,7 @@ export interface IntegrationShadowCompareReport {
   readonly sqliteOperationsSha256: string;
   readonly diffs: readonly IntegrationShadowDiff[];
   readonly tornLegacyLines: number;
+  readonly orphanLegacyTombstones: number;
 }
 
 export interface IntegrationReconcileReport {
@@ -74,6 +79,7 @@ export interface IntegrationReconcileReport {
   readonly operationsRetired: number;
   readonly operationsDeleted: number;
   readonly tornLegacyLines: number;
+  readonly orphanLegacyTombstones: number;
   readonly recordsSha256: string;
   readonly operationsSha256: string;
 }
@@ -135,6 +141,7 @@ export function assertSafeIntegrationId(value: unknown, label: string): string {
     || value.length === 0
     || value === "."
     || value === ".."
+    || FORBIDDEN_IDS.has(value)
     || value.includes("/")
     || value.includes("\\")
     || value.includes("\0")
@@ -153,34 +160,58 @@ export function integrationRootBounds(root: string): readonly [string, string] {
   return [`[${encoded},`, `[${encoded}-`];
 }
 
+function scanForbiddenSnapshotFields(value: unknown, path: string, seen: Set<unknown>): void {
+  if (value === null || typeof value !== "object" || seen.has(value)) return;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) scanForbiddenSnapshotFields(value[i], `${path}[${i}]`, seen);
+    return;
+  }
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    const childPath = `${path}.${key}`;
+    if (SNAPSHOT_FORBIDDEN_FIELDS.has(normalizeSecretKeyName(key))) {
+      throw new OcxDaoSecretError(childPath);
+    }
+    scanForbiddenSnapshotFields(entry, childPath, seen);
+  }
+}
+
+function assertSafeSnapshotRelPath(relPath: unknown): void {
+  if (typeof relPath !== "string" || relPath.length === 0) {
+    throw new IntegrationDaoError("stored snapshot requires non-empty relPath");
+  }
+  const rel = relPath.replaceAll("\\", "/");
+  if (rel.startsWith("/") || rel.includes("\0") || /^[A-Za-z]:/.test(rel)) {
+    throw new IntegrationDaoError("stored snapshot relPath must be a safe relative path");
+  }
+  const segments = rel.split("/");
+  if (segments.length < 2 || segments[0] !== "snapshots" || segments.some(seg => seg.length === 0 || seg === "." || seg === "..")) {
+    throw new IntegrationDaoError("stored snapshot relPath escapes snapshots/");
+  }
+}
+
 function assertSnapshotPathOnly(entry: Record<string, unknown>): void {
-  for (const field of SNAPSHOT_FORBIDDEN_FIELDS) {
-    if (field in entry) throw new OcxDaoSecretError(`body.${field}`);
+  for (const key of Object.keys(entry)) {
+    if (SNAPSHOT_FORBIDDEN_FIELDS.has(normalizeSecretKeyName(key))) {
+      throw new OcxDaoSecretError(`body.${key}`);
+    }
   }
   const snapshot = entry.snapshot;
   if (snapshot === null || typeof snapshot !== "object" || Array.isArray(snapshot)) {
     throw new IntegrationDaoError("integration operation snapshot must be an object");
   }
+  scanForbiddenSnapshotFields(snapshot, "body.snapshot", new Set());
   const snap = snapshot as Record<string, unknown>;
-  for (const field of SNAPSHOT_FORBIDDEN_FIELDS) {
-    if (field in snap) throw new OcxDaoSecretError(`body.snapshot.${field}`);
-  }
   if (typeof snap.kind !== "string" || snap.kind.length === 0) {
     throw new IntegrationDaoError("integration operation snapshot.kind is required");
   }
-  if (snap.kind === "stored") {
-    if (typeof snap.relPath !== "string" || snap.relPath.length === 0) {
-      throw new IntegrationDaoError("stored snapshot requires non-empty relPath");
-    }
-    const rel = snap.relPath.replaceAll("\\", "/");
-    if (rel.startsWith("/") || rel.includes("\0") || /^[A-Za-z]:/.test(rel)) {
-      throw new IntegrationDaoError("stored snapshot relPath must be a safe relative path");
-    }
-    const normalized = posix.normalize(rel);
-    if (normalized === ".." || normalized.startsWith("../") || !normalized.startsWith("snapshots/")) {
-      throw new IntegrationDaoError("stored snapshot relPath escapes snapshots/");
-    }
-  }
+  if (snap.kind === "stored") assertSafeSnapshotRelPath(snap.relPath);
+}
+
+function isValidFragmentPaths(value: unknown): boolean {
+  return Array.isArray(value)
+    && value.length > 0
+    && value.every(path => Array.isArray(path) && path.length > 0 && path.every(seg => typeof seg === "string" && seg.length > 0));
 }
 
 export function validateIntegrationRecordBody(bodyInput: unknown, expectedClientId?: string): IntegrationOwnershipBody {
@@ -203,8 +234,8 @@ export function validateIntegrationRecordBody(bodyInput: unknown, expectedClient
   if (typeof body.blockFingerprint !== "string" || !/^[a-f0-9]{16}$/.test(body.blockFingerprint)) {
     throw new IntegrationDaoError("record blockFingerprint is invalid");
   }
-  if (!Array.isArray(body.fragmentPaths) || body.fragmentPaths.length === 0) {
-    throw new IntegrationDaoError("record fragmentPaths must be a non-empty array");
+  if (!isValidFragmentPaths(body.fragmentPaths)) {
+    throw new IntegrationDaoError("record fragmentPaths must be a non-empty array of non-empty string paths");
   }
   return body as IntegrationOwnershipBody;
 }

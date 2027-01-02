@@ -195,8 +195,12 @@ describe("ocx.db P10-27 Remote Link DAO", () => {
     expect(() => dao.putLink(leaseLink2)).toThrow(LinkDaoError);
 
     expect(() => dao.putLink(makeLink("lnk_3333333333333333", { apiKeyId: ["ocx", "sk", "fixture", "value999"].join("_") }))).toThrow(OcxDaoSecretError);
+    expect(() => dao.putLink(makeLink("lnk_3333333333333333", { apiKeyId: ["ocx", "data", "a".repeat(40)].join("_") }))).toThrow(OcxDaoSecretError);
+    expect(() => dao.putLink(makeLink("lnk_3333333333333333", { apiKeyId: ["ocx", "admin", "b".repeat(40)].join("_") }))).toThrow(OcxDaoSecretError);
     expect(() => dao.putLink(makeLink("lnk_3333333333333333", { apiKeyId: ["sk", "proj", "fixture", "1234567890abcdef"].join("-") }))).toThrow(OcxDaoSecretError);
     expect(() => dao.putLink({ ...makeLink("lnk_3333333333333333"), apiKey: "raw-secret" } as unknown as LinkRecord)).toThrow(OcxDaoSecretError);
+    expect(() => dao.putLink(makeLink("lnk_3333333333333333"), { expectedRevision: -1 })).toThrow(RangeError);
+    expect(() => dao.putLink(makeLink("lnk_3333333333333333"), { expectedRevision: 1.5 })).toThrow(RangeError);
     expect(dao.getLink("__meta__")).toBeNull();
     expect(dao.deleteLink("__meta__")).toBe(false);
     expect(() => dao.setListenerPort(70000)).toThrow(LinkDaoError);
@@ -258,6 +262,16 @@ describe("ocx.db P10-27 Remote Link DAO", () => {
     expect(() =>
       dao.recordTombstone(makeTombstone("lnk_bbbbbbbbbbbbbbbb", { ext: { apiKey: "secret-leaked" } })),
     ).toThrow(OcxDaoSecretError);
+    expect(() =>
+      dao.recordTombstone(makeTombstone("lnk_bbbbbbbbbbbbbbbb", {
+        ext: { wrapped: { toJSON: () => ({ apiKey: ["sk", "proj", "fixture", "1234567890abcdef"].join("-") }) } },
+      })),
+    ).toThrow(OcxDaoSecretError);
+    expect(() =>
+      dao.recordTombstone(makeTombstone("lnk_bbbbbbbbbbbbbbbb", {
+        ext: JSON.parse("{\"__proto__\":{\"polluted\":true}}") as Record<string, unknown>,
+      })),
+    ).toThrow(TypeError);
     expect(() =>
       dao.recordTombstone(makeTombstone("lnk_bbbbbbbbbbbbbbbb", { ext: { note: ["-----BEGIN ", "OPENSSH PRIVATE KEY-----\nabc"].join("") } })),
     ).toThrow(OcxDaoSecretError);
@@ -370,9 +384,22 @@ describe("ocx.db P10-27 Remote Link DAO", () => {
     try {
       mkdirSync(join(symHome, "link"), { recursive: true });
       const outside = join(symHome, "outside.json");
-      writeFileSync(outside, JSON.stringify({ version: 1, listenerPort: null, links: [] }), "utf8");
+      writeFileSync(outside, "victim-must-survive", "utf8");
       symlinkSync(outside, linkStorePath(symHome));
       expect(() => dao.shadowCompare(symHome)).toThrow();
+      expect(() => dao.writeLegacyFiles(symHome)).toThrow();
+      expect(readFileSync(outside, "utf8")).toBe("victim-must-survive");
+
+      const symDirHome = realpathSync(mkdtempSync(join(tmpdir(), "ocx-dao-link-symdir-")));
+      const extDir = realpathSync(mkdtempSync(join(tmpdir(), "ocx-dao-link-extdir-")));
+      try {
+        symlinkSync(extDir, join(symDirHome, "link"));
+        expect(() => dao.shadowCompare(symDirHome)).toThrow();
+        expect(() => dao.writeLegacyFiles(symDirHome)).toThrow();
+      } finally {
+        removeTreeWithRetry(symDirHome);
+        removeTreeWithRetry(extDir);
+      }
     } finally {
       removeTreeWithRetry(symHome);
     }
@@ -382,8 +409,14 @@ describe("ocx.db P10-27 Remote Link DAO", () => {
     const roDao = createOcxRemoteLinkDao(ro);
     expect(roDao.getLink("lnk_00000000000000aa")?.alias).toBe("steady");
     expect(() => roDao.putLink(makeLink("lnk_00000000000000dd"))).toThrow(OcxDbReadOnlyError);
+    expect(() => roDao.deleteLink("__meta__")).toThrow(OcxDbReadOnlyError);
+    expect(() => roDao.deleteOperation("__meta__")).toThrow(OcxDbReadOnlyError);
+    expect(() => roDao.removeTombstone("__meta__")).toThrow(OcxDbReadOnlyError);
+    expect(() => roDao.removeOwnTombstone(makeTombstone("lnk_00000000000000aa", { attempt: undefined }))).toThrow(OcxDbReadOnlyError);
+    expect(() => roDao.forgetTombstone("__meta__")).toThrow(OcxDbReadOnlyError);
     expect(() => roDao.putOperation(makeEnrollOp())).toThrow(OcxDbReadOnlyError);
     expect(() => roDao.recordTombstone(makeTombstone())).toThrow(OcxDbReadOnlyError);
     expect(() => roDao.reconcileFromLegacy(homeDir)).toThrow(OcxDbReadOnlyError);
+    expect(() => roDao.shadowCompare(homeDir, { recordConflicts: true })).toThrow(OcxDbReadOnlyError);
   });
 });

@@ -10,6 +10,7 @@ import type { OcxDbEngine } from "../connection";
 import {
   OcxDaoSecretError,
   assertNoSecretPayload,
+  clonePlainJsonObject,
   getStateDoc,
   listStateDocs,
   parseStrictIsoTimestampMs,
@@ -20,7 +21,7 @@ export const LINK_RECORD_STORE_ID = "link_record";
 export const LINK_OPERATION_STORE_ID = "link_operation";
 export const LINK_TOMBSTONE_STORE_ID = "link_tombstone";
 export const LINK_META_DOC_KEY = "__meta__";
-const RAW_SECRET_PREFIX = /^(?:sk-|ocx_(?:sk|key|tok|secret)_|gh[pousr]_|AIza|Bearer\s)/i;
+const RAW_SECRET_PREFIX = /^(?:sk-|ocx_(?:sk|key|tok|secret|data|admin|session|device|proof|pair)_|gh[pousr]_|AIza|Bearer\s)/i;
 
 export class LinkDaoError extends Error {
   constructor(message: string) {
@@ -156,21 +157,27 @@ function assertApiKeyIdRefOnly(apiKeyId: string, fieldPath: string): void {
 export function validateLinkRecord(input: LinkRecord): LinkRecord {
   assertNoSecretPayload(input, "link_record.body");
   const normalized = parseLinkStore(JSON.stringify({ version: 1, listenerPort: null, links: [input] })).links[0]!;
-  assertApiKeyIdRefOnly(normalized.apiKeyId, "link_record.api_key_id");
-  return normalized;
+  const cloned = clonePlainJsonObject(normalized, "link_record.body") as unknown as LinkRecord;
+  assertNoSecretPayload(cloned, "link_record.body");
+  assertApiKeyIdRefOnly(cloned.apiKeyId, "link_record.api_key_id");
+  return cloned;
 }
 
 export function validateLinkOperation(input: LinkOperation): LinkOperation {
   assertNoSecretPayload(input, "link_operation.body");
   const normalized = parseOperationsJournal(JSON.stringify({ version: 1, operations: [input] })).operations[0]!;
-  if (normalized.reserved) assertApiKeyIdRefOnly(normalized.reserved.apiKeyId, "link_operation.reserved.apiKeyId");
-  return normalized;
+  const cloned = clonePlainJsonObject(normalized, "link_operation.body") as unknown as LinkOperation;
+  assertNoSecretPayload(cloned, "link_operation.body");
+  if (cloned.reserved) assertApiKeyIdRefOnly(cloned.reserved.apiKeyId, "link_operation.reserved.apiKeyId");
+  return cloned;
 }
 
 export function validateLinkTombstone(input: LinkTombstone): { readonly body: LinkTombstone; readonly revokedAtMs: number } {
   assertNoSecretPayload(input, "link_tombstone.body");
   const normalized = parseTombstones(JSON.stringify({ version: 1, tombstones: [input] })).tombstones[0]!;
-  return { body: normalized, revokedAtMs: parseStrictIsoTimestampMs(normalized.revokedAt, "revoked_at_ms") };
+  const cloned = clonePlainJsonObject(normalized, "link_tombstone.body") as unknown as LinkTombstone;
+  assertNoSecretPayload(cloned, "link_tombstone.body");
+  return { body: cloned, revokedAtMs: parseStrictIsoTimestampMs(cloned.revokedAt, "revoked_at_ms") };
 }
 
 export function validateListenerPort(port: number | null): number | null {
@@ -181,18 +188,51 @@ export function validateListenerPort(port: number | null): number | null {
   return port;
 }
 
+function validateOrderList(value: unknown, storeId: string): string[] {
+  if (!Array.isArray(value) || !value.every(item => typeof item === "string" && item.length > 0 && item !== LINK_META_DOC_KEY)) {
+    throw new LinkDaoError(`invalid ${storeId} __meta__.order`);
+  }
+  return [...value];
+}
+
 export function decodeLinkMeta(db: Database): LinkMetaEnvelope {
   const row = getStateDoc(db, LINK_RECORD_STORE_ID, LINK_META_DOC_KEY);
   if (!row) return { version: 1, listenerPort: null, order: [] };
-  const parsed = JSON.parse(row.payloadJson) as LinkMetaEnvelope;
-  return { version: 1, listenerPort: parsed.listenerPort ?? null, order: [...parsed.order] };
+  const parsed = JSON.parse(row.payloadJson) as Partial<LinkMetaEnvelope>;
+  if (!parsed || typeof parsed !== "object" || parsed.version !== 1) {
+    throw new LinkDaoError("invalid link_record __meta__");
+  }
+  const listenerPort = validateListenerPort(parsed.listenerPort ?? null);
+  return { version: 1, listenerPort, order: validateOrderList(parsed.order, LINK_RECORD_STORE_ID) };
 }
 
 export function decodeLinkOrderMeta(db: Database, storeId: string): OrderMetaEnvelope {
   const row = getStateDoc(db, storeId, LINK_META_DOC_KEY);
   if (!row) return { version: 1, order: [] };
-  const parsed = JSON.parse(row.payloadJson) as OrderMetaEnvelope;
-  return { version: 1, order: [...parsed.order] };
+  const parsed = JSON.parse(row.payloadJson) as Partial<OrderMetaEnvelope>;
+  if (!parsed || typeof parsed !== "object" || parsed.version !== 1) {
+    throw new LinkDaoError(`invalid ${storeId} __meta__`);
+  }
+  return { version: 1, order: validateOrderList(parsed.order, storeId) };
+}
+
+export function reconcileLiveOrder(db: Database, storeId: string, candidateOrder: readonly string[]): string[] {
+  const liveKeys = new Set<string>();
+  for (const row of listStateDocs(db, storeId)) {
+    if (row.docKey !== LINK_META_DOC_KEY) liveKeys.add(row.docKey);
+  }
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const key of candidateOrder) {
+    if (liveKeys.has(key) && !seen.has(key)) {
+      seen.add(key);
+      out.push(key);
+    }
+  }
+  for (const key of liveKeys) {
+    if (!seen.has(key)) out.push(key);
+  }
+  return out;
 }
 
 export function decodeLinkRow(row: StateDocRow): LinkRecordRow {

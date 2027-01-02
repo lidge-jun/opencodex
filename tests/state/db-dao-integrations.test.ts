@@ -174,11 +174,19 @@ describe("ocx.db P10-26 Client Integrations DAO", () => {
     expect(retired?.retiredJson?.extra).toEqual([42]);
 
     expect(() => dao.putRecord("integrations", makeRecord(), { updatedAtMs: -1 })).toThrow(RangeError);
+    expect(() => dao.putRecord("integrations", makeRecord(), { updatedAtMs: -0.5 })).toThrow(RangeError);
+    expect(Object.is(dao.putRecord("integrations", makeRecord(), { updatedAtMs: 0 }).updatedAtMs, 0)).toBe(true);
     expect(() => dao.putRecord("integrations", makeRecord(), { updatedAtMs: Number.NaN })).toThrow(RangeError);
     expect(() => dao.putRecord("integrations", makeRecord(), { updatedAtMs: Number.POSITIVE_INFINITY })).toThrow(RangeError);
     expect(() => dao.putRecord("integrations", makeRecord(), { updatedAtMs: Number.MAX_SAFE_INTEGER + 10 })).toThrow(RangeError);
     expect(() => dao.appendOperation("integrations", makeEntry({ opId: "op-bad-seq" }), { seq: 1.5 })).toThrow(RangeError);
     expect(() => dao.appendOperation("integrations", makeEntry({ opId: "op-zero-seq" }), { seq: 0 })).toThrow(RangeError);
+    expect(() => dao.listOperations("integrations", { limit: -1 })).toThrow(RangeError);
+    expect(() => dao.putRecord("integrations", makeRecord({ fragmentPaths: [[]] as unknown as IntegrationOwnershipBody["fragmentPaths"] }))).toThrow(IntegrationDaoError);
+    for (const badId of ["__proto__", "constructor", "prototype"]) {
+      expect(() => dao.putRecord("integrations", makeRecord({ clientId: badId }))).toThrow(IntegrationDaoError);
+      expect(() => dao.appendOperation("integrations", makeEntry({ opId: badId }))).toThrow(IntegrationDaoError);
+    }
   });
 
   test("enforces zero secret leakage and snapshot path-only contract", () => {
@@ -186,8 +194,12 @@ describe("ocx.db P10-26 Client Integrations DAO", () => {
     const dao = createOcxIntegrationsDao(handle);
 
     expect(() => dao.putRecord("integrations", makeRecord({ apiKey: "plain-value" }))).toThrow(OcxDaoSecretError);
+    expect(() => dao.putRecord("integrations", makeRecord({ secretKey: "x", oauthToken: "y" }))).toThrow(OcxDaoSecretError);
+    expect(() => dao.putRecord("integrations", makeRecord({ passphrase: "p", signingKey: "s" }))).toThrow(OcxDaoSecretError);
     expect(() => dao.putRecord("integrations", makeRecord({ nested: { refresh_token: "rt-123" } }))).toThrow(OcxDaoSecretError);
     expect(() => dao.putRecord("integrations", makeRecord({ note: ["Bearer ", "fixture", "token", "value", "0123456789"].join("") }))).toThrow(OcxDaoSecretError);
+    expect(() => dao.putRecord("integrations", makeRecord({ note: ["ocx", "admin", "A".repeat(40)].join("_") }))).toThrow(OcxDaoSecretError);
+    expect(() => dao.putRecord("integrations", makeRecord({ note: ["ocx", "session", "b".repeat(40)].join("_") }))).toThrow(OcxDaoSecretError);
     expect(() => dao.putRecord("integrations", makeRecord({ pem: ["-----BEGIN ", "PRIVATE KEY-----\nMIIE\n-----END ", "PRIVATE KEY-----"].join("") }))).toThrow(OcxDaoSecretError);
 
     expect(() =>
@@ -199,11 +211,33 @@ describe("ocx.db P10-26 Client Integrations DAO", () => {
         }),
       ),
     ).toThrow(OcxDaoSecretError);
-    expect(() => dao.appendOperation("integrations", makeEntry({ opId: "op-before", before: "file-contents" }))).toThrow(OcxDaoSecretError);
+    expect(() =>
+      dao.appendOperation(
+        "integrations",
+        makeEntry({
+          opId: "op-nested-snap",
+          snapshot: { kind: "stored", relPath: "snapshots/pi/op-nested-snap", nested: { TEXT: "hidden" } } as unknown as IntegrationJournalBody["snapshot"],
+        }),
+      ),
+    ).toThrow(OcxDaoSecretError);
+    expect(() => dao.appendOperation("integrations", makeEntry({ opId: "op-before", Before: "file-contents" }))).toThrow(OcxDaoSecretError);
+    expect(() => dao.appendOperation("integrations", makeEntry({ opId: "op-next-text", next_text: "file-contents" }))).toThrow(OcxDaoSecretError);
     expect(() =>
       dao.appendOperation(
         "integrations",
         makeEntry({ opId: "op-escape", snapshot: { kind: "stored", relPath: "snapshots/../../etc/passwd" } }),
+      ),
+    ).toThrow(IntegrationDaoError);
+    expect(() =>
+      dao.appendOperation(
+        "integrations",
+        makeEntry({ opId: "op-dotdot", snapshot: { kind: "stored", relPath: "snapshots/pi/../kilo/op-1" } }),
+      ),
+    ).toThrow(IntegrationDaoError);
+    expect(() =>
+      dao.appendOperation(
+        "integrations",
+        makeEntry({ opId: "op-dir-only", snapshot: { kind: "stored", relPath: "snapshots/" } }),
       ),
     ).toThrow(IntegrationDaoError);
     expect(() =>
@@ -226,10 +260,12 @@ describe("ocx.db P10-26 Client Integrations DAO", () => {
 
     const rec = makeRecord({ clientId: "pi", opId: "op-2", customMeta: "kept" });
     dao.putRecord("integrations", rec);
-    const op1 = dao.appendOperation("integrations", makeEntry({ opId: "op-1", at: "2027-01-02T10:00:00.000Z", customField: "v1" }));
-    const op2 = dao.appendOperation("integrations", makeEntry({ opId: "op-2", at: "2027-01-02T10:05:00.000Z", snapshot: { kind: "none" } }));
+    const op1 = dao.appendOperation("integrations", makeEntry({ opId: "op-1", at: "2027-01-02T10:00:00.000Z", customField: "v1" }), { seq: 10 });
+    const op2 = dao.appendOperation("integrations", makeEntry({ opId: "op-2", at: "2027-01-02T10:05:00.000Z", snapshot: { kind: "none" } }), { seq: 20 });
     const op3 = dao.appendOperation("integrations", makeEntry({ opId: "op-3", clientId: "kilo", at: "2027-01-02T10:10:00.000Z", snapshot: { kind: "expired" } }));
-    expect([op1.seq, op2.seq, op3.seq]).toEqual([1, 2, 3]);
+    expect([op1.seq, op2.seq, op3.seq]).toEqual([10, 20, 21]);
+    expect(() => dao.appendOperation("integrations", makeEntry({ opId: "op-dup-seq" }), { seq: 20 })).toThrow(IntegrationDaoError);
+    expect(() => dao.appendOperation("integrations", makeEntry({ opId: "op-1" }), { seq: 99 })).toThrow(IntegrationDaoError);
 
     dao.retireOperation("integrations", makeTombstone("op-1", { ticket: "clean-1" }));
     expect(dao.findOperation("integrations", "op-1")).toBeNull();
@@ -316,25 +352,51 @@ describe("ocx.db P10-26 Client Integrations DAO", () => {
     expect(() => roDao.putRecord("integrations", makeRecord({ clientId: "kilo" }))).toThrow(OcxDbReadOnlyError);
     expect(() => roDao.appendOperation("integrations", makeEntry())).toThrow(OcxDbReadOnlyError);
     expect(() => roDao.reconcileFromLegacy(homeDir)).toThrow(OcxDbReadOnlyError);
+    expect(() => roDao.shadowCompare(homeDir, { recordConflicts: true })).toThrow(OcxDbReadOnlyError);
     ro.close();
 
     const rw2 = openHandle();
     const dao2 = createOcxIntegrationsDao(rw2);
+    writeLegacyRecord(makeRecord(), join(homeDir, "integrations"));
+    const fullDigestBefore = dao2.reconcileFromLegacy(homeDir).recordsSha256;
+    dao2.putRecord("integrations/aside-profiles/0", makeRecord({ clientId: "aside", configPath: "/tmp/a0.json" }));
+    dao2.reconcileFromLegacy(homeDir, { roots: ["integrations"] });
+    const storedDigest = rw2.db.query<{ sqlite_sha256: string | null }, [string]>("SELECT sqlite_sha256 FROM store_state WHERE store_id = ?1").get(INTEGRATION_RECORD_STORE_ID)?.sqlite_sha256;
+    expect(storedDigest).toBe(fullDigestBefore);
+
     mkdirSync(join(homeDir, "integrations"), { recursive: true });
+    writeFileSync(join(homeDir, "integrations", "journal.jsonl"), `${JSON.stringify({ unexpected: true })}\n`, "utf8");
+    expect(() => dao2.shadowCompare(homeDir)).toThrow(IntegrationDaoError);
+    writeFileSync(join(homeDir, "integrations", "journal.jsonl"), `${JSON.stringify(makeTombstone("op-missing"))}\n`, "utf8");
+    const orphanReport = dao2.shadowCompare(homeDir);
+    expect(orphanReport.orphanLegacyTombstones).toBe(1);
+    expect(orphanReport.diffs.some(d => d.kind === "orphan_tombstone")).toBe(true);
+
     writeFileSync(join(homeDir, "integrations", "records.json"), "{not-valid-json", "utf8");
     expect(() => dao2.reconcileFromLegacy(homeDir)).toThrow();
     expect(dao2.getRecord("integrations", "pi")?.clientId).toBe("pi");
 
     const target = join(homeDir, "outside.json");
-    writeFileSync(target, "{}", "utf8");
+    writeFileSync(target, "keep-untouched", "utf8");
     const symHome = realpathSync(mkdtempSync(join(tmpdir(), "ocx-dao-int-sym-")));
     try {
-      mkdirSync(join(symHome, "integrations"), { recursive: true });
+      mkdirSync(join(symHome, "integrations", "aside-profiles"), { recursive: true });
       symlinkSync(target, join(symHome, "integrations", "records.json"));
       expect(() => dao2.shadowCompare(symHome)).toThrow();
+      expect(() => dao2.writeLegacyFiles(symHome, { roots: ["integrations"] })).toThrow();
+      expect(readFileSync(target, "utf8")).toBe("keep-untouched");
+
+      const outsideDir = realpathSync(mkdtempSync(join(tmpdir(), "ocx-dao-int-extdir-")));
+      try {
+        symlinkSync(outsideDir, join(symHome, "integrations", "aside-profiles", "9"));
+        expect(() => dao2.shadowCompare(symHome, { roots: ["integrations/aside-profiles/9"] })).toThrow();
+        expect(() => dao2.writeLegacyFiles(symHome, { roots: ["integrations/aside-profiles/9"] })).toThrow();
+      } finally {
+        removeTreeWithRetry(outsideDir);
+      }
     } finally {
       removeTreeWithRetry(symHome);
     }
-    expect(readFileSync(target, "utf8")).toBe("{}");
+    expect(readFileSync(target, "utf8")).toBe("keep-untouched");
   });
 });
