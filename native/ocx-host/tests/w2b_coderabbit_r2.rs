@@ -391,12 +391,28 @@ data: {"type":"response.failed","response":{"status":"failed","output":[],"error
     assert_eq!(row["attempts"][0]["usage"]["totalTokens"], 20);
     assert_eq!(row["attempts"][1]["usage"]["totalTokens"], 20);
     assert_eq!(row["usage"]["totalTokens"], 40);
+    assert_eq!(row["usageStatus"], "reported");
     assert_eq!(row["totalTokens"], 40);
     let usage = get_admin_json(server.port(), "/api/usage?range=all&surface=all").await;
     assert_eq!(usage["summary"]["inputTokens"], 34);
     assert_eq!(usage["summary"]["outputTokens"], 6);
     assert_eq!(usage["summary"]["totalTokens"], 40);
     assert_eq!(row["terminalSource"], "upstream");
+    server.shutdown().await;
+
+    let partial = TestHome::new("partial_usage");
+    let p2 = sse_upstream(Arc::default(), "", &[BARE_OVERLOAD]).await;
+    let server = spawn_host(&partial, make_host_config(p1, p2)).await;
+    assert_eq!(
+        stream_turn(server.port()).await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    let logs = get_admin_json(server.port(), "/api/logs").await;
+    assert_eq!(logs["logs"][0]["usageStatus"], "unreported");
+    assert_eq!(logs["logs"][0]["totalTokens"], 20);
+    let usage = get_admin_json(server.port(), "/api/usage?range=all&surface=all").await;
+    assert_eq!(usage["summary"]["totalTokens"], 20);
+    assert_eq!(usage["summary"]["unreportedRequests"], 1);
     server.shutdown().await;
 }
 

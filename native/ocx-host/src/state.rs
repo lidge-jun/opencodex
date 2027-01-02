@@ -620,7 +620,11 @@ impl HostState {
         {
             entry.total_tokens = Some(usage.total_tokens);
             entry.usage = Some(usage);
-            entry.usage_status = "reported".to_owned();
+            let complete = entry
+                .attempts
+                .iter()
+                .all(|a| a.send_count == 0 || a.usage.is_some());
+            entry.usage_status = if complete { "reported" } else { "unreported" }.to_owned();
         }
         let req_id = entry.request_id.clone();
         let json_line = serde_json::to_string(&entry);
