@@ -341,23 +341,34 @@ describe("GET /api/system/runtime", () => {
     });
   });
 
-  test("projects a strictly reduced summary for non-loopback and forwarded remote callers", async () => {
+  test("projects a strictly reduced summary for non-loopback, forwarded, tailscale, and trusted-proxy callers", async () => {
     const home = makeTempHome("ocx-sys-runtime-remote-");
     writeFileSync(join(home, "config.json"), JSON.stringify({ engine: "rust", port: 10100, providers: {} }), "utf8");
 
     await withEnv({ OPENCODEX_HOME: home }, async () => {
-      for (const [headers, trustedLoopback] of [
-        [{}, false] as const,
-        [{ "X-Forwarded-For": "203.0.113.10" }, true] as const,
-      ]) {
+      const remoteCases: Array<{
+        headers: Record<string, string>;
+        trustedLoopback: boolean;
+        guiSessionIssuance?: "loopback" | "tailscale-identity" | null;
+        config?: OcxConfig;
+      }> = [
+        { headers: {}, trustedLoopback: false },
+        { headers: { "X-Forwarded-For": "203.0.113.10" }, trustedLoopback: true },
+        { headers: { "CF-Connecting-IP": "198.51.100.7" }, trustedLoopback: true },
+        { headers: { Via: "1.1 edge-proxy" }, trustedLoopback: true },
+        { headers: { "True-Client-IP": "198.51.100.8" }, trustedLoopback: true },
+        { headers: {}, trustedLoopback: true, guiSessionIssuance: "tailscale-identity" },
+        { headers: {}, trustedLoopback: true, config: makeConfig({ dashboardTrustedProxy: { origin: "https://dash.example.test", proxyAddresses: ["127.0.0.1"] } }) },
+      ];
+      for (const item of remoteCases) {
         const response = await handleManagementAPI(
-          makeRequest(headers),
+          makeRequest(item.headers),
           new URL(RUNTIME_URL),
-          makeConfig(),
+          item.config ?? makeConfig(),
           {},
           "gui-session",
           undefined,
-          { trustedLoopback },
+          { trustedLoopback: item.trustedLoopback, guiSessionIssuance: item.guiSessionIssuance ?? null },
         );
         expect(response?.status).toBe(200);
         const body = await response!.json() as Record<string, Record<string, unknown>>;
@@ -374,6 +385,18 @@ describe("GET /api/system/runtime", () => {
         expect(body.update).not.toHaveProperty("rollback");
         expect(body.update?.rollbackEligible).toBe(false);
       }
+
+      const localCap = await handleManagementAPI(
+        makeRequest(),
+        new URL(RUNTIME_URL),
+        makeConfig({ hostname: "0.0.0.0" }),
+        {},
+        "local-read-capability",
+        undefined,
+        { trustedLoopback: false },
+      );
+      expect(localCap?.status).toBe(200);
+      expect((await localCap!.json() as { scope: string }).scope).toBe("local");
     });
   });
 
@@ -594,7 +617,90 @@ describe("ocx status --runtime --json", () => {
       expect(parsed.schema).toBe(SYSTEM_RUNTIME_SCHEMA);
       expect(parsed.source).toBe("proxy");
       expect(parsed.scope).toBe("local");
-      expect((parsed.engine as { active: { startedAt: string | null } }).active.startedAt).not.toBeNull();
+      const startedAt = (parsed.engine as { active: { startedAt: string | null } }).active.startedAt;
+      expect(startedAt).not.toBeNull();
+      expect(Date.parse(startedAt!)).toBeLessThanOrEqual(Date.now());
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("stays strictly read-only and stderr-clean on malformed and newer-schema configs", async () => {
+    for (const content of [
+      "{ invalid json",
+      JSON.stringify({ openaiProviderTierVersion: 999, port: 10100, providers: {} }),
+    ]) {
+      const home = makeTempHome("ocx-cli-runtime-badcfg-");
+      const codexHome = join(home, "codex");
+      mkdirSync(codexHome, { recursive: true });
+      writeFileSync(join(home, "config.json"), content, "utf8");
+      const beforeFiles = readdirSync(home).sort();
+
+      const result = await spawnTestChild([process.execPath, CLI_PATH, "status", "--runtime", "--json"], {
+        cwd: repoRoot(),
+        env: { ...process.env, OPENCODEX_HOME: home, CODEX_HOME: codexHome },
+        deadlineMs: 12_000,
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(readdirSync(home).sort()).toEqual(beforeFiles);
+      expect(readFileSync(join(home, "config.json"), "utf8")).toBe(content);
+      const parsed = JSON.parse(result.stdout) as Record<string, unknown>;
+      expect(parsed.schema).toBe(SYSTEM_RUNTIME_SCHEMA);
+      expect(parsed.source).toBe("local");
+      expect((parsed.engine as { selection: { status: string } }).selection.status).toBe("unavailable");
+    }
+  });
+
+  test("renders human output safely when live proxy returns a remote-scoped payload", async () => {
+    const home = makeTempHome("ocx-cli-runtime-remote-human-");
+    const codexHome = join(home, "codex");
+    mkdirSync(codexHome, { recursive: true });
+    const secret = randomBytes(32).toString("base64url");
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === "/healthz") {
+          const nonce = req.headers.get(LOCAL_ATTESTATION_CHALLENGE_HEADER);
+          const headers: Record<string, string> = {};
+          if (nonce) {
+            const proof = createLocalAttestationProof(secret, nonce, process.pid, server.port!);
+            if (proof) headers[LOCAL_ATTESTATION_PROOF_HEADER] = proof;
+          }
+          return Response.json({ service: "opencodex", status: "ok", pid: process.pid, version: "2.100.0", uptime: 1 }, { headers });
+        }
+        if (url.pathname === LOCAL_MANAGEMENT_READ_PATHS.systemRuntime) {
+          const nonce = req.headers.get(LOCAL_MANAGEMENT_NONCE_HEADER)!;
+          const res = await handleManagementAPI(req, url, makeConfig({ port: server.port! }), {}, "gui-session", undefined, { trustedLoopback: false });
+          const proof = createLocalAttestationProof(secret, nonce, process.pid, server.port!);
+          const headers = new Headers(res!.headers);
+          if (proof) headers.set(LOCAL_ATTESTATION_PROOF_HEADER, proof);
+          return new Response(res!.body, { status: res!.status, headers });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+    try {
+      writeFileSync(join(home, "config.json"), JSON.stringify({ port: server.port, hostname: "127.0.0.1", providers: {} }), "utf8");
+      writeFileSync(join(home, "ocx.pid"), String(process.pid), "utf8");
+      writeFileSync(join(home, "runtime-port.json"), JSON.stringify({
+        pid: process.pid,
+        port: server.port,
+        hostname: "127.0.0.1",
+        attestationSecret: secret,
+      }, null, 2) + "\n", "utf8");
+
+      const result = await spawnTestChild([process.execPath, CLI_PATH, "status", "--runtime"], {
+        cwd: repoRoot(),
+        env: { ...process.env, OPENCODEX_HOME: home, CODEX_HOME: codexHome },
+        deadlineMs: 12_000,
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(result.stdout).toContain("Runtime (proxy, scope: remote):");
+      expect(result.stdout).toContain("rollbackEligible=");
     } finally {
       await server.stop(true);
     }

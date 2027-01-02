@@ -4,6 +4,7 @@ import { hasDesktopForwardingHeaders } from "../../lib/desktop-gui-origin";
 import { CORE_WASM_ABI, CORE_WASM_ID, readNativeSetManifest, runningNativeSet, type NativeSetManifestResult } from "../../lib/native-set";
 import { peekOcxCoreBrainDiagnostics, type OcxCoreBrainPassiveSnapshot } from "../../lib/ocx-core-brain";
 import { redactSecretString } from "../../lib/redact";
+import { hasProxyEvidence } from "../../lib/request-peer-scope";
 import { linkStorePath } from "../../link/paths";
 import { readLinkStore, type LinkStore } from "../../link/store";
 import type { LinkTunnelStatus } from "../../link/supervisor";
@@ -23,7 +24,7 @@ import type { ManagementContext } from "./context";
 import { engineDiagnostics } from "./engine-settings";
 
 export const SYSTEM_RUNTIME_SCHEMA = "ocx.system-runtime/1";
-const PROCESS_STARTED_AT = new Date().toISOString();
+const PROCESS_STARTED_AT = new Date(Date.now() - Math.round(process.uptime() * 1000)).toISOString();
 const WASM_RESPONSIBILITIES = Object.freeze([
   "protocol_sse", "protocol_turn_eval", "protocol_body_veto",
   "quota_parse", "pool_select", "circuit_breaker",
@@ -38,7 +39,7 @@ const HEX64_RE = /^[0-9a-f]{64}$/;
 const SAFE_IDENT_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/i;
 const SAFE_REASON_RE = /^[a-z0-9_:-]{1,64}$/i;
 const ISO_TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
-const PATH_LIKE_RE = /(?:[A-Za-z]:\\|\/(?:Users|home|tmp|var|etc|opt|mnt|root|private|proc|sys|dev|usr)\/)/;
+const PATH_LIKE_RE = /(?:[A-Za-z]:[\\/]|\/(?:Users|home|tmp|var|etc|opt|mnt|root|private|proc|sys|dev|usr)\/)/;
 const EMAIL_LIKE_RE = /\b[^\s@]+@[^\s@]+\.[^\s@]+\b/;
 
 const UPDATE_PHASE_SET = new Set<string>([
@@ -123,7 +124,7 @@ export interface RuntimeStatusLocal {
   };
 }
 
-interface RuntimeStatusRemote {
+export interface RuntimeStatusRemote {
   schema: typeof SYSTEM_RUNTIME_SCHEMA;
   schemaVersion: 1;
   scope: "remote";
@@ -478,8 +479,20 @@ export function collectRuntimeStatus(options: {
   return sanitizeOutputTree(raw) as RuntimeStatusLocal;
 }
 
-function isLocalRuntimeCaller(ctx: Pick<ManagementContext, "req" | "trustedLoopbackIngress">): boolean {
-  return ctx.trustedLoopbackIngress && !hasDesktopForwardingHeaders(ctx.req);
+function isLocalRuntimeCaller(
+  ctx: Pick<ManagementContext, "req" | "config" | "principal" | "trustedLoopbackIngress" | "guiSessionIssuance">,
+): boolean {
+  if (ctx.guiSessionIssuance === "tailscale-identity") return false;
+  if (hasDesktopForwardingHeaders(ctx.req) || hasProxyEvidence("public", "", undefined, ctx.req.headers)) return false;
+  if (ctx.principal === "local-read-capability") return true;
+  if (!ctx.trustedLoopbackIngress) return false;
+  if (
+    hasProxyEvidence("public", "127.0.0.1", ctx.config.dashboardTrustedProxy)
+    || hasProxyEvidence("public", "::1", ctx.config.dashboardTrustedProxy)
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function collectorsFromContext(ctx: ManagementContext): RuntimeStatusCollectors {
