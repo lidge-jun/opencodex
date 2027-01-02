@@ -82,7 +82,7 @@
   "gui/src/pages/Home.tsx::Home": {"lines":223,"branches":48},
   "gui/src/pages/Logs.tsx::Logs": {"lines":262,"branches":52},
   "gui/src/pages/Models.tsx::Models": {"lines":396,"branches":37},
-  "gui/src/pages/Models.tsx::Models/renderGroup": {"lines":106,"branches":41},
+  "gui/src/pages/Models.tsx::Models/renderGroup": {"lines":106,"branches":43},
   "gui/src/pages/Providers.tsx::Providers": {"lines":528,"branches":18},
   "gui/src/pages/RemoteLink.tsx::RemoteLink": {"lines":508,"branches":115},
   "gui/src/pages/RemoteLinkPathControls.tsx::PathEditor": {"lines":285,"branches":62},

@@ -1,3 +1,4 @@
+import { Children, type ReactNode } from "react";
 import { IconInfo } from "../icons";
 import { useT } from "../i18n/translation-context";
 import { navigateHash } from "../hash-routing";
@@ -60,12 +61,17 @@ export function RetainedDiscoveryFailureHint({ discovery, retained }: {
   );
 }
 
-export function ProviderBodyHints({ native, noFreeMatch }: { native: boolean; noFreeMatch: boolean }) {
-  const t = useT();
+export function ProviderDiscoveryCard({ discovery, retained, children }: {
+  discovery?: Extract<ProviderDiscoverySummary, { status: "failed" }>;
+  retained: number;
+  children: ReactNode;
+}) {
+  const [header, ...body] = Children.toArray(children);
   return (
-    <>
-      {native && <p className="muted text-label models-provider-hint">{t("models.nativeHint")}</p>}
-      {noFreeMatch && <p className="muted text-label" role="status">{t("models.noFreeMatch")}</p>}
-    </>
+    <div className="card models-provider-card">
+      {header}
+      <RetainedDiscoveryFailureHint discovery={discovery} retained={retained} />
+      {body}
+    </div>
   );
 }

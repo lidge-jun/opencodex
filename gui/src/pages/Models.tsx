@@ -41,7 +41,7 @@ import { ModelsAbout } from "../components/v2-models/models-about";
 import { ModelsProviderRail } from "../components/v2-models/models-provider-rail";
 import { ProviderMark } from "../components/v2-models/provider-mark";
 import { ModelsActionToast, ModelsCollapseBar, ModelsEmptyCatalogState } from "../components/models/ModelsProviderFilters";
-import { ProviderBodyHints, RetainedDiscoveryFailureHint } from "./models-provider-hints";
+import { ProviderDiscoveryCard } from "./models-provider-hints";
 import { useModelsPickerOrder } from "../components/models/use-models-picker-order";
 import { computeContextWindowPatch, MODELS_SUBTITLE_TKEY, type CachedModelsPage } from "../components/models-page/models-catalog-api";
 import { useModelsCatalogState, useModelsTabState } from "../components/models-page/use-models-catalog-state";
@@ -290,7 +290,7 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
       );
     })();
     return (
-      <div key={provider} className="card models-provider-card">
+      <ProviderDiscoveryCard key={provider} discovery={discoveryFailure} retained={rows.length}>
         <div className={`row group-head models-provider-head${isCollapsed ? "" : " open"}`}>
           <button
             type="button"
@@ -335,16 +335,16 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
             </div>
           )}
         </div>
-        <RetainedDiscoveryFailureHint discovery={discoveryFailure} retained={rows.length} />
         {!isCollapsed && (
           <div className="models-provider-body">
-            <ProviderBodyHints native={nativeProviderGroup} noFreeMatch={freeOnlyActive && scoped.length === 0 && rows.length > 0} />
+            {nativeProviderGroup && <p className="muted text-label models-provider-hint">{t("models.nativeHint")}</p>}
+            {freeOnlyActive && scoped.length === 0 && rows.length > 0 && (<p className="muted text-label" role="status">{t("models.noFreeMatch")}</p>)}
             <ModelsProviderRowsList group={group} providerSummary={providers.find(p => p.name === provider)} apiBase={apiBase} searchQuery={search[provider] ?? ""}
               freeOnlyOn={freeOnlyOn} pricingKnown={pricingKnown} scopedLength={scoped.length} filteredLength={filtered.length} shown={shown} visible={visible} remaining={remaining}
               recentIds={recentIds} catalogData={catalogData} st={st} t={t} isVisible={isVisible} publishFeedback={publishFeedback} />
           </div>
         )}
-      </div>
+      </ProviderDiscoveryCard>
     );
   };
 
