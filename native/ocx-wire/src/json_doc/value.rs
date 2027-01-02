@@ -6,6 +6,14 @@ use crate::json_doc::serializer;
 
 const OBJECT_INDEX_THRESHOLD: usize = 16;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JsonObjectEditError {
+    MissingKey,
+    KeyAlreadyExists,
+    IndexOutOfBounds { index: usize, len: usize },
+    ArrayIndexOrderFixed,
+}
+
 /// Order-preserving JSON object following ECMAScript `OrdinaryOwnPropertyKeys`:
 /// canonical array-index keys (`0..=4294967294`) in ascending numeric order first,
 /// followed by all other string keys in insertion order.
@@ -31,6 +39,14 @@ impl JsonObject {
 
     pub fn contains_key(&self, key: &str) -> bool {
         self.get(key).is_some()
+    }
+
+    pub fn contains_js_key(&self, key: &JsString) -> bool {
+        self.get_key(key).is_some()
+    }
+
+    pub fn string_entry_len(&self) -> usize {
+        self.entries.len()
     }
 
     pub fn get(&self, key: &str) -> Option<&JsonValue> {
@@ -98,6 +114,95 @@ impl JsonObject {
         }
         let pos = self.find_js_entry(key)?;
         Some(self.remove_entry_at(pos))
+    }
+
+    pub(crate) fn insert_string_entry_at(
+        &mut self,
+        index: usize,
+        key: JsString,
+        value: JsonValue,
+    ) -> Result<(), JsonObjectEditError> {
+        if key.array_index().is_some() {
+            return Err(JsonObjectEditError::ArrayIndexOrderFixed);
+        }
+        if self.find_js_entry(&key).is_some() {
+            return Err(JsonObjectEditError::KeyAlreadyExists);
+        }
+        let len = self.entries.len();
+        if index > len {
+            return Err(JsonObjectEditError::IndexOutOfBounds { index, len });
+        }
+        self.entries.insert(index, (key, value));
+        if let Some(map) = &mut self.string_index {
+            for (pos, (k, _)) in self.entries.iter().enumerate().skip(index) {
+                map.insert(k.clone(), pos);
+            }
+        } else if self.entries.len() >= OBJECT_INDEX_THRESHOLD {
+            self.rebuild_string_index();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn rename_string_key_keeping_place(
+        &mut self,
+        from: &JsString,
+        to: JsString,
+    ) -> Result<bool, JsonObjectEditError> {
+        if from == &to {
+            return if self.contains_js_key(from) {
+                Ok(false)
+            } else {
+                Err(JsonObjectEditError::MissingKey)
+            };
+        }
+        if from.array_index().is_some() {
+            return if self.contains_js_key(from) {
+                Err(JsonObjectEditError::ArrayIndexOrderFixed)
+            } else {
+                Err(JsonObjectEditError::MissingKey)
+            };
+        }
+        let Some(pos) = self.find_js_entry(from) else {
+            return Err(JsonObjectEditError::MissingKey);
+        };
+        if to.array_index().is_some() {
+            return Err(JsonObjectEditError::ArrayIndexOrderFixed);
+        }
+        if self.find_js_entry(&to).is_some() {
+            return Err(JsonObjectEditError::KeyAlreadyExists);
+        }
+        let old_key = std::mem::replace(&mut self.entries[pos].0, to.clone());
+        if let Some(map) = &mut self.string_index {
+            map.remove(&old_key);
+            map.insert(to, pos);
+        }
+        Ok(true)
+    }
+
+    pub(crate) fn move_string_key_to_end(
+        &mut self,
+        key: &JsString,
+    ) -> Result<bool, JsonObjectEditError> {
+        if key.array_index().is_some() {
+            return if self.contains_js_key(key) {
+                Err(JsonObjectEditError::ArrayIndexOrderFixed)
+            } else {
+                Err(JsonObjectEditError::MissingKey)
+            };
+        }
+        let Some(pos) = self.find_js_entry(key) else {
+            return Err(JsonObjectEditError::MissingKey);
+        };
+        if pos + 1 == self.entries.len() {
+            return Ok(false);
+        }
+        self.entries[pos..].rotate_left(1);
+        if let Some(map) = &mut self.string_index {
+            for (i, (k, _)) in self.entries.iter().enumerate().skip(pos) {
+                map.insert(k.clone(), i);
+            }
+        }
+        Ok(true)
     }
 
     pub fn keys(&self) -> Vec<JsString> {
@@ -247,6 +352,44 @@ impl JsonValue {
 
     pub fn to_json_string_pretty(&self, indent: &str) -> String {
         serializer::serialize_pretty(self, indent)
+    }
+
+    /// Iterative ECMAScript `SameValue` (`Object.is`) structural comparison:
+    /// treats `NaN` as equal to `NaN` and distinguishes `-0.0` from `+0.0`.
+    pub(crate) fn same_value(&self, other: &Self) -> bool {
+        let mut stack = vec![(self, other)];
+        while let Some((left, right)) = stack.pop() {
+            match (left, right) {
+                (Self::Null, Self::Null) => {}
+                (Self::Bool(a), Self::Bool(b)) if a == b => {}
+                (Self::Number(a), Self::Number(b))
+                    if (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits() => {}
+                (Self::String(a), Self::String(b)) if a == b => {}
+                (Self::Array(a), Self::Array(b)) if a.len() == b.len() => {
+                    for pair in a.iter().zip(b.iter()) {
+                        stack.push(pair);
+                    }
+                }
+                (Self::Object(a), Self::Object(b))
+                    if a.indices.len() == b.indices.len() && a.entries.len() == b.entries.len() =>
+                {
+                    for ((ak, av), (bk, bv)) in a.indices.iter().zip(b.indices.iter()) {
+                        if ak != bk {
+                            return false;
+                        }
+                        stack.push((av, bv));
+                    }
+                    for ((ak, av), (bk, bv)) in a.entries.iter().zip(b.entries.iter()) {
+                        if ak != bk {
+                            return false;
+                        }
+                        stack.push((av, bv));
+                    }
+                }
+                _ => return false,
+            }
+        }
+        true
     }
 
     fn take_children_into(&mut self, stack: &mut Vec<JsonValue>) {

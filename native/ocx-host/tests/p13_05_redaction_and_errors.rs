@@ -74,6 +74,7 @@ fn secret_sentinels_never_leak_in_debug_display_errors_diagnostics_or_panic() {
             "origin": format!("https://dash:{TRUSTED_PROXY_PASS_SENTINEL}@dash.example.test"),
             "proxyAddresses": ["127.0.0.1"],
         })),
+        ..HostConfig::default()
     };
 
     let plan = cfg.resolve_model("p1/m1").expect("resolve plan");
