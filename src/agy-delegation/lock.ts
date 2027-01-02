@@ -1,6 +1,4 @@
-import { Database } from "bun:sqlite";
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { readLockStateStrict, withLockMutex, writeLockStateAtomic, type CrossProcessLockEntry, type CrossProcessLockState } from "./lock-state";
 import { getConfigDir } from "../config/paths";
 import { isPathWithinRoot } from "./workspace";
 
@@ -8,10 +6,12 @@ export type AcquireSlotResult =
   | {
     ok: true;
     release: () => boolean;
-    markChildLaunched?: () => boolean;
+    markChildLaunched?: (currentLimit?: number) => boolean;
+    getLaunchFailureReason?: () => "concurrency_limit" | "unavailable" | undefined;
+    markChildIdle?: () => boolean;
     markCleanupUnconfirmed?: () => boolean;
   }
-  | { ok: false; reason: "concurrency_limit" | "workspace_busy" | "lock_unavailable" };
+  | { ok: false; reason: "concurrency_limit" | "workspace_busy" | "lock_unavailable"; cleanupUnconfirmed?: true };
 
 export type CrossProcessLockStatus = "admitted" | "child_launched" | "unconfirmed_cleanup";
 
@@ -24,19 +24,6 @@ export interface ClearDelegationLocksResult {
 
 export interface CrossProcessLockHooks {
   beforeWrite?: (op: "acquire" | "launch" | "taint" | "release") => void;
-}
-
-interface CrossProcessLockEntry {
-  id: string;
-  pid: number;
-  startedAt: number;
-  workspacePath: string;
-  status: CrossProcessLockStatus;
-}
-
-interface CrossProcessLockState {
-  resetEpoch: number;
-  entries: CrossProcessLockEntry[];
 }
 
 interface LocalTaintRecord {
@@ -98,110 +85,6 @@ function isPidAlive(pid: number): boolean {
 
 function isEntryOwnerAlive(entry: Pick<CrossProcessLockEntry, "id" | "pid">): boolean {
   return entry.pid === process.pid ? liveProcessSlotIds.has(entry.id) : isPidAlive(entry.pid);
-}
-
-function withLockMutex<T>(configDir: string, fn: (statePath: string) => T): T {
-  const lockDir = join(configDir, "agy-delegation-locks");
-  mkdirSync(lockDir, { recursive: true });
-  const mutexDbPath = join(lockDir, "lock.sqlite");
-  const statePath = join(lockDir, "active.json");
-  const db = new Database(mutexDbPath, { create: true });
-  let txOpen = false;
-  try {
-    db.exec("PRAGMA busy_timeout = 1000; BEGIN IMMEDIATE");
-    txOpen = true;
-    return fn(statePath);
-  } finally {
-    if (txOpen) {
-      try { db.exec("ROLLBACK"); } catch { /* close below releases the OS lock */ }
-      txOpen = false;
-    }
-    try { db.close(); } catch { /* ignore */ }
-  }
-}
-
-function isValidLockStatus(value: unknown): value is CrossProcessLockStatus {
-  return value === "admitted" || value === "child_launched" || value === "unconfirmed_cleanup";
-}
-
-function isValidRawLockEntry(item: unknown): boolean {
-  if (!item || typeof item !== "object") return false;
-  const candidate = item as {
-    id?: unknown;
-    pid?: unknown;
-    workspacePath?: unknown;
-    status?: unknown;
-    unconfirmedCleanup?: unknown;
-  };
-  return (
-    typeof candidate.id === "string"
-    && typeof candidate.pid === "number"
-    && typeof candidate.workspacePath === "string"
-    && (candidate.status === undefined || isValidLockStatus(candidate.status))
-    && (candidate.unconfirmedCleanup === undefined || typeof candidate.unconfirmedCleanup === "boolean")
-  );
-}
-
-function normalizeLockEntry(item: unknown): CrossProcessLockEntry {
-  const raw = item as {
-    id: string;
-    pid: number;
-    startedAt?: unknown;
-    workspacePath: string;
-    status?: CrossProcessLockStatus;
-    unconfirmedCleanup?: boolean;
-  };
-  return {
-    id: raw.id,
-    pid: raw.pid,
-    startedAt: typeof raw.startedAt === "number" ? raw.startedAt : 0,
-    workspacePath: raw.workspacePath,
-    status: raw.status ?? (raw.unconfirmedCleanup === true ? "unconfirmed_cleanup" : "admitted"),
-  };
-}
-
-function readLockStateStrict(statePath: string): CrossProcessLockState {
-  let raw: string;
-  try {
-    raw = readFileSync(statePath, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
-      return { resetEpoch: 0, entries: [] };
-    }
-    throw error;
-  }
-  const parsed = JSON.parse(raw) as unknown;
-  if (Array.isArray(parsed)) {
-    if (!parsed.every(isValidRawLockEntry)) {
-      throw new Error("Invalid lock state entries.");
-    }
-    return { resetEpoch: 0, entries: parsed.map(normalizeLockEntry) };
-  }
-  if (!parsed || typeof parsed !== "object") {
-    throw new Error("Invalid lock state object.");
-  }
-  const obj = parsed as { resetEpoch?: unknown; entries?: unknown };
-  if (
-    typeof obj.resetEpoch !== "number"
-    || !Number.isSafeInteger(obj.resetEpoch)
-    || obj.resetEpoch < 0
-    || !Array.isArray(obj.entries)
-    || !obj.entries.every(isValidRawLockEntry)
-  ) {
-    throw new Error("Invalid lock state schema.");
-  }
-  return { resetEpoch: obj.resetEpoch, entries: obj.entries.map(normalizeLockEntry) };
-}
-
-function writeLockStateAtomic(statePath: string, state: CrossProcessLockState): void {
-  const tmpPath = `${statePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-  try {
-    writeFileSync(tmpPath, JSON.stringify(state), "utf8");
-    renameSync(tmpPath, statePath);
-  } catch (error) {
-    try { unlinkSync(tmpPath); } catch { /* ignore temp cleanup failure */ }
-    throw error;
-  }
 }
 
 function prepareLockReconciliation(
@@ -356,11 +239,11 @@ export function acquireCrossProcessSlot(
             writeLockStateAtomic(statePath, { resetEpoch: state.resetEpoch, entries: plan.entries });
           }
           commitLockReconciliation(configDir, plan, state.resetEpoch);
-          return { ok: false, reason: "workspace_busy" as const };
+          return { ok: false, reason: "workspace_busy" as const, ...(held.status === "unconfirmed_cleanup" ? { cleanupUnconfirmed: true as const } : {}) };
         }
       }
       const activeCount = plan.entries.filter(
-        e => e.status !== "unconfirmed_cleanup"
+        e => e.status !== "unconfirmed_cleanup" && !e.idle
           && !(e.pid === process.pid && localTainted?.has(e.id) && !plan.clearedTaintIds.has(e.id))
           && isEntryOwnerAlive(e),
       ).length;
@@ -384,9 +267,11 @@ export function acquireCrossProcessSlot(
       let released = false;
       let releaseSucceeded = false;
       let tainted = false;
+      let launchFailureReason: "concurrency_limit" | "unavailable" | undefined;
       return {
         ok: true,
-        markChildLaunched: () => {
+        markChildLaunched: (currentLimit = limit) => {
+          launchFailureReason = undefined;
           try {
             return withLockMutex(configDir, p => {
               const curState = readLockStateStrict(p);
@@ -398,9 +283,41 @@ export function acquireCrossProcessSlot(
                   writeLockStateAtomic(p, { resetEpoch: curState.resetEpoch, entries: curPlan.entries });
                 }
                 commitLockReconciliation(configDir, curPlan, curState.resetEpoch);
+                launchFailureReason = "unavailable";
                 return false;
               }
-              curPlan.entries[idx] = { ...curPlan.entries[idx]!, status: "child_launched" };
+              const entry = curPlan.entries[idx]!;
+              if (entry.status === "unconfirmed_cleanup") {
+                launchFailureReason = "unavailable";
+                return false;
+              }
+              if (entry.idle && curPlan.entries.filter(
+                e => e.id !== id && e.status !== "unconfirmed_cleanup" && !e.idle && isEntryOwnerAlive(e),
+              ).length >= Math.max(1, currentLimit)) {
+                launchFailureReason = "concurrency_limit";
+                return false;
+              }
+              delete entry.idle;
+              curPlan.entries[idx] = { ...entry, status: "child_launched" };
+              lockHooks?.beforeWrite?.("launch");
+              writeLockStateAtomic(p, { resetEpoch: curState.resetEpoch, entries: curPlan.entries });
+              commitLockReconciliation(configDir, curPlan, curState.resetEpoch);
+              return true;
+            });
+          } catch {
+            launchFailureReason = "unavailable";
+            return false;
+          }
+        },
+        getLaunchFailureReason: () => launchFailureReason,
+        markChildIdle: () => {
+          try {
+            return withLockMutex(configDir, p => {
+              const curState = readLockStateStrict(p);
+              const curPlan = prepareLockReconciliation(configDir, curState);
+              const entry = curPlan.entries.find(e => e.id === id);
+              if (entry?.status !== "child_launched") return false;
+              entry.idle = true;
               lockHooks?.beforeWrite?.("launch");
               writeLockStateAtomic(p, { resetEpoch: curState.resetEpoch, entries: curPlan.entries });
               commitLockReconciliation(configDir, curPlan, curState.resetEpoch);
@@ -485,6 +402,51 @@ export function acquireCrossProcessSlot(
     });
   } catch {
     return { ok: false, reason: "lock_unavailable" };
+  }
+}
+
+/** Record unconfirmed cleanup outside a turn slot. If storage fails, keep the workspace blocked locally. */
+export function taintWorkspaceCleanupUnconfirmed(
+  configDir: string,
+  workspacePath: string,
+  lockHooks?: CrossProcessLockHooks,
+): boolean {
+  const id = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}-unconfirmed`;
+  const entryStartedAt = Date.now();
+  let observedEpoch: number | null = null;
+  try {
+    return withLockMutex(configDir, p => {
+      const curState = readLockStateStrict(p);
+      observedEpoch = curState.resetEpoch;
+      const curPlan = prepareLockReconciliation(configDir, curState, { excludeTaintId: id });
+      curPlan.entries.push({
+        id,
+        pid: process.pid,
+        startedAt: entryStartedAt,
+        workspacePath,
+        status: "unconfirmed_cleanup",
+      });
+      lockHooks?.beforeWrite?.("taint");
+      writeLockStateAtomic(p, { resetEpoch: curState.resetEpoch, entries: curPlan.entries });
+      commitLockReconciliation(configDir, curPlan, curState.resetEpoch);
+      addLocalTaintedSlot(configDir, {
+        id,
+        workspacePath,
+        startedAt: entryStartedAt,
+        resetEpoch: curState.resetEpoch,
+        persisted: true,
+      });
+      return true;
+    });
+  } catch {
+    addLocalTaintedSlot(configDir, {
+      id,
+      workspacePath,
+      startedAt: entryStartedAt,
+      resetEpoch: observedEpoch,
+      persisted: false,
+    });
+    return false;
   }
 }
 

@@ -26,7 +26,9 @@ import { comboTargetSendBudget } from "./combo-send-budget-scope";
 import { rememberComboForLane, type ComboTurnEffort } from "./combo-session-recall";
 import { comboStillHasTarget, comboToolLoopRouteIdentity, pinnedRouteStillResolves } from "./combo-tool-loop-pin";
 import { jsonIncompleteResponse, streamingIncompleteResponse } from "./context-overflow";
-import { buildComboChildHeaders, createChildPassthroughCallbackGate } from "./core-combo-failure";
+import { buildComboChildHeaders, createChildPassthroughCallbackGate } from "./combo-child-callbacks";
+import { publishComboChildTerminalLog } from "./combo-failure-log";
+import { retireComboAgyLane } from "../../task-delegation-combo/combo-agy-session-registry";
 import { clientCancelledResponse, comboMeteredConsentRefused, comboModelChangeRefused, comboUnavailable, comboUnavailableResponse, toolLoopTargetUnavailableResponse } from "./core-errors";
 import { resolveOutputCeiling } from "./input-admission";
 import { refuseMandatoryToolChoice } from "./mandatory-tool-choice";
@@ -128,6 +130,12 @@ export function createComboExhaustionState(admitted: ComboAdmittedState): ComboE
   return state;
 }
 
+function updateComboSpendCeiling(logCtx: RequestLogContext, outputBudget: unknown, callerBudget: unknown, callerOutputCeilingTokens: number | undefined): void {
+  if (outputBudget !== callerBudget && typeof outputBudget === "number" && outputBudget > 0) logCtx.spendOutputCeilingTokens = Math.trunc(outputBudget);
+  else if (callerOutputCeilingTokens === undefined) delete logCtx.spendOutputCeilingTokens;
+  else logCtx.spendOutputCeilingTokens = callerOutputCeilingTokens;
+}
+
 export async function admitComboTargetHop(args: {
   admitted: ComboAdmittedState;
   exhaustion: ComboExhaustionState;
@@ -147,6 +155,9 @@ export async function admitComboTargetHop(args: {
     if (!(error instanceof ComboCodexAccountBindingUnavailableError)) throw error;
     targetRoute = null;
     bindingUnavailable = true;
+  }
+  if (mutable.agyToolHandoffOnly && targetRoute?.staticPolicy.model.adapter !== "agy-acp") {
+    return { kind: "return" as const, response: toolLoopTargetUnavailableResponse() };
   }
   const dispatchScope = currentAdmissionScope();
   const scopeAllowed = targetRoute !== null && routeAllowedByScope(dispatchScope, targetRoute);
@@ -215,9 +226,7 @@ export async function admitComboTargetHop(args: {
   logCtx.spendPoolId = targetRoute.providerName;
   const spendProvider = resolveWireProtocolOverride(targetRoute.providerName, targetRoute.modelId, targetRoute.provider, options.inboundWire ?? "responses", targetRoute.staticPolicy);
   const outputBudget = effectiveOutputBudget(spendProvider, callerBudget, options.inboundWire === "anthropic" || options.inboundWire === "chat");
-  if (outputBudget !== callerBudget && typeof outputBudget === "number" && outputBudget > 0) logCtx.spendOutputCeilingTokens = Math.trunc(outputBudget);
-  else if (callerOutputCeilingTokens === undefined) delete logCtx.spendOutputCeilingTokens;
-  else logCtx.spendOutputCeilingTokens = callerOutputCeilingTokens;
+  updateComboSpendCeiling(logCtx, outputBudget, callerBudget, callerOutputCeilingTokens);
   const targetSendBudget = comboSendScope ? comboTargetSendBudget(comboSendScope, combo.targets.length - 1 - exhaustion.comboTargetsDispatched) : options.sendBudget;
   const hopDecision = comboSendScope?.reserveDispatch({ sendClass: firstComboTarget ? "initial" : "combo-failover", targetKey: `${pick.target.provider}/${pick.target.model}`, countedExternally: true });
   if (hopDecision && !hopDecision.allowed && firstComboTarget) return { kind: "return" as const, response: formatErrorResponse(429, SEND_BUDGET_EXHAUSTED_CODE, "request send budget exhausted before combo dispatch") };
@@ -226,6 +235,7 @@ export async function admitComboTargetHop(args: {
   mutable.pendingHopCommit = undefined;
   return {
     kind: "admitted" as const,
+    agyDelegation: spendProvider.adapter === "agy-acp",
     firstComboTarget,
     targetResolvedProvider,
     targetRoute,
@@ -236,7 +246,7 @@ export async function admitComboTargetHop(args: {
   };
 }
 
-function buildComboChildRequest(args: { admitted: ComboAdmittedState; pick: ComboPick; targetRoute: RouteResult; turnEffort: ComboTurnEffort | undefined; jevEffortApplies: boolean }): Request {
+function buildComboChildRequest(args: { admitted: ComboAdmittedState; pick: ComboPick; targetRoute: RouteResult; turnEffort: ComboTurnEffort | undefined; jevEffortApplies: boolean }) {
   const { admitted, pick, targetRoute, turnEffort, jevEffortApplies } = args;
   const { req, body, combo, options } = admitted;
   const targetReasoningEfforts = supportedLadderFor({ provider: targetRoute.provider, modelId: targetRoute.modelId });
@@ -258,7 +268,7 @@ function buildComboChildRequest(args: { admitted: ComboAdmittedState; pick: Comb
   }
   const childRequest = new Request(req.url, { method: req.method, headers: buildComboChildHeaders(req.headers), body: JSON.stringify(childBody) });
   linkRequestSessionLane(req, markInternalRequestBody(childRequest));
-  return childRequest;
+  return { childRequest, childBody };
 }
 
 function buildComboChildCallbackGate(args: {
@@ -287,13 +297,7 @@ function buildComboChildCallbackGate(args: {
       options.onResponseComplete?.(model);
     },
     onNativePassthroughTerminal: status => {
-      if (childLog.terminalHttpStatus !== undefined) logCtx.terminalHttpStatus = childLog.terminalHttpStatus;
-      if (childLog.terminalIncompleteReason !== undefined) logCtx.terminalIncompleteReason = childLog.terminalIncompleteReason;
-      if (childLog.committedIncompleteReason !== undefined) logCtx.committedIncompleteReason = childLog.committedIncompleteReason;
-      if (childLog.terminalErrorCode !== undefined) logCtx.terminalErrorCode = childLog.terminalErrorCode;
-      if (childLog.observedTerminalStatus !== undefined) logCtx.observedTerminalStatus = childLog.observedTerminalStatus;
-      if (childLog.upstreamError !== undefined) logCtx.upstreamError = childLog.upstreamError;
-      if (childLog.usage !== undefined) { logCtx.usage = childLog.usage; logCtx.usageWireParsed = childLog.usageWireParsed; }
+      publishComboChildTerminalLog(logCtx, childLog);
       if (isPausedTurn(childLog)) rememberPausedTurn(logCtx);
       if (status === "failed") jevPin?.forget();
       else settleServingSuccess();
@@ -315,7 +319,7 @@ export function prepareComboChildAttempt(args: {
   originalRequestedEffort?: string;
 }) {
   const { admitted, pick, firstComboTarget, targetResolvedProvider, targetRoute, targetSendBudget, jevDecision, failedPinEffortDecision, toolLoopTurnEffort, originalRequestedEffort } = args;
-  const { comboId, combo, liveConfig, selectionConfig, logCtx, options, clientModelLabel, currentAdmissionScope, admittedKeyListed, keyListedAtAdmission, protocolLanes, jevFallback, targetEligible, toolLoopPin, pinnedRouteIdentity, jevPin, preservedModel } = admitted;
+  const { comboId, combo, liveConfig, selectionConfig, logCtx, options, clientModelLabel, currentAdmissionScope, keyRemoved, protocolLanes, jevFallback, targetEligible, toolLoopPin, pinnedRouteIdentity, jevPin, preservedModel } = admitted;
   const targetOutputCeiling = resolveOutputCeiling(targetRoute.provider, targetRoute.providerName, targetRoute.modelId);
   const childLog: RequestLogContext = {
     model: pick.target.model, provider: pick.target.provider, comboTarget: pick.target,
@@ -328,7 +332,7 @@ export function prepareComboChildAttempt(args: {
   const initialJevDecision = firstComboTarget ? jevDecision : undefined;
   const turnEffort: ComboTurnEffort | undefined = initialJevDecision ?? (firstComboTarget ? toolLoopTurnEffort : undefined);
   const jevEffortApplies = turnEffort !== undefined && combo.jevEffortMode !== "client";
-  const childRequest = buildComboChildRequest({ admitted, pick, targetRoute, turnEffort, jevEffortApplies });
+  const { childRequest, childBody } = buildComboChildRequest({ admitted, pick, targetRoute, turnEffort, jevEffortApplies });
   const started = Date.now();
   const attempt = beginRequestAttempt(
     (logCtx.attempts?.length ?? 0) + 1,
@@ -358,6 +362,7 @@ export function prepareComboChildAttempt(args: {
   const settleServingSuccess = (): void => {
     if (comboSuccessSettled) return;
     comboSuccessSettled = true;
+    if (admitted.replacing) retireComboAgyLane(admitted.replacing);
     noteComboSuccess(comboId, combo, pick.target, pick.writerGeneration);
     settleComboReprobeSuccess(pick);
   };
@@ -381,7 +386,7 @@ export function prepareComboChildAttempt(args: {
     const pinnedRouteChanged = (): boolean => comboToolLoopRouteIdentity(targetRoute) !== pinnedRouteIdentity
       || childDestinationMoved() || !comboStillHasTarget(liveConfig, comboId, pick.target) || !pinnedRouteStillResolves(selectionConfig, targetKey(pick.target), pinnedRouteIdentity);
     const sendRefusal = (): Response | undefined => {
-      if ((keyListedAtAdmission && !admittedKeyListed()) || !routeAllowedByScope(currentAdmissionScope(), targetRoute)) {
+      if (keyRemoved() || !routeAllowedByScope(currentAdmissionScope(), targetRoute)) {
         return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(clientModelLabel, targetRoute, currentAdmissionScope()), logCtx));
       }
       const jevSendRefusal = jevFallback.sendRefusal(pick.target, nativeChild?.route ?? childRoute.route ?? targetRoute, admitted.requestedModel, () => comboUnavailable(comboId));
@@ -404,7 +409,8 @@ export function prepareComboChildAttempt(args: {
     throw error;
   };
   return {
-    childLog, childRequest, started, attempt, targetOutputCeiling, turnEffort, jevEffortApplies,
+    childLog, childRequest, childBody, started, attempt, targetOutputCeiling, turnEffort, jevEffortApplies,
+    pinDecision: failedPinEffortDecision ? undefined : initialJevDecision,
     segmentStartedAt, retainCancelledAttempt, setAttemptRetained: () => { attemptRetained = true; },
     markCommitted: () => { childCommitted = true; forwardChildUsage(); },
     markBridgeUsageBound: () => { childUsageBound = true; forwardChildUsage(); },

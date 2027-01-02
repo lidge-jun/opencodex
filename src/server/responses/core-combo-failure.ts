@@ -1,10 +1,9 @@
 import { isProviderCapabilityRefusal } from "../provider-capability-refusal";
 import { isProjectedNativeTerminalResponse } from "./non-replayable-error";
 import type { RequestLogContext } from "../request-log";
-import { attributeFinalRequest } from "../request-log-failure-attribution";
-import { carryLocalFailureState, recordUpstreamProviderErrorDetail, recordUpstreamValidationDetail, type FailureDetail } from "../request-log-failure-detail";
+import { recordUpstreamProviderErrorDetail, recordUpstreamValidationDetail, type FailureDetail } from "../request-log-failure-detail";
 import { carryPolicyCandidateRefusal } from "./policy-request-scope";
-import { comboFailureEvidence, carryProxyError, carryProxyErrorContext, carryProxyErrorPresentation, isProxyError, isProxyQuotaExhaustion, proxyErrorPresentation } from "../../lib/client-error-body";
+import { comboFailureEvidence, carryProxyError, carryProxyErrorPresentation, isProxyError, isProxyQuotaExhaustion, proxyErrorPresentation } from "../../lib/client-error-body";
 import { FEATURE_DISABLED_CODE } from "../../features/provider-kill-switch";
 import { carryWorkflowRefusal } from "../workflow-refusal";
 import {
@@ -24,7 +23,7 @@ import {
   type CodexAccountModelRefusal,
 } from "../../combos/failover";
 import { parseRetryAfterMs } from "../../combos";
-import type { ConsumedComboFailure, HandleResponsesOptions } from "./core-options";
+import type { ConsumedComboFailure } from "./core-options";
 import type { OcxConfig, OcxUsage } from "../../types";
 import type { RouteResult } from "../../router";
 import { codexQuotaScopeForModel, getCodexQuotaHealthSnapshot } from "../../codex/routing";
@@ -55,7 +54,6 @@ import { OLLAMA_LATE_ATTRIBUTION_LIMIT_MESSAGE } from "../../adapters/ollama-nat
 import { carryReplayRefusal, carryReplayRefusalToClient, hasClientReplayVeto, hasExplicitClientReplayVeto, hasNoRetryDirective, isAutomaticReplayBlocked, isReplayRefusalCode, isReplayRefusalResponse, markResponseNonReplayable, observedReplayRefusalCode, projectReplayRefusal, replayRefusalBodyVerdict, requireClientReplayVeto, UPSTREAM_RESET_REPLAY_REFUSED_CODE } from "../../lib/upstream-retry";
 import { MODEL_NOT_ALLOWED_FOR_KEY } from "../admission-model-scope";
 import { usageFromResponsesPayload } from "../request-log";
-import type { ResponsesTerminalStatus } from "../../bridge";
 import { isXaiLegacyPrivacyError, isXaiPrivacyModeRefusal, xaiPrivacyModeRefusal, XAI_LEGACY_PRIVACY_MESSAGE } from "../../providers/xai-privacy-mode";
 import { isCanonicalOpenRouterTarget } from "../../providers/openrouter-routing";
 import { stampMetaMusePlanRefusal } from "../../providers/meta-muse-plan-refusal";
@@ -78,47 +76,10 @@ import { anthropicRatePolicyFor } from "../../oauth/anthropic-rate-limit-policy"
 import type { AnthropicInstanceId } from "../../providers/anthropic-instance-id";
 import type { AnthropicRouteDecision } from "../../oauth/anthropic-model-routes";
 import { isKeyQuotaSpent } from "../../providers/api-key-cooldowns";
-import { readQuotaResetAt } from "../../providers/key-failover";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/account-id";
 import { providerCodexAccountMode } from "../../providers/registry";
 import { baseProviderLabel } from "../../providers/label";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
-
-export function adoptComboFailureLog(
-  logCtx: RequestLogContext,
-  childLog: RequestLogContext,
-  comboId: string,
-  responseModel: string,
-): void {
-  // Attempts remain the complete physical history; the logical row mirrors the failed
-  // target whose response is returned, including an earlier quota refusal on exhaustion.
-  // The ingress finalizer cannot stamp this child once activeAttempt is cleared below.
-  if (childLog.activeAttempt) {
-    attributeFinalRequest({
-      status: childLog.activeAttempt.status,
-      terminalSource: childLog.terminalSource,
-      transportPhase: childLog.transportPhase,
-      causeHint: childLog.causeHint,
-      outputObserved: childLog.firstOutputMs !== undefined,
-      locallyAnswered: childLog.localTerminalReason !== undefined,
-      attempt: childLog.activeAttempt,
-    });
-  }
-  carryProxyErrorContext(childLog, logCtx);
-  Object.assign(logCtx, childLog, {
-    client: logCtx.client,
-    requestedModel: responseModel,
-    requestedAlias: logCtx.requestedAlias,
-    model: responseModel,
-    provider: "combo",
-    comboId,
-    routeDecision: logCtx.routeDecision,
-    attempts: logCtx.attempts,
-    activeAttempt: undefined,
-    activeAttemptStartedAt: undefined,
-  });
-  carryLocalFailureState(childLog, logCtx);
-}
 
 export function cooledPoolAccountLabel(config: OcxConfig, providerName: string, modelId: string, label: string | undefined): string | undefined {
   if (!label) return undefined;
@@ -353,38 +314,6 @@ export function comboAccountExhaustionCanAdvance(
       && enabledKeys.every(entry => isKeyQuotaSpent(route.providerName, entry.id, now)));
   }
   return true;
-}
-
-export async function readQuotaRefusal(response: Response, signal?: AbortSignal): Promise<{
-  response: Response; at: number | undefined; quotaExhausted: boolean; text: string;
-}> {
-  const peeked = await readQuotaResetAt(response, { signal });
-  carryReplayRefusal(response, peeked.response);
-  carryProxyError(response, peeked.response);
-  const refusal = normalizeUpstreamErrorText(peeked.text, "");
-  // The complete message belongs to the request-local budget classification. The pool spent
-  // marker keeps the former bounded evidence, so a longer 429 body cannot newly prove spent.
-  let budgetMessage = refusal.completeMessage ?? refusal.message ?? refusal.safeText;
-  let spentMessage = refusal.message ?? refusal.safeText;
-  if (refusal.completeMessage === undefined && refusal.message === undefined) {
-    try {
-      JSON.parse(peeked.text);
-      budgetMessage = "";
-      spentMessage = "";
-    } catch {
-      // Plain text keeps the bounded diagnostic as its message.
-    }
-  }
-  const rootCode = upstreamEnvelopeRootCode(peeked.text);
-  const budgetRefusal = !isStructuredExhaustionIdentity(rootCode) && !isStructuredExhaustionIdentity(refusal.type)
-    && isOpenRouterWeightExceedsBudget(response.status, budgetMessage, refusal.code ?? refusal.type);
-  return {
-    response: peeked.response,
-    at: peeked.at,
-    quotaExhausted: budgetRefusal || isConfirmedComboExhaustion(response.status, spentMessage, refusal.code, refusal.type)
-      || (isStructuredExhaustionIdentity(refusal.type) && isConfirmedComboExhaustion(response.status, spentMessage, undefined, refusal.type)),
-    text: peeked.text,
-  };
 }
 
 export function sanitizedRetryAfter(value: string | null, now: number): string | undefined {
@@ -680,74 +609,6 @@ export function usageFromComboFailureText(text: string): OcxUsage | undefined {
 
 
 
-
-export function createChildPassthroughCallbackGate(options: HandleResponsesOptions) {
-  type Pending =
-    | { kind: "terminal"; status: ResponsesTerminalStatus }
-    | { kind: "cancel" };
-  let state: "pending" | "committed" | "discarded" = "pending";
-  let pending: Pending | undefined;
-  let accepted = false;
-  let pendingModel: string | undefined;
-  let completionAccepted = false;
-  let completionRejected = false;
-  const publish = (value: Pending): void => {
-    if (value.kind === "terminal") options.onNativePassthroughTerminal?.(value.status);
-    else options.onNativePassthroughCancel?.();
-  };
-  const publishCompletion = (): void => {
-    if (state !== "committed" || completionRejected || pendingModel === undefined) return;
-    const model = pendingModel;
-    pendingModel = undefined;
-    options.onResponseComplete?.(model);
-  };
-  const receive = (value: Pending): void => {
-    if (state === "discarded" || accepted) return;
-    accepted = true;
-    if (value.kind === "cancel" || value.status !== "completed") {
-      completionRejected = true;
-      pendingModel = undefined;
-    }
-    if (state === "committed") return publish(value);
-    pending ??= value;
-  };
-  return {
-    onTerminal: (status: ResponsesTerminalStatus) => receive({ kind: "terminal", status }),
-    onCancel: () => receive({ kind: "cancel" }),
-    onResponseComplete: (model: string) => {
-      if (state === "discarded" || completionRejected || completionAccepted || !model.trim()) return;
-      completionAccepted = true;
-      pendingModel = model;
-      publishCompletion();
-    },
-    commit: () => {
-      if (state !== "pending") return;
-      state = "committed";
-      if (pending) publish(pending);
-      pending = undefined;
-      publishCompletion();
-    },
-    discard: () => {
-      state = "discarded";
-      pending = undefined;
-      pendingModel = undefined;
-    },
-  };
-}
-
-
-
-export function buildComboChildHeaders(parentHeaders: HeadersInit): Headers {
-  const childHeaders = new Headers(parentHeaders);
-  // A provisional caller credential is not authoritative for a Combo child.
-  childHeaders.delete("authorization");
-  childHeaders.delete("chatgpt-account-id");
-  // Combo children re-serialize already-decoded JSON. Keeping transport metadata from
-  // the parent would make the child decoder treat plain JSON as compressed bytes.
-  childHeaders.delete("content-length");
-  childHeaders.delete("content-encoding");
-  return childHeaders;
-}
 
 /**
  * A member's local Ollama late-attribution refusal: the exact proxy-owned constant on the exact

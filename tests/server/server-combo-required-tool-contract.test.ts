@@ -1,3 +1,4 @@
+import { completedNoCall, completedWithCall, completedWithHostedCall } from "../helpers/combo-tool-responses";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -98,51 +99,6 @@ function comboConfig(providers: OcxConfig["providers"]): OcxConfig {
 }
 
 /** A completed buffered Responses body whose output is only a text message. */
-function completedNoCall(model: string, text: string): Record<string, unknown> {
-  return {
-    id: `resp-${model}`,
-    object: "response",
-    status: "completed",
-    model,
-    output: [{
-      id: "msg_a",
-      type: "message",
-      role: "assistant",
-      status: "completed",
-      content: [{ type: "output_text", text, annotations: [] }],
-    }],
-    usage: { input_tokens: 2, output_tokens: 1, total_tokens: 3 },
-  };
-}
-
-/** A completed buffered Responses body whose only output item is a tool call. */
-function completedWithCall(
-  model: string,
-  name: string,
-  itemType: "function_call" | "custom_tool_call" = "function_call",
-): Record<string, unknown> {
-  return {
-    id: `resp-call-${model}`,
-    object: "response",
-    status: "completed",
-    model,
-    output: [{ id: `call_${model}`, type: itemType, name, call_id: `call_${model}`, arguments: "{}" }],
-    usage: { input_tokens: 2, output_tokens: 1, total_tokens: 3 },
-  };
-}
-
-/** A completed buffered Responses body whose only output item is a hosted-tool call. */
-function completedWithHostedCall(model: string, itemType: string): Record<string, unknown> {
-  return {
-    id: `resp-hosted-${model}`,
-    object: "response",
-    status: "completed",
-    model,
-    output: [{ id: `hs_${model}`, type: itemType, status: "completed" }],
-    usage: { input_tokens: 2, output_tokens: 1, total_tokens: 3 },
-  };
-}
-
 const tools = [{ type: "function", name: "shell", parameters: { type: "object" } }];
 
 function requiredRequest(extra: Record<string, unknown> = {}): Request {
@@ -154,6 +110,22 @@ function requiredRequest(extra: Record<string, unknown> = {}): Request {
 }
 
 describe("combo required-tool contract on buffered children (#7456)", () => {
+  test("checks mandatory tool support on the redirected wire for an ACP selector", async () => {
+    let sends = 0;
+    const upstream = serve(async request => {
+      sends++;
+      expect(await request.json()).toMatchObject({ model: "m2", tool_choice: "required" });
+      return Response.json(completedWithCall("m2", "shell"));
+    });
+    const config = comboConfig({ a: { adapter: "agy-acp", baseUrl: "https://fixture.invalid", models: ["m1"] } });
+    config.providers.b = provider("openai-responses", baseUrl(upstream), "key-b");
+    config.blockedModelRedirects = { m1: "b/m2" };
+    const response = await handleResponsesWith(config, requiredRequest({ tool_choice: "required" }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ output: [{ type: "function_call", name: "shell" }] });
+    expect(sends).toBe(1);
+  });
+
   test.each(["chat", "chat-fast", "chat-effort", "chat-only", "wire-chat", "virtual-chat", "other-provider", "unknown-virtual"])(
     "virtual Chat eligibility follows the actual wire policy: %s", async mode => {
       const virtual = mode === "unknown-virtual" ? "gpt-5.6-sol-pro-unknown" : "gpt-5.6-sol-pro";

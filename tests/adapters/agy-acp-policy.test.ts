@@ -14,8 +14,12 @@ import { isNonReplayableResponse } from "../../src/lib/upstream-retry";
 import type { RequestLogContext } from "../../src/server/request-log";
 
 const restricted = { restrictToLocalInteractive: true };
-/** The policy of a provider whose operator saved the opt-out. */
-const agyAcpPolicyRefusal = (signals: AgyAcpPolicySignals) => policyRefusal(signals, restricted);
+function restrictedRefusal(signals: AgyAcpPolicySignals) {
+  return policyRefusal(signals, restricted);
+}
+function restrictedPreflight(input: Omit<Parameters<typeof agyAcpPreflightResponse>[0], "provider">) {
+  return agyAcpPreflightResponse({ ...input, provider: restricted });
+}
 
 describe("request peer scope", () => {
   test("local only for a loopback peer on a local listener", () => {
@@ -61,23 +65,23 @@ describe("request peer scope", () => {
 
 describe("use policy with the operator opt-out", () => {
   test("only the certain signals refuse; a local interactive turn passes", () => {
-    expect(agyAcpPolicyRefusal({ headers: new Headers(), local: true })).toBeUndefined();
-    const delegated = agyAcpPolicyRefusal({ headers: new Headers({ "x-codex-parent-thread-id": "t" }), local: true });
+    expect(restrictedRefusal({ headers: new Headers(), local: true })).toBeUndefined();
+    const delegated = restrictedRefusal({ headers: new Headers({ "x-codex-parent-thread-id": "t" }), local: true });
     expect(delegated?.code).toBe("agy_acp_interactive_only");
     expect(delegated?.message).toContain("restricts the Antigravity CLI (ACP) provider");
     expect(delegated?.message).toContain("Turn off restrictToLocalInteractive");
-    expect(agyAcpPolicyRefusal({ headers: new Headers(), comboAttempt: true, local: true })?.code).toBe("agy_acp_interactive_only");
-    expect(agyAcpPolicyRefusal({ headers: new Headers(), internalDecisionCall: true, local: true })?.code).toBe("agy_acp_interactive_only");
-    expect(agyAcpPolicyRefusal({ headers: new Headers(), subagentFallback: true, local: true })?.code).toBe("agy_acp_interactive_only");
-    expect(agyAcpPolicyRefusal({ headers: new Headers(), local: false })?.code).toBe("agy_acp_local_only");
+    expect(restrictedRefusal({ headers: new Headers(), comboAttempt: true, local: true })?.code).toBe("agy_acp_interactive_only");
+    expect(restrictedRefusal({ headers: new Headers(), internalDecisionCall: true, local: true })?.code).toBe("agy_acp_interactive_only");
+    expect(restrictedRefusal({ headers: new Headers(), subagentFallback: true, local: true })?.code).toBe("agy_acp_interactive_only");
+    expect(restrictedRefusal({ headers: new Headers(), local: false })?.code).toBe("agy_acp_local_only");
     // Without an explicit value the request scope decides, and no scope is not local.
-    expect(agyAcpPolicyRefusal({ headers: new Headers() })?.code).toBe("agy_acp_local_only");
+    expect(restrictedRefusal({ headers: new Headers() })?.code).toBe("agy_acp_local_only");
     // Other headers (a thread id, a user agent) are not signals.
-    expect(agyAcpPolicyRefusal({ headers: new Headers({ "thread-id": "x", "user-agent": "codex_exec" }), local: true })).toBeUndefined();
+    expect(restrictedRefusal({ headers: new Headers({ "thread-id": "x", "user-agent": "codex_exec" }), local: true })).toBeUndefined();
   });
 
   test("unattended Codex turns without a parent-thread header are refused: memory and spawned threads", () => {
-    const refused = (headers: Record<string, string>, body?: unknown) => agyAcpPolicyRefusal({ headers: new Headers(headers), body, local: true })?.code;
+    const refused = (headers: Record<string, string>, body?: unknown) => restrictedRefusal({ headers: new Headers(headers), body, local: true })?.code;
     expect(refused({ "x-openai-subagent": "memory_consolidation" })).toBe("agy_acp_interactive_only");
     expect(refused({ "x-openai-memgen-request": "true" })).toBe("agy_acp_interactive_only");
     expect(refused({ "x-codex-turn-metadata": JSON.stringify({ request_kind: "memory" }) })).toBe("agy_acp_interactive_only");
@@ -92,19 +96,19 @@ describe("use policy with the operator opt-out", () => {
   test("the pipeline preflight answers a structured 403 only for the ACP adapter", async () => {
     const logCtx = {} as RequestLogContext;
     const base = { requestHeaders: new Headers(), forwardHeaders: new Headers(), body: {}, comboAttempt: false, internalDecisionCall: false, subagentFallback: false, logCtx, provider: restricted };
-    expect(agyAcpPreflightResponse({ ...base, adapterName: "google", comboAttempt: true })).toBeUndefined();
-    const refused = runWithRequestPeer({ local: true }, () => agyAcpPreflightResponse({ ...base, adapterName: "agy-acp", requestHeaders: new Headers({ "x-codex-parent-thread-id": "p" }) }))!;
+    expect(restrictedPreflight({ ...base, adapterName: "google", comboAttempt: true })).toBeUndefined();
+    const refused = runWithRequestPeer({ local: true }, () => restrictedPreflight({ ...base, adapterName: "agy-acp", requestHeaders: new Headers({ "x-codex-parent-thread-id": "p" }) }))!;
     expect(refused.status).toBe(403);
     expect(await refused.json()).toMatchObject({ error: { type: "permission_error", code: "agy_acp_interactive_only" } });
-    expect(runWithRequestPeer({ local: true }, () => agyAcpPreflightResponse({ ...base, adapterName: "agy-acp" }))).toBeUndefined();
-    expect(runWithRequestPeer({ local: true }, () => agyAcpPreflightResponse({ ...base, adapterName: "agy-acp", subagentFallback: true }))?.status).toBe(403);
-    expect(runWithRequestPeer({ local: true }, () => agyAcpPreflightResponse({ ...base, adapterName: "agy-acp", internalDecisionCall: true }))?.status).toBe(403);
+    expect(runWithRequestPeer({ local: true }, () => restrictedPreflight({ ...base, adapterName: "agy-acp" }))).toBeUndefined();
+    expect(runWithRequestPeer({ local: true }, () => restrictedPreflight({ ...base, adapterName: "agy-acp", subagentFallback: true }))?.status).toBe(403);
+    expect(runWithRequestPeer({ local: true }, () => restrictedPreflight({ ...base, adapterName: "agy-acp", internalDecisionCall: true }))?.status).toBe(403);
   });
 
   test("Codex automatic compaction is refused on HTTP and WebSocket; a manual compaction runs", () => {
     const meta = (trigger: string) => JSON.stringify({ request_kind: "compaction", compaction: { trigger, implementation: "responses" } });
-    const http = (value: string) => agyAcpPolicyRefusal({ headers: new Headers({ "x-codex-turn-metadata": value }), body: {}, local: true })?.code;
-    const frame = (value: string) => agyAcpPolicyRefusal({ headers: new Headers(), inboundTransport: "websocket", local: true,
+    const http = (value: string) => restrictedRefusal({ headers: new Headers({ "x-codex-turn-metadata": value }), body: {}, local: true })?.code;
+    const frame = (value: string) => restrictedRefusal({ headers: new Headers(), inboundTransport: "websocket", local: true,
       body: { client_metadata: { "x-codex-turn-metadata": value } } })?.code;
     expect(http(meta("auto"))).toBe("agy_acp_interactive_only");
     expect(frame(meta("auto"))).toBe("agy_acp_interactive_only");
@@ -114,23 +118,24 @@ describe("use policy with the operator opt-out", () => {
 
   test("an automatic compaction refusal tells the user how to compact instead", () => {
     const meta = JSON.stringify({ request_kind: "compaction", compaction: { trigger: "auto", implementation: "responses" } });
-    const viaHeader = agyAcpPolicyRefusal({ headers: new Headers({ "x-codex-turn-metadata": meta }), body: {}, local: true });
-    const viaFrame = agyAcpPolicyRefusal({ headers: new Headers(), inboundTransport: "websocket", local: true,
+    const viaHeader = restrictedRefusal({ headers: new Headers({ "x-codex-turn-metadata": meta }), body: {}, local: true });
+    const viaFrame = restrictedRefusal({ headers: new Headers(), inboundTransport: "websocket", local: true,
       body: { client_metadata: { "x-codex-turn-metadata": meta } } });
     for (const refusal of [viaHeader, viaFrame]) {
       expect(refusal?.code).toBe("agy_acp_interactive_only");
       expect(refusal?.message).toContain("Run /compact");
       expect(refusal?.message).toContain("compactionRouting with \"auto\" in its triggers");
     }
-    const memory = agyAcpPolicyRefusal({ headers: new Headers({ "x-openai-subagent": "memory_consolidation" }), body: {}, local: true });
+    const memory = restrictedRefusal({ headers: new Headers({ "x-openai-subagent": "memory_consolidation" }), body: {}, local: true });
     expect(memory?.message).not.toContain("/compact");
-    const delegated = agyAcpPolicyRefusal({ headers: new Headers({ "x-codex-turn-metadata": meta }), body: {}, comboAttempt: true, local: true });
-    expect(delegated?.message).not.toContain("/compact");
+    const delegated = policyRefusal({ headers: new Headers({ "x-codex-turn-metadata": meta }), body: {}, comboAttempt: true, local: true }, {});
+    expect(delegated?.message).toContain("Run /compact");
+    expect(delegated?.message).not.toContain("OCX_AGY_ACP_DELEGATION");
   });
 
   test("a refused combo candidate can hop before any ACP send", () => {
-    const response = runWithRequestPeer({ local: true }, () => agyAcpPreflightResponse({
-      adapterName: "agy-acp", provider: restricted, requestHeaders: new Headers(), forwardHeaders: new Headers(), body: {},
+    const response = runWithRequestPeer({ local: true }, () => restrictedPreflight({
+      adapterName: "agy-acp", requestHeaders: new Headers(), forwardHeaders: new Headers(), body: {},
       comboAttempt: true, internalDecisionCall: false, subagentFallback: false, logCtx: {} as RequestLogContext,
     }))!;
     expect(response.status).toBe(403);
@@ -139,7 +144,7 @@ describe("use policy with the operator opt-out", () => {
   });
 
   test("a WebSocket frame's own spawned-thread label is refused without a header copy", () => {
-    expect(agyAcpPolicyRefusal({
+    expect(restrictedRefusal({
       headers: new Headers(), inboundTransport: "websocket", local: true,
       body: { client_metadata: { "x-codex-turn-metadata": JSON.stringify({ subagent_kind: "thread_spawn" }) } },
     })?.code).toBe("agy_acp_interactive_only");
@@ -148,14 +153,14 @@ describe("use policy with the operator opt-out", () => {
   test("an HTTP memory header is authoritative for refusal even when the body copy is malformed", () => {
     const headers = new Headers({ "x-codex-turn-metadata": JSON.stringify({ request_kind: "memory" }) });
     const body = { client_metadata: null };
-    expect(agyAcpPolicyRefusal({ headers, body, local: true })?.code).toBe("agy_acp_interactive_only");
+    expect(restrictedRefusal({ headers, body, local: true })?.code).toBe("agy_acp_interactive_only");
   });
 
   test("a WebSocket handshake memory label does not classify an ordinary frame", () => {
     const headers = new Headers({ "x-codex-turn-metadata": JSON.stringify({ request_kind: "memory" }) });
-    expect(agyAcpPolicyRefusal({ headers, body: {}, inboundTransport: "websocket", local: true })).toBeUndefined();
+    expect(restrictedRefusal({ headers, body: {}, inboundTransport: "websocket", local: true })).toBeUndefined();
     headers.set("x-openai-subagent", "memory_consolidation");
-    expect(agyAcpPolicyRefusal({ headers, body: {}, inboundTransport: "websocket", local: true })).toBeUndefined();
+    expect(restrictedRefusal({ headers, body: {}, inboundTransport: "websocket", local: true })).toBeUndefined();
   });
 
   test("a WebSocket ordinary frame supersedes handshake spawn metadata, with refusal for unlabeled frames", () => {
@@ -164,17 +169,17 @@ describe("use policy with the operator opt-out", () => {
     const headers = new Headers({ [key]: spawn });
     const websocket = { headers, inboundTransport: "websocket" as const, local: true };
     const ordinary = { client_metadata: { [key]: JSON.stringify({ request_kind: "turn", thread_source: "user" }) } };
-    expect(agyAcpPolicyRefusal({ ...websocket, body: ordinary })).toBeUndefined();
+    expect(restrictedRefusal({ ...websocket, body: ordinary })).toBeUndefined();
     for (const body of [{}, ...["broken", "{}", spawn].map(value => ({ client_metadata: { [key]: value } }))]) {
-      expect(agyAcpPolicyRefusal({ ...websocket, body })?.code).toBe("agy_acp_interactive_only");
+      expect(restrictedRefusal({ ...websocket, body })?.code).toBe("agy_acp_interactive_only");
     }
-    expect(agyAcpPolicyRefusal({ headers, local: true, body: ordinary })?.code).toBe("agy_acp_interactive_only");
+    expect(restrictedRefusal({ headers, local: true, body: ordinary })?.code).toBe("agy_acp_interactive_only");
     headers.set("x-openai-subagent", "collab_spawn");
-    expect(agyAcpPolicyRefusal({ ...websocket, body: ordinary })?.code).toBe("agy_acp_interactive_only");
+    expect(restrictedRefusal({ ...websocket, body: ordinary })?.code).toBe("agy_acp_interactive_only");
   });
 
   test("HTTP preflight refuses a memory header with malformed body metadata", async () => {
-    const refused = runWithRequestPeer({ local: true }, () => agyAcpPreflightResponse({
+    const refused = runWithRequestPeer({ local: true }, () => restrictedPreflight({
       adapterName: "agy-acp",
       provider: restricted,
       requestHeaders: new Headers({ "x-codex-turn-metadata": JSON.stringify({ thread_source: "memory_consolidation" }) }),
@@ -196,7 +201,6 @@ describe("default policy", () => {
     ["a subagent turn", { headers: new Headers({ "x-codex-parent-thread-id": "p" }), local: true }],
     ["a spawned thread", { headers: new Headers({ "x-openai-subagent": "collab_spawn" }), local: true }],
     ["a memory turn", { headers: new Headers(meta({ request_kind: "memory" })), local: true }],
-    ["automatic compaction", { headers: new Headers(meta({ request_kind: "compaction", compaction: { trigger: "auto" } })), local: true }],
     ["a combo member", { headers: new Headers(), comboAttempt: true, local: true }],
     ["a combo decision call", { headers: new Headers(), internalDecisionCall: true, local: true }],
     ["a subagent fallback route", { headers: new Headers(), subagentFallback: true, local: true }],
@@ -253,6 +257,8 @@ describe("OCX_AGY_ACP_DELEGATION startup override", () => {
     const { agyAcpPolicyRefusal } = await import(${JSON.stringify(repoPath("src/adapters/agy-acp/policy.ts"))});
     const { vibeAcpPolicyRefusal } = await import(${JSON.stringify(repoPath("src/adapters/vibe-acp/policy.ts"))});
     const { agyAcpPreflightResponse } = await import(${JSON.stringify(repoPath("src/server/responses/agy-acp-preflight.ts"))});
+    const { tryExecuteDirectSubagentAgyDelegation } = await import(${JSON.stringify(repoPath("src/task-delegation-combo/subagent-agy-delegation.ts"))});
+    const { isNonReplayableResponse } = await import(${JSON.stringify(repoPath("src/lib/upstream-retry.ts"))});
     const { agyAcpConfigIssues } = await import(${JSON.stringify(repoPath("src/config/schema/agy-acp-references.ts"))});
     const { sanitizeAgyAcpForLoad } = await import(${JSON.stringify(repoPath("src/config/load-degrade.ts"))});
     const { getConfigPath, getDefaultConfig, loadConfig, validateConfigCandidate } = await import(${JSON.stringify(repoPath("src/config.ts"))});
@@ -324,8 +330,16 @@ describe("OCX_AGY_ACP_DELEGATION startup override", () => {
       memoryModels: { extract: { model: acpRow } },
       compactionRouting: { model: acpRow, triggers: ["auto"] },
       syncCodexSubagentDefaults: true, injectionModel: acpRow,
+      agyDelegation: { enabled: true },
       shadowCallIntercept: { enabled: true, model: acpRow },
     });
+    const disabled = await tryExecuteDirectSubagentAgyDelegation({
+      req: new Request("http://localhost/v1/responses", { headers: { "x-openai-subagent": "collab_spawn" } }),
+      config: { ...config(), agyDelegation: { enabled: false } },
+      route: { provider: config().providers["antigravity-acp"] },
+      parsed: { _rawBody: {} }, logCtx: {}, options: {},
+    });
+    const optOut = disabled && [disabled.status, (await disabled.json()).error.code, isNonReplayableResponse(disabled)];
     const issues = agyAcpConfigIssues(config()).map(issue => issue.path.join("."));
     const repaired = config();
     sanitizeAgyAcpForLoad(repaired, () => {});
@@ -333,7 +347,7 @@ describe("OCX_AGY_ACP_DELEGATION startup override", () => {
     writeFileSync(getConfigPath(), JSON.stringify(config()));
     console.error = () => {};
     const loaded = loadConfig();
-    console.log(JSON.stringify({ runtime, vibe, vibeRestricted, frames, taskFrame, issues, repaired, writeOk: write.ok, loadedCombos: Object.keys(loaded.combos ?? {}) }));`;
+    console.log(JSON.stringify({ runtime, vibe, vibeRestricted, optOut, frames, taskFrame, issues, repaired, writeOk: write.ok, loadedCombos: Object.keys(loaded.combos ?? {}) }));`;
   const run = (value?: string, optOut = false) => {
     const root = mkdtempSync(join(tmpdir(), "ocx-agy-delegation-"));
     try {
@@ -349,6 +363,7 @@ describe("OCX_AGY_ACP_DELEGATION startup override", () => {
       expect(result.exitCode, result.stderr.toString()).toBe(0);
       return JSON.parse(result.stdout.toString().trim().split("\n").at(-1)!) as {
         vibe: (string | null)[];
+        optOut: [number, string, boolean] | null;
         vibeRestricted: (string | null)[];
         runtime: (string | number | null)[]; frames: boolean[]; taskFrame: boolean; issues: string[]; repaired: Record<string, unknown>; writeOk: boolean; loadedCombos: string[];
       };
@@ -361,12 +376,16 @@ describe("OCX_AGY_ACP_DELEGATION startup override", () => {
   const interactive = "agy_acp_interactive_only";
   const refused = [...Array(9).fill(interactive), "agy_acp_local_only", "agy_acp_local_only", 403];
   const allowed = Array(refused.length).fill(null);
+  allowed[3] = interactive;
 
-  test("every admitted Antigravity request runs by default and Vibe has an independent opt-out", () => {
+  test("automatic compaction and disabled managed subagents stay refused regardless of the raw adapter setting", () => {
+    const enabled = run("1");
+    expect(stock.optOut).toEqual([403, "agy_acp_interactive_only", true]);
+    expect(enabled.optOut).toEqual(stock.optOut);
     expect(stock.runtime).toEqual(allowed);
+    expect(enabled.runtime).toEqual(allowed);
     expect(stock.vibe).toEqual(Array(8).fill(null));
     expect(saved.vibe).toEqual(stock.vibe);
-    const enabled = run("1");
     expect(enabled.vibe).toEqual(stock.vibe);
     expect(stock.vibeRestricted).toEqual([null, "vibe_acp_local_only", ...Array(6).fill("vibe_acp_interactive_only")]);
     expect(enabled.vibeRestricted).toEqual(stock.vibeRestricted);
@@ -397,22 +416,20 @@ describe("OCX_AGY_ACP_DELEGATION startup override", () => {
     expect(agyDisabledTools("1.5.30")).toEqual(["schedule"]);
   });
 
-  test("the saved opt-out rejects and repairs combos and automation selectors", () => {
-    expect(saved.issues).toEqual(expect.arrayContaining(["combos.mix.targets.0.provider", "combos.judge.decisionModel",
-      "subagentModelFallback.0", "injectionModel", "compactionRouting.model", "memoryModels.extract.model", "shadowCallIntercept.model"]));
-    expect(saved.writeOk).toBe(false);
-    // A hand-edited combo that names the provider is dropped whole on load; the rest of the config survives.
-    expect(saved.loadedCombos).toEqual(["plain"]);
-    expect(saved.repaired).toMatchObject({ subagentModelFallback: [], syncCodexSubagentDefaults: false, shadowCallIntercept: { enabled: false } });
-    expect(saved.repaired.memoryModels).toEqual({});
-    expect(saved.repaired.compactionRouting).toBeUndefined();
-  });
-
-  test("the process override never drops saved selectors", () => {
-    expect(stock.issues).toEqual([]);
-    expect(stock.writeOk).toBe(true);
-    expect(stock.loadedCombos).toEqual(["mix", "judge", "plain"]);
-    const blocked = run("0");
-    expect({ ...blocked, runtime: [] }).toEqual({ ...stock, runtime: [] });
+  test("config selector rules are identical in both modes: decisionModel and unattended selectors stay rejected while AGY combo and subagent targets are allowed", () => {
+    expect(stock.issues).not.toContain("combos.mix.targets.0.provider");
+    expect(stock.issues).not.toContain("subagentModelFallback.0");
+    expect(stock.issues).not.toContain("injectionModel");
+    expect(stock.issues).toEqual(expect.arrayContaining(["combos.judge.decisionModel",
+      "compactionRouting.model", "memoryModels.extract.model", "shadowCallIntercept.model"]));
+    expect(stock.writeOk).toBe(false);
+    // AGY combo and subagent targets stay allowed (executed via official task delegation, never raw proxy).
+    expect(stock.loadedCombos).toEqual(expect.arrayContaining(["mix", "plain"]));
+    expect(stock.repaired).toMatchObject({ subagentModelFallback: ["antigravity-acp/gemini-3.8-flash"], syncCodexSubagentDefaults: true, shadowCallIntercept: { enabled: false } });
+    expect(stock.repaired.memoryModels).toEqual({});
+    expect(stock.repaired.compactionRouting).toBeUndefined();
+    const on = run("1");
+    expect({ ...on, runtime: [], frames: [], taskFrame: false }).toEqual({ ...stock, runtime: [], frames: [], taskFrame: false });
+    expect({ ...run("0"), runtime: [] }).toEqual({ ...stock, runtime: [] });
   });
 });

@@ -30,7 +30,8 @@ import type { createAntigravityModelDenialRecovery } from "./antigravity-model-d
 import { quarantineAntigravityRefusal, type captureAntigravityQuarantineTrust } from "./antigravity-validation-refusal";
 import { compactReplayInputSnapshot, routedCompactLacksReadableHistory } from "./compact-readable-guard";
 import { jsonContextOverflowResponse, jsonProviderContextOverflowResponse, providerContextOverflowExit, streamingContextOverflowResponse } from "./context-overflow";
-import { readQuotaRefusal, recordGenericAccountRefusal } from "./core-combo-failure";
+import { recordGenericAccountRefusal } from "./core-combo-failure";
+import { readQuotaRefusal } from "./combo-quota-refusal";
 import { clientCancelledResponse, readDisplaySafeErrorText } from "./core-errors";
 import { rememberVetoedReasoningCiphertextRejection, type OpaqueBlobRecoveryGuard } from "./core-opaque-recovery";
 import { responsesTimeoutProvider, type ResponsesAdmissionState, type ResponsesRequestContext } from "./core-options";

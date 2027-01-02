@@ -6,6 +6,7 @@ import { codexQuotaScopeForModel } from "../../codex/routing";
 import { resolveComboId } from "../../combos";
 import { isPlaintextV2AgentMessagesEnabled } from "../../config/multi-agent-surface";
 import { markProxyError } from "../../lib/client-error-body";
+import { retainReplayRefusal } from "../../lib/upstream-retry";
 import { isInjectionDebugEnabled } from "../../lib/debug-settings";
 import { injectionDebugLog } from "../../lib/injection-debug-log";
 import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
@@ -93,7 +94,7 @@ export function expandAndSanitizeRequestHistory(args: {
     if (replayFailure) {
       failLinkTurnExpansion(options.linkTurn, req, logCtx, body, replayFailure.reason);
       if (strictReplay) attributeStrictReplayFailure({ config, logCtx, options, body, code: replayFailure.code, concreteSelection, memoryModelApplies, shadowCallMatches });
-      return markProxyError(formatErrorResponse(400, replayFailure.code, "Continuation state is unavailable or corrupt; resend the full conversation without previous_response_id."));
+      return missingContinuationResponse(replayFailure.code, options.compactionRoutingOverride?.autoGptFallback);
     }
   }
   const previousResponseInputExpanded = options.comboReplaySnapshot?.previousResponseInputExpanded
@@ -290,7 +291,7 @@ export function enforcePostRecoveryEncryptedAndContinuationGuards(args: {
     if (recoveryAttempts) (logCtx.attempts ??= []).push(...recoveryAttempts);
     if (logCtx.attempts?.some(attempt => attempt.sendCount > 0)) logCtx.terminalSource = "synthetic";
     else markLocalRequestLogRefusal(logCtx, code);
-    return markProxyError(formatErrorResponse(400, code, "Continuation state is unavailable or corrupt; resend the full conversation without previous_response_id."));
+    return missingContinuationResponse(code, options.compactionRoutingOverride?.autoGptFallback);
   }
   if (hasUnexpandedPreviousResponse) {
     const continuationProvider = resolveWireProtocolOverride(route.providerName, route.modelId, route.provider, inboundWire, route.staticPolicy);
@@ -300,8 +301,14 @@ export function enforcePostRecoveryEncryptedAndContinuationGuards(args: {
       : continuationWire === undefined || PROVIDER_OWNED_CONTINUATION_WIRES.has(continuationWire);
     if (!upstreamOwnsOmittedHistory) {
       markLinkTurnMissing(logCtx);
-      return markProxyError(formatErrorResponse(400, "previous_response_not_found", "Continuation state is unavailable or corrupt; resend the full conversation without previous_response_id."));
+      return missingContinuationResponse("previous_response_not_found", options.compactionRoutingOverride?.autoGptFallback);
     }
   }
   return null;
+}
+
+function missingContinuationResponse(code: string, lunaFallback?: boolean): Response {
+  const response = markProxyError(formatErrorResponse(400, code, "Continuation state is unavailable or corrupt; resend the full conversation without previous_response_id."));
+  // Ordinary combo traversal maps replay refusal markers to upstream reset errors.
+  return lunaFallback ? retainReplayRefusal(response) : response;
 }

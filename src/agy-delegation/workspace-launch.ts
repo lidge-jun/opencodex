@@ -4,6 +4,7 @@ import { agyAcpNetworkEnv, InvalidProviderEgressError } from "../adapters/agy-ac
 import type { AgyAcpChild, TurnWorkspace } from "../adapters/agy-acp/process";
 import type { OcxProviderConfig } from "../types/provider";
 import { driveDelegationSession, type SessionOptions } from "./acp-session";
+import { applyRecursiveDelegationMarkerEnv } from "../task-delegation-combo/agy-guards";
 import { LaunchedChild, type ChildDependencies, type ChildLifecycle } from "./child-lifecycle";
 import {
   captureGitWorkspaceSnapshot,
@@ -12,7 +13,7 @@ import {
   type RunGitCommand,
 } from "./git-evidence";
 import type { AcquireSlotResult } from "./lock";
-import { classifySessionResult, makeFailureResult, timeoutMessage } from "./session-result";
+import { classifySessionResult, makeDetailedFailureResult, makeFailureResult, timeoutMessage } from "./session-result";
 import type {
   AgyDelegationExecutionMode,
   AgyDelegationStatus,
@@ -86,6 +87,7 @@ export async function launchInWorkspace(run: Launch): Promise<AgyDelegationTaskR
     let childEnv: Record<string, string>;
     try {
       childEnv = agyAcpNetworkEnv(tempWorkspace, options.providerEgress, deps.env);
+      applyRecursiveDelegationMarkerEnv(childEnv, deps.env);
     } catch (error) {
       if (error instanceof InvalidProviderEgressError) {
         return fail("invalid_request", "agy_invalid_proxy", "The Antigravity proxy configuration is invalid.");
@@ -216,18 +218,26 @@ async function runLaunchedChild(
     timeoutMs: sessionBudgetMs,
     signal: options.signal,
     onProgress: options.onProgress,
+    onEvent: options.onEvent,
     onSpawnNoProcess: () => { launched.spawnFailed = true; },
   });
 
   if (!launched.spawnFailed) await launched.reap(outcome.kind === "cancelled" || outcome.kind === "timed_out");
   const afterGit = await captureGitWorkspaceSnapshot(workspacePath, deps.runGit, { platform });
   const gitDiff = await diffGitWorkspaceSnapshots(beforeGit, afterGit, deps.runGit, undefined, { platform });
+  const cleanupFailure = launched.cleanupFailure;
+  if (cleanupFailure && outcome.kind === "acp_terminal" && outcome.stopReason === "end_turn") {
+    const { completion } = classifySessionResult({ startedAt, outcome, gitDiff, effectiveMode, cliVersion: version.version });
+    return makeDetailedFailureResult(startedAt, "failed", "agy_cleanup_unconfirmed", cleanupFailure.message, {
+      summary: outcome.outputText,
+      gitDiff, toolCallsObserved: outcome.toolCallsObserved, permissionRefusals: outcome.permissionRefusals,
+      outputTruncated: outcome.outputTruncated, cleanupUnconfirmed: true, executionMode: effectiveMode,
+      model: outcome.selectedModel, cliVersion: version.version, usage: outcome.usage,
+      completion,
+    });
+  }
   return classifySessionResult({
-    startedAt,
-    outcome,
-    gitDiff,
-    effectiveMode,
-    cliVersion: version.version,
-    cleanupFailure: launched.cleanupFailure,
+    startedAt, outcome, gitDiff, effectiveMode, cliVersion: version.version,
+    cleanupUnconfirmed: !!cleanupFailure, cleanupErrorMessage: cleanupFailure?.message,
   });
 }

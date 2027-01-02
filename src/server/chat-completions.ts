@@ -1,3 +1,4 @@
+import { deriveChatSessionId } from "./chat-session-id";
 import { ProviderCapabilityError } from "../providers/registry";
 import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { withSseIdleKeepalive } from "../lib/sse-idle-keepalive";
@@ -34,7 +35,7 @@ import { chatHasInstructionImage } from "../adapters/claude-cli/instruction-imag
 import { codexTurnRawRefusal } from "../adapters/codex-app-server/raw-media";
 import { chatUserAudioAdapter } from "../adapters/input-media-guard";
 import { isLocalAgentRefusalCode } from "./responses/local-agent-failure";
-import { AGY_ACP_INTERACTIVE_ONLY, AGY_ACP_LOCAL_ONLY, isUnattendedAgyAcpHttpTurn } from "../adapters/agy-acp/policy";
+import { AGY_ACP_INTERACTIVE_ONLY, AGY_ACP_LOCAL_ONLY, isAutoCompactionTurn, isUnattendedAgyAcpHttpTurn } from "../adapters/agy-acp/policy";
 import { CLAUDE_CLI_INTERACTIVE_ONLY, CLAUDE_CLI_LOCAL_ONLY } from "../adapters/claude-cli/delegation";
 import {
   chatCompletionsErrorResponse,
@@ -136,42 +137,6 @@ function isRec(v: unknown): v is Rec {
   return !!v && typeof v === "object" && !Array.isArray(v);
 }
 
-const MAX_DERIVED_SESSION_ID_CHARS = 256;
-
-function normalizeSessionCandidate(raw: string | null | undefined): string | undefined {
-  if (typeof raw !== "string") return undefined;
-  const trimmed = raw.trim();
-  if (trimmed.length === 0 || trimmed.length > MAX_DERIVED_SESSION_ID_CHARS) return undefined;
-  for (let i = 0; i < trimmed.length; i += 1) {
-    const code = trimmed.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return undefined;
-  }
-  return trimmed;
-}
-
-function codebuddyBaggageSessionId(baggageHeader: string | null): string | undefined {
-  if (!baggageHeader) return undefined;
-  for (const entry of baggageHeader.split(",")) {
-    const member = entry.split(";", 1)[0]?.trim();
-    if (!member) continue;
-    const eq = member.indexOf("=");
-    if (eq <= 0) continue;
-    if (member.slice(0, eq).trim() !== "codebuddy.session_id") continue;
-    const rawVal = member.slice(eq + 1).trim();
-    let decoded = rawVal;
-    try { decoded = decodeURIComponent(rawVal); } catch { /* keep raw */ }
-    const normalized = normalizeSessionCandidate(decoded);
-    if (normalized) return normalized;
-  }
-  return undefined;
-}
-
-export function deriveChatSessionId(reqHeaders: Headers, _chatBody: Rec): string | undefined {
-  return normalizeSessionCandidate(reqHeaders.get("x-opencode-session"))
-    ?? normalizeSessionCandidate(reqHeaders.get("x-session-id"))
-    ?? normalizeSessionCandidate(reqHeaders.get("x-conversation-id"))
-    ?? codebuddyBaggageSessionId(reqHeaders.get("baggage"));
-}
 function routingPolicyRefusalMessage(kind: "unknown" | "unavailable", model: ClientFacingModelLabel): string {
   return kind === "unknown" ? `Unknown routing policy: ${clientFacingModelText(model)}`
     : `No eligible candidates for policy profile: ${clientFacingModelText(model)}`;
@@ -195,6 +160,7 @@ interface ChatCompletionsRequestOptions {
   suppressProtocolTrace?: boolean;
   /** Turn classification from the original native HTTP request before Chat translation. */
   agyAcpUnattendedHttpTurn?: boolean;
+  agyAcpAutoCompactionHttpTurn?: boolean;
 }
 
 export async function handleChatCompletions(
@@ -211,11 +177,11 @@ export async function handleChatCompletions(
   try {
     let response = await handleChatCompletionsWithBudget(req, config, logCtx, translatorBudget, logIds);
     if (isInternalCallCapability(req.headers.get(ADVISOR_INTERNAL_CAPABILITY_HEADER))) response = attachAdvisorReasoning(response, logCtx);
-    return finalizeTranslatorBudgetResponse(
+    return carryProxyError(response, finalizeTranslatorBudgetResponse(
       response,
       translatorBudget,
       req.signal,
-    );
+    ));
   } catch (error) {
     translatorBudget.dispose();
     if (isTranslatorBudgetExceededError(error)) {
@@ -227,6 +193,18 @@ export async function handleChatCompletions(
       return ownedChatErrorResponse(error.status, error.message, error.type, error.code);
     }
     throw error;
+  }
+}
+
+function recordNativeChatSpend(chatBody: Rec, logCtx: RequestLogContext, requestedModel: string): void {
+  if (logCtx.usageLogInputTokens === undefined) {
+    const parts = [JSON.stringify(chatBody.messages ?? [])];
+    if (chatBody.tools !== undefined) parts.push(JSON.stringify(chatBody.tools));
+    logCtx.spendInputEstimateTokens = Math.max(1, estimateTokens(parts.join("\n"), requestedModel));
+  }
+  const outputCeiling = chatBody.max_completion_tokens ?? chatBody.max_tokens;
+  if (typeof outputCeiling === "number" && outputCeiling > 0) {
+    logCtx.spendOutputCeilingTokens = Math.trunc(outputCeiling);
   }
 }
 
@@ -374,15 +352,7 @@ async function handleChatCompletionsWithBudget(
       chatNativeRoute = route;
       // Reserve an input estimate for spend without recording it as usage: native Chat attempts
       // keep the provider-reported counts, as they did before the reservation existed.
-      if (logCtx.usageLogInputTokens === undefined) {
-        const parts = [JSON.stringify(chatBody.messages ?? [])];
-        if (chatBody.tools !== undefined) parts.push(JSON.stringify(chatBody.tools));
-        logCtx.spendInputEstimateTokens = Math.max(1, estimateTokens(parts.join("\n"), requestedModel));
-      }
-      const outputCeiling = chatBody.max_completion_tokens ?? chatBody.max_tokens;
-      if (typeof outputCeiling === "number" && outputCeiling > 0) {
-        logCtx.spendOutputCeilingTokens = Math.trunc(outputCeiling);
-      }
+      recordNativeChatSpend(chatBody, logCtx, requestedModel);
     }
   } catch (err) {
     if (err instanceof ProviderCapabilityError) {
@@ -656,6 +626,7 @@ async function handleChatCompletionsWithBudget(
   const upstream = await handleResponses(internalReq, config, logCtx, {
     clientModelLabel: clientFacingModelLabel(requestedModel),
     agyAcpUnattendedHttpTurn,
+    agyAcpAutoCompactionHttpTurn: logIds?.agyAcpAutoCompactionHttpTurn || isAutoCompactionTurn({ headers: req.headers, body: chatBody }),
     openAiSidecarAuth,
     allowStoredOpenAiSidecarAuth: !!(callerAuthorizationRoute && settledRoute
       && !isCanonicalOpenAiForwardProvider(settledRoute.provider)),
@@ -799,6 +770,8 @@ async function handleChatCompletionsWithBudget(
     } else if (isCyberPolicyCode(upstreamCode) || classified.code === CYBER_POLICY_ERROR_CODE) {
       classified.code = CYBER_POLICY_ERROR_CODE;
       classified.type = cyberPolicyErrorType(upstreamType);
+    } else if (isProxyError(upstream) && upstreamCode === "auto_compaction_manual_required") {
+      classified.code = upstreamCode;
     } else if (upstreamCode === "claude_subscription_cooldown") {
       classified.code = "claude_subscription_cooldown";
       classified.type = "rate_limit_error";

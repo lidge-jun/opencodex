@@ -352,6 +352,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/stall-timeout.ts` | [`runtime.md`](runtime.md)<br>[`transports/timeouts.md`](transports/timeouts.md) |
 | `src/state/` | [`state-formats.md`](state-formats.md) |
 | `src/storage/` | [`runtime.md`](runtime.md) |
+| `src/task-delegation-combo/` | [`agy-delegation.md`](agy-delegation.md) |
 | `src/telemetry/` | [`telemetry.md`](telemetry.md) |
 | `src/tray/` | [`runtime.md`](runtime.md) |
 | `src/types.ts` | [`runtime.md`](runtime.md)<br>[`config.md`](config.md) |

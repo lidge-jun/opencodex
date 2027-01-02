@@ -1,3 +1,5 @@
+import { runScript } from "../helpers/agy-journal-ownership";
+import { verifyJournalOwnershipProtectsEditedMCPServers } from "../helpers/agy-journal-ownership";
 import { describe, expect, test, beforeEach, afterEach, setDefaultTimeout } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, lstatSync, symlinkSync } from "node:fs";
@@ -17,18 +19,6 @@ import { describeUnverifiedJournal } from "../../src/codex/journal";
 const repoRoot = dirname(fileURLToPath(new URL("../../package.json", import.meta.url)));
 
 setDefaultTimeout(SPAWN_BUDGET_MS);
-
-function runScript(codexHome: string, script: string): { stdout: string; stderr: string; status: number } {
-  mkdirSync(join(codexHome, "ocx-home"), { recursive: true });
-  const result = spawnSync(process.execPath, ["--eval", script], {
-    cwd: repoRoot,
-    // OPENCODEX_HOME too: adoption and injection take the config mutation lock in that home.
-    env: { ...process.env, CODEX_HOME: codexHome, OPENCODEX_HOME: join(codexHome, "ocx-home") },
-    encoding: "utf8",
-    timeout: SPAWN_BUDGET_MS - 5_000,
-  });
-  return { stdout: result.stdout?.trim() ?? "", stderr: result.stderr?.trim() ?? "", status: result.status ?? 1 };
-}
 
 describe("codex-journal", () => {
   let testDir: string;
@@ -72,6 +62,8 @@ describe("codex-journal", () => {
       "opencodex.config.toml could not be read safely.",
     ]);
   });
+
+  test("journal ownership protects edited MCP servers", verifyJournalOwnershipProtectsEditedMCPServers, SPAWN_BUDGET_MS * 2);
 
   test("writeJournal creates journal file", () => {
     const r = runScript(testDir, `

@@ -15,9 +15,11 @@ import { ProviderCapabilityError } from "../../providers/registry";
 import { carriesCompactionTrigger, claudeRejectsForcedChoice, forcedToolChoiceHandling } from "../../protocols/forced-tool-choice";
 import { isMetaAiResponsesDestination } from "../../responses/muse-tool-name-alias";
 import { previousResponseProviderState, previousResponseReplayFailure, previousResponseRestoredPrefixLength } from "../../responses/state";
-import { captureRouteStaticPolicy, comboCapabilityError, comboDestinationQuotaExhausted, resolvedComboDestination, routeConcreteModel } from "../../router";
+import { captureRouteStaticPolicy, comboCapabilityError, comboDestinationQuotaExhausted, resolvedComboDestination, routeConcreteModel, type RouteResult } from "../../router";
+import { checkToolLoopQuotaSwitchToAgy, isDecisionModelQuotaExhausted, routesToAgy, tryComboAgyActiveFollowup } from "../../task-delegation-combo/combo-agy-delegation";
+import type { ComboAgyLaneEntry } from "../../task-delegation-combo/combo-agy-session-registry";
 import type { OcxConfig } from "../../types";
-import { intersectAdmissionModelScopes, resolveAdmissionModelScope, routeAllowedByScope, type AdmissionModelScope } from "../admission-model-scope";
+import { routeAllowedByScope, type AdmissionModelScope } from "../admission-model-scope";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import { resolveContextPrincipal } from "../auth-cors";
 import { parseSyntheticRowId } from "../fast-row";
@@ -25,7 +27,7 @@ import { isThreadSpawnRequest } from "../effort-policy";
 import { failLinkTurnExpansion, markLinkTurnMissing, observeLinkTurnExpansion } from "../link-turn";
 import { admitsHostedAdvisor, scopedAnthropicServerTools } from "../messages-native-scope";
 import { providerCapabilityRefusal } from "../provider-capability-refusal";
-import type { RequestLogContext } from "../request-log";
+import { beginRequestAttempt, noteAttemptSend, type RequestLogContext } from "../request-log";
 import { reasoningReplayConversationIdFromResponsesRequest, sessionIdHeaderFromRequest, sessionLaneIdFromRequest } from "../request-log-conversation";
 import { projectLocalModelRefusalLog } from "../request-log-failure-detail";
 import { advisorPlanRootConfig } from "./advisor-plan-slot";
@@ -37,10 +39,10 @@ import { comboBilledMembers, comboDenialPolicy } from "./combo-model-denial";
 import { chatCanPreserveMandatoryToolChoice, hasMandatoryToolChoice } from "./combo-required-tool-contract";
 import { comboExecutionBudgetPolicy, deriveSendBudgetScope } from "./combo-send-budget-scope";
 import { peekComboTargetForLane, recallComboTargetForLane, recallComboTurnEffortForLane, servingModelForLane, type ComboTurnEffort } from "./combo-session-recall";
-import { admittedBindingSelectionConfig, boundComboTargetRoute, captureComboTargetBindings, routeAdmittedComboTarget, withComboTargetBinding } from "./combo-target-binding";
+import { admittedBindingSelectionConfig, boundComboTargetRoute, captureComboTargetBindings, resolvedAdmittedComboDestination, routeAdmittedComboTarget, withComboTargetBinding } from "./combo-target-binding";
 import { comboToolLoopLane, isToolLoopContinuation, toolLoopPinnedPick } from "./combo-tool-loop-pin";
 import { jsonContextOverflowResponse, streamingContextOverflowResponse } from "./context-overflow";
-import { adoptComboFailureLog } from "./core-combo-failure";
+import { adoptComboFailureLog } from "./combo-failure-log";
 import { createComboProtocolLanes } from "./core-combo-native";
 import { clientCancelledResponse, comboMeteredConsentRefused, comboModelChangeRefused, comboUnavailable, comboUnavailableResponse, targetIncompatibleResponse, toolLoopQuotaExhaustedResponse, toolLoopTargetUnavailableResponse, unreadableEncryptedAgentTaskResponse } from "./core-errors";
 import type { HandleResponsesOptions } from "./core-options";
@@ -48,7 +50,9 @@ import { mandatoryResponsesReasoningReplayUnavailable } from "./core-replay";
 import { hasUnreadableEncryptedAgentTask } from "./encrypted-payload";
 import { jevChoiceEfforts } from "./jev-combo-choice";
 import { jevSessionPinScope } from "./jev-session-pin";
+import { createComboKeyScope } from "./combo-key-scope";
 import { createJevSubscriptionGate } from "./jev-subscription-gate";
+import { AUTO_COMPACTION_MANUAL_REQUIRED_CODE, autoCompactionAbortResponse, comboAgyCompactionPolicy } from "./gpt-compaction-routing";
 import { refuseMandatoryToolChoice, requestUserAgent } from "./mandatory-tool-choice";
 import { expandRequestHistory, selectResponseReplayOwner } from "./replay-owner";
 import { canDescribeComboImages } from "./request-sidecar-auth";
@@ -82,23 +86,12 @@ export async function prepareComboIngressAndAdmission(args: {
   const admissionSnapshot = snapshotComboAdmission(config, comboId);
   const admittedBindings = captureComboTargetBindings(admissionSnapshot.codexAccountNamespaces, combo.targets);
   const selectionConfig = admittedBindingSelectionConfig(config, admittedBindings);
-  const resolvedAdmittedDestination = (target: { provider: string; model: string }) => {
-    const binding = admittedBindings.get(targetKey(target));
-    if (!binding) return resolvedComboDestination(config, target);
-    return resolvedComboDestination({
-      ...config,
-      codexAccountNamespaces: { ...(config.codexAccountNamespaces ?? {}), [binding.namespace]: binding.accountId },
-    }, target);
-  };
+  const resolvedAdmittedDestination = (target: { provider: string; model: string }) =>
+    resolvedAdmittedComboDestination(config, admittedBindings, target);
   const comboVisionSidecar = { settings: admissionSnapshot.vision };
   const liveConfig = advisorPlanRootConfig(config);
   const replayPrincipal = options.replayPrincipal ?? { clientPrincipalId: resolveContextPrincipal(req, config, options.admission) };
-  const admissionScope = options.admissionScope ?? resolveAdmissionModelScope(config, options.admission);
-  const currentAdmissionScope = (): AdmissionModelScope | undefined =>
-    intersectAdmissionModelScopes(admissionScope, resolveAdmissionModelScope(liveConfig, options.admission));
-  const admittedKeyId = options.admission?.kind === "configured" ? options.admission.keyId : undefined;
-  const admittedKeyListed = (): boolean => admittedKeyId !== undefined && (liveConfig.apiKeys ?? []).some(key => key.id === admittedKeyId);
-  const keyListedAtAdmission = admittedKeyListed();
+  const { admissionScope, currentAdmissionScope, keyRemoved } = createComboKeyScope(config, liveConfig, options);
   const protocolLanes = createComboProtocolLanes({
     source: options.protocolSource, req, config, logCtx, admissionScope, droidDefaultEffort: options.droidDefaultEffort, comboId, targets: combo.targets,
   });
@@ -108,7 +101,7 @@ export async function prepareComboIngressAndAdmission(args: {
   const inboundClientThreadId = req.headers.get("x-codex-parent-thread-id")?.trim() || undefined;
   const inboundOwnThreadId = req.headers.get("thread-id")?.trim() || undefined;
   const strictReplay = options.plaintextV2Decision ?? isPlaintextV2AgentMessagesEnabled(config);
-  const { replayOwnerKey } = selectResponseReplayOwner(strictReplay, replayPrincipal.clientPrincipalId, inboundOwnThreadId, options);
+  const { replayOwnerKey, replayConnectionScope } = selectResponseReplayOwner(strictReplay, replayPrincipal.clientPrincipalId, inboundOwnThreadId, options);
   const body = expandRequestHistory(req, rawBody, strictReplay ? inboundOwnThreadId : inboundClientThreadId, replayOwnerKey);
   const replayFailure = previousResponseReplayFailure(body);
   if (replayFailure?.reason === "scope_mismatch") console.warn("[opencodex] refusing continuation because the client task scope does not match replay state");
@@ -143,7 +136,7 @@ export async function prepareComboIngressAndAdmission(args: {
     req, rawBody, body, comboId, combo, config, liveConfig, selectionConfig, logCtx, options,
     clientModelLabel, responseModel, requestedModel, admissionSnapshot, admittedBindings,
     resolvedAdmittedDestination, comboVisionSidecar, replayPrincipal, admissionScope, currentAdmissionScope,
-    admittedKeyListed, keyListedAtAdmission, protocolLanes, comboSendScope, inboundClientThreadId,
+    keyRemoved, protocolLanes, comboSendScope, inboundClientThreadId, inboundOwnThreadId, replayOwnerKey, replayConnectionScope,
     strictReplay, unresolvedPrevious, jevFallback, admittedJevFallback, subscriptionAllowed,
     maySpendOnTarget, mayUseTarget, comboReplaySnapshot,
   });
@@ -159,9 +152,12 @@ interface ComboIngressBase {
   comboVisionSidecar: { settings: ReturnType<typeof snapshotComboAdmission>["vision"] };
   replayPrincipal: Readonly<{ clientPrincipalId: string | undefined }>;
   admissionScope: AdmissionModelScope | undefined; currentAdmissionScope: () => AdmissionModelScope | undefined;
-  admittedKeyListed: () => boolean; keyListedAtAdmission: boolean;
+  keyRemoved: () => boolean;
   protocolLanes: ReturnType<typeof createComboProtocolLanes>; comboSendScope: ReturnType<typeof deriveSendBudgetScope> | undefined;
-  inboundClientThreadId?: string; strictReplay: boolean; unresolvedPrevious: boolean;
+  inboundClientThreadId?: string; inboundOwnThreadId?: string;
+  replayOwnerKey: ReturnType<typeof selectResponseReplayOwner>["replayOwnerKey"];
+  replayConnectionScope: ReturnType<typeof selectResponseReplayOwner>["replayConnectionScope"];
+  strictReplay: boolean; unresolvedPrevious: boolean;
   jevFallback: ReturnType<typeof createJevSubscriptionGate>; admittedJevFallback: boolean;
   subscriptionAllowed: ReturnType<typeof createJevSubscriptionGate>["subscriptionAllowed"];
   maySpendOnTarget: (target: NonNullable<ReturnType<typeof getCombo>>["targets"][number], route?: ReturnType<typeof routeConcreteModel>) => boolean;
@@ -181,6 +177,7 @@ function createComboMuseToolEligibility(args: ComboIngressBase, mutable: { force
       const inboundWire = options.inboundWire ?? "responses";
       const policy = captureRouteStaticPolicy(route.providerName, modelId, route.provider, route.staticPolicy.effectiveAlias, inboundWire);
       const provider = resolveWireProtocolOverride(route.providerName, modelId, route.provider, inboundWire, policy);
+      if (provider.adapter === "agy-acp") return false;
       if (route.providerName === "github-copilot" && provider.authMode !== "forward") return true;
       if (claudeRejectsForcedChoice(body, provider.adapter, modelId, options.messagesForcesClientTool) && !carriesCompactionTrigger(body)
         && forcedToolChoiceHandling(config, requestUserAgent(req, options)).action === "refuse") {
@@ -205,7 +202,7 @@ function createComboMuseToolEligibility(args: ComboIngressBase, mutable: { force
 }
 
 async function evaluateComboEligibility(args: ComboIngressBase) {
-  const { req, body, comboId, combo, config, logCtx, options, responseModel, requestedModel, admissionSnapshot, admittedBindings, comboVisionSidecar, replayPrincipal, admissionScope, currentAdmissionScope, protocolLanes, inboundClientThreadId, unresolvedPrevious, jevFallback, subscriptionAllowed, mayUseTarget } = args;
+  const { req, body, comboId, combo, config, selectionConfig, logCtx, options, responseModel, requestedModel, admissionSnapshot, admittedBindings, comboVisionSidecar, replayPrincipal, admissionScope, currentAdmissionScope, protocolLanes, inboundClientThreadId, unresolvedPrevious, jevFallback, subscriptionAllowed, mayUseTarget } = args;
   const reasoningReplayConversationId = reasoningReplayConversationIdFromResponsesRequest({
     clientThreadId: inboundClientThreadId, threadIdHeader: req.headers.get("thread-id"), sessionIdHeader: sessionIdHeaderFromRequest(req.headers),
   });
@@ -235,13 +232,16 @@ async function evaluateComboEligibility(args: ComboIngressBase) {
   };
   const mutable = {
     comboPayloadReadable: false, forcedChoiceModel: undefined as string | undefined, omittingImages: false,
-    blockedByConsent: false, storedPool401ReplayDispatched: false, pendingHopCommit: undefined as (() => void) | undefined, primaryHopRecheck: false,
+    blockedByConsent: false, storedPool401ReplayDispatched: false, pendingHopCommit: undefined as (() => void) | undefined, primaryHopRecheck: false, agyToolHandoffOnly: false,
   };
   const payloadEligible = (target: (typeof combo.targets)[number]): boolean =>
     mutable.comboPayloadReadable || !unreadableEncryptedAgentTask || canDecryptUnreadableAgentTask(target);
   const muse = createComboMuseToolEligibility(args, mutable);
+  const { autoCompactionExcludesAgy, agyEligibleForTurn } = comboAgyCompactionPolicy(selectionConfig,
+    options.compactionRoutingOverride, { headers: req.headers, body, inboundTransport: options.inboundTransport, autoCompactionHttpTurn: options.agyAcpAutoCompactionHttpTurn });
   const capabilityCandidate = (target: (typeof combo.targets)[number]): boolean =>
-    mayUseTarget(target) && muse.museToolEligible(target) && reasoningReplayEligible(target) && (protocolLanes?.pickable(target) ?? true);
+    agyEligibleForTurn(target) && mayUseTarget(target) && (!options.internalDecisionCall || !isDecisionModelQuotaExhausted(selectionConfig, target))
+    && muse.museToolEligible(target) && reasoningReplayEligible(target) && (protocolLanes?.pickable(target) ?? true);
   const resolveCapabilityRoute = (target: Pick<(typeof combo.targets)[number], "provider" | "model">) => {
     try {
       const route = routeAdmittedComboTarget(config, admittedBindings, target);
@@ -270,6 +270,10 @@ async function evaluateComboEligibility(args: ComboIngressBase) {
   if (capability.unservable === "context") console.warn("[opencodex] combo has no target whose context window fits; sending to the largest");
   const visionRejectedTargets = new Set<string>();
   mutable.omittingImages = capability.unservable === "image";
+  if (options.agyAcpAutoCompactionHttpTurn && combo.targets.some(target => !agyEligibleForTurn(target))) {
+    return autoCompactionAbortResponse({ autoCompactionAbort: { status: 503, reason: "unconfigured", code: AUTO_COMPACTION_MANUAL_REQUIRED_CODE,
+      message: "Automatic compaction cannot delegate this translated request to Antigravity. Run /compact manually." } })!;
+  }
   const useImageDegradation = (target: (typeof combo.targets)[number]): boolean =>
     subscriptionAllowed(target) && payloadEligible(target) && capabilityCandidate(target) && capability.imageDegradationEligible(target);
   const recoveryEligible = (target: (typeof combo.targets)[number]): boolean =>
@@ -278,7 +282,10 @@ async function evaluateComboEligibility(args: ComboIngressBase) {
   const denial = comboDenialPolicy(config, responseModel, logCtx, target => routeAdmittedComboTarget(config, admittedBindings, target));
   const comboMembers = comboBilledMembers(combo.targets);
   const targetEligible = (target: (typeof combo.targets)[number]): boolean =>
-    payloadEligible(target) && recoveryEligible(target) && !denial.denies(target.provider, target.model);
+    (!mutable.agyToolHandoffOnly || routesToAgy(selectionConfig, target)) && payloadEligible(target) && recoveryEligible(target) && !denial.denies(target.provider, target.model);
+  const agySendRefusal = (target: (typeof combo.targets)[number], route: RouteResult) => jevFallback.agySendRefusal(target, route, {
+    scope: currentAdmissionScope(), keyRemoved: args.keyRemoved(), clientModelLabel: args.clientModelLabel, requestedModel, logCtx,
+  });
   jevFallback.configurePeerCheck({
     scope: currentAdmissionScope,
     candidateEligible: target => capabilityCandidate(target) && (mutable.omittingImages && capability.unservable !== "image" ? capability.imageDegradationEligible(target) : capability.eligible(target)),
@@ -293,7 +300,7 @@ async function evaluateComboEligibility(args: ComboIngressBase) {
   };
   return {
     ...muse, capability, visionRejectedTargets, useImageDegradation, recoveryEligible, denial, comboMembers, targetEligible,
-    onlyReplayIncompatibleTargetsRemain, unreadableEncryptedAgentTask, adoptFailedChildLog, mutable,
+    onlyReplayIncompatibleTargetsRemain, unreadableEncryptedAgentTask, adoptFailedChildLog, mutable, autoCompactionExcludesAgy, agySendRefusal,
   };
 }
 
@@ -355,15 +362,47 @@ async function buildComboEligibilityAndInitialPick(args: ComboIngressBase) {
   const { req, rawBody, body, comboId, combo, config, selectionConfig, logCtx, options, responseModel, requestedModel, admittedBindings, resolvedAdmittedDestination, protocolLanes, inboundClientThreadId, jevFallback, subscriptionAllowed, maySpendOnTarget } = args;
   const elig = await evaluateComboEligibility(args);
   if (elig instanceof Response) return elig;
-  const { capability, visionRejectedTargets, useImageDegradation, recoveryEligible, denial, comboMembers, targetEligible, onlyReplayIncompatibleTargetsRemain, unreadableEncryptedAgentTask, forcedChoiceTargets, museToolEligible, onlyMuseToolIncompatible, unsupportedToolChoice, museToolIncompatibleResponse, adoptFailedChildLog, mutable } = elig;
+  const { capability, visionRejectedTargets, useImageDegradation, recoveryEligible, denial, comboMembers, targetEligible, onlyReplayIncompatibleTargetsRemain, unreadableEncryptedAgentTask, forcedChoiceTargets, museToolEligible, onlyMuseToolIncompatible, unsupportedToolChoice, museToolIncompatibleResponse, adoptFailedChildLog, mutable, autoCompactionExcludesAgy, agySendRefusal } = elig;
   const { encryptedTaskRecoveryAdmitted, getRecoveryFailureReason, recoverUnreadableEncryptedTask, toolLoopLane, quotaExhausted, pickWithWait } = buildComboEncryptedRecoveryAndPicker(args, elig);
   const initialNow = Date.now();
   const overrideRoute = Boolean(options.compactionRoutingOverride || options.mainHardLockFallbackOverride);
+  const jevPin = overrideRoute ? undefined : jevSessionPinScope({ combo, comboId, admission: options.admission, lane: sessionLaneIdFromRequest(req.headers) });
+  let replacing: ComboAgyLaneEntry | undefined;
+  if (!overrideRoute && !autoCompactionExcludesAgy && toolLoopLane) {
+    const activeAgyResponse = await tryComboAgyActiveFollowup({
+      retainResponseState: true, replayOwnerKey: args.replayOwnerKey, replayConnectionScope: args.replayConnectionScope,
+      clientThreadId: args.strictReplay ? args.inboundOwnThreadId : inboundClientThreadId,
+      req, body, comboId, combo, config: selectionConfig, responseModel, lane: toolLoopLane,
+      ownerPrincipal: args.replayPrincipal.clientPrincipalId ?? "anonymous", admission: options.admission, abortSignal: options.abortSignal,
+      targetEligible, resolveTarget: target => denial.route(target.provider, target.model), sendRefusal: agySendRefusal,
+      sendBudget: args.comboSendScope ?? options.sendBudget, onNewTask: active => { replacing = active; },
+      onFirstOutput: () => {
+        if (logCtx.activeAttempt && logCtx.activeAttemptStartedAt !== undefined) {
+          logCtx.activeAttempt.firstOutputMs = Math.max(0, Date.now() - logCtx.activeAttemptStartedAt);
+        }
+        options.onFirstOutput?.();
+      },
+      onPrompt: (target, route) => {
+        const attempts = logCtx.attempts ??= [];
+        const attempt = beginRequestAttempt(attempts.length + 1, route.providerName, route.modelId, "agy-acp");
+        noteAttemptSend(attempt, undefined);
+        attempts.push(attempt);
+        Object.assign(logCtx, { comboId, comboTarget: target, providerAdapter: "agy-acp", resolvedModel: route.modelId,
+          activeAttempt: attempt, activeAttemptStartedAt: Date.now() });
+      },
+      onSuccess: info => { logCtx.usage = info.usage; options.onResponseComplete?.(info.model); },
+    });
+    if (activeAgyResponse) {
+      if (!activeAgyResponse.ok && logCtx.activeAttempt?.sendCount) jevPin?.forget();
+      if (options.protocolSource?.inbound === "messages" && activeAgyResponse.ok) options.protocolSource.onChildCommitted?.(logCtx, false);
+      return activeAgyResponse;
+    }
+  }
   const recordedServingModel = overrideRoute || !isToolLoopContinuation(body) ? undefined : servingModelForLane(toolLoopLane, comboId);
   const resolveInitialPick = async (): Promise<Response | { toolLoopPin: ComboPick | undefined; pinnedRouteIdentity: string | undefined; pick: ComboPick; jevPin: ReturnType<typeof jevSessionPinScope>; toolLoopTurnEffort: ComboTurnEffort | undefined }> => {
     let pinBlockedByConsent = false;
     let pinBlockedByForcedChoice: string | undefined;
-    const toolLoopPin = withComboTargetBinding(admittedBindings, overrideRoute ? undefined : toolLoopPinnedPick({
+    const toolLoopPinRaw = withComboTargetBinding(admittedBindings, overrideRoute ? undefined : toolLoopPinnedPick({
       config: selectionConfig, comboId, lane: toolLoopLane, body,
       eligible: target => {
         const allowed = maySpendOnTarget(target) && subscriptionAllowed(target);
@@ -373,16 +412,21 @@ async function buildComboEligibilityAndInitialPick(args: ComboIngressBase) {
       },
       exhaustionRecoveryEligible: target => jevFallback.recoveryAllowed(target), quotaExhausted, now: initialNow,
     }));
+    const toolLoopQuotaSwitch = toolLoopPinRaw === "quota-exhausted" && !options.abortSignal?.aborted
+      ? checkToolLoopQuotaSwitchToAgy({ config: selectionConfig, combo, body, headers: req.headers, eligible: targetEligible }) : null;
+    if (toolLoopQuotaSwitch instanceof Response) return toolLoopQuotaSwitch;
+    mutable.agyToolHandoffOnly = toolLoopQuotaSwitch === "allow";
+    const toolLoopPin = mutable.agyToolHandoffOnly ? undefined : toolLoopPinRaw;
+    const toolLoopExhaustedKey = toolLoopQuotaSwitch === "allow" ? recallComboTargetForLane(config, toolLoopLane, comboId) : undefined;
     if (toolLoopPin === "quota-exhausted") return options.abortSignal?.aborted ? clientCancelledResponse() : toolLoopQuotaExhaustedResponse();
-    if (!toolLoopPin && combo.quotaOnlyFallback && isToolLoopContinuation(body)) {
+    if (!toolLoopPin && combo.quotaOnlyFallback && isToolLoopContinuation(body) && toolLoopQuotaSwitch !== "allow") {
       if (options.abortSignal?.aborted) return clientCancelledResponse();
       if (pinBlockedByForcedChoice) return refuseMandatoryToolChoice(logCtx, options, pinBlockedByForcedChoice);
       return pinBlockedByConsent ? comboMeteredConsentRefused() : toolLoopTargetUnavailableResponse();
     }
     const pinnedRouteIdentity = toolLoopPin && combo.quotaOnlyFallback ? recallComboTargetForLane(config, toolLoopLane, comboId)?.routeIdentity : undefined;
-    let pick: ComboPick | null = toolLoopPin ?? await pickWithWait({ eligible: targetEligible, now: initialNow });
+    let pick: ComboPick | null = toolLoopPin ?? await pickWithWait({ exclude: toolLoopExhaustedKey ? [targetKey(toolLoopExhaustedKey)] : undefined, eligible: targetEligible, now: initialNow });
     if (!pick && mutable.blockedByConsent && !options.abortSignal?.aborted) return comboMeteredConsentRefused();
-    const jevPin = overrideRoute ? undefined : jevSessionPinScope({ combo, comboId, admission: options.admission, lane: sessionLaneIdFromRequest(req.headers) });
     let toolLoopTurnEffort: ComboTurnEffort | undefined;
     if (toolLoopPin && combo.strategy === "jev" && combo.jevEffortMode !== "client") {
       const carried = recallComboTurnEffortForLane(sessionLaneIdFromRequest(req.headers), comboId, toolLoopPin.target);
@@ -417,7 +461,7 @@ async function buildComboEligibilityAndInitialPick(args: ComboIngressBase) {
   };
   const resolved = await resolveInitialPick();
   if (resolved instanceof Response) return resolved;
-  const { toolLoopPin, pinnedRouteIdentity, pick, jevPin, toolLoopTurnEffort } = resolved;
+  const { toolLoopPin, pinnedRouteIdentity, pick, toolLoopTurnEffort } = resolved;
   const primaryTarget = combo.targets[0];
   const servingRecord = overrideRoute || !isToolLoopContinuation(body) ? undefined : peekComboTargetForLane(config, toolLoopLane, comboId);
   const modelLockTarget = servingRecord ?? primaryTarget;
@@ -446,7 +490,7 @@ async function buildComboEligibilityAndInitialPick(args: ComboIngressBase) {
     onlyReplayIncompatibleTargetsRemain, unreadableEncryptedAgentTask, recoverUnreadableEncryptedTask,
     toolLoopLane, quotaExhausted, pickWithWait, toolLoopPin, pinnedRouteIdentity, initialPick: pick,
     jevPin, toolLoopTurnEffort, primaryTarget, preservedModel, checkProactivePrimaryHop,
-    adoptFailedChildLog, clientOverflowResponse, unsupportedToolChoice, mutable,
+    adoptFailedChildLog, clientOverflowResponse, unsupportedToolChoice, mutable, replacing, agySendRefusal,
   };
 }
 

@@ -98,33 +98,102 @@ export function makeFailureResult(
   });
 }
 
+function emptyGitDiff(): GitDiffResult {
+  return {
+    gitRepo: false,
+    changedFiles: [],
+    changedFilesStatus: "unavailable",
+    headChanged: false,
+    snapshotTruncated: false,
+  };
+}
+
+export function makeDetailedFailureResult(
+  startedAt: number,
+  status: AgyDelegationStatus,
+  code: string,
+  message: string,
+  extra?: {
+    summary?: string;
+    gitDiff?: GitDiffResult;
+    toolCallsObserved?: number;
+    permissionRefusals?: number;
+    outputTruncated?: boolean;
+    cleanupUnconfirmed?: boolean;
+    executionMode?: AgyDelegationExecutionMode;
+    model?: string;
+    cliVersion?: string;
+    usage?: OcxUsage;
+    completion?: AgyDelegationCompletionSemantics;
+  },
+): AgyDelegationTaskResult {
+  const gitDiff = extra?.gitDiff ?? emptyGitDiff();
+  const summary = extra?.summary || message;
+  const permissionRefusals = extra?.permissionRefusals ?? 0;
+  return {
+    status,
+    summary,
+    changedFiles: gitDiff.changedFiles,
+    observed: {
+      gitRepo: gitDiff.gitRepo,
+      changedFiles: gitDiff.changedFiles,
+      changedFilesStatus: gitDiff.changedFilesStatus,
+      headChanged: gitDiff.headChanged,
+      snapshotTruncated: gitDiff.snapshotTruncated,
+      attribution: "workspace_delta_not_process_isolated",
+      toolCallsObserved: extra?.toolCallsObserved ?? 0,
+      permissionRefusals,
+      verificationExecutedByOpenCodex: false,
+    },
+    completion: extra?.completion ?? {
+      protocolCompleted: false,
+      agentReportedOutcome: classifyAgentReportedOutcome(extra?.summary ?? ""),
+      permissionRefused: permissionRefusals > 0,
+      partialExecution: status === "partial",
+      independentlyVerified: false,
+    },
+    agentReported: extractAgentReport(extra?.summary ?? ""),
+    diagnostics: {
+      code,
+      message,
+      outputTruncated: extra?.outputTruncated ?? false,
+      ...(extra?.cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}),
+      ...(permissionRefusals > 0 ? { retryable: false, doNotRetry: true } : {}),
+      ...(extra?.executionMode ? { executionMode: extra.executionMode } : {}),
+      ...(extra?.model ? { model: extra.model } : {}),
+      ...(extra?.cliVersion ? { cliVersion: extra.cliVersion } : {}),
+    },
+    durationMs: Math.max(0, Date.now() - startedAt),
+    ...(extra?.usage ? { usage: extra.usage } : {}),
+  };
+}
+
 export function classifySessionResult(params: {
   startedAt: number;
   outcome: SessionOutcome;
   gitDiff: GitDiffResult;
   effectiveMode: AgyDelegationExecutionMode;
   cliVersion: string;
-  cleanupFailure?: { message: string };
+  cleanupUnconfirmed?: boolean;
+  cleanupErrorMessage?: string;
 }): AgyDelegationTaskResult {
-  const { startedAt, outcome, gitDiff, effectiveMode, cliVersion, cleanupFailure } = params;
+  const { startedAt, outcome, gitDiff, effectiveMode, cliVersion, cleanupUnconfirmed, cleanupErrorMessage } = params;
   const agentReportedOutcome = classifyAgentReportedOutcome(outcome.outputText);
   const permissionRefused = outcome.permissionRefusals > 0;
   const hasEdits = gitDiff.changedFiles.length > 0;
   const hasOutput = outcome.outputText.trim().length > 0;
-  const failedAfterEndTurn = !!cleanupFailure && outcome.kind === "acp_terminal" && outcome.stopReason === "end_turn";
+  const hasPartialWork = hasEdits || hasOutput;
 
   let status: AgyDelegationStatus;
   let code = outcome.code;
   let message = outcome.message;
-  const protocolCompleted = outcome.kind === "acp_terminal" && (outcome.stopReason === "end_turn" || outcome.stopReason === "max_tokens");
+  let protocolCompleted = false;
+  let partialExecution = false;
 
-  if (failedAfterEndTurn) {
-    status = "failed";
-    code = "agy_cleanup_unconfirmed";
-    message = cleanupFailure.message;
-  } else if (outcome.kind === "acp_terminal") {
+  if (outcome.kind === "acp_terminal") {
+    protocolCompleted = outcome.stopReason === "end_turn" || outcome.stopReason === "max_tokens";
     if (permissionRefused) {
-      const blockedWithoutProgress = !hasEdits && (!hasOutput || agentReportedOutcome === "reported_blocked");
+      const blockedWithoutProgress = (!hasOutput && !hasEdits) || (agentReportedOutcome === "reported_blocked" && !hasEdits);
       if (blockedWithoutProgress) {
         status = "permission_refused";
         code = "agy_permission_refused";
@@ -133,45 +202,64 @@ export function classifySessionResult(params: {
         status = "partial";
         code = "agy_partial_permission_refused";
         message = "Antigravity finished with partial output or edits after a permission request was refused.";
+        partialExecution = true;
       }
     } else if (outcome.stopReason === "max_tokens") {
       status = "partial";
       code = "agy_max_tokens_truncated";
       message = "Antigravity reached its max_tokens limit before completing the task.";
+      partialExecution = true;
     } else {
       status = "completed";
       code = "acp_end_turn";
       message = "Antigravity ACP turn ended (end_turn). Independent verification is still required.";
     }
   } else if (outcome.kind === "failed" && permissionRefused && (outcome.code === "agy_acp_cancelled" || outcome.code === "agy_permission_refused")) {
-    status = hasEdits || hasOutput ? "partial" : "permission_refused";
+    status = hasPartialWork ? "partial" : "permission_refused";
+    partialExecution = hasPartialWork;
   } else {
     status = outcome.kind;
   }
 
-  if (!failedAfterEndTurn && cleanupFailure?.message) message = `${message} (${cleanupFailure.message})`;
-  return taskResult({
-    startedAt,
+  if (cleanupUnconfirmed && cleanupErrorMessage) {
+    message = `${message} (${cleanupErrorMessage})`;
+  }
+
+  return {
     status,
-    outcome,
-    gitDiff,
-    report: failedAfterEndTurn ? outcome.outputText || message : outcome.outputText,
-    diagnostics: {
-      code,
-      message,
-      outputTruncated: outcome.outputTruncated,
-      ...(cleanupFailure ? { cleanupUnconfirmed: true } : {}),
-      ...(!failedAfterEndTurn || effectiveMode ? { executionMode: effectiveMode } : {}),
-      ...(outcome.selectedModel ? { model: outcome.selectedModel } : {}),
-      ...(!failedAfterEndTurn || cliVersion ? { cliVersion } : {}),
+    summary: outcome.outputText || message,
+    changedFiles: gitDiff.changedFiles,
+    observed: {
+      gitRepo: gitDiff.gitRepo,
+      changedFiles: gitDiff.changedFiles,
+      changedFilesStatus: gitDiff.changedFilesStatus,
+      headChanged: gitDiff.headChanged,
+      snapshotTruncated: gitDiff.snapshotTruncated,
+      attribution: "workspace_delta_not_process_isolated",
+      toolCallsObserved: outcome.toolCallsObserved,
+      permissionRefusals: outcome.permissionRefusals,
+      verificationExecutedByOpenCodex: false,
     },
     completion: {
       protocolCompleted,
       ...(outcome.stopReason ? { stopReason: outcome.stopReason } : {}),
       agentReportedOutcome,
       permissionRefused,
-      partialExecution: status === "partial",
+      partialExecution,
       independentlyVerified: false,
     },
-  });
+    agentReported: extractAgentReport(outcome.outputText),
+    diagnostics: {
+      code,
+      message,
+      outputTruncated: outcome.outputTruncated,
+      ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}),
+      ...(permissionRefused ? { retryable: false, doNotRetry: true } : {}),
+      executionMode: effectiveMode,
+      ...(outcome.selectedModel ? { model: outcome.selectedModel } : {}),
+      cliVersion,
+    },
+    durationMs: Math.max(0, Date.now() - startedAt),
+    ...(outcome.usage ? { usage: outcome.usage } : {}),
+  };
 }

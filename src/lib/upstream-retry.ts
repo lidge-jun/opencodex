@@ -17,6 +17,7 @@
  */
 import type { AdapterEvent } from "../types";
 import { clearableDeadline, withPausedResponseHeaderDeadline } from "./abort";
+import { carryDeferredReplayRefusal, deferredRefusals } from "./deferred-replay-refusal";
 import { isDefiniteContextOverflow } from "./context-overflow-verdict";
 import { errorDestinationLabel, errorDestinationText, type ErrorDestinationLabel } from "./error-destination";
 import type { FailureDetail } from "./failure-detail";
@@ -38,9 +39,24 @@ import { sealTurnReplay, turnReplayRefusal } from "./turn-replay-gate";
  */
 const nonReplayableResponses = new WeakSet<Response>();
 
+// Some HTTP 200 responses reveal a terminal failure only as the body is read.
+// Share that verdict with delivery wrappers without retaining the source body.
+
+export function trackDeferredReplayRefusal(response: Response): Response {
+  if (!deferredRefusals.has(response)) deferredRefusals.set(response, { refused: isNonReplayableResponse(response) });
+  return response;
+}
+
+/** Settling one response as non-replayable also seals its turn (src/lib/turn-replay-gate.ts). */
 export function markResponseNonReplayable(response: Response): void {
-  nonReplayableResponses.add(response);
+  markNonReplayable(response);
   sealTurnReplay("non-replayable");
+}
+
+function markNonReplayable(response: Response): void {
+  nonReplayableResponses.add(response);
+  const verdict = deferredRefusals.get(response);
+  if (verdict) verdict.refused = true;
 }
 
 /**
@@ -49,11 +65,11 @@ export function markResponseNonReplayable(response: Response): void {
  * such as a JEV decision call outside the caller's scope, leaves the turn free to dispatch).
  */
 export function markLocalRefusalNonReplayable(response: Response): void {
-  nonReplayableResponses.add(response);
+  markNonReplayable(response);
 }
 
 export function markAmbiguousSendNonReplayable(response: Response): void {
-  nonReplayableResponses.add(response);
+  markNonReplayable(response);
 }
 
 const sameTargetRetryHolds = new WeakSet<Response>();
@@ -67,7 +83,7 @@ export function isSameTargetRetryHold(response: Response): boolean {
 }
 
 export function isNonReplayableResponse(response: Response): boolean {
-  return nonReplayableResponses.has(response);
+  return nonReplayableResponses.has(response) || deferredRefusals.get(response)?.refused === true;
 }
 
 const clientReplayVetoes = new WeakSet<Response>();
@@ -333,6 +349,7 @@ export function carryObservedReplayRefusal(source: Response, rewrapped: Response
 
 /** Carry the verdict from a response onto the one that replaces it. */
 export function carryReplayRefusal<T extends Response>(source: Response, rewrapped: T): T {
+  carryDeferredReplayRefusal(source, rewrapped);
   if (isTerminalResetReplacement(source)) markTerminalResetReplacement(rewrapped);
   if (sameTargetRetryHolds.has(source)) sameTargetRetryHolds.add(rewrapped);
   if (hasClientReplayVeto(source)) clientReplayVetoes.add(rewrapped);
@@ -563,29 +580,10 @@ export async function* prepareSameTarget429Wait(
   yield* sleepWithHeartbeats(options.delayMs, options.signal, options.heartbeatIntervalMs);
 }
 
-export function isConnectionResetError(err: unknown): boolean {
-  if (!(err instanceof Error)) return false;
-  // Aborts and timeouts are caller decisions / honest failures — never retryable.
-  if (err.name === "AbortError" || err.name === "TimeoutError") return false;
-  const code = (err as { code?: unknown }).code;
-  if (code === "ECONNRESET" || code === "EPIPE") return true;
-  const msg = err.message.toLowerCase();
-  // Bun reports a retired pooled socket as "The connection was closed."
-  // Callers still decide whether that reset may be replayed.
-  return msg.includes("socket connection was closed unexpectedly")
-    || msg.includes("connection reset by peer")
-    || msg.includes("the connection was closed.");
-}
-
-export function retryAfterDelayMs(headers: Headers): number | undefined {
-  const raw = headers.get("retry-after")?.trim();
-  if (!raw) return undefined;
-  const seconds = Number(raw);
-  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
-  const dateMs = Date.parse(raw);
-  if (!Number.isFinite(dateMs)) return undefined;
-  return Math.max(0, dateMs - Date.now());
-}
+export { isConnectionResetError } from "./connection-reset";
+export { retryAfterDelayMs } from "./upstream-retry-delay";
+import { isConnectionResetError } from "./connection-reset";
+import { retryAfterDelayMs } from "./upstream-retry-delay";
 
 export function retryBackoffDelayMs(attempt: number, opts: RetryBackoffOptions): number {
   const retryAfter = opts.retryAfterMs ?? (opts.headers ? retryAfterDelayMs(opts.headers) : undefined);

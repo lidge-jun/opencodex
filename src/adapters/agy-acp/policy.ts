@@ -1,4 +1,5 @@
-/** Use policy for the Antigravity ACP provider (plan 080). */
+// The process override takes precedence over the provider setting. Neither enables
+// local tools or permits automatic compaction on Antigravity ACP.
 import { detectMemoryModelPhase } from "../../server/responses/memory-models";
 import { isThreadSpawnRequest, isThreadSpawnTurnMetadata } from "../../server/effort-policy";
 import { currentRequestIsLocal } from "../../lib/request-peer-scope";
@@ -15,6 +16,7 @@ export interface AgyAcpPolicySignals {
   inboundTransport?: "websocket";
   /** HTTP ingress already saw an unattended turn label before translating the request. */
   unattendedHttpTurn?: boolean;
+  autoCompactionHttpTurn?: boolean;
   comboAttempt?: boolean;
   subagentFallback?: boolean;
   /** A combo's internal decision call (JEV): combo machinery, refused like a combo member. */
@@ -47,7 +49,8 @@ function isAutoCompactionMetadata(value: unknown): boolean {
 }
 
 /** Codex labelled this turn as its own automatic compaction, in the frame's copy or (HTTP) the header. */
-function isAutoCompactionTurn({ headers, body, inboundTransport }: AgyAcpPolicySignals): boolean {
+export function isAutoCompactionTurn({ headers, body, inboundTransport, autoCompactionHttpTurn }: AgyAcpPolicySignals): boolean {
+  if (autoCompactionHttpTurn && inboundTransport !== "websocket") return true;
   const client = body && typeof body === "object" && "client_metadata" in body ? body.client_metadata : undefined;
   const turn = client && typeof client === "object" && "x-codex-turn-metadata" in client
     ? client["x-codex-turn-metadata"] : undefined;
@@ -103,13 +106,16 @@ function agyAcpRestricted(provider: Pick<OcxProviderConfig, "restrictToLocalInte
 export function agyAcpPolicyRefusal(
   signals: AgyAcpPolicySignals, provider: Pick<OcxProviderConfig, "restrictToLocalInteractive"> | undefined,
 ): AgyAcpPolicyRefusal | undefined {
+  if (isAutoCompactionTurn(signals)) {
+    return { status: 403, errorType: "permission_error", code: AGY_ACP_INTERACTIVE_ONLY, message: AUTO_COMPACTION_MESSAGE };
+  }
   return agyAcpRestricted(provider) ? localInteractiveAcpRefusal(signals) : undefined;
 }
 
 /** Shared turn classification. Each provider owns any exception to these restrictions. */
 export function localInteractiveAcpRefusal(signals: AgyAcpPolicySignals): AgyAcpPolicyRefusal | undefined {
   if (signals.headers.has("x-codex-parent-thread-id") || signals.comboAttempt === true || signals.internalDecisionCall === true
-    || signals.subagentFallback === true || signals.unattendedHttpTurn === true || isUnattendedCodexTurn(signals)) {
+    || signals.subagentFallback === true || signals.unattendedHttpTurn === true || isAutoCompactionTurn(signals) || isUnattendedCodexTurn(signals)) {
     const delegated = signals.headers.has("x-codex-parent-thread-id") || signals.comboAttempt === true
       || signals.internalDecisionCall === true || signals.subagentFallback === true;
     const message = !delegated && isAutoCompactionTurn(signals) ? AUTO_COMPACTION_MESSAGE : INTERACTIVE_MESSAGE;

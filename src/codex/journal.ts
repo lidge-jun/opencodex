@@ -12,7 +12,7 @@ import { externalCodexModelProvider } from "./inject/config-toml";
 import { CONFIG_WRITE_LOCKED_MESSAGE, ConfigWriteContentChanged, configWriteLockFailureMessage, ConfigWriteLockRefusal, recordPublishedCodexProfile, withConfigWriteLockHeld } from "./config-write-lock";
 import type { LockHandle } from "./config-write-lock";
 import { CODEX_HOME, CODEX_CONFIG_PATH, CODEX_PROFILE_PATH, resolveCodexCatalogPath } from "./paths";
-import { holderPidMayBeAlive, observeRecordedHolder, selfHolderIdentity, type ProcessHolderIo } from "../lib/process-holder.mjs";
+import { selfHolderIdentity } from "../lib/process-holder.mjs";
 import { transformManagedSubagentDefaults, type WrittenSubagentDefaults } from "./subagent-defaults";
 import { appendInjectedRootHistory, captureJournalConfigFields, ownedJournalCatalogBinding, parseInjectedRootHistory, restoreJournalConfigFields, snapshotDisconnectRecovery, type InjectedRootHistory, type InjectedRootKey, type JournalConfigFields } from "./journal-config-restore";
 import { JOURNAL_PATH, journalCanBeRemoved, journalIsMissing, removeJournal } from "./journal-file";
@@ -21,39 +21,15 @@ import { automaticCodexWriteSkip, codexChangeRecorded, dropSettledCodexChange, i
 import { dropCodexRestore, dropSupersededCodexRestore, interruptedCodexRestore, noteCarriedOnRestoreDone, noteCarriedOnRestoreUndone } from "./restore-record";
 export { JOURNAL_PATH, removeJournal };
 
-export type JournalOwner =
-  /** `startTime` and `ownerScope`: the owner's identity (src/lib/process-holder.mjs); absent in older journals. */
-  | { kind: "process"; pid: number; startTime?: string; ownerScope?: object }
-  | { kind: "client"; apiKeyId: string };
-
-/**
- * Whether a process owner of the journal may still be running: false only on positive evidence that it
- * is gone (its PID unused, or, for an owner that recorded its identity, naming another process in its
- * PID space). EPERM or any other probe failure is an owner that may be live. A PID that is not a positive
- * integer names no owner to wait for.
- */
-export function journalProcessOwnerMayBeLive(owner: Extract<JournalOwner, { kind: "process" }>, holderIo?: ProcessHolderIo): boolean {
-  if (!Number.isSafeInteger(owner.pid) || owner.pid <= 0) return false;
-  if (owner.ownerScope === undefined) return holderPidMayBeAlive(owner.pid, holderIo);
-  return observeRecordedHolder(owner, holderIo) !== "gone";
-}
-
-/** A journal's process owner with its identity fields, when they are well formed. */
-export function journalProcessOwner(owner: unknown): Extract<JournalOwner, { kind: "process" }> | null {
-  if (!owner || typeof owner !== "object") return null;
-  const view = owner as Record<string, unknown>;
-  if (view.kind !== "process" || typeof view.pid !== "number" || !Number.isSafeInteger(view.pid) || view.pid <= 0) return null;
-  const startTime = typeof view.startTime === "string" && view.startTime.length <= 80 ? view.startTime : undefined;
-  const scope = view.ownerScope;
-  const ownerScope = scope && typeof scope === "object" && !Array.isArray(scope) ? scope : undefined;
-  return { kind: "process", pid: view.pid, ...(startTime ? { startTime } : {}), ...(ownerScope ? { ownerScope } : {}) };
-}
+import { journalProcessOwner, journalProcessOwnerMayBeLive, type JournalOwner } from "./journal-owner";
+export { journalProcessOwner, journalProcessOwnerMayBeLive, type JournalOwner } from "./journal-owner";
 
 interface Journal {
   version: 1;
   originalConfig: string;
   originalProfile: string | null;
   injectedConfigHash?: string;
+  injectedAgyTaskMcp?: boolean;
   injectedConfigFields?: JournalConfigFields;
   injectedProfileHash?: string | null;
   /**
@@ -303,6 +279,7 @@ export function writeJournal(options: WriteJournalOptions = {}, hooks: AtomicWri
       openai_base_url: previous.injectedOpenaiBaseUrl,
       experimental_realtime_ws_base_url: previous.injectedRealtimeWsBaseUrl,
     }) } : {}),
+    ...(previous?.injectedAgyTaskMcp === true ? { injectedAgyTaskMcp: true } : {}),
     pid: process.pid,
     owner: options.owner?.kind === "client"
       ? { kind: "client", apiKeyId: options.owner.apiKeyId }
@@ -323,6 +300,7 @@ export interface InjectedJournalOwnership {
   replacedRootWebSearch?: string | null;
   /** Omitted by callers that wrote no managed `[agents]` default, which is the value it then records. */
   injectedSubagentDefaults?: WrittenSubagentDefaults | null;
+  injectedAgyTaskMcp?: boolean;
 }
 
 export function markJournalInjectedState(
@@ -347,6 +325,8 @@ export function injectedJournalText(config: string, profile: string | null, owne
   if (!journal) return null;
   journal.injectedConfigHash ??= sha256(config) ?? undefined;
   journal.injectedConfigFields = captureJournalConfigFields(config, ownership);
+  // Codex can write back a stale, comment-free copy after delegation was disabled.
+  journal.injectedAgyTaskMcp ||= ownership.injectedAgyTaskMcp === true;
   // The profile file is wholly generated by OpenCodex, so its latest exact hash remains safe
   // to refresh and lets restore remove the latest generated profile after a port change.
   journal.injectedProfileHash = sha256(profile);
@@ -414,6 +394,10 @@ export function journaledOwnedCatalogBinding(options: { readOnly?: boolean } = {
 
 export function journaledInjectedSubagentDefaults(options: { readOnly?: boolean } = {}): WrittenSubagentDefaults | null {
   return parseInjectedSubagentDefaults(readJournal(options.readOnly !== true)?.injectedSubagentDefaults);
+}
+
+export function journaledAgyTaskMcp(readOnly = false): boolean {
+  return readJournal(!readOnly)?.injectedAgyTaskMcp === true;
 }
 
 function parseInjectedSubagentDefaults(recorded: unknown): WrittenSubagentDefaults | null {

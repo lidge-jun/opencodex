@@ -62,6 +62,7 @@ import {
   isValidCreditPriceUsd,
 } from "./leaf-validators";
 import { MAX_CREDIT_PRICE_USD } from "../../usage/credit-billing";
+import { taskDelegationCombosSchema } from "../../task-delegation-combo/config";
 import { isValidProviderName, hasOwnProvider } from "../provider-name";
 import {
   apiKeyTransportConfigError,
@@ -111,20 +112,8 @@ import { clientModelVisibilitySchema, parseClientModelVisibility } from "../clie
 import { isInterceptBindingId, isInterceptBindingRoute } from "../../claude/intercept/model-bindings";
 import { DEFAULT_APP_OWNED_MEMORY_BUDGET_BYTES, MAX_APP_OWNED_MEMORY_BUDGET_MB, MIN_APP_OWNED_MEMORY_BUDGET_MB } from "../../lib/app-owned-memory";
 
-/** Strict write contract; file-load recovery is applied only by the enclosing schema. */
-export const protocolConfigSchema = z.object({
-  unrepresentable: z.enum(["legacy", "reject"]).optional(),
-  forcedToolChoice: z.enum(["refuse", "auto"]).optional(),
-  rollout: z.object({
-    nativeChatCombos: z.boolean().optional(),
-    managedMessagesNative: z.boolean().optional(),
-    managedMessagesNativeOAuth: z.boolean().optional(),
-    directEncoders: z.boolean().optional(),
-    antigravityDirect: z.boolean().optional(),
-    geminiNativeAntigravity: z.boolean().optional(),
-    shadowPlan: z.boolean().optional(),
-  }).strict().optional(),
-}).strict();
+import { protocolConfigSchema } from "./protocol-config";
+export { protocolConfigSchema } from "./protocol-config";
 
 export const ultraFastAccountIdsSchema = z.array(z.string().min(1).refine(value => value.trim() === value)).optional();
 
@@ -190,6 +179,7 @@ export const configSchema = z.object({
     maxConcurrentTasks: z.number().int().min(1).max(4).optional(),
     executionMode: z.enum(["default", "plan", "accept-edits", "auto"]).optional(),
   }).strict().optional().catch(undefined),
+  taskDelegationCombos: taskDelegationCombosSchema.optional().catch(undefined),
   telemetry: telemetryConfigSchema.optional().catch(undefined),
   // Same contract as metricsExport: a malformed hand edit leaves recovery off; live writes reject it.
   serviceHealthRecovery: z.object({ enabled: z.boolean().optional() }).strict().optional().catch(undefined),

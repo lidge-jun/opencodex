@@ -11,6 +11,7 @@ import type { OcxComboSpeedTier } from "./combo-speed-tier";
 import type { OcxWebSearchSidecarConfig } from "./web-search-sidecar";
 import type { OcxApiKeyPolicy } from "./api-key-policy";
 import type { OcxAgyDelegationConfig } from "../agy-delegation/types";
+import type { OcxTaskDelegationComboConfig } from "../task-delegation-combo/types";
 export type { AnthropicModelRoute, OcxAccountPoolRotationStrategy, OcxAccountPoolQuotaWindow } from "./anthropic-account-pool";
 export type { OcxClaudeCodeToolLoadingConfig } from "./claude-tool-loading";
 export type { OcxComboSpeedTier } from "./combo-speed-tier";
@@ -75,21 +76,8 @@ export interface OcxProtocolsConfig {
   };
 }
 
-/** Opt-in archived-session auto-cleanup policy. */
-export interface StorageCleanupPolicy {
-  /** When false/unset, the engine never mutates. Default false. */
-  enabled: boolean;
-  /** Run when archived session bytes exceed this threshold. */
-  trigger: { archivedBytesOver: number };
-  /** Either shrink archives toward a byte floor, or remove the oldest N%. */
-  target: { reduceToBytes?: number } | { removeOldestPercent?: number };
-  schedule: "startup" | "daily" | "weekly" | "manual";
-  /** Default quarantine. Permanent only when explicitly set. */
-  mode: "quarantine" | "permanent";
-  lastRun?: { at: number; freedBytes: number; removed: number };
-  /** Epoch ms when the next scheduled evaluation is due. */
-  nextRun?: number;
-}
+import type { StorageCleanupPolicy } from "./storage-cleanup";
+export type { StorageCleanupPolicy } from "./storage-cleanup";
 
 /** 사용자가 대시보드에서 직접 추가한 커스텀 모델 정의. */
 export interface OcxCustomModel {
@@ -259,6 +247,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   openaiBatchAccess?: "read-only";
   /** Opt-in explicit Antigravity CLI task delegation (`ocx agy-task`); off unless `enabled` is true. */
   agyDelegation?: OcxAgyDelegationConfig;
+  /** Separate task-level delegation combos (GPT-first with 1-shot JEV fallback to `agy-acp`). */
+  taskDelegationCombos?: Record<string, OcxTaskDelegationComboConfig>;
   telemetry?: OcxTelemetryConfig;
   /**
    * Opt-in recovery of a managed service proxy that stays alive but stops answering /healthz:

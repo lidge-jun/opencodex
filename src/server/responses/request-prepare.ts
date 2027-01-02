@@ -44,6 +44,8 @@ import { createInboundRouteResolver, decodeAndApplyIngressOverrides, mapRouteRes
 import { computeCodexPreviewOwnership, enforcePostRecoveryEncryptedAndContinuationGuards, expandAndSanitizeRequestHistory, recordSubagentFallbackLog, runEncryptedAgentTaskRecovery } from "./request-prepare-subagent";
 import { refreshConversationProvider } from "./shadow-follow-conversation";
 import { disabledRouteResponse } from "./vibe-acp-preflight";
+import { isAutoCompactionLunaRoute } from "./gpt-compaction-routing";
+import { wrapAutoCompactionGpt6LunaErrorResponse } from "./auto-compaction-error";
 
 function applySyntheticRowOverrides(parsed: OcxParsedRequest, config: OcxConfig): void {
   const { fastRow, effortRow } = parseSyntheticRowId(parsed.modelId, config);
@@ -351,6 +353,17 @@ async function maybeRecoverEncryptedTaskAndFallback(args: {
   return { route, unreadableEncryptedAgentTask, recoveryFailureReason, recoveryAttempts, credentialDomainWasRewritten, subagentFallbackSelected, subagentQuotaFailureModel };
 }
 
+function canSkipCodexPoolSelection(
+  previousResponseInputExpanded: boolean,
+  recoveryAttempts: { length: number } | undefined,
+  options: HandleResponsesOptions,
+  logCtx: ResponsesRequestContext["logCtx"],
+  policyScope: { eligibility?: unknown },
+): boolean {
+  return !previousResponseInputExpanded && !recoveryAttempts?.length
+    && (options.comboAttempt ? !logCtx.comboQuotaOnlyFallback : Boolean(policyScope.eligibility));
+}
+
 export async function prepareResponsesRequest(
   requestContext: Pick<ResponsesRequestContext, "options" | "config" | "req" | "logCtx">,
   admissionState: ResponsesAdmissionState,
@@ -416,6 +429,9 @@ export async function prepareResponsesRequest(
   if (guardRefusal) return guardRefusal; // includes previous_response_not_found refusal
 
   const clientRequestedStream = parsed.stream;
+  if (options.compactionRoutingOverride?.autoGptFallback && !isAutoCompactionLunaRoute(route)) {
+    return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, new Response(null, { status: 503 }));
+  }
   const validated = await normalizeAndValidatePreparedRoute({
     parsed, route, config, req, logCtx, options, inboundWire, inboundSelector, policyScope, admissionScope, clientRequestedStream, translatorBudget: options.translatorBudget,
   });
@@ -432,8 +448,7 @@ export async function prepareResponsesRequest(
       && !options.compactionRoutingOverride && !options.mainHardLockFallbackOverride ? originalSelector : undefined,
   );
   if (restored) { parsed._rawBody = { ...parsed._rawBody as object, access_programs: restored }; rebindCacheDiagnosticBody(parsed._rawBody, logCtx.cacheDiagnosticDraft); }
-  const canSkipPool = !expanded.previousResponseInputExpanded && !recoveryAttempts?.length
-    && (options.comboAttempt ? !logCtx.comboQuotaOnlyFallback : Boolean(policyScope.eligibility));
+  const canSkipPool = canSkipCodexPoolSelection(expanded.previousResponseInputExpanded, recoveryAttempts, options, logCtx, policyScope);
   const finalAuth = await resolveResponsesCodexAuth(
     req, config, route, options, credentialDomainWasRewritten, conversationCarriesUploadedFiles(parsed._rawBody), parsed.options.serviceTier,
     nativeBlue || aliasBlue ? blueAccountSelection(nativeBlue ? route.modelId : route.provider.codexDaybreakModel, nativeBlue, logCtx) : undefined,

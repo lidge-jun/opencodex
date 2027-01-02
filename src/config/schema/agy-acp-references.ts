@@ -1,5 +1,6 @@
 import { AGY_ACP_DEFAULT_MODEL, AGY_ACP_SEED_MODELS } from "../../providers/registry/agy-acp-models";
 import { aliasTemplateError, expandAliasTemplate } from "../../providers/alias-template";
+import { codexAccountNamespaceForModel } from "../../codex/account-namespace-match";
 import { isBareOpenAiFamilyModel } from "../../codex/control-plane-models";
 import { OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers-destination";
 import { effectiveModelAliases } from "../../providers/default-aliases";
@@ -17,11 +18,13 @@ type ProviderLike = {
 };
 type ComboLike = { alias?: unknown; targets?: unknown; decisionModel?: unknown };
 export interface ConfigLike {
+  routingProfiles?: unknown;
   providers?: Record<string, unknown>;
   defaultProvider?: unknown;
   defaultModelAliases?: unknown;
   combos?: unknown;
   customModels?: unknown;
+  codexAccountNamespaces?: unknown;
   subagentModelFallback?: unknown;
   subagentModelFallbackByModel?: unknown;
   memoryModels?: unknown;
@@ -29,6 +32,7 @@ export interface ConfigLike {
   syncCodexSubagentDefaults?: unknown;
   compactionRouting?: unknown;
   shadowCallIntercept?: unknown;
+  agyDelegation?: unknown;
 }
 export interface AgyAcpConfigIssue { path: (string | number)[]; message: string }
 
@@ -38,15 +42,6 @@ const EFFORT_SUFFIX = /(?:[-@:](?:minimal|low|medium|high|xhigh|max|none))$/i;
 
 export function isAgyAcpProvider(name: string, provider: unknown): boolean {
   return name === AGY_ACP_PROVIDER_ID || (isRecord(provider) && provider.adapter === AGY_ACP_ADAPTER);
-}
-
-/**
- * An ACP row whose operator saved the opt-out to local, interactive use. Only such a row is kept
- * out of combos and unattended selectors. The process override (`OCX_AGY_ACP_DELEGATION`) is not read
- * here: it decides requests, and a temporary variable must not drop saved selectors on load.
- */
-function isRestrictedAgyAcpProvider(name: string, provider: unknown): boolean {
-  return isAgyAcpProvider(name, provider) && isRecord(provider) && provider.restrictToLocalInteractive === true;
 }
 
 function providerEntries(config: ConfigLike): Array<[string, ProviderLike]> {
@@ -68,6 +63,13 @@ function comboTargetProviders(combo: ComboLike): string[] {
     .filter(Boolean);
 }
 
+function isAcpProviderSelector(config: ConfigLike, acp: ReadonlySet<string>, selector: string): boolean {
+  if (Object.hasOwn(config.providers ?? {}, selector)) return acp.has(selector);
+  const lower = selector.toLowerCase();
+  return providerEntries(config).some(([name, provider]) => acp.has(name)
+    && typeof provider.alias === "string" && provider.alias.trim().toLowerCase() === lower);
+}
+
 /** customModels rows that name a provider: `{provider, modelId}`, as the router reads them. */
 function customModelEntries(config: ConfigLike): Array<{ provider: string; modelId: unknown; index: number }> {
   if (!Array.isArray(config.customModels)) return [];
@@ -87,41 +89,10 @@ function staticRoutingIds(name: string, provider: ProviderLike): Set<string> {
   return ids;
 }
 
-/**
- * Every configured provider a model selector could structurally resolve to. Conservative on
- * purpose: a selector the structure cannot place resolves to the default provider, so an
- * unresolved reference is never treated as safely elsewhere. Model aliases map one native id to
- * one alias inside one provider (they never name another alias), so one lookup level is complete.
- * Provider and model aliases compare case-insensitively, as the router does.
- */
-export function selectorCandidateProviders(config: ConfigLike, selector: string): Set<string> {
-  const out = new Set<string>();
-  const raw = selector.trim();
-  if (!raw) return out;
-  const providers = providerEntries(config);
-  const combos = comboEntries(config);
-  const physicalCombo = preservesPhysicalComboProvider({
-    providers: config.providers ?? {}, combos: isRecord(config.combos) ? config.combos : undefined,
-  });
-  const comboNamed = (name: string) => combos.filter(([id, combo]) => id === name || combo.alias === name);
-  if (!physicalCombo && raw.startsWith(`${COMBO_NAMESPACE}/`)) {
-    for (const [, combo] of comboNamed(raw.slice(COMBO_NAMESPACE.length + 1))) for (const p of comboTargetProviders(combo)) out.add(p);
-    return out;
-  }
-  const slash = raw.indexOf("/");
-  if (slash > 0) {
-    const prefix = raw.slice(0, slash);
-    const lower = prefix.toLowerCase();
-    for (const [name, provider] of providers) {
-      if (name === prefix || (typeof provider.alias === "string" && provider.alias.trim().toLowerCase() === lower)) out.add(name);
-    }
-    if (out.size > 0) return out;
-  }
-  const openai = providers.find(([name]) => name === OPENAI_CODEX_PROVIDER_ID)?.[1];
-  if (openai && openai.disabled !== true && isBareOpenAiFamilyModel(raw)) return new Set([OPENAI_CODEX_PROVIDER_ID]);
-  const bases = new Set([raw, raw.replace(EFFORT_SUFFIX, "")]);
-  const lowerBases = [...bases].map(base => base.toLowerCase());
-  const customModels = customModelEntries(config);
+function addMatchingProviderCandidates(
+  config: ConfigLike, providers: Array<[string, ProviderLike]>, bases: Set<string>,
+  lowerBases: string[], customModels: ReturnType<typeof customModelEntries>, out: Set<string>,
+): void {
   for (const [name, provider] of providers) {
     if (provider.disabled === true) continue;
     const routingIds = staticRoutingIds(name, provider);
@@ -149,6 +120,54 @@ export function selectorCandidateProviders(config: ConfigLike, selector: string)
     }
     if ([...bases].some(base => routingIds.has(base)) || lowerBases.some(base => aliases.has(base))) out.add(name);
   }
+}
+
+/**
+ * Include the default provider when a bare selector has no match. Provider and model
+ * aliases ignore case, and model aliases map directly to native IDs within one provider.
+ */
+export function selectorCandidateProviders(config: ConfigLike, selector: string): Set<string> {
+  const out = new Set<string>();
+  const raw = selector.trim();
+  if (!raw) return out;
+  if (isRecord(config.routingProfiles)) {
+    for (const [id, profile] of Object.entries(config.routingProfiles)) {
+      if (!isRecord(profile) || (raw !== `policy/${id}` && profile.alias !== raw)) continue;
+      for (const provider of comboTargetProviders({ targets: profile.candidates })) out.add(provider);
+      return out;
+    }
+  }
+  const providers = providerEntries(config);
+  const combos = comboEntries(config);
+  const physicalCombo = preservesPhysicalComboProvider({
+    providers: config.providers ?? {}, combos: isRecord(config.combos) ? config.combos : undefined,
+  });
+  const comboNamed = (name: string) => combos.filter(([id, combo]) => id === name || combo.alias === name);
+  if (!physicalCombo && raw.startsWith(`${COMBO_NAMESPACE}/`)) {
+    for (const [, combo] of comboNamed(raw.slice(COMBO_NAMESPACE.length + 1))) for (const p of comboTargetProviders(combo)) out.add(p);
+    return out;
+  }
+  const slash = raw.indexOf("/");
+  if (codexAccountNamespaceForModel(config.codexAccountNamespaces, raw)) {
+    // Account namespaces cannot redirect outside the canonical OpenAI provider.
+    return isBareOpenAiFamilyModel(raw.slice(slash + 1)) ? new Set([OPENAI_CODEX_PROVIDER_ID]) : out;
+  }
+  if (slash > 0) {
+    const prefix = raw.slice(0, slash);
+    const lower = prefix.toLowerCase();
+    const direct = providers.find(([name]) => name === prefix);
+    if (direct) return new Set([direct[0]]);
+    for (const [name, provider] of providers) {
+      if (typeof provider.alias === "string" && provider.alias.trim().toLowerCase() === lower) out.add(name);
+    }
+    if (out.size > 0) return out;
+  }
+  const openai = providers.find(([name]) => name === OPENAI_CODEX_PROVIDER_ID)?.[1];
+  if (openai && openai.disabled !== true && isBareOpenAiFamilyModel(raw)) return new Set([OPENAI_CODEX_PROVIDER_ID]);
+  const bases = new Set([raw, raw.replace(EFFORT_SUFFIX, "")]);
+  const lowerBases = [...bases].map(base => base.toLowerCase());
+  const customModels = customModelEntries(config);
+  addMatchingProviderCandidates(config, providers, bases, lowerBases, customModels, out);
   for (const base of bases) {
     for (const [, combo] of comboNamed(base)) for (const p of comboTargetProviders(combo)) out.add(p);
   }
@@ -193,17 +212,23 @@ export function agyAcpProviderFieldIssues(config: ConfigLike): AgyAcpConfigIssue
 const AGY_LABEL = "Antigravity CLI (ACP)";
 
 /** Combo targets and combo decision models that select a local ACP provider; shared with Mistral Vibe (ACP). */
-export function localAcpComboIssues(config: ConfigLike, acp: ReadonlySet<string>, label: string): AgyAcpConfigIssue[] {
+export function localAcpComboIssues(
+  config: ConfigLike,
+  acp: ReadonlySet<string>,
+  label: string,
+  options?: { allowTargets?: boolean },
+): AgyAcpConfigIssue[] {
   const issues: AgyAcpConfigIssue[] = [];
   for (const [id, combo] of comboEntries(config)) {
     // A JEV decision model runs an automated decision call on every request through the combo.
-    if (typeof combo.decisionModel === "string" && [...selectorCandidateProviders(config, combo.decisionModel)].some(name => acp.has(name))) {
+    if (typeof combo.decisionModel === "string" && [...selectorCandidateProviders(config, combo.decisionModel)]
+      .some(name => isAcpProviderSelector(config, acp, name))) {
       issues.push({ path: ["combos", id, "decisionModel"], message: `The ${label} provider cannot decide for a combo: it serves interactive, user-directed turns only.` });
     }
-    if (!Array.isArray(combo.targets)) continue;
+    if (options?.allowTargets || !Array.isArray(combo.targets)) continue;
     combo.targets.forEach((target, i) => {
       const provider = isRecord(target) && typeof target.provider === "string" ? target.provider.trim() : "";
-      if (provider && acp.has(provider)) {
+      if (provider && isAcpProviderSelector(config, acp, provider)) {
         issues.push({ path: ["combos", id, "targets", i, "provider"], message: `The ${label} provider cannot be a combo target: it serves interactive, user-directed turns only.` });
       }
     });
@@ -221,36 +246,47 @@ export function agyAcpConfigIssues(config: ConfigLike): AgyAcpConfigIssue[] {
       issues.push({ path: ["customModels", row.index, "modelId"], message: "The Antigravity CLI (ACP) provider serves Gemini and Claude models only." });
     }
   }
-  const restricted = new Set([...acp].filter(name => isRestrictedAgyAcpProvider(name, config.providers?.[name])));
-  return issues.concat(localAcpComboIssues(config, restricted, AGY_LABEL), agyAcpUnattendedTargetIssues(config));
+  return issues.concat(localAcpComboIssues(config, acp, AGY_LABEL, { allowTargets: true }), agyAcpUnattendedTargetIssues(config));
 }
 
+/** Selectors unsupported by Antigravity task routing, independent of the raw adapter setting. */
 export function agyAcpUnattendedTargetIssues(config: ConfigLike): AgyAcpConfigIssue[] {
-  return localAcpUnattendedTargetIssues(config, isRestrictedAgyAcpProvider, AGY_LABEL);
+  const allowManagedSubagentDefault = isRecord(config.agyDelegation) && config.agyDelegation.enabled === true;
+  return localAcpUnattendedTargetIssues(config, isAgyAcpProvider, AGY_LABEL, {
+    allowSubagentTargets: allowManagedSubagentDefault,
+    allowManagedSubagentDefault,
+  });
 }
 
 export function localAcpUnattendedTargetIssues(
-  config: ConfigLike, isProvider: (name: string, provider: unknown) => boolean, label: string,
+  config: ConfigLike,
+  isProvider: (name: string, provider: unknown) => boolean,
+  label: string,
+  options?: { allowSubagentTargets?: boolean; allowManagedSubagentDefault?: boolean },
 ): AgyAcpConfigIssue[] {
   const issues: AgyAcpConfigIssue[] = [];
   if (!providerEntries(config).some(([name, provider]) => isProvider(name, provider))) return issues;
   const selectsAcp = (selector: unknown): boolean =>
     typeof selector === "string" && [...selectorCandidateProviders(config, selector)].some(name => {
       const provider = config.providers?.[name];
-      return isRecord(provider) && isProvider(name, provider);
+      return isRecord(provider) ? isProvider(name, provider)
+        : providerEntries(config).some(([canonical, row]) => isProvider(canonical, row)
+          && typeof row.alias === "string" && row.alias.trim().toLowerCase() === name.toLowerCase());
     });
-  const fallbackMessage = `The ${label} provider cannot be a subagent fallback: it serves interactive, user-directed turns only.`;
-  const checkList = (list: unknown, path: (string | number)[]): void => {
-    if (!Array.isArray(list)) return;
-    list.forEach((entry, i) => {
-      if (selectsAcp(entry)) issues.push({ path: [...path, i], message: fallbackMessage });
-    });
-  };
-  checkList(config.subagentModelFallback, ["subagentModelFallback"]);
-  if (isRecord(config.subagentModelFallbackByModel)) {
-    for (const [model, list] of Object.entries(config.subagentModelFallbackByModel)) checkList(list, ["subagentModelFallbackByModel", model]);
+  if (!options?.allowSubagentTargets) {
+    const fallbackMessage = `The ${label} provider cannot be a subagent fallback: it serves interactive, user-directed turns only.`;
+    const checkList = (list: unknown, path: (string | number)[]): void => {
+      if (!Array.isArray(list)) return;
+      list.forEach((entry, i) => {
+        if (selectsAcp(entry)) issues.push({ path: [...path, i], message: fallbackMessage });
+      });
+    };
+    checkList(config.subagentModelFallback, ["subagentModelFallback"]);
+    if (isRecord(config.subagentModelFallbackByModel)) {
+      for (const [model, list] of Object.entries(config.subagentModelFallbackByModel)) checkList(list, ["subagentModelFallbackByModel", model]);
+    }
   }
-  if (config.syncCodexSubagentDefaults === true && selectsAcp(config.injectionModel)) {
+  if (!options?.allowManagedSubagentDefault && config.syncCodexSubagentDefaults === true && selectsAcp(config.injectionModel)) {
     issues.push({ path: ["injectionModel"], message: `The ${label} provider cannot be the managed subagent default: it serves interactive, user-directed turns only.` });
   }
   const compaction = config.compactionRouting;

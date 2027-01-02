@@ -110,6 +110,17 @@ export function validateTaskRequest(input: unknown): TaskValidationResult {
   };
 }
 
+export function buildDelegationInstruction(request: AgyDelegationTaskRequest): string {
+  const sections = [request.task.trim()];
+  if (request.constraints?.length) {
+    sections.push("", "## Constraints", ...request.constraints.map(item => `- ${item}`));
+  }
+  if (request.acceptanceCriteria?.length) {
+    sections.push("", "## Acceptance Criteria", ...request.acceptanceCriteria.map(item => `- ${item}`));
+  }
+  return sections.join("\n");
+}
+
 /** Build the structured prompt sent to the independent Antigravity ACP agent. */
 export function buildDelegationPrompt(request: AgyDelegationTaskRequest, workspaceName: string): string {
   const sections: string[] = [
@@ -118,14 +129,8 @@ export function buildDelegationPrompt(request: AgyDelegationTaskRequest, workspa
     "Respect your sandbox and permission boundaries. Do not invent file edits or test results you did not observe.",
     "",
     "## Task",
-    request.task,
+    buildDelegationInstruction(request),
   ];
-  if (request.constraints?.length) {
-    sections.push("", "## Constraints", ...request.constraints.map(item => `- ${item}`));
-  }
-  if (request.acceptanceCriteria?.length) {
-    sections.push("", "## Acceptance Criteria", ...request.acceptanceCriteria.map(item => `- ${item}`));
-  }
   sections.push(
     "",
     "## Final Response Requirements",

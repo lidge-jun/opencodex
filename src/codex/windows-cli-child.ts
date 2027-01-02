@@ -9,12 +9,13 @@ import type { CodexCliUpdateNativeRecoveryProof } from "./cli-update-recovery";
 const JOB_OBJECT_ALL_ACCESS = 0x1f003f; // What CreateJobObjectW asks for.
 /** How long a finished child waits for its recovery observer, which is a PowerShell start of its own. */
 export const WINDOWS_CLI_OBSERVER_WAIT_MS = 60_000;
-export type WindowsCliChildPolicy = "installer" | "pack" | "version";
+export type WindowsCliChildPolicy = "installer" | "pack" | "version" | "delegation";
 export function windowsCliChildPolicy(policy: WindowsCliChildPolicy) {
   switch (policy) {
     case "installer": return { captureBytes: 0, deadlineMs: null, reapMs: null, terminate: false } as const;
     case "pack": return { captureBytes: 1024 * 1024, deadlineMs: null, reapMs: null, terminate: false } as const;
     case "version": return { captureBytes: 16 * 1024, deadlineMs: 8000, reapMs: 1000, terminate: true } as const;
+    case "delegation": return { captureBytes: 8 * 1024 * 1024, deadlineMs: null, reapMs: 5000, terminate: true } as const;
   }
 }
 export interface WindowsCliChildInvocation {
@@ -35,6 +36,7 @@ export interface WindowsCliChildResult {
   readonly cleanupComplete: boolean;
   readonly exitCode: number | null;
   readonly stdout: string;
+  readonly stderr?: string;
   readonly overflow: boolean;
   readonly failed: boolean;
   readonly reason: string | null;
@@ -72,14 +74,15 @@ function environmentBlock(env: Readonly<NodeJS.ProcessEnv>, native: WindowsChild
   return Buffer.from(entries.map(item => item.entry).join("\0") + "\0\0", "utf16le");
 }
 
-/**
- * Owns an unnamed non-inheritable Job and the original primary process handle.
- * No KILL_ON_JOB_CLOSE, active-process limit, BREAKAWAY, PID reopen, or running abort.
- * A caller must adopt lease/staging ownership BEFORE calling start, and retain this
- * object and those resources whenever wait() returns terminal:false.
- */
+// Keep the original process handle and non-inheritable Job. Never reopen by PID.
+// Updates forbid kill-on-close, breakaway and process limits. Only delegation honors abort during wait().
+// Take ownership of the lease and staging resources before start. Keep them and this object
+// whenever wait() reports terminal:false.
 export class WindowsCliChild {
   readonly pipe: WindowsChildPipe;
+  readonly errorPipe?: WindowsChildPipe;
+  private readonly errors: Buffer[] = [];
+  private errorBytes = 0;
   readonly policy: ReturnType<typeof windowsCliChildPolicy>;
   readonly startedAt = Date.now();
   private readonly clockStartedAt = performance.now();
@@ -105,17 +108,18 @@ export class WindowsCliChild {
   private prestartTerminationFailed = false;
   constructor(readonly native: WindowsChildNative, policy: WindowsCliChildPolicy) {
     this.policy = windowsCliChildPolicy(policy); this.pipe = new WindowsChildPipe(native);
+    if (policy === "delegation") this.errorPipe = new WindowsChildPipe(native);
   }
   private fail(reason: string): void { this.failed = true; this.reason ??= reason; }
   private consume = (bytes: Buffer): void => {
     const remaining = this.policy.captureBytes - this.captured;
     if (bytes.length > remaining && this.policy.captureBytes) this.overflow = true;
     if (remaining > 0) { const chunk = Buffer.from(bytes.subarray(0, remaining)); this.chunks.push(chunk); this.captured += chunk.length; }
-    // Overflow still drains/discards. Only the separate version policy may stop a Job.
+    // Update installers and pack jobs never stop for output overflow.
     if (this.overflow && this.policy.terminate) this.stop("output_limit");
   };
-  private stop(reason: string): void {
-    this.fail(reason);
+  private stop(reason?: string): void {
+    if (reason) this.fail(reason);
     if (this.stopAt !== null || !this.policy.terminate) return;
     this.stopAt = performance.now();
     if (!this.native.k.TerminateJobObject!(this.job, 1)) this.terminationFailed = true;
@@ -123,6 +127,7 @@ export class WindowsCliChild {
   private result(terminal: boolean, exitCode: number | null): WindowsCliChildResult {
     return { terminal, cleanupComplete: terminal && this.native.handles.size === 0 && this.native.borrowedMemory.size === 0,
       exitCode, stdout: Buffer.concat(this.chunks, this.captured).toString("utf8"),
+      ...(this.errorPipe ? { stderr: Buffer.concat(this.errors).toString("utf8") } : {}),
       overflow: this.overflow, failed: this.failed || !!this.setupFailure, reason: this.setupFailure ?? this.reason,
       observerFailure: this.observerFailure };
   }
@@ -135,13 +140,17 @@ export class WindowsCliChild {
     if (!k.QueryInformationJobObject!(this.job, 1, ptr(accounting), accounting.length, null)) {
       this.fail("job_query_failed"); return { terminal: false, exitCode: null, unknown: true };
     }
-    if (wait !== 0 || accounting.readUInt32LE(40) !== 0) return { terminal: false, exitCode: null, unknown: false };
+    if (wait !== 0 || accounting.readUInt32LE(40) !== 0) {
+      // A delegated CLI may leave tools alive after exiting, even with both pipes closed.
+      if (wait === 0 && this.errorPipe) this.stop();
+      return { terminal: false, exitCode: null, unknown: false };
+    }
     if (!k.GetExitCodeProcess!(this.process, ptr(code))) {
       this.fail("process_exit_query_failed"); return { terminal: false, exitCode: null, unknown: true };
     }
     return this.observedTerminal = { terminal: true, exitCode: code.readUInt32LE(), unknown: false };
   }
-  async wait(): Promise<WindowsCliChildResult> {
+  async wait(signal?: AbortSignal): Promise<WindowsCliChildResult> {
     if (this.finished) return this.finished;
     if (!this.process) throw new Error("windows_child_not_created_use_cleanup");
     if (this.waiting) throw new Error("windows_child_wait_already_owned");
@@ -149,9 +158,21 @@ export class WindowsCliChild {
     try {
       for (;;) {
         this.pipe.pump(this.consume);
+        if (this.errorPipe) {
+          if (signal?.aborted) this.stop("cancelled");
+          this.errorPipe.pump(bytes => {
+            this.errorBytes += bytes.length;
+            if (this.errorBytes > this.policy.captureBytes) {
+              this.overflow = true;
+              this.stop("output_limit");
+            }
+            else this.errors.push(Buffer.from(bytes));
+          });
+          if (this.errorPipe.error) this.stop("stderr_read_failed");
+        }
         if (this.pipe.error) { this.fail("pipe_read_failed_" + this.pipe.failure); if (this.policy.terminate) this.stop("pipe_read_failed"); }
         const observed = this.observe();
-        if (observed.terminal && this.pipe.eof) {
+        if (observed.terminal && this.pipe.eof && (!this.errorPipe || this.errorPipe.eof)) {
           if (this.recoveryGuardian) {
             // The child is over, so its own deadline no longer applies. Only the observer is still awaited.
             this.observerWaitStartedAt ??= performance.now();
@@ -170,6 +191,7 @@ export class WindowsCliChild {
             this.native.close(this.recoveryGuardian);
           }
           await this.pipe.dispose();
+          await this.errorPipe?.dispose();
           this.native.close(this.process); this.native.close(this.job);
           const released = this.native.dispose();
           if (!released) this.fail("handle_close_failed");
@@ -221,7 +243,8 @@ export function startWindowsCliChildWithNative(invocation: WindowsCliChildInvoca
     child.pipe.open();
     const inheritable = securityAttributes(true), nul = wide("NUL");
     stdin = native.keep(k.CreateFileW!(ptr(nul), 0x80000000, 3, ptr(inheritable), 3, 0, 0n));
-    stderr = native.keep(k.CreateFileW!(ptr(nul), 0x40000000, 3, ptr(inheritable), 3, 0, 0n));
+    child.errorPipe?.open();
+    stderr = child.errorPipe?.child ?? native.keep(k.CreateFileW!(ptr(nul), 0x40000000, 3, ptr(inheritable), 3, 0, 0n));
     const handles = inheritedHandles = Buffer.alloc(24);
     [stdin, child.pipe.child, stderr].forEach((handle, index) => handles.writeBigUInt64LE(handle, index * 8));
     const attrCount = invocation.killOnJobClose ? 2 : 1;
@@ -274,7 +297,8 @@ export function startWindowsCliChildWithNative(invocation: WindowsCliChildInvoca
     if (inheritedHandles) native.borrowedMemory.delete(inheritedHandles);
     if (jobList) native.borrowedMemory.delete(jobList);
     child.pipe.closeChild();
-    if (stdin) native.close(stdin); if (stderr) native.close(stderr); if (thread) native.close(thread);
+    child.errorPipe?.closeChild();
+    if (stdin) native.close(stdin); if (stderr && !child.errorPipe) native.close(stderr); if (thread) native.close(thread);
   }
   // No await has occurred while any parent-owned inheritable stdio handle was open.
   if (!child.process) {
@@ -288,6 +312,6 @@ export function startWindowsCliChildWithNative(invocation: WindowsCliChildInvoca
 /** Setup never launched user code. Preserve owner until every handle is released. */
 export async function cleanupUnstartedWindowsChild(child: WindowsCliChild): Promise<boolean> {
   if (child.process || !child.setupFailure) return false;
-  await child.pipe.dispose(); if (child.job) child.native.close(child.job);
+  await child.pipe.dispose(); await child.errorPipe?.dispose(); if (child.job) child.native.close(child.job);
   return child.native.dispose();
 }

@@ -10,6 +10,7 @@ import {
   journaledInjectedRootValues,
   journaledInjectedRootWebSearch,
   journaledInjectedSubagentDefaults,
+  journaledAgyTaskMcp,
   journaledOwnedCatalogBinding,
   journaledReplacedRootWebSearch,
   type InjectedJournalOwnership,
@@ -45,6 +46,7 @@ import {
 } from "./routing-target";
 import { observeCodexRuntimeForHistory } from "../runtime";
 import { applyPaginatedOpenaiCompat, codexLocksResumeProvider, HISTORY_VERSION_UNVERIFIED } from "./paginated-openai-compat";
+import { transformManagedAgyTaskMcpServer } from "../../agy-delegation/subagent-bridge";
 import { editableText } from "../../lib/editable-text";
 
 /** Everything the plan needs that is not the config.toml input text. */
@@ -85,6 +87,7 @@ export interface CodexInjectionPlanOk {
   replacedRootWebSearch: string | null;
   /** The marker-owned `[agents]` defaults this plan writes, for the journal to carry; null when none. */
   injectedSubagentDefaults: WrittenSubagentDefaults | null;
+  injectedAgyTaskMcp: boolean;
   nativeSubagentDefaultsWarning: string | undefined;
   managedDefaultsMessage: string;
   historyRelabelRefusal: string | null;
@@ -117,6 +120,7 @@ export function injectedOwnershipOf(plan: CodexInjectionPlanOk): InjectedJournal
     injectedRootWebSearch: plan.injectedRootWebSearch,
     replacedRootWebSearch: plan.replacedRootWebSearch,
     injectedSubagentDefaults: plan.injectedSubagentDefaults,
+    injectedAgyTaskMcp: plan.injectedAgyTaskMcp,
     // This is the catalog artifact selected for this injection, even when config.toml
     // already points at that path and therefore needs no textual rewrite.
     injectedCatalogPath: plan.catalogPath,
@@ -159,6 +163,35 @@ export async function prepareCodexInjectionPlan(source: string, context: Omit<Co
   return { plan, context, runtime: undefined };
 }
 
+function applyAgyTaskMcp(content: string, config: OcxConfig | undefined): string {
+  return config?.agyDelegation?.enabled === true ? transformManagedAgyTaskMcpServer(content, true) : content;
+}
+
+function codexHistoryPreflight(
+  content: string, preflightTableMode: boolean, config: OcxConfig | undefined,
+  compactionOnly: boolean, codexVersion: CodexInjectionPlanContext["codexVersion"],
+): string | null {
+  try {
+    const dbPath = resolveCodexStateDbPath({ readConfig: () => content });
+    const refusal = preflightCodexHistoryInjection(
+      preflightTableMode,
+      config?.syncResumeHistory !== false && !compactionOnly,
+      dbPath,
+    );
+    // Compaction skips relabeling but changes the default provider too. Check again
+    // at commit so a newly paginated home cannot slip past the admission check.
+    if (!refusal && compactionOnly && config?.syncResumeHistory !== false
+      && (!codexVersion || codexLocksResumeProvider(codexVersion))) {
+      const paginated = hasPaginatedOpenaiThreads(dbPath);
+      if (paginated === null) return "history_injection_preflight_unavailable";
+      if (paginated) return HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE;
+    }
+    return refusal;
+  } catch {
+    return "history_injection_preflight_unavailable";
+  }
+}
+
 export function deriveCodexInjectionPlan(
   source: string,
   ctx: CodexInjectionPlanContext,
@@ -189,7 +222,7 @@ export function deriveCodexInjectionPlan(
         `No files were changed; inspect ${CODEX_CONFIG_PATH}.`,
     };
   }
-  const baselineContent = nativeDefaultsBaseline.content;
+  const baselineContent = transformManagedAgyTaskMcpServer(nativeDefaultsBaseline.content, false, journaledAgyTaskMcp(ctx.journalReadOnly));
 
   // The journal write happens inside the write lock, after this plan is derived.
   // EOL boundary: transforms below are LF-pure; preserve the file's dominant ending on write.
@@ -330,6 +363,10 @@ export function deriveCodexInjectionPlan(
     managedDefaultsMessage = `  ⚠️ ${nativeSubagentDefaultsWarning}\n`;
   }
 
+  const beforeAgy = content;
+  content = applyAgyTaskMcp(content, config);
+  const injectedAgyTaskMcp = beforeAgy !== content;
+
   const profileSource = readCodexProfileSource();
   const profileContent = preserveUnmanagedProfileKeys(
     profileSource,
@@ -345,27 +382,8 @@ export function deriveCodexInjectionPlan(
 
   // Resolve storage from the normalized candidate. Owned duplicate catalog keys
   // are repairable above and must not make this read-only preflight throw.
-  const historyPreflight = (): string | null => {
-    try {
-      const dbPath = resolveCodexStateDbPath({ readConfig: () => content });
-      const refusal = preflightCodexHistoryInjection(
-        preflightTableMode,
-        config?.syncResumeHistory !== false && !compactionOnly,
-        dbPath,
-      );
-      // Compaction skips relabeling but changes the default provider too. Check again
-      // at commit so a newly paginated home cannot slip past the admission check.
-      if (!refusal && compactionOnly && config?.syncResumeHistory !== false
-        && (!ctx.codexVersion || codexLocksResumeProvider(ctx.codexVersion))) {
-        const paginated = hasPaginatedOpenaiThreads(dbPath);
-        if (paginated === null) return "history_injection_preflight_unavailable";
-        if (paginated) return HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE;
-      }
-      return refusal;
-    } catch {
-      return "history_injection_preflight_unavailable";
-    }
-  };
+  const historyPreflight = (): string | null =>
+    codexHistoryPreflight(content, preflightTableMode, config, compactionOnly, ctx.codexVersion);
   /*
    * ONE refusal stands the relabel unit down instead of vetoing the config transition, and
    * only because it is permanent. Codex allocates paginated rollout ordinals in its own
@@ -422,6 +440,7 @@ export function deriveCodexInjectionPlan(
     injectedRootWebSearch: webSearch.wroteValue,
     replacedRootWebSearch: webSearch.replacedUserLine,
     injectedSubagentDefaults,
+    injectedAgyTaskMcp,
     nativeSubagentDefaultsWarning,
     managedDefaultsMessage,
     historyRelabelRefusal: observedHistoryRefusal,

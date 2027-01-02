@@ -264,6 +264,12 @@ export interface HandleResponsesOptions {
   inboundTransport?: "websocket";
   /** ACP refusal signal captured from the original HTTP request, before any bridge translation. */
   agyAcpUnattendedHttpTurn?: boolean;
+  /** Kept separately because delegation can allow other unattended turns. */
+  agyAcpAutoCompactionHttpTurn?: boolean;
+  /**
+   * Only HTTP `/v1/responses` commits a 200 SSE head and sends keepalives when streaming combo
+   * selection exceeds `COMBO_SELECTION_KEEPALIVE_THRESHOLD_MS`. Tests can override the global clock.
+   */
   comboSelectionKeepalive?: {
     clock?: { setTimeout(callback: () => void, ms: number): unknown; clearTimeout(handle: unknown): void };
   };

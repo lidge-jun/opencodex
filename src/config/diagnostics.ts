@@ -1,9 +1,11 @@
 import { aliasTemplateError } from "../providers/alias-template";
 import { validateAgyDelegationConfigCandidate } from "../agy-delegation/config";
+import { gptCompactionRoutingConfigError } from "./schema/gpt-compaction-config";
+import { taskDelegationCombosConfigError } from "../task-delegation-combo/config";
 import { CLAUDE_CLASSIFIER_EFFORTS, isClaudeClassifierEffort } from "../claude/classifier-routing";
 import { redactSecretString } from "../lib/redact";
 import { parseDashboardTrustedProxy } from "./dashboard-trusted-proxy";
-import { readExistingSpendSalt, spendPoolAliasesError, validatePoolAliasOwners } from "../lib/spend-pool-alias-validation";
+import { rawPoolAliasesError } from "./spend-pool-diagnostics";
 import { isSubagentModelEntry, rawSubagentModelForce } from "./subagent-models";
 import { validRemainingQuotaAccountIds } from "../codex/account-use-remaining";
 import { createHash } from "node:crypto";
@@ -119,23 +121,6 @@ export type ConfigDiagnostics = {
   /** Entries left out so the rest could load, as `section.id`. `config` is then the user's own. */
   salvaged?: readonly string[];
 };
-
-function rawPoolAliasesError(value: unknown): string | undefined {
-  const record = rawConfigRecord(value);
-  if (!record) return undefined;
-  const aliases = record.spendPoolAliases;
-  const shapeError = spendPoolAliasesError(aliases);
-  if (shapeError) return shapeError;
-  const mapping = rawConfigRecord(aliases);
-  if (!mapping || Object.keys(mapping).length === 0) return undefined;
-  const providers = rawConfigRecord(record.providers ?? {});
-  if (!providers) return "providers must be an object to validate spendPoolAliases";
-  const targetError = spendPoolAliasesError(aliases, Object.keys(providers));
-  if (targetError) return targetError;
-  const salt = readExistingSpendSalt(getConfigDir());
-  if (!salt) return "spendPoolAliases requires a safely readable existing spend salt";
-  return validatePoolAliasOwners(aliases, salt, Object.keys(providers));
-}
 
 export type ConfigFileSnapshot = {
   diagnostics: ConfigDiagnostics;
@@ -844,6 +829,70 @@ function agyDelegationConfigError(value: unknown): string | null {
   return redactSecretString(`schema_invalid: ${first.path.join(".")}: ${first.message}`);
 }
 
+function configBoundaryError(value: unknown): string | null {
+  return blockedModelRedirectsError(value)
+    ?? deniedModelsError(value)
+    // OCX-11: the read schema degrades a malformed fallback leaf to absent, which would silently
+    // drop a refusal on the next whole-config save; the write boundary rejects it instead.
+    ?? fallbackPolicyError(value)
+    ?? subscriptionReserveConfigError(value)
+    ?? nativeReasoningRetentionConfigError(value)
+    ?? workflowBudgetConfigError(value)
+    ?? routedCatalogDefaultsConfigError(value)
+    ?? mainAccountHardLockFallbackError(value)
+    ?? compactionRecoveryConfigError(value) ?? compactionProtectionConfigError(value) ?? codexModelVisibilityConfigError(value) ?? desktopCompatibilityConfigError(value) ?? configReasoningPinsConfigError(value)
+    ?? blankHostnameError(value)
+    ?? (rawSubagentModelForce(value) !== undefined && !isSubagentModelEntry(rawSubagentModelForce(value)) ? "schema_invalid: claudeCode.subagentModelForce: expected a safe roster-style model id" : null)
+    ?? claudeSubagentEffortError(value)
+    ?? claudeClassifierConfigError(value)
+    ?? appOwnedMemoryBudgetError(value)
+    ?? upstreamHostCircuitThresholdError(value)
+    ?? upstreamRequestCompressionError(value)
+    ?? upstreamHistorySlimConfigError(value)
+    ?? responseStatePersistenceError(value)
+    ?? plaintextV2AgentMessagesError(value)
+    ?? multiAgentModeByModelError(value)
+    ?? agentTaskRecoveryError(value)
+    ?? remainingConfigBoundaryError(value);
+}
+
+function remainingConfigBoundaryError(value: unknown): string | null {
+  return quotaResetNotifyError(value)
+    ?? catalogAutoRefreshError(value)
+    ?? (rawPoolAliasesError(value) ? "schema_invalid: spendPoolAliases: invalid pool identity mapping" : null)
+    ?? spendError(value)
+    ?? codexPoolError(value)
+    ?? googleAntigravityStaticCatalogVersionError(value)
+    ?? codexAccountPrioritiesError(value)
+    ?? codexAccountSelectionPreferencesError(value)
+    ?? poolCredentialGroupsError(value)
+    ?? codexQuotaAutoRefreshError(value)
+    ?? codexAccountPickerEnabledError(value)
+    ?? emptyCompletionRetryError(value)
+    ?? dropCodexSafetyBufferingError(value)
+    ?? oauthOpenBrowserError(value)
+    ?? codexAuthMethodError(value)
+    ?? showCodexCreditsError(value)
+    ?? creditCodexAccountIdsError(value)
+    ?? remainingQuotaAccountIdsError(value)
+    ?? runtimeRoleError(value)
+    ?? remoteGuiConfigError(value)
+    ?? clientConnectionConfigError(value)
+    ?? clientRolePairError(value)
+    ?? loopbackListenerPortError(value)
+    ?? managementIngressConfigError(value)
+    ?? providerAliasTemplateConfigError(value)
+    ?? dashboardTrustedProxyConfigError(value)
+    ?? metricsExportConfigError(value)
+    ?? openaiBatchConfigError(value)
+    ?? agyDelegationConfigError(value)
+    ?? gptCompactionRoutingConfigError(value)
+    ?? taskDelegationCombosConfigError(value)
+    ?? serviceHealthRecoveryConfigError(value)
+    ?? telemetryConfigError(value)
+    ?? skillsConfigError(value);
+}
+
 export function validateConfigCandidate(value: unknown): { ok: true; config: OcxConfig } | { ok: false; error: string } {
   // The read schema tolerates hand-edited settings. A write must not silently erase them.
   const engine = rawConfigRecord(value)?.engine;
@@ -891,61 +940,7 @@ export function validateConfigCandidate(value: unknown): { ok: true; config: Ocx
   }
   const anthropicError = anthropicOAuthInstanceConfigError(value) ?? anthropicAccountPoolConfigError(value) ?? anthropicSidecarConfigError(value);
   if (anthropicError) return { ok: false, error: anthropicError };
-  const boundaryError = blockedModelRedirectsError(value)
-    ?? deniedModelsError(value)
-    // OCX-11: the read schema degrades a malformed fallback leaf to absent, which would silently
-    // drop a refusal on the next whole-config save; the write boundary rejects it instead.
-    ?? fallbackPolicyError(value)
-    ?? subscriptionReserveConfigError(value)
-    ?? nativeReasoningRetentionConfigError(value)
-    ?? workflowBudgetConfigError(value)
-    ?? routedCatalogDefaultsConfigError(value)
-    ?? mainAccountHardLockFallbackError(value)
-    ?? compactionRecoveryConfigError(value) ?? compactionProtectionConfigError(value) ?? codexModelVisibilityConfigError(value) ?? desktopCompatibilityConfigError(value) ?? configReasoningPinsConfigError(value)
-    ?? blankHostnameError(value)
-    ?? (rawSubagentModelForce(value) !== undefined && !isSubagentModelEntry(rawSubagentModelForce(value)) ? "schema_invalid: claudeCode.subagentModelForce: expected a safe roster-style model id" : null)
-    ?? claudeSubagentEffortError(value)
-    ?? claudeClassifierConfigError(value)
-    ?? appOwnedMemoryBudgetError(value)
-    ?? upstreamHostCircuitThresholdError(value)
-    ?? upstreamRequestCompressionError(value)
-    ?? upstreamHistorySlimConfigError(value)
-    ?? responseStatePersistenceError(value)
-    ?? plaintextV2AgentMessagesError(value)
-    ?? multiAgentModeByModelError(value)
-    ?? agentTaskRecoveryError(value)
-    ?? quotaResetNotifyError(value)
-    ?? catalogAutoRefreshError(value)
-    ?? (rawPoolAliasesError(value) ? "schema_invalid: spendPoolAliases: invalid pool identity mapping" : null)
-    ?? spendError(value)
-    ?? codexPoolError(value)
-    ?? googleAntigravityStaticCatalogVersionError(value)
-    ?? codexAccountPrioritiesError(value)
-    ?? codexAccountSelectionPreferencesError(value)
-    ?? poolCredentialGroupsError(value)
-    ?? codexQuotaAutoRefreshError(value)
-    ?? codexAccountPickerEnabledError(value)
-    ?? emptyCompletionRetryError(value)
-    ?? dropCodexSafetyBufferingError(value)
-    ?? oauthOpenBrowserError(value)
-    ?? codexAuthMethodError(value)
-    ?? showCodexCreditsError(value)
-    ?? creditCodexAccountIdsError(value)
-    ?? remainingQuotaAccountIdsError(value)
-    ?? runtimeRoleError(value)
-    ?? remoteGuiConfigError(value)
-    ?? clientConnectionConfigError(value)
-    ?? clientRolePairError(value)
-    ?? loopbackListenerPortError(value)
-    ?? managementIngressConfigError(value)
-    ?? providerAliasTemplateConfigError(value)
-    ?? dashboardTrustedProxyConfigError(value)
-    ?? metricsExportConfigError(value)
-    ?? openaiBatchConfigError(value)
-    ?? agyDelegationConfigError(value)
-    ?? serviceHealthRecoveryConfigError(value)
-    ?? telemetryConfigError(value)
-    ?? skillsConfigError(value);
+  const boundaryError = configBoundaryError(value);
   if (boundaryError) return { ok: false, error: boundaryError };
   const result = configSchema.safeParse(value);
   if (result.success) {

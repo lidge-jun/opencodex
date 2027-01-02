@@ -1,3 +1,4 @@
+import { applyInjectionPlaceholders, subagentRosterTextWithin, subagentRosterText } from "./subagent-guidance-text";
 import type { Server } from "bun";
 import { bridgeToResponsesSSE, buildResponseJSON, formatErrorResponse, type ResponsesTerminalStatus } from "../../bridge";
 import { getConfigPath, loadConfig, multiAgentGuidanceEnabled, resolveEnvValue } from "../../config";
@@ -424,9 +425,8 @@ export async function multiAgentGuidanceText(
     // Codex cannot actually spawn makes spawn_agent reject the override, so
     // suppress positive model claims while the state is stale or unknown.
     const catalogState = await (deps.collectCatalogState ?? defaultCollectCatalogState)();
-    // #1354 / #1395: `collectCodexAppServerCatalogState()` folds every app-server owned by the
-    // current user into ONE global observation, and the inbound request carries no sender PID or
-    // catalog fingerprint.
+    // Catalog state combines all app servers owned by the user. The request
+    // does not identify its sender or catalog fingerprint.
     if (catalogState.state === "stale" || catalogState.state === "unknown") {
       return null;
     }
@@ -519,43 +519,6 @@ export async function multiAgentGuidanceText(
 
 export const V2_GUIDANCE_CHAR_BUDGET = 700;
 
-export function applyInjectionPlaceholders(prompt: string, model?: string, effort?: string, roster?: string, fallback?: string): string {
-  return prompt
-    .replaceAll("{{model}}", model ?? "")
-    .replaceAll("{{effort}}", effort ?? "")
-    .replaceAll("{{roster}}", roster ?? "")
-    .replaceAll("{{fallback}}", fallback ?? "");
-}
-
-
-
-export function subagentRosterText(models: Array<{ model: string; efforts: string[] }>, omitted = 0): string {
-  if (models.length === 0) return "";
-  // A shortened list must not read as the complete one, or the agent rules out a usable model.
-  const more = omitted > 0 ? `, and ${omitted} more that spawn_agent lists` : "";
-  const ladders = new Set(models.map(model => model.efforts.join("/")));
-  if (!ladders.has("") && ladders.size === 1) {
-    return ` Available models (reasoning_effort ${[...ladders][0]}): ${models
-      .map(model => `"${model.model}"`)
-      .join(", ")}${more}.`;
-  }
-  const entries = models.map(model => model.efforts.length > 0
-    ? `"${model.model}" (${model.efforts.join("/")})`
-    : `"${model.model}"`);
-  return ` Available models (valid reasoning_effort): ${entries.join(", ")}${more}.`;
-}
-
-/** Roster text for the longest leading run of models that fits in `budget` characters. */
-function subagentRosterTextWithin(models: Array<{ model: string; efforts: string[] }>, budget: number): string {
-  for (let count = models.length; count > 0; count--) {
-    const text = subagentRosterText(models.slice(0, count), models.length - count);
-    if (text.length <= budget) return text;
-  }
-  return "";
-}
-
-
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
@@ -575,13 +538,17 @@ function isGeneratedDeveloperItem(item: unknown, text: string): boolean {
 
 function generatedGuidanceFamily(
   text: string,
-): "multi_agent_mode" | "opencodex_subagent_guidance" | "opencodex_any_model" | undefined {
+): "multi_agent_mode" | "opencodex_subagent_guidance" | "opencodex_any_model" | "opencodex_agy_delegation_guidance" | undefined {
   if (text.startsWith("<multi_agent_mode>") && text.endsWith("</multi_agent_mode>")) {
     return "multi_agent_mode";
   }
   if (text.startsWith(OPENCODEX_SUBAGENT_GUIDANCE_OPEN_TAG)
       && text.endsWith(OPENCODEX_SUBAGENT_GUIDANCE_CLOSE_TAG)) {
     return "opencodex_subagent_guidance";
+  }
+  if (text.startsWith("<opencodex_agy_delegation_guidance>")
+      && text.endsWith("</opencodex_agy_delegation_guidance>")) {
+    return "opencodex_agy_delegation_guidance";
   }
   if (text.startsWith(OPENCODEX_ANY_MODEL_OPEN_TAG) && text.endsWith(OPENCODEX_ANY_MODEL_CLOSE_TAG)) {
     return "opencodex_any_model";

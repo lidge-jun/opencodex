@@ -472,7 +472,7 @@ describe("POST /api/advisor/consult and MCP tool helper", () => {
   });
 
   test("chat-completions derives Advisor session identity from explicit session headers, not cache keys", async () => {
-    const { deriveChatSessionId } = await import("../../src/server/chat-completions");
+    const { deriveChatSessionId } = await import("../../src/server/chat-session-id");
     expect(deriveChatSessionId(
       new Headers({ baggage: "env=prod, codebuddy.session_id=wb-sess-42%2Fabc;k=1" }),
       {},

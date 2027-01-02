@@ -30,7 +30,7 @@ import { parseAndRouteCompactRequest, prepareCompactBodyAndGateway, type Compact
 import { compactCancelledResponse, extractCodexResetHeaders, handleCompactTransportError, sendCompactAttempt, type CompactNativeContext } from "./compact-native-dispatch";
 import { dispatchAlternateCompactAccount, finalizeBufferedCompactResponse, recoverNativeCompactPool401 } from "./compact-native-recovery";
 import { executeRoutedCompactionTurn } from "./compact-routed-turn";
-import { compactionRoutingKeepsProviderIdentity } from "./compaction-routing";
+import { compactionRoutingKeepsProviderIdentity, wrapAutoCompactionGpt6LunaErrorResponse } from "./compaction-routing";
 import { preAuthUpstreamHostCircuitKey, shouldRetryCodexScopedQuotaOnAlternate, upstreamHostCircuitOpenResponse, usesCodexForwardPoolAuth } from "./core";
 import { shouldRetryCodexPoolAccountQuota, shouldRetryCodexPoolAccountTransient } from "./core-codex-account";
 import { requestPacingOverloadResponse } from "./pacing-overload";
@@ -146,16 +146,16 @@ async function resolveNativeCompactAuth(args: {
   } catch (err) {
     if (req.signal.aborted) return compactCancelledResponse();
     const mapped = mapCodexAuthContextErrorToResponse(err, { accountSelector: route.codexAccountNamespace, now: Date.now() });
-    if (mapped) return mapped;
+    if (mapped) return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, mapped);
     throw err;
   }
   const keyed = selectCompactProactiveKey(req, config, logCtx, admission, route, compactProvider, headers);
-  if (keyed instanceof Response) { releaseCodexAuthContextProbeLease(authCtx); return keyed; }
+  if (keyed instanceof Response) { releaseCodexAuthContextProbeLease(authCtx); return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, keyed); }
   compactProvider = keyed;
   applyConfiguredCompactHeaders(headers, compactProvider, Boolean(compactAccountMode || customReserveForward));
   if (compactProvider.authMode !== "forward" && isProviderApiKeyPaused(compactProvider)) {
     releaseCodexAuthContextProbeLease(authCtx);
-    return formatErrorResponse(403, "permission_error", new ProviderApiKeyPausedError().message);
+    return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, formatErrorResponse(403, "permission_error", new ProviderApiKeyPausedError().message));
   }
   return { authCtx, compactProvider, headers };
 }
@@ -242,7 +242,7 @@ async function executeNativeCompactEndpoint(args: {
   const hostState: { lease: UpstreamHostAdmissionLease | null } = { lease: null };
   if (preAuthCompactHostKey) {
     const hostAdmission = acquireUpstreamHostAdmission(preAuthCompactHostKey, config.upstreamHostCircuitThreshold);
-    if (hostAdmission.kind === "blocked") return { response: upstreamHostCircuitOpenResponse(hostAdmission.retryAfterSeconds) };
+    if (hostAdmission.kind === "blocked") return { response: wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, upstreamHostCircuitOpenResponse(hostAdmission.retryAfterSeconds)) };
     hostState.lease = hostAdmission.lease;
   }
   let ctx: CompactNativeContext | undefined;
@@ -264,7 +264,7 @@ async function executeNativeCompactEndpoint(args: {
     });
     if (req.signal.aborted) { releaseCodexAuthContextProbeLease(auth.authCtx); return { response: compactCancelledResponse() }; }
     const blocked = hostCircuit.admit(() => releaseCodexAuthContextProbeLease(auth.authCtx));
-    if (blocked) return { response: blocked };
+    if (blocked) return { response: wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, blocked) };
     ctx = {
       req, config, logCtx, admission, route, selectedModelId, nativeBlue, substituteMainCredential,
       compactPrincipalId: prepared.compactPrincipalId, gatewayTransport: prepared.gatewayTransport,
@@ -279,7 +279,7 @@ async function executeNativeCompactEndpoint(args: {
     try {
       ctx.state.upstream = await sendCompactAttempt(ctx, ctx.state.compactProvider, ctx.state.headers, "normal", ctx.state.authCtx);
     } catch (err) {
-      return { response: handleCompactTransportError(ctx, err) };
+      return { response: wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, handleCompactTransportError(ctx, err)) };
     }
     recordDistributedResponseFailure(ctx.state.upstream, config, route.providerName, req.signal);
     const preserveConfiguredRefusal = sendBudget.explicitSendCeiling !== undefined && sendBudget.spendEnforced === true;
@@ -288,14 +288,14 @@ async function executeNativeCompactEndpoint(args: {
       { refreshPool: refreshPoolCompactContext, refreshNativeMain: refreshNativeMainCompactContext },
       options.nativeMainRefreshDependencies,
     );
-    if (pool401Res) return { response: pool401Res };
+    if (pool401Res) return { response: wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, pool401Res) };
     const failoverRes = await maybeRetryCompactAlternate(ctx, ingress, turnAdmissionLease, preserveConfiguredRefusal, configuredSendBudgetExhausted);
-    if (failoverRes) return { response: failoverRes };
+    if (failoverRes) return { response: wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, failoverRes) };
     const finalized = await finalizeBufferedCompactResponse({
       ctx, raw, compactionRoutingOverride: options.compactionRoutingOverride, preserveConfiguredRefusal, configuredSendBudgetExhausted,
       retryHandoffCompact: (fallbackReq, budget) => handleResponsesCompact(fallbackReq, config, logCtx, turnAdmissionLease, admission, { ...options, sendBudget: budget }),
     });
-    return { ...finalized, sendBudget };
+    return { ...finalized, ...(finalized.response ? { response: wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, finalized.response) } : {}), sendBudget };
   } finally {
     if (ctx) ctx.hostCircuit.release();
     else releaseUpstreamHostAdmission(hostState.lease);

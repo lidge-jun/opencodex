@@ -1,3 +1,5 @@
+import { carryDeferredReplayRefusal } from "../../src/lib/deferred-replay-refusal";
+import { bunResetError, mockDoFetch } from "../helpers/upstream-reset-fixture";
 import { formatErrorResponse as formatReplaySafetyError } from "../../src/bridge/errors";
 import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
 import {
@@ -6,6 +8,7 @@ import {
   fetchWithTransientRetry,
   isConnectionResetError,
   isNonReplayableResponse,
+  trackDeferredReplayRefusal, markLocalRefusalNonReplayable, markAmbiguousSendNonReplayable,
   carryReplayRefusal, hasClientReplayVeto, isAutomaticReplayBlocked,
   isReplayRefusalResponse,
   replayRefusalDetail,
@@ -17,24 +20,6 @@ import {
   observedReplayRefusalCode, refetchAfterProtocolSafeReset, settleOperatorReplacement,
 } from "../../src/lib/upstream-retry";
 
-function bunResetError(): Error {
-  // Shape of Bun's fetch rejection on a stale pooled socket.
-  const err = new Error("The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()");
-  (err as Error & { code: string }).code = "ECONNRESET";
-  return err;
-}
-
-function mockDoFetch(results: Array<Response | Error>): { calls: number[]; doFetch: () => Promise<Response> } {
-  const state = { calls: [] as number[], i: 0 };
-  const doFetch = async (): Promise<Response> => {
-    state.calls.push(state.i);
-    const next = results[state.i++] ?? results[results.length - 1];
-    if (next instanceof Error) throw next;
-    return next;
-  };
-  return { calls: state.calls, doFetch };
-}
-
 const warnSpies: Array<ReturnType<typeof spyOn>> = [];
 function silenceWarn(): void {
   warnSpies.push(spyOn(console, "warn").mockImplementation(() => {}));
@@ -42,6 +27,19 @@ function silenceWarn(): void {
 
 afterEach(() => {
   for (const spy of warnSpies.splice(0)) spy.mockRestore();
+});
+
+test("a late local refusal blocks replay of an existing wrapper", () => {
+  for (const mark of [markLocalRefusalNonReplayable, markAmbiguousSendNonReplayable]) {
+    const source = trackDeferredReplayRefusal(new Response());
+    const wrapper = carryDeferredReplayRefusal(source, new Response());
+    expect(isNonReplayableResponse(wrapper)).toBe(false);
+    mark(source);
+    expect(isNonReplayableResponse(wrapper)).toBe(true);
+    const early = new Response();
+    mark(early);
+    expect(isNonReplayableResponse(carryDeferredReplayRefusal(trackDeferredReplayRefusal(early), new Response()))).toBe(true);
+  }
 });
 
 describe("isConnectionResetError", () => {

@@ -24,7 +24,7 @@ import type { RequestLogContext } from "../request-log";
 import { linkRequestSessionLane } from "../request-log-conversation";
 import { rememberCompactHandoffRoute } from "./compact-handoff-route";
 import { compactCancelledResponse } from "./compact-native-dispatch";
-import type { CompactionRoutingOverride } from "./compaction-routing";
+import { wrapAutoCompactionGpt6LunaErrorResponse, type CompactionRoutingOverride } from "./compaction-routing";
 import { upstreamErrorCode } from "./context-overflow";
 import { handleResponses } from "./core";
 import { disabledProviderPreflightResponse, localAcpPreflightResponse } from "./vibe-acp-preflight";
@@ -180,16 +180,16 @@ export async function executeRoutedCompactionTurn(args: {
       return nativeNotFound;
     }
     void nativeNotFound?.body?.cancel().catch(() => undefined);
-    if (!response.ok) return response;
+    if (!response.ok) return wrapAutoCompactionGpt6LunaErrorResponse(args.compactionRoutingOverride, response);
     const decoded = await decodeCompactTurnJson(response, req.signal);
-    if (decoded.errorResponse) return decoded.errorResponse;
+    if (decoded.errorResponse) return wrapAutoCompactionGpt6LunaErrorResponse(args.compactionRoutingOverride, decoded.errorResponse);
     if (req.signal.aborted) return compactCancelledResponse();
     const built = buildRoutedCompactionOutput(decoded.json!, inputItems, retention);
     if (built.ok) {
       if (!args.compactionRoutingOverride) rememberCompactHandoffRoute(req, args.admission, raw.model);
       keepArchive = true;
     }
-    return built.response;
+    return built.ok ? built.response : wrapAutoCompactionGpt6LunaErrorResponse(args.compactionRoutingOverride, built.response);
   } finally {
     if (!keepArchive && retention.archived) rmSync(retention.archived.path, { force: true });
   }

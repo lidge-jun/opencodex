@@ -1,6 +1,8 @@
 import { resolveComboId } from "../../combos/identifiers";
 import { comboDependsOnProvider } from "../../combos/types";
 import { previewRouteModel } from "../../router";
+import { resolveComboTargetProvider } from "../../combos/target-provider";
+import { selectorCandidateProviders } from "../../config/schema/agy-acp-references";
 import type { OcxComboConfig, OcxConfig, OcxProviderConfig } from "../../types";
 import { parseSyntheticRowId } from "../fast-row";
 
@@ -59,6 +61,18 @@ export function decisionModelRouteError(config: OcxConfig, comboId: string | und
     if (route.provider.adapter === "jev-decision") {
       return `${subject} must not route to a jev-decision provider`;
     }
+    const effectiveAdapter = route.provider.modelAdapters?.[route.modelId] ?? route.staticPolicy.model.adapter;
+    if (effectiveAdapter === "agy-acp" || effectiveAdapter === "vibe-acp") {
+      return `${subject} must not route to an ${effectiveAdapter} provider`;
+    }
+    if (route.routeKind !== "explicit-account") {
+      for (const providerName of selectorCandidateProviders(config, selector)) {
+        const adapter = resolveComboTargetProvider(config, { provider: providerName }).provider?.adapter;
+        if (adapter === "agy-acp" || adapter === "vibe-acp") {
+          return `${subject} must not route to an ${adapter} provider`;
+        }
+      }
+    }
     if (route.combo && (route.combo.comboId === comboId || config.combos?.[route.combo.comboId]?.strategy === "jev")) {
       return `${subject} must not route to JEV combo "${route.combo.comboId}"`;
     }
@@ -70,7 +84,6 @@ export function decisionModelRouteError(config: OcxConfig, comboId: string | und
 
 /** Adapter edits cannot turn a referenced inference row into a decision-only service. */
 export function decisionModelProviderPatchError(config: OcxConfig, name: string, candidate: OcxProviderConfig): string | null {
-  if (candidate.adapter !== "jev-decision") return null;
   const prospective = { ...config, providers: { ...config.providers, [name]: candidate } };
   for (const [id, combo] of Object.entries(config.combos ?? {})) {
     if (typeof combo.decisionModel !== "string") continue;
@@ -78,12 +91,34 @@ export function decisionModelProviderPatchError(config: OcxConfig, name: string,
     const slash = selector.indexOf("/");
     const prefix = slash > 0 ? selector.slice(0, slash).toLowerCase() : "";
     const explicit = !!prefix && (prefix === name.toLowerCase() || prefix === config.providers[name]?.alias?.toLowerCase());
+    const exactPrefix = slash > 0 ? selector.slice(0, slash) : "";
+    if (exactPrefix !== name && Object.hasOwn(config.providers, exactPrefix)) {
+      try {
+        if (previewRouteModel(config, selector).providerName !== name
+          && previewRouteModel(prospective, selector).providerName !== name) continue;
+      } catch { /* Preserve dependency checks when routing is unavailable. */ }
+    }
+    try {
+      const route = previewRouteModel(config, selector);
+      if (route.routeKind === "explicit-account" && route.providerName !== name) continue;
+    } catch { /* Keep qualified dependencies that cannot currently be routed. */ }
     // Unrelated unusable routes remain runtime fail-open cases. A qualified dependency
     // still counts when the old row is disabled and preview cannot resolve it.
     if (!explicit) {
-      try { if (previewRouteModel(config, selector).providerName !== name) continue; }
-      catch { continue; }
+      const possible = [...selectorCandidateProviders(prospective, selector)].some(provider =>
+        resolveComboTargetProvider(prospective, { provider }).providerName === name);
+      try {
+        const route = previewRouteModel(config, selector);
+        if (route.providerName !== name && (route.routeKind === "explicit-account" || !possible)) continue;
+      } catch {
+        if (!possible) continue;
+      }
     }
+    if (candidate.adapter === "jev-decision") return `combo "${id}" decisionModel must not route to a jev-decision provider`;
+    if (candidate.adapter === "agy-acp" || candidate.adapter === "vibe-acp") {
+      return `combo "${id}" decisionModel must not route to an ${candidate.adapter} provider`;
+    }
+    if (candidate.disabled) continue;
     const error = decisionModelRouteError(prospective, id, combo.decisionModel);
     if (error) return error;
   }

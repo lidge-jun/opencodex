@@ -1,81 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { EventEmitter } from "node:events";
+import { attachScriptedAcp, DEFAULT_CONFIG_OPTIONS, FakeAgyChild } from "../helpers/agy-runner-child";
 import { execFileSync } from "node:child_process";
 import { chmodSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
 import { AgyAcpCleanupError, AgyAcpTreeCleanupError, type AgyAcpChild, type AgyAcpSpawn, type TurnWorkspace } from "../../src/adapters/agy-acp/process";
 import { captureGitWorkspaceSnapshot, diffGitWorkspaceSnapshots } from "../../src/agy-delegation/git-evidence";
 import { clearUnconfirmedDelegationLocks, createAgyDelegationLimiter, runAgyDelegatedTask, type AgyDelegationDeps, type CrossProcessLockStatus } from "../../src/agy-delegation/runner";
 import { resolveAgyDelegationConfig } from "../../src/agy-delegation/config";
 import { isPathWithinRoot, validateAuthorizedWorkspace } from "../../src/agy-delegation/workspace";
-
-class FakeAgyChild extends EventEmitter {
-  stdin = new PassThrough();
-  stdout = new PassThrough();
-  stderr = new PassThrough();
-  pid = 4242;
-  exitCode: number | null = null;
-  signalCode: NodeJS.Signals | null = null;
-  killedSignals: Array<NodeJS.Signals | number | undefined> = [];
-
-  kill(signal?: NodeJS.Signals | number): boolean {
-    this.killedSignals.push(signal);
-    return true;
-  }
-
-  emitFrame(frame: Record<string, unknown>): void {
-    this.stdout.write(`${JSON.stringify(frame)}\n`);
-  }
-
-  finishExit(code = 0): void {
-    this.exitCode = code;
-    this.stdout.end();
-    this.emit("exit", code, null);
-    this.emit("close", code, null);
-  }
-}
-
-const DEFAULT_CONFIG_OPTIONS = [
-  {
-    id: "model",
-    name: "Model",
-    category: "model",
-    type: "select",
-    currentValue: "gemini-4-neon",
-    options: [
-      { value: "gemini-4-neon", name: "Gemini 4 Neon" },
-      { value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
-    ],
-  },
-  {
-    id: "thought_level",
-    name: "Thinking",
-    category: "thought_level",
-    type: "select",
-    currentValue: "medium",
-    options: [
-      { value: "low", name: "Low" },
-      { value: "medium", name: "Medium" },
-      { value: "high", name: "High" },
-    ],
-  },
-  {
-    id: "mode",
-    name: "Mode",
-    category: "mode",
-    type: "select",
-    currentValue: "default",
-    options: [
-      { value: "default", name: "Default" },
-      { value: "plan", name: "Plan" },
-      { value: "accept-edits", name: "Accept edits" },
-      { value: "auto", name: "Auto" },
-    ],
-  },
-];
 
 const tempRoots: string[] = [];
 
@@ -129,60 +63,6 @@ function createFakeTempWorkspace(root: string): { workspace: TurnWorkspace; isRe
   };
 }
 
-function attachScriptedAcp(
-  child: FakeAgyChild,
-  onPrompt: (params: { sessionId: string; promptText: string; frameId: unknown }) => void,
-): { sawMethods: string[]; receivedInit: Record<string, unknown>[]; receivedNew: Record<string, unknown>[] } {
-  const sawMethods: string[] = [];
-  const receivedInit: Record<string, unknown>[] = [];
-  const receivedNew: Record<string, unknown>[] = [];
-  let buf = "";
-  let currentOptions = structuredClone(DEFAULT_CONFIG_OPTIONS);
-
-  child.stdin.setEncoding("utf8");
-  child.stdin.on("data", (chunk: string) => {
-    buf += chunk;
-    let idx: number;
-    while ((idx = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, idx).trim();
-      buf = buf.slice(idx + 1);
-      if (!line) continue;
-      const msg = JSON.parse(line) as { id?: unknown; method?: string; params?: Record<string, unknown> };
-      if (!msg.method) continue;
-      sawMethods.push(msg.method);
-      if (msg.method === "initialize") {
-        receivedInit.push(msg.params ?? {});
-        child.emitFrame({
-          jsonrpc: "2.0",
-          id: msg.id,
-          result: { protocolVersion: 1, agentCapabilities: {} },
-        });
-      } else if (msg.method === "session/new") {
-        receivedNew.push(msg.params ?? {});
-        child.emitFrame({
-          jsonrpc: "2.0",
-          id: msg.id,
-          result: { sessionId: "sess-1", configOptions: currentOptions },
-        });
-      } else if (msg.method === "session/set_config_option") {
-        const configId = msg.params?.configId;
-        const value = msg.params?.value;
-        currentOptions = currentOptions.map(opt => (opt.id === configId ? { ...opt, currentValue: value } : opt));
-        child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { configOptions: currentOptions } });
-      } else if (msg.method === "session/prompt") {
-        const promptBlocks = Array.isArray(msg.params?.prompt) ? msg.params.prompt as Array<{ text?: string }> : [];
-        const promptText = promptBlocks.map(b => b.text ?? "").join("\n");
-        onPrompt({
-          sessionId: String(msg.params?.sessionId ?? ""),
-          promptText,
-          frameId: msg.id,
-        });
-      }
-    }
-  });
-  return { sawMethods, receivedInit, receivedNew };
-}
-
 function createRunnerDeps(root: string, child: FakeAgyChild, extra: Partial<AgyDelegationDeps> = {}): AgyDelegationDeps {
   return {
     resolveBinary: () => process.execPath,
@@ -193,6 +73,57 @@ function createRunnerDeps(root: string, child: FakeAgyChild, extra: Partial<AgyD
     runGit: async () => null,
     ...extra,
   };
+}
+
+async function assertCancellationPermissionReply() {
+  const root = makeTempDir("ocx-agy-cancel-permission-");
+  const ws = join(root, "ws");
+  mkdirSync(ws);
+  const child = new FakeAgyChild();
+  const controller = new AbortController();
+  const replies: unknown[] = [];
+  child.stdin.on("data", (chunk: string | Buffer) => {
+    for (const line of String(chunk).trim().split("\n")) {
+      const frame = JSON.parse(line);
+      if (frame.method === "session/cancel") {
+        setTimeout(() => child.emitFrame({ jsonrpc: "2.0", id: 77, method: "session/request_permission", params: { sessionId: "sess-1" } }), 0);
+      } else if (frame.id === 77 && frame.result) {
+        replies.push(frame.result);
+        child.finishExit(0);
+      }
+    }
+  });
+  attachScriptedAcp(child, () => setTimeout(() => controller.abort(), 0));
+  const result = await runAgyDelegatedTask(
+    { task: "Cancel", workspace: ws },
+    { config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [ws] }), configDir: join(root, "home"), signal: controller.signal },
+    createRunnerDeps(root, child),
+  );
+  expect(result.status).toBe("cancelled");
+  expect(replies).toEqual([{ outcome: { outcome: "cancelled" } }]);
+}
+
+async function assertCleanupPartialExecution() {
+  const root = makeTempDir("ocx-agy-cleanup-permission-");
+  const ws = join(root, "ws");
+  mkdirSync(ws);
+  execFileSync("git", ["init"], { cwd: ws, stdio: "ignore" });
+  const child = new FakeAgyChild();
+  attachScriptedAcp(child, ({ sessionId, frameId }) => {
+    writeFileSync(join(ws, "changed.txt"), "partial work");
+    child.emitFrame({ jsonrpc: "2.0", id: 77, method: "session/request_permission", params: { sessionId } });
+    setTimeout(() => child.emitFrame({ jsonrpc: "2.0", id: frameId, result: { stopReason: "end_turn" } }), 0);
+  });
+  const result = await runAgyDelegatedTask(
+    { task: "Edit", workspace: ws },
+    { config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [ws] }), configDir: join(root, "home") },
+    createRunnerDeps(root, child, { runGit: undefined, reap: async () => { throw new AgyAcpCleanupError("cleanup failed"); } }),
+  );
+  expect(result.changedFiles).toContain("changed.txt");
+  expect(result.agentReported.summary).toBe("");
+  expect(result.summary).toContain("cleanup failed");
+  expect(result.completion).toMatchObject({ protocolCompleted: true, permissionRefused: true, partialExecution: true });
+  expect(result.diagnostics).toMatchObject({ code: "agy_cleanup_unconfirmed", retryable: false, doNotRetry: true });
 }
 
 describe("agy-delegation runner and workspace security", () => {
@@ -386,6 +317,8 @@ describe("agy-delegation runner and workspace security", () => {
   });
 
   test("refuses session/request_permission and reports permission_refused instead of completed", async () => {
+    await assertCancellationPermissionReply();
+    await assertCleanupPartialExecution();
     const root = makeTempDir("ocx-agy-perm-");
     const ws = join(root, "ws");
     mkdirSync(ws, { recursive: true });

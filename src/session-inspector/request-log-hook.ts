@@ -4,6 +4,7 @@
  * correlating outbound/inbound prompts and streaming/JSON model responses via `logCtx`.
  */
 import { randomUUID } from "node:crypto";
+import { carryReplayRefusal } from "../lib/upstream-retry";
 import type { AdapterRequest } from "../adapters/base";
 import type { OcxParsedRequest } from "../types";
 import { isBodyNonPersistable } from "../responses/state/body-policy";
@@ -218,9 +219,9 @@ export function wrapSessionInspectorResponse(
     },
   });
 
-  return new Response(tapped, {
+  return carryReplayRefusal(response, new Response(tapped, {
     status: response.status,
     statusText: response.statusText,
     headers: response.headers,
-  });
+  }));
 }

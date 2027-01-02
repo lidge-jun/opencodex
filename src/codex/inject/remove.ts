@@ -1,5 +1,6 @@
 import { beginCodexWriteSection, publishCodexConfigIfUnchanged, removeCodexProfileEntry } from "./config-write-section";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { transformManagedAgyTaskMcpServer } from "../../agy-delegation/subagent-bridge";
 import { normalizeStructuralWhitespace, rootAssignmentKey, rootSourceLines, sourceAssignment, sourceText } from "../toml-source-lines";
 import { ConfigWriteLockRefusal, configWriteLockFailureMessage, withConfigWriteLockHeld, withConfigWriteRecovery } from "../config-write-lock";
 import type { LockHandle } from "../config-write-lock";
@@ -12,6 +13,7 @@ import {
 } from "../injected-marker";
 import { HISTORY_RELABEL_STANDS_DOWN, preflightCodexHistoryInjection } from "../history-provider";
 import {
+  journaledAgyTaskMcp,
   journaledInjectedRootValues,
   journaledInjectedRootWebSearch,
   journaledInjectedSubagentDefaults,
@@ -36,9 +38,11 @@ import {
 import { appendOcxProviderTableBlock, extractOcxProviderTableBlock, hasOcxProviderTable, removeOcxSection } from "./provider-table";
 export { appendOcxProviderTableBlock, extractOcxProviderTableBlock, hasOcxProviderTable, removeOcxSection } from "./provider-table";
 
+/** The adjacent MCP marker must not be retained as a trailing provider comment. */
 export function readOcxProviderTableBlock(): string | null {
   if (!existsSync(CODEX_CONFIG_PATH)) return null;
-  return extractOcxProviderTableBlock(applyEol(readFileSync(CODEX_CONFIG_PATH, "utf-8"), "\n"));
+  const content = applyEol(readFileSync(CODEX_CONFIG_PATH, "utf-8"), "\n");
+  return extractOcxProviderTableBlock(transformManagedAgyTaskMcpServer(content, false));
 }
 
 /** Re-attach a captured provider table after an exact journal restore. */
@@ -133,9 +137,9 @@ function stripOpencodexConfigResult(
   };
 }
 
-/** Pure transform: strip the opencodex provider block + `model_provider = "opencodex"` lines. */
+/** Strip managed MCP before the preceding provider or profile can consume its marker. */
 export function stripOpencodexConfig(content: string): string {
-  return stripOpencodexConfigResult(content).content;
+  return stripOpencodexConfigResult(transformManagedAgyTaskMcpServer(content, false)).content;
 }
 
 function hasOpencodexRouting(content: string): boolean {
@@ -275,11 +279,13 @@ function planCodexConfigRemoval(
     const value = rootTomlString(content, key);
     return value !== null && owned.includes(value);
   };
-  const had = hasOpencodexRouting(content)
+  // Both removal and retention need the provider span without the next table's marker.
+  const withoutAgy = transformManagedAgyTaskMcpServer(content, false, journaledAgyTaskMcp(true));
+  const had = withoutAgy !== content || hasOpencodexRouting(content)
     || ownedRoot("openai_base_url", journaledBaseUrls)
     || ownedRoot(REALTIME_WS_BASE_URL_KEY, journaledRealtimeWsBaseUrls);
   const stripped = stripOpencodexConfigResult(
-    content,
+    withoutAgy,
     journaledBaseUrls,
     journaledRealtimeWsBaseUrls,
     journaledRootWebSearch,
@@ -290,7 +296,7 @@ function planCodexConfigRemoval(
   // Captured from the pre-strip bytes: the strip is what removes the table, so reading it
   // afterwards would find nothing.
   const retainedBlock = historyDisposition === "stand-down-retain"
-    ? extractOcxProviderTableBlock(content)
+    ? extractOcxProviderTableBlock(withoutAgy)
     : null;
   const finalContent = retainedBlock === null
     ? stripped.content

@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { transformManagedAgyTaskMcpServer } from "../../src/agy-delegation/subagent-bridge";
+import { previewRemovedCodexConfig, stripOpencodexConfig } from "../../src/codex/inject/remove";
 import { captureJournalConfigFields, restoreJournalConfigFields } from "../../src/codex/journal-config-restore";
 import { MANAGED_AGENTS_TABLE_MARKER, MANAGED_SUBAGENT_DEFAULT_MARKER } from "../../src/codex/subagent-defaults";
 
@@ -17,6 +19,32 @@ test("recorded blocks restore independently of edited preferences and opaque mul
   expect(result).not.toContain('name = "OpenCodex"');
   expect(result).not.toContain(url);
 });
+
+test("disconnect restores managed AGY settings while preserving user changes", () => {
+    {
+  const base = 'model = "before"\r\n';
+  const provider = '[model_providers.opencodex]\r\nname = "OpenCodex"\r\n';
+  const managed = transformManagedAgyTaskMcpServer(base + provider, true);
+  const record = { injectedConfigFields: captureJournalConfigFields(managed, {}) };
+  const suffix = '[hooks]\r\nnotify = """\r\n' + transformManagedAgyTaskMcpServer("", true).replaceAll("\n", "\r\n") + '"""\r\n';
+  const current = managed.replace("before", "edited") + suffix;
+  const expected = 'model = "edited"\r\n' + suffix;
+  expect(stripOpencodexConfig(current)).toBe(expected);
+  expect(stripOpencodexConfig(expected)).toBe(expected);
+  expect(previewRemovedCodexConfig(current, "stand-down-retain").content).toBe(expected + "\r\n" + provider);
+  for (const recover of [false, true]) {
+    expect(restoreJournalConfigFields(current, base, record, recover)).toBe(expected);
+    expect(restoreJournalConfigFields(expected, base, record, recover)).toBe(expected);
+  }
+}
+    {
+  const managed = transformManagedAgyTaskMcpServer("", true);
+  for (const custom of [managed.slice(managed.indexOf("\n") + 1), managed.replace('"ocx"', '"mine"'), managed + "enabled = false\n"]) {
+    expect(stripOpencodexConfig(custom)).toBe(custom);
+    expect(restoreJournalConfigFields(custom, "", {})).toBe(custom);
+  }
+}
+  });
 
 test("a modified owned block refuses all writes", () => {
   expect(restoreJournalConfigFields(injected.replace('name = "OpenCodex"', 'name = "Edited"'), original, journal)).toBeNull();

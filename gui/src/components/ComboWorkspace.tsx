@@ -24,6 +24,7 @@ export default function ComboWorkspace({
   combos,
   providerQuotaStates,
   providers,
+  accountNamespaces,
   models,
   capabilityModels = models,
   cataloguedComboIds,
@@ -43,6 +44,7 @@ export default function ComboWorkspace({
   outcomeUnknown = false,
 }: ComboWorkspaceProps) {
   const t = useT();
+  const targetOptions = { providers, accountNamespaces, models, capabilityModels };
   const providerMap = useMemo(
     () => Object.fromEntries(providers.map((provider) => [provider.name, {
       disabled: provider.disabled,
@@ -268,9 +270,7 @@ export default function ComboWorkspace({
             otherAliases={otherComboAliases}
             providerMap={providerMap}
             providerQuotaStates={providerQuotaStates}
-            providers={providers}
-            models={models}
-            capabilityModels={capabilityModels}
+            {...targetOptions}
             visionEnabled={visionEnabled}
             onBack={() => trySelect(null)}
             onSaved={(item) => {
@@ -304,9 +304,7 @@ export default function ComboWorkspace({
             otherAliases={[]}
             providerMap={providerMap}
             providerQuotaStates={providerQuotaStates}
-            providers={providers}
-            models={models}
-            capabilityModels={capabilityModels}
+            {...targetOptions}
             visionEnabled={visionEnabled}
             onSaved={(item) => {
               setDetailDirty(false);
@@ -342,9 +340,7 @@ export default function ComboWorkspace({
           existingAliases={existingComboAliases}
           providerMap={providerMap}
           providerQuotaStates={providerQuotaStates}
-          providers={providers}
-          models={models}
-          capabilityModels={capabilityModels}
+          {...targetOptions}
           initialDraft={addDraft}
           onClose={onCloseAdd}
           mutationBlocked={mutationBlocked}

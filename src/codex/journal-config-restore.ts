@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { chmodSync, closeSync, fsyncSync, mkdtempSync, openSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { transformManagedAgyTaskMcpServer } from "../agy-delegation/subagent-bridge";
 import { hardenSecretDir, hardenSecretPath } from "../lib/windows-secret-acl";
 import { isOcxRoutingMarkerLine } from "./injected-marker";
 import { ocxProviderTableIdentity } from "./inject/provider-table";
@@ -128,6 +129,7 @@ export function appendInjectedRootHistory(
 }
 
 interface Ownership {
+  injectedAgyTaskMcp?: boolean;
   injectedConfigFields?: JournalConfigFields;
   injectedOpenaiBaseUrl?: string | null;
   injectedRealtimeWsBaseUrl?: string | null;
@@ -184,9 +186,25 @@ function capturedOcxProvider(value: unknown): Record<string, unknown> | null {
   return object(providers.opencodex);
 }
 
+function recoverMarkedJournalFields(
+  recoverOwnedEdits: boolean, now: Map<string, Field>, expected: Map<string, unknown>,
+  lines: ReturnType<typeof rootSourceLines>["lines"],
+): void {
+  if (recoverOwnedEdits) {
+    // Legacy journals lack field snapshots. An exact structural marker is evidence
+    // only for its adjacent owned span; loopback-looking values alone prove nothing.
+    for (const [key, span] of now) {
+      const marker = lines[span.start - 1];
+      if (key !== "web_search" && !expected.has(key) && marker?.structural && isOcxRoutingMarkerLine(marker.text)) expected.set(key, span.value);
+    }
+  }
+}
+
 /** Three-way restore: an edited preference stays; an edited routing field blocks hand-back. */
 export function restoreJournalConfigFields(current: string, original: string, journal: Ownership, recoverOwnedEdits = false): string | null {
   try {
+    // Consume the MCP marker before computing any neighboring table's source span.
+    current = transformManagedAgyTaskMcpServer(current, false, journal.injectedAgyTaskMcp === true);
     const defaults = transformManagedSubagentDefaults(current, null, journal.injectedSubagentDefaults);
     if (!defaults.ok) return null;
     current = defaults.content;
@@ -225,14 +243,7 @@ export function restoreJournalConfigFields(current: string, original: string, jo
       if (typeof present === "string" && history[key]?.includes(present)) expected.set(key, present);
     }
     const { bom, lines } = rootSourceLines(current);
-    if (recoverOwnedEdits) {
-      // Legacy journals lack field snapshots. An exact structural marker is evidence
-      // only for its adjacent owned span; loopback-looking values alone prove nothing.
-      for (const [key, span] of now) {
-        const marker = lines[span.start - 1];
-        if (key !== "web_search" && !expected.has(key) && marker?.structural && isOcxRoutingMarkerLine(marker.text)) expected.set(key, span.value);
-      }
-    }
+    recoverMarkedJournalFields(recoverOwnedEdits, now, expected, lines);
     const replacements = new Map<number, { end: number; text: string }>();
     const prepend: string[] = [];
     const append: string[] = [];

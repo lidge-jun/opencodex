@@ -135,6 +135,18 @@ describe("loaded quota evidence", () => {
     expect(jevQuotaSignalForTarget(config, "openai", "gpt-6-astra", now + 1).tier).toBe("nearly_exhausted");
     expect(jevQuotaSignalForTarget(config, "openai", "gpt-6-astra", now + JEV_QUOTA_SIGNAL_MAX_AGE_MS + 1).tier).toBe("unknown");
   });
+  test("AGY Orchestrator has no JEV effort even when its provider offers a shared ladder", () => {
+    const target = { provider: "local-agy", model: "gemini-pro-orchestrator-neon" };
+    config.providers[target.provider] = {
+      adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp",
+      models: [target.model, "gemini-3.8-flash"], reasoningEfforts: ["low", "high"],
+    };
+    expect(jevChoiceEfforts(config, target, true)).toEqual({ reasoningEfforts: [], quotaIdentity: target });
+    expect(jevChoiceEfforts(config, { ...target, reasoningEfforts: ["high"] }, false)).toBeUndefined();
+    expect(jevChoiceEfforts(config, { ...target, model: "gemini-3.8-flash" }, false)?.reasoningEfforts).toEqual(["low", "high"]);
+    config.providers.p!.reasoningEfforts = ["high"];
+    expect(jevChoiceEfforts(config, { ...target, provider: "p" }, false)?.reasoningEfforts).toEqual(["high"]);
+  });
   test("bound Codex namespace targets read only their own account quota", () => {
     const model = "gpt-5.6-sol";
     config.providers.openai = {

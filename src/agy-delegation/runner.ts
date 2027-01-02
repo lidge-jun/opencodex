@@ -6,6 +6,8 @@ import {
   type AgyVersionProbe,
 } from "../adapters/agy-acp/binary";
 import { getConfigDir } from "../config/paths";
+import { isRecursiveAgyDelegation } from "../task-delegation-combo/agy-guards";
+import type { AgyAcpSpawn, AgyAcpChild, TurnWorkspace } from "../adapters/agy-acp/process";
 import { createChildLifecycle } from "./child-lifecycle";
 import {
   DEFAULT_DELEGATION_TIMEOUT_MS,
@@ -97,6 +99,31 @@ export interface AgyDelegationDeps extends LaunchDependencies {
   which?: (name: string) => string | null;
 }
 
+export async function probeDelegationVersion(
+  target: string,
+  signal: AbortSignal | undefined,
+  budgetMs: number,
+  probe: AgyDelegationDeps["probeVersion"],
+  makeTempWorkspace: () => Promise<TurnWorkspace>,
+  spawnChild: AgyAcpSpawn,
+  reapChild: (child: AgyAcpChild, immediate: boolean) => Promise<void>,
+  platform: NodeJS.Platform,
+): Promise<AgyVersionProbe> {
+  const controller = new AbortController();
+  const abort = (): void => controller.abort();
+  signal?.addEventListener("abort", abort, { once: true });
+  const timer = setTimeout(abort, Math.max(0, budgetMs));
+  if (signal?.aborted || budgetMs <= 0) abort();
+  try {
+    if (probe) return await probe(target, controller.signal);
+    return await probeAgyVersion(target, bin =>
+      runDelegationVersionProbe(bin, { makeTempWorkspace, spawnChild, reapChild, platform }, controller.signal));
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
+  }
+}
+
 export async function runAgyDelegatedTask(
   rawRequest: AgyDelegationTaskRequest,
   options: AgyDelegationRunOptions,
@@ -113,6 +140,9 @@ export async function runAgyDelegatedTask(
       "delegation_disabled",
       "Antigravity task delegation is disabled. Enable it explicitly with `ocx agy-task enable --workspace <path>`.",
     );
+  }
+  if (isRecursiveAgyDelegation(deps.env)) {
+    return makeFailureResult(startedAt, "invalid_request", "agy_recursive_delegation_blocked", "Recursive Antigravity task delegation is blocked.");
   }
   if (options.config.invalidBinaryPath && !deps.resolveBinary && options.hostBinaryPath === undefined) {
     return makeFailureResult(
@@ -197,21 +227,10 @@ export async function runAgyDelegatedTask(
     const deadlineMs = startedAt + timeoutMs;
     const remainingMs = (): number => Math.max(0, deadlineMs - Date.now());
 
-    const probeController = new AbortController();
-    const onParentAbortForProbe = (): void => probeController.abort();
-    options.signal?.addEventListener("abort", onParentAbortForProbe, { once: true });
-    const probeBudgetMs = remainingMs();
-    const probeTimer = setTimeout(() => probeController.abort(), probeBudgetMs);
-    if (options.signal?.aborted || probeBudgetMs <= 0) probeController.abort();
-    const probeVersion = deps.probeVersion ?? ((target, signal) =>
-      probeAgyVersion(target, bin => runDelegationVersionProbe(bin, lifecycle, signal)));
-    let version: AgyVersionProbe;
-    try {
-      version = await probeVersion(initialExec.path, probeController.signal);
-    } finally {
-      clearTimeout(probeTimer);
-      options.signal?.removeEventListener("abort", onParentAbortForProbe);
-    }
+    const version = await probeDelegationVersion(
+      initialExec.path, options.signal, remainingMs(), deps.probeVersion,
+      lifecycle.makeTempWorkspace, lifecycle.spawnChild, lifecycle.reapChild, platform,
+    );
     if (options.signal?.aborted) {
       return fail("cancelled", "agy_delegation_cancelled", "The delegated task was cancelled during CLI verification.");
     }
@@ -245,12 +264,12 @@ export async function runAgyDelegatedTask(
   };
 
   let result: AgyDelegationTaskResult;
+  let released = false;
   try {
     result = await executeWithSlot();
   } finally {
-    slot.release();
+    released = slot.release();
   }
-  const released = slot.release();
   if (!released && !result.diagnostics.cleanupUnconfirmed) {
     return {
       ...result,

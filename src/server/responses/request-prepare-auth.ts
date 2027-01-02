@@ -19,6 +19,7 @@ import type { RouteResult } from "../../router";
 import type { OcxConfig, OcxParsedRequest } from "../../types";
 import { AdmissionModelDeniedError, admissionMayUseMeteredComboTargets, admissionModelDeniedResponse, intersectAdmissionModelScopes, projectAdmissionModelDeniedLog, resolveAdmissionModelScope, routeAllowedByScope, type AdmissionModelScope } from "../admission-model-scope";
 import { resolveContextPrincipal } from "../auth-cors";
+import { isThreadSpawnRequest } from "../effort-policy";
 import { completeClaudeBridgePoolIdentity } from "../claude-bridge-pool-session";
 import { admitsHostedAdvisor, scopedAnthropicServerTools } from "../messages-native-scope";
 import { logAccountNamespaceRoute, readConfiguredCodexServiceTier, requestLogSpeedLabel, type RequestLogContext } from "../request-log";
@@ -233,7 +234,7 @@ async function finalizeCodexAuthAndSendAdmission(args: PreparedAuthCommon & {
   const collapsedCombo = route.combo && config.combos?.[route.combo.comboId];
   const admittedPick = comboRouteAdmissions.get(route);
   const admittedQuotaOnly = admittedPick?.quotaOnly ?? collapsedCombo?.quotaOnlyFallback === true;
-  if (options.comboAttempt || route.combo || daybreakDestination) {
+  if (options.comboAttempt || route.combo || daybreakDestination || (isThreadSpawnRequest(req.headers) && route.provider.adapter === "agy-acp")) {
     const sendRefusal = buildLiveComboSendAdmissionGuard({
       config, route, logCtx, options, inboundSelector, admissionScope, scopedDestination, daybreakDestination,
       keyListedAtAdmission, admittedKeyListed, admittedPick, admittedQuotaOnly, toolLoopPinnedRoutes,

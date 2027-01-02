@@ -128,10 +128,11 @@ export { shouldAttemptOpaqueBlobRecovery } from "./core-opaque-recovery";
 export { readDisplaySafeErrorText, decodeRequestErrorResponse, comboUnavailableResponse, clientCancelledResponse } from "./core-errors";
 export type { ConsumedComboFailure, HandleResponsesOptions } from "./core-options";
 export {
-  sanitizedRetryAfter, consumeComboFailure, usageFromComboFailureText, createChildPassthroughCallbackGate,
-  buildComboChildHeaders,
+  sanitizedRetryAfter, consumeComboFailure, usageFromComboFailureText,
 } from "./core-combo-failure";
 export { UPSTREAM_JSON_BODY_READ_OPTIONS, linkAbortSignal } from "./core-lifetime";
 export { poolCredentialRefreshIncompleteResponse } from "./core-auth";
 export { applyServiceTierGate } from "./core-normalize";
 export { DEFAULT_SHADOW_SOURCE_MODELS, isShadowSourceModel, shadowSourceModels } from "../../lib/shadow-call";
+
+export { createChildPassthroughCallbackGate, buildComboChildHeaders } from "./combo-child-callbacks";

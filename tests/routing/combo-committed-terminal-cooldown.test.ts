@@ -23,6 +23,7 @@ import {
 } from "../../src/server/request-log";
 import { rememberPausedTurn } from "../../src/lib/client-error-body";
 import { executeComboResponses } from "../../src/server/responses/core-combo";
+import { publishComboChildTerminalLog } from "../../src/server/responses/combo-failure-log";
 import type { ResponsesTerminalStatus } from "../../src/server/responses/core-options";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import type { OcxConfig } from "../../src/types";
@@ -66,6 +67,29 @@ describe("committed-terminal combo cooldown", () => {
   afterEach(() => {
     clearComboTargetCooldowns();
     clearComboSelectionState();
+  });
+
+  test("late child terminal metadata preserves values already observed on the parent", () => {
+    const parent: RequestLogContext = {
+      model: "m1", provider: "combo", terminalHttpStatus: 502,
+      observedTerminalStatus: "failed", terminalErrorCode: "parent_failure",
+      terminalIncompleteReason: "parent_reason", committedIncompleteReason: "parent_committed_reason",
+      upstreamError: "parent error", usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 }, usageWireParsed: true,
+    };
+    const child: RequestLogContext = {
+      model: "m1", provider: "a", terminalHttpStatus: 200,
+      observedTerminalStatus: "completed", terminalErrorCode: "child_code",
+      terminalIncompleteReason: "child_reason", committedIncompleteReason: "child_committed_reason",
+      upstreamError: "child error", usage: { inputTokens: 9, outputTokens: 8, totalTokens: 17 }, usageWireParsed: false,
+    };
+
+    publishComboChildTerminalLog(parent, child);
+
+    expect(parent).toMatchObject({
+      terminalHttpStatus: 502, observedTerminalStatus: "failed", terminalErrorCode: "parent_failure",
+      terminalIncompleteReason: "parent_reason", committedIncompleteReason: "parent_committed_reason",
+      upstreamError: "parent error", usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 }, usageWireParsed: true,
+    });
   });
 
   test("output_limit on a committed incomplete cools the serving target when output reaches the ceiling", () => {

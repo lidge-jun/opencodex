@@ -1,13 +1,16 @@
 import type { ResponsesTerminalStatus } from "../../bridge";
 import type { CodexAuthContext } from "../../codex/auth-context";
-import type { JevDecision } from "../../combos";
+import { targetKey, type JevDecision } from "../../combos";
+import { executeComboAgyDelegation } from "../../task-delegation-combo/combo-agy-delegation";
+import { rememberComboForLane } from "./combo-session-recall";
+import { comboToolLoopRouteIdentity } from "./combo-tool-loop-pin";
 import { isPlainObject } from "../../lib/plain-data";
 import type { TranslatorBudget } from "../../lib/translator-budget";
 import { isDeclaredReasoningEffort } from "../../reasoning-effort";
 import { comboRouteDecisionTrace } from "../../router";
 import type { OcxConfig } from "../../types";
 import type { AdmissionModelDeniedError } from "../admission-model-scope";
-import { finishRequestAttempt, recordAttemptRequestedEffort, type RequestLogContext } from "../request-log";
+import { finishRequestAttempt, noteAttemptSend, recordAttemptRequestedEffort, type RequestLogContext } from "../request-log";
 import { carryLocalFailureState } from "../request-log-failure-detail";
 import { prepareComboIngressAndAdmission } from "./combo-admission";
 import { admitComboTargetHop, createComboExhaustionState, prepareComboChildAttempt } from "./combo-child-attempt";
@@ -89,6 +92,17 @@ async function dispatchComboChildTarget(args: {
   return { response: result.response, sendRefused: result.refused, resolvedAuth, terminalRecorder, consumedChildFailure };
 }
 
+function requestedComboEffort(body: unknown): string | undefined {
+  const reasoning = isPlainObject(body) ? body.reasoning : undefined;
+  const effort = isPlainObject(reasoning) ? reasoning.effort : undefined;
+  return typeof effort === "string" && isDeclaredReasoningEffort(effort) ? effort : undefined;
+}
+
+function comboOutputCeiling(logCtx: RequestLogContext, budget: unknown): number | undefined {
+  return logCtx.spendOutputCeilingTokens
+    ?? (typeof budget === "number" && Number.isFinite(budget) && budget > 0 ? Math.trunc(budget) : undefined);
+}
+
 /** Dispatch a Responses combo within its shared send budget and preserve terminal child failures. */
 export async function executeComboResponses(
   req: Request,
@@ -117,13 +131,10 @@ export async function executeComboResponses(
   const selectedReason = admitted.options.memoryModelPhase ? memoryModelRouteReason(admitted.options.memoryModelPhase)
     : toolLoopPin ? COMBO_TOOL_LOOP_PIN_REASON : jevDecision?.pinned ? JEV_SESSION_PIN_ROUTE_REASON : undefined;
   logCtx.routeDecision = selectedReason ? { ...decision, selected: { ...decision.selected, reason: selectedReason } } : decision;
-  const originalReasoning = isPlainObject(body) ? body.reasoning : undefined;
-  const originalEffortValue = isPlainObject(originalReasoning) ? originalReasoning.effort : undefined;
-  const originalRequestedEffort = typeof originalEffortValue === "string" && isDeclaredReasoningEffort(originalEffortValue) ? originalEffortValue : undefined;
+  const originalRequestedEffort = requestedComboEffort(body);
   const exhaustion = createComboExhaustionState(admitted);
   const callerBudget = isPlainObject(body) ? body.max_output_tokens : undefined;
-  const callerOutputCeilingTokens = logCtx.spendOutputCeilingTokens
-    ?? (typeof callerBudget === "number" && Number.isFinite(callerBudget) && callerBudget > 0 ? Math.trunc(callerBudget) : undefined);
+  const callerOutputCeilingTokens = comboOutputCeiling(logCtx, callerBudget);
 
   while (pick) {
     const activePick = pick;
@@ -140,7 +151,47 @@ export async function executeComboResponses(
       });
       let dispatched: Awaited<ReturnType<typeof dispatchComboChildTarget>>;
       try {
-        dispatched = await dispatchComboChildTarget({
+        if (hop.agyDelegation) {
+          const { req, selectionConfig, toolLoopLane, replayPrincipal, replayOwnerKey, replayConnectionScope,
+            strictReplay, inboundOwnThreadId, inboundClientThreadId, jevPin, replacing } = admitted;
+          const { attempt, childLog, segmentStartedAt, turnEffort, jevEffortApplies } = child;
+          const { target, writerGeneration } = activePick;
+          const outcome = await executeComboAgyDelegation({
+            allowLocalPolicyFallback: targetResolvedProvider.provider?.restrictToLocalInteractive,
+            req, body: child.childBody, comboId, config: selectionConfig, target, targetRoute, responseModel, lane: toolLoopLane,
+            ownerPrincipal: replayPrincipal.clientPrincipalId ?? "anonymous", admission: options.admission,
+            effort: jevEffortApplies ? turnEffort?.effort : combo.defaultEffort, replayOwnerKey, replayConnectionScope,
+            clientThreadId: strictReplay ? inboundOwnThreadId : inboundClientThreadId,
+            retainResponseState: true, abortSignal: options.abortSignal, replacing,
+            sendRefusal: () => admitted.agySendRefusal(target, targetRoute), dispatchPermit: initialSend?.permit, sendBudget: targetSendBudget,
+            onPrompt: () => noteAttemptSend(attempt, undefined), onFirstOutput: child.onFirstOutput,
+            onSuccess: info => {
+              child.settleServingSuccess();
+              if (options.compactionRoutingOverride || options.mainHardLockFallbackOverride) return;
+              rememberComboForLane(toolLoopLane, comboId, target, info.model, writerGeneration, jevEffortApplies ? turnEffort : undefined,
+                combo.quotaOnlyFallback ? comboToolLoopRouteIdentity(targetRoute) : undefined, targetRoute.modelId);
+              jevPin?.complete(targetKey(target), child.pinDecision, writerGeneration);
+            },
+          });
+          if (outcome.ok) {
+            Object.assign(childLog, { provider: targetRoute.providerName, providerAdapter: "agy-acp",
+              model: targetRoute.modelId, resolvedModel: targetRoute.modelId, usage: outcome.usage });
+            Object.assign(logCtx, childLog, { model: responseModel, provider: "combo", comboId, comboTarget: target,
+              activeAttempt: attempt, activeAttemptStartedAt: segmentStartedAt() });
+            if (options.protocolSource?.inbound === "messages") options.protocolSource.onChildCommitted?.(childLog, false);
+            if (!outcome.incomplete) options.onResponseComplete?.(targetRoute.modelId);
+            child.setAttemptRetained();
+            return outcome.response;
+          }
+          if (!outcome.retryable) {
+            if (attempt.sendCount) jevPin?.forget();
+            finishRequestAttempt(attempt, outcome.status, Date.now() - segmentStartedAt(), childLog.usage);
+            admitted.adoptFailedChildLog(childLog);
+            child.setAttemptRetained();
+            return outcome.response;
+          }
+          dispatched = { response: outcome.response, sendRefused: false };
+        } else dispatched = await dispatchComboChildTarget({
           admitted, pick: activePick, targetRoute, dispatchScope, targetSendBudget, hopDecision, initialSend, child, originalRequestedEffort, requestDispatchers,
         });
       } catch (error) {

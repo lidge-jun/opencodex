@@ -20,7 +20,7 @@ import type { AdapterDispatchRequestState, AdapterDispatchSendBudgetState, Adapt
 import { recoverAntigravityAccount } from "./antigravity-model-denial-recovery";
 import { compactReplayInputSnapshot, routedCompactLacksReadableHistory } from "./compact-readable-guard";
 import { jsonProviderContextOverflowResponse } from "./context-overflow";
-import { readQuotaRefusal } from "./core-combo-failure";
+import { readQuotaRefusal } from "./combo-quota-refusal";
 import { clientCancelledResponse } from "./core-errors";
 import type { ResponsesAdmissionState, ResponsesRequestContext } from "./core-options";
 import { bindRouteReasoningReplayScope, COMPACT_CONTEXT_UNAVAILABLE_MESSAGE } from "./core-replay";

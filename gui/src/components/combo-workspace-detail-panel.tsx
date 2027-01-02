@@ -46,6 +46,7 @@ export function DetailPanel({
   providerMap,
   providerQuotaStates,
   providers,
+  accountNamespaces,
   models,
   capabilityModels = models,
   visionEnabled,
@@ -71,6 +72,7 @@ export function DetailPanel({
   providerMap: Readonly<Record<string, JevDecisionRow>>;
   providerQuotaStates: ProviderQuotaStates;
   providers: ProviderOption[];
+  accountNamespaces?: string[];
   models: ModelOption[];
   capabilityModels?: ModelOption[];
   /** Vision Sidecar enabled state; undefined = unknown, renders no warning. */
@@ -408,11 +410,11 @@ export function DetailPanel({
             </div>
             {draft.strategy === "jev" && (
               <ComboJevDecisionSection
+                {...{ accountNamespaces, providers }}
                 idPrefix="cwi-edit"
                 apiBase={apiBase}
                 combo={draft}
                 combos={combos}
-                providers={providers}
                 models={models}
                 decisionProvider={draft.decisionProvider ?? null}
                 decisionModel={draft.decisionModel ?? null}

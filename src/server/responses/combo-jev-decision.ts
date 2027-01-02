@@ -1,10 +1,11 @@
-import { comboExclusion, JEV_PROVIDER_ID, jevDecisionBackendFor, releaseUnusedComboReprobe, resolveJevComboDecision, targetKey, type ComboPick, type JevCandidate, type JevDecision } from "../../combos";
+import { comboExclusion, JEV_PROVIDER_ID, jevDecisionBackendFor, releaseUnusedComboReprobe, targetKey, type ComboPick, type JevCandidate, type JevDecision } from "../../combos";
 import { resolveJevEstimatedInputTokens } from "../../combos/request-capability";
 import { comboTargetLogLabel } from "../../combos/resolve";
 import { isPlaintextV2AgentMessagesEnabledForModel } from "../../config/multi-agent-surface";
 import { DisabledProviderError } from "../../features/provider-kill-switch";
 import { ModelDeniedError } from "../../lib/denied-models";
 import { isCodexReasoningEffort, resolveEffortAtOrBelow } from "../../reasoning-effort";
+import { resolveComboJevDecisionSafe } from "../../task-delegation-combo/combo-agy-delegation";
 import type { OcxComboDefaultEffort } from "../../types";
 import { normalizePersistedJevDecision } from "../../usage/jev-stats";
 import { AdmissionModelDeniedError, admissionModelDeniedResponse, earliestReopeningRefusal, projectAdmissionModelDeniedLog, routeAllowedByScope } from "../admission-model-scope";
@@ -64,7 +65,8 @@ async function runJevDecisionStrategy(args: {
   const decisionStartedAt = Date.now();
   const plaintextTasks = strictReplay && isPlaintextV2AgentMessagesEnabledForModel(config, requestedModel);
   const decide = (candidates: JevCandidate[], fallbackDecision: Pick<JevDecision, "targetKey" | "effort">) =>
-    resolveJevComboDecision({
+    resolveComboJevDecisionSafe({
+      combo,
       body,
       readAgentText: (text, fromSlot) => fromSlot && !plaintextTasks ? "" : readableAgentTaskText(text),
       candidates, fallback: fallbackDecision, config,

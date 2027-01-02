@@ -7,12 +7,21 @@ export type CachedCombosPage = {
   /** Sent with each combo write. The proxy refuses a write that is older than the last verified reload. */
   writeFence?: string;
   providers: ProviderOption[];
+  accountNamespaces?: string[];
   models: ModelOption[];
   capabilityModels?: ModelOption[];
   cataloguedComboIds: string[];
   hiddenModels?: string[];
   routingRevision?: string;
 };
+
+export function workspaceRoutingOptions(data?: CachedCombosPage | null) {
+  return { routingRevision: data?.routingRevision, accountNamespaces: data?.accountNamespaces };
+}
+
+export function accountNamespacesOf(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((name): name is string => typeof name === "string") : [];
+}
 
 interface ComboLoadOrder {
   started: number;

@@ -609,6 +609,7 @@
     "scope": "Opt-in local task delegation over stdio MCP and ocx agy-task to agy acp --sandbox, separate from model routing.",
     "documents": [
       "src/agy-delegation/",
+      "src/task-delegation-combo/",
       "src/cli/"
     ]
   },

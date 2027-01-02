@@ -1,12 +1,18 @@
+import { verifyOneShotCLIRejectsAmbiguousSelectorsAndSessions } from "../helpers/agy-command-contracts";
+import { verifyMCPHonorsSessionLimitsAndProgress } from "../helpers/agy-command-contracts";
+import { verifyJEVRespectsTaskEffortAndDeadline } from "../helpers/agy-command-contracts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { ProgressNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { createAgyDelegationMcpServer } from "../../src/agy-delegation/mcp-server";
 import { resolveAgyDelegationConfig } from "../../src/agy-delegation/config";
 import { parseAgyTaskArgs, runAgyTaskCommand } from "../../src/cli/agy-task-command";
+import { getDefaultConfig } from "../../src/config/proxy-env";
+import { registerTaskDelegationComboMcpTool } from "../../src/task-delegation-combo/mcp-tool";
 
 const tempDirs: string[] = [];
 
@@ -23,7 +29,39 @@ afterEach(() => {
 });
 
 describe("ocx agy-task CLI and MCP server", () => {
-  test("parses subcommands strictly and rejects --agy-bin on run", () => {
+  test("JEV respects task effort and deadline", verifyJEVRespectsTaskEffortAndDeadline, 15_000);
+
+  test("SIGHUP cancels the task and awaits cleanup before returning", async () => {
+    const root = makeTempDir("ocx-hangup-");
+    const previous = process.listeners("SIGHUP");
+    const cleanup = Promise.withResolvers<void>();
+    const interrupted = Promise.withResolvers<void>();
+    const command = runAgyTaskCommand(["run", "--json", "--workspace", root, "--task", "Check"], {
+      configDir: root,
+      readConfig: () => ({ config: { agyDelegation: { enabled: true, allowedWorkspaces: [root] } }, source: "file" }) as never,
+      runTask: async (_req, opts) => {
+        const hangup = process.listeners("SIGHUP").find(listener => !previous.includes(listener));
+        expect(hangup).toBeDefined();
+        hangup!.call(process, "SIGHUP");
+        expect(opts.signal?.aborted).toBe(true);
+        interrupted.resolve();
+        await cleanup.promise;
+        return { status: "cancelled" } as never;
+      },
+      stdout: () => {},
+    });
+    await interrupted.promise;
+    try {
+      expect(await Promise.race([command, Bun.sleep(0).then(() => "pending")])).toBe("pending");
+    } finally {
+      cleanup.resolve();
+    }
+    expect(await command).toBe(129);
+    expect(process.listeners("SIGHUP")).toEqual(previous);
+  });
+
+  test("parses subcommands strictly and rejects --agy-bin on run", async () => {
+    await verifyOneShotCLIRejectsAmbiguousSelectorsAndSessions();
     expect(parseAgyTaskArgs(["status", "--json"])).toEqual({ subcommand: "status", json: true });
     expect(parseAgyTaskArgs(["enable", "--workspace", "/tmp/repo", "--mode", "accept-edits"])).toEqual({
       subcommand: "enable",
@@ -123,21 +161,52 @@ describe("ocx agy-task CLI and MCP server", () => {
     expect((storedConfig.agyDelegation as { enabled?: boolean }).enabled).toBe(false);
   });
 
+  test("refuses to disable AGY delegation while ACP subagent fallback selectors remain", async () => {
+    const ws = makeTempDir("ocx-agy-disable-fallback-");
+    let storedConfig: Record<string, unknown> = {
+      port: 10100,
+      defaultProvider: "openai",
+      providers: {
+        openai: { adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex", models: ["gpt-6-luna"] },
+        "antigravity-acp": { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", models: ["gemini-3.8-flash"] },
+      },
+      agyDelegation: { enabled: true, allowedWorkspaces: [ws] },
+      subagentModelFallback: ["antigravity-acp/gemini-3.8-flash"],
+    };
+    let saves = 0;
+    const output: string[] = [];
+    const code = await runAgyTaskCommand(["disable", "--json"], {
+      env: {},
+      configDir: ws,
+      readConfig: () => ({ config: storedConfig as never, source: "file", error: null }),
+      saveConfig: next => { saves++; storedConfig = next as Record<string, unknown>; },
+      stdout: line => output.push(line),
+    });
+    expect(code).toBe(1);
+    expect(JSON.parse(output.join("\n"))).toMatchObject({ ok: false, error: "invalid_configuration" });
+    expect((storedConfig.agyDelegation as { enabled?: boolean }).enabled).toBe(true);
+    expect(saves).toBe(0);
+  });
+
   test("serves delegate_antigravity_task over MCP and returns structured results", async () => {
+    await verifyMCPHonorsSessionLimitsAndProgress();
     const root = makeTempDir("ocx-agy-mcp-");
     const ws = join(root, "repo");
     mkdirSync(ws, { recursive: true });
 
     let called = 0;
+    let receivedSession: { sessionId?: string; closeSession?: boolean } | undefined;
     const host = createAgyDelegationMcpServer(
       { configDir: join(root, "home") },
       {
         readConfig: () => resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [ws] }),
         runTask: async req => {
           called++;
+          receivedSession = { sessionId: req.sessionId, closeSession: req.closeSession };
           return {
             status: "completed",
             summary: `Completed: ${req.task}`,
+            sessionId: "sess-mcp-result",
             changedFiles: ["src/index.ts"],
             observed: {
               gitRepo: true,
@@ -183,14 +252,16 @@ describe("ocx agy-task CLI and MCP server", () => {
 
     const callRes = await client.callTool({
       name: "delegate_antigravity_task",
-      arguments: { task: "Fix parser bug", workspace: ws },
+      arguments: { task: "Fix parser bug", workspace: ws, sessionId: "sess-mcp-existing", closeSession: true },
     });
     expect(called).toBe(1);
+    expect(receivedSession).toEqual({ sessionId: "sess-mcp-existing", closeSession: true });
     expect(callRes.isError).toBe(false);
     const content = callRes.content as Array<{ type: string; text: string }>;
-    const parsed = JSON.parse(content[0]!.text) as { status: string; changedFiles: string[] };
+    const parsed = JSON.parse(content[0]!.text) as { status: string; changedFiles: string[]; sessionId?: string };
     expect(parsed.status).toBe("completed");
     expect(parsed.changedFiles).toEqual(["src/index.ts"]);
+    expect(parsed.sessionId).toBe("sess-mcp-result");
 
     await client.close();
     host.stop();
@@ -571,7 +642,7 @@ describe("ocx agy-task CLI and MCP server", () => {
     const targeted = clearUnconfirmedDelegationLocks(root, { expectedEntries: [{ id: entryA.id, status: entryA.status }] });
     expect(targeted.clearedCount).toBe(1);
     expect(targeted.retainedActiveCount).toBe(1);
-    expect(acquireCrossProcessSlot(root, 2, wsB, process.platform)).toEqual({ ok: false, reason: "workspace_busy" });
+    expect(acquireCrossProcessSlot(root, 2, wsB, process.platform)).toEqual({ ok: false, reason: "workspace_busy", cleanupUnconfirmed: true });
 
     // Unfiltered reset removes wsB's entry and clears its taint so wsB can be acquired again.
     const full = clearUnconfirmedDelegationLocks(root);
@@ -580,4 +651,5 @@ describe("ocx agy-task CLI and MCP server", () => {
     expect(slotB2.ok).toBe(true);
     if (slotB2.ok) slotB2.release();
   });
+
 });

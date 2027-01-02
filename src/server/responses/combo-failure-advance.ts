@@ -1,4 +1,5 @@
 import { formatErrorResponse, type ResponsesTerminalStatus } from "../../bridge";
+import { checkToolLoopQuotaSwitchToAgy } from "../../task-delegation-combo/combo-agy-delegation";
 import { isCodexAccountCooldownResponse } from "../../codex/account-cooldown-response";
 import type { CodexAuthContext } from "../../codex/auth-context";
 import { isDefiniteContextOverflow, type CodexAccountModelRefusal } from "../../combos/failover";
@@ -315,7 +316,12 @@ export async function advanceComboAfterChildFailure(args: {
       resolvedAuth, retryAfter: failure.retryAfter, resetAt: failure.resetAt, confirmedExhaustion,
       childDestinationMoved: child.childDestinationMoved(), budgetRefusal,
     });
-    const failureDecision = failure.nonReplayable || spentReplacement || (combo.quotaOnlyFallback && (!confirmedExhaustion || toolLoopPin))
+    const switchToAgy = toolLoopPin && confirmedExhaustion && !failure.nonReplayable && !spentReplacement
+      ? checkToolLoopQuotaSwitchToAgy({ config: admitted.selectionConfig, combo, body: admitted.body, headers: req.headers, eligible: targetEligible })
+      : null;
+    if (switchToAgy instanceof Response) return switchToAgy;
+    mutable.agyToolHandoffOnly ||= switchToAgy === "allow";
+    const failureDecision = failure.nonReplayable || spentReplacement || (combo.quotaOnlyFallback && (!confirmedExhaustion || (toolLoopPin && switchToAgy !== "allow")))
       ? "stop"
       : localDeadline || isPolicyCandidateRefusal(failure.response) ? "hop"
       : comboFailureDecision(failure.response.status, failure.classificationText, {
@@ -334,7 +340,13 @@ export async function advanceComboAfterChildFailure(args: {
     exhaustion.exhaustionOwner = skippedPool && exhaustion.lastSentFailure ? exhaustion.lastSentFailure : currentFailure;
     return { budgetRefusal, confirmedExhaustion, exhaustionOnly, failureDecision, classifyOverflow };
   };
-  const { budgetRefusal, confirmedExhaustion, exhaustionOnly, failureDecision, classifyOverflow } = evaluateFailureDecision();
+  const decision = evaluateFailureDecision();
+  if (decision instanceof Response) {
+    rememberPinnedComboExhaustion(pick, targetRoute, failure);
+    adoptFailedChildLog(child.childLog);
+    return { kind: "return", response: decision };
+  }
+  const { budgetRefusal, confirmedExhaustion, exhaustionOnly, failureDecision, classifyOverflow } = decision;
   const handleStoredPool401Failure = async (): Promise<{ kind: "next"; pick: ComboPick } | { kind: "return"; response: Response }> => {
     if (failureDecision === "hop" && unreadableEncryptedAgentTask && !mutable.comboPayloadReadable) {
       const recoveredTarget = await pickWithWait({

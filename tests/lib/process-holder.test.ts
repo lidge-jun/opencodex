@@ -76,7 +76,7 @@ test("isProcessAlive treats a refused or failed signal as alive and never signal
 });
 
 test("every ad-hoc holder probe reads the kernel through the shared rule", () => {
-  for (const file of ["src/lab/ledger/store.ts", "src/codex/journal.ts", "src/link/child-binary-cache-fill.mjs", "src/lib/process-control.ts"]) {
+  for (const file of ["src/lab/ledger/store.ts", "src/codex/journal-owner.ts", "src/link/child-binary-cache-fill.mjs", "src/lib/process-control.ts"]) {
     expect(readFileSync(repoPath(file), "utf8")).toContain("holderPidMayBeAlive(");
   }
 });

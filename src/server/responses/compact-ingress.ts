@@ -19,7 +19,7 @@ import { ProviderCapabilityError } from "../../providers/registry";
 import { repairLegacyDottedToolCallNames } from "../../responses/legacy-dotted-tool-name-repair";
 import { parseRequest } from "../../responses/parser";
 import { findInvalidRetainedCompactionEnvelope } from "../../responses/retained-compaction";
-import { NoEligiblePolicyCandidateError, routeCompactionModel, type RouteResult } from "../../router";
+import { NoEligiblePolicyCandidateError, routeCompactionModel, routeConcreteModel, type RouteResult } from "../../router";
 import { evidenceFromBody } from "../../routing/request-evidence";
 import type { OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../../types";
 import type { CapturedAdmissionPolicy } from "../../types/admission-policy";
@@ -37,7 +37,8 @@ import { prepareDaybreakSelection } from "./codex-daybreak-wire";
 import { warnEagerCodexToolCatalog } from "./codex-tool-catalog";
 import { recallComboForLane } from "./combo-session-recall";
 import { applyCompactFastTier } from "./compact-fast-tier";
-import { applyCompactionRoutingOverride, type CompactionRoutingOverride } from "./compaction-routing";
+import { applyCompactionRoutingOverride, autoCompactionAbortResponse, wrapAutoCompactionGpt6LunaErrorResponse, type CompactionRoutingOverride } from "./compaction-routing";
+import { isAutoCompactionLunaRoute } from "./gpt-compaction-routing";
 import { decodeRequestErrorResponse } from "./core";
 import { previewXaiOauthWireModel } from "./core-normalize";
 import { hardLockSideRerouteForCompact } from "./hard-lock-side-reroute";
@@ -132,6 +133,17 @@ function applyCompactRouteMetadata(args: {
   };
 }
 
+function recallCompactComboModel(
+  req: Request, config: OcxConfig, options: CompactIngressOptions,
+  compactFastRow: ReturnType<typeof parseFastOnlyRowId>, compactModel: string,
+): string {
+  if (!options.compactionRoutingOverride && !compactModel.includes("/") && !compactFastRow && !resolveComboId(config, compactModel)) {
+    const recalledComboId = recallComboForLane(config, sessionLaneIdFromRequest(req.headers), compactModel);
+    if (recalledComboId) return `combo/${recalledComboId}`;
+  }
+  return compactModel;
+}
+
 export async function parseAndRouteCompactRequest(
   req: Request,
   config: OcxConfig,
@@ -157,9 +169,14 @@ export async function parseAndRouteCompactRequest(
   warnEagerCodexToolCatalog(body, req.headers, { surface: "compact", logicalRequest: logCtx });
   redactHostedImageDisplayPaths(body);
   if (!options.compactionRoutingOverride) {
-    options = { ...options, compactionRoutingOverride: applyCompactionRoutingOverride(body, req.headers, config, { endpoint: "compact" }) };
+    options = { ...options, compactionRoutingOverride: applyCompactionRoutingOverride(body, req.headers, config, {
+      endpoint: "compact", ownerPrincipal: resolveContextPrincipal(req, config, admission) ?? "anonymous",
+    }) };
   }
-  const sideReroute = await hardLockSideRerouteForCompact(req, config, admission, body, options.compactionRoutingOverride);
+  const abortResponse = autoCompactionAbortResponse(options.compactionRoutingOverride);
+  if (abortResponse) return abortResponse;
+  const sideReroute = options.compactionRoutingOverride?.autoGptFallback
+    ? undefined : await hardLockSideRerouteForCompact(req, config, admission, body, options.compactionRoutingOverride);
   if (sideReroute && "response" in sideReroute) return sideReroute.response;
   if (sideReroute) options = { ...options, compactionRoutingOverride: sideReroute.override };
   const raw = body as { model?: unknown; input?: unknown; service_tier?: unknown; [key: string]: unknown };
@@ -175,16 +192,17 @@ export async function parseAndRouteCompactRequest(
   let compactModel = compactFastRow ? compactFastRow.baseId : rawModel;
   if (compactFastRow) raw.model = compactModel;
   const compactRequestedModel = options.compactionRoutingOverride?.sourceModel ?? (compactFastRow ? `${compactFastRow.baseId}--fast` : rawModel);
-  if (!options.compactionRoutingOverride && !compactModel.includes("/") && !compactFastRow && !resolveComboId(config, compactModel)) {
-    const recalledComboId = recallComboForLane(config, sessionLaneIdFromRequest(req.headers), compactModel);
-    if (recalledComboId) {
-      raw.model = `combo/${recalledComboId}`;
-      compactModel = `combo/${recalledComboId}`;
-    }
-  }
+  compactModel = recallCompactComboModel(req, config, options, compactFastRow, compactModel);
+  if (raw.model !== compactModel) raw.model = compactModel;
   let route: RouteResult;
   try {
-    route = routeCompactionModel(config, compactModel, evidenceFromBody(raw));
+    route = options.compactionRoutingOverride?.autoGptFallback
+      ? routeConcreteModel(config, compactModel)
+      : routeCompactionModel(config, compactModel, evidenceFromBody(raw));
+    if (options.compactionRoutingOverride?.autoGptFallback && !isAutoCompactionLunaRoute(route)) {
+      return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride,
+        formatErrorResponse(503, "service_unavailable_error", "Luna compaction destination changed."));
+    }
     const callerTier = raw.service_tier;
     assertRouteAllowedByScope(resolveAdmissionModelScope(config, admission), clientModelLabel, {
       providerName: route.providerName,
@@ -197,7 +215,8 @@ export async function parseAndRouteCompactRequest(
     if (err instanceof AdmissionModelDeniedError) return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(err, logCtx));
     if (err instanceof ModelDeniedError) return modelDeniedResponse(projectModelDeniedLog(err, logCtx, clientFacingModelText(clientModelLabel)));
     if (err instanceof NoEligiblePolicyCandidateError) logCtx.routeDecision = err.trace;
-    return formatErrorResponse(404, "invalid_request_error", err instanceof Error ? err.message : String(err));
+    return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride,
+      formatErrorResponse(404, "invalid_request_error", err instanceof Error ? err.message : String(err)));
   }
   return applyCompactRouteMetadata({
     req, config, logCtx, admission, options, clientModelLabel,

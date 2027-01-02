@@ -17,6 +17,7 @@ import {
   type AcpConfigOption,
 } from "../adapters/agy-acp/options";
 import { buildDelegationPrompt } from "./prompt";
+import { isAgyOrchestratorModel } from "./orchestrator-model";
 import type { AgyDelegationExecutionMode, AgyDelegationTaskRequest } from "./types";
 
 type Pending = "initialize" | "session/new" | "set_mode" | "set_model" | "set_thought" | "prompt";
@@ -97,7 +98,7 @@ export function createAcpNegotiation(params: {
   };
 
   const afterModelSelected = (): void => {
-    if (request.reasoningEffort) {
+    if (request.reasoningEffort && !isAgyOrchestratorModel(selectedModel ?? request.model)) {
       const labels = effortLabels(request.reasoningEffort);
       const found = findSelector(state, "thought_level");
       const match = found.ok && labels ? matchValue(found.selector.values, labels) : undefined;

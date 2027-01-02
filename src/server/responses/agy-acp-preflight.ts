@@ -13,6 +13,7 @@ export function agyAcpPreflightResponse(input: {
   body: unknown;
   inboundTransport?: "websocket";
   unattendedHttpTurn?: boolean;
+  autoCompactionHttpTurn?: boolean;
   comboAttempt: boolean;
   internalDecisionCall: boolean;
   subagentFallback: boolean;
@@ -23,10 +24,12 @@ export function agyAcpPreflightResponse(input: {
   // is for this decision only; nothing here is forwarded.
   const headers = new Headers(input.requestHeaders);
   input.forwardHeaders.forEach((value, name) => headers.set(name, value));
-  const refusal = agyAcpPolicyRefusal({
+  const signals = {
     headers, body: input.body, comboAttempt: input.comboAttempt, internalDecisionCall: input.internalDecisionCall,
     subagentFallback: input.subagentFallback, inboundTransport: input.inboundTransport, unattendedHttpTurn: input.unattendedHttpTurn,
-  }, input.provider);
+    autoCompactionHttpTurn: input.autoCompactionHttpTurn,
+  };
+  const refusal = agyAcpPolicyRefusal(signals, input.provider);
   if (!refusal) return undefined;
   const response = new Response(JSON.stringify({ error: {
     type: refusal.errorType, code: refusal.code, param: null, message: refusal.message,

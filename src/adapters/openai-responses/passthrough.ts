@@ -693,10 +693,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
               }
               break;
           }
-          // Buffered text is still upstream progress, but gateway keepalives are not.
-          // Yield after accounting, directly to the consumer: no progress queue or content leak.
-          if (
-            !completedSeen
+          if (!completedSeen
             && (payload.type === "response.output_text.delta"
               || payload.type === "response.reasoning_summary_text.delta"
               || payload.type === "response.reasoning_text.delta")
@@ -706,8 +703,10 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
             yield { type: "heartbeat" };
           }
         }
-        // Gateways differ in which of these they emit; prefer the authoritative
-        // completed snapshot so text is never double-counted.
+        if (!completedSeen) {
+          yield { type: "incomplete", reason: "missing_terminal_event" };
+          return;
+        }
         const text = snapshot || doneText || deltas;
         if (text) yield { type: "text_delta", text };
         const done: AdapterEvent = {
@@ -715,16 +714,12 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
           ...(usage ? { usage } : {}),
           ...(compactionEncryptedContent ? { compactionEncryptedContent } : {}),
         };
-        // Exact event ownership survives buffered collection without charging a second copy.
         transferCompactionCiphertextLease(done, budget, compactionEncryptedContentBytes);
         ciphertextTransferred = true;
         yield done;
       } finally {
-        budget.releaseRetained(
-          deltasBytes + doneTextBytes + snapshotBytes + usageRawBytes
-            + (ciphertextTransferred ? 0 : compactionEncryptedContentBytes),
-          { kind: "retained_collectors" },
-        );
+        const retained = deltasBytes + doneTextBytes + snapshotBytes + usageRawBytes;
+        budget.releaseRetained(retained + (ciphertextTransferred ? 0 : compactionEncryptedContentBytes), { kind: "retained_collectors" });
       }
     },
 

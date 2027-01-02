@@ -20,7 +20,7 @@ import {
 import { hostDocumentHidden, onHostVisibilityChange } from "../host-visibility";
 import { hideRedundantChatGptForwardProviders } from "../provider-workspace/catalog";
 import { withFetchDeadline } from "../bounded-fetch";
-import { comboLoadOrder, type CachedCombosPage } from "../combo-load-order";
+import { accountNamespacesOf, comboLoadOrder, workspaceRoutingOptions, type CachedCombosPage } from "../combo-load-order";
 import { clearSessionListCache, readSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";
 import { RetryNotice } from "../components/shared/FeedbackBanner";
 import { Notice, type NoticeTone } from "../ui";
@@ -62,7 +62,7 @@ type ProviderDto = {
   knownSubscriptionOAuth?: boolean;
   vertexCredentialKind?: "marker" | "ambient" | "reference" | "api-key";
 };
-type ConfigDto = { providers?: Record<string, ProviderDto> };
+type ConfigDto = { providers?: Record<string, ProviderDto>; codexAccountNamespaceNames?: unknown };
 type ProviderQuotasDto = { reports?: unknown };
 type ReadMode = "ordinary" | "verify" | "settle";
 type WorkspaceRead = {
@@ -424,7 +424,7 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
 
     // /api/config omits redirects, so each successful poll invalidates the route snapshot.
     const writeFence = typeof combosRecord?.writeFence === "string" ? combosRecord.writeFence : undefined;
-    const next = { combos, combosPayloadValid, writeFence, providers, models, capabilityModels, hiddenModels, cataloguedComboIds: [...catalogued], routingRevision: String(++routingGeneration.current) } satisfies CachedCombosPage;
+    const next = { combos, combosPayloadValid, writeFence, providers, accountNamespaces: accountNamespacesOf(configJson.codexAccountNamespaceNames), models, capabilityModels, hiddenModels, cataloguedComboIds: [...catalogued], routingRevision: String(++routingGeneration.current) } satisfies CachedCombosPage;
     const notAdopted = Array.isArray(combosRecord?.notAdopted)
       ? combosRecord.notAdopted.filter((id): id is string => typeof id === "string") : [];
     if (signal?.aborted || superseded()) return { workspace: next, published: false, notAdopted };
@@ -871,10 +871,8 @@ function CombosPage({ apiBase, active = true, onCountChange }: CombosProps) {
         </span>
         <ComboWorkspace
           apiBase={apiBase}
-          routingRevision={data?.routingRevision}
-          combos={combos}
+          {...{ combos, providers, ...workspaceRoutingOptions(data) }}
           providerQuotaStates={providerQuotaStates}
-          providers={providers}
           models={models}
           capabilityModels={capabilityModels}
           cataloguedComboIds={cataloguedComboIds}

@@ -8,8 +8,8 @@ keeps, how account quota is read and which account serves a turn.
 ## Use policy
 
 Every request that authentication and admission accept and whose route resolves to the provider may run. That includes
-subagent and spawned-thread turns, Codex memory turns, automatic compaction, combo members, a combo's internal decision
-call, subagent fallback, hub-linked clients and other remote connections. Each request spends the quota of the Google
+subagent and spawned-thread turns, Codex memory turns, hub-linked clients and other remote connections. Automatic
+compaction is always refused. Managed Combo and subagent task routes use separate delegation admission. Each request spends the quota of the Google
 account behind the CLI, so the provider is meant for one person's own clients.
 
 An operator opts out per row with `restrictToLocalInteractive: true` (`src/types/provider.ts`). The process variable
@@ -42,14 +42,11 @@ the check before any probe or spawn. Direct unattended Compact turns are refused
 archive. In a combo the preflight refusal excludes the candidate without counting an attempted send. Mistral Vibe shares
 the classifier and keeps [its own policy](mistral-vibe-acp.md#use-policy-and-no-fallback).
 
-The saved opt-out also closes the provider to configuration (`src/config/schema/agy-acp-references.ts`): a restricted row
-cannot be a combo target, a combo's `decisionModel`, a subagent fallback, the managed subagent default, an automatic
-compaction target, a `memoryModels` phase or the `shadowCallIntercept` target. That includes matches through built-in
-aliases, a model alias template or the default provider. Canonical OpenAI routing keeps precedence for bare native OpenAI
-IDs. Candidate writes reject those selectors. Disk loads repair them (`src/config/load-degrade.ts`) and salvage drops a combo
-that names the row. The process override never affects configuration, so a temporary variable cannot drop saved selectors.
-`src/server/management/provider-agy-acp-fields.ts` owns the PATCH fields, refuses to turn the opt-out on while a combo or
-automatic selector still names the row, and keeps the setting when an unrelated save omits it.
+Managed routing validation (`src/config/schema/agy-acp-references.ts`) admits AGY Combo targets and admits subagent
+fallback and managed defaults when task delegation is enabled. AGY cannot serve as a Combo decision model, an
+automatic compaction target, a memory phase or a shadow-call target. Validation follows provider and model aliases.
+Candidate writes reject unsupported selectors. Disk loads repair them (`src/config/load-degrade.ts`), preserving
+manual compaction when available. The raw adapter row setting and process override do not authorize task delegation.
 
 ## Built-in tools
 

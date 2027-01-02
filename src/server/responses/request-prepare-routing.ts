@@ -14,7 +14,7 @@ import { FallbackRefusedError, guardFallbackHop } from "../../routing/fallback-p
 import { rememberSessionInspectorIngress } from "../../session-inspector/request-log-hook";
 import type { OcxConfig, OcxParsedRequest } from "../../types";
 import { AdmissionModelDeniedError, admissionMayUseMeteredComboTargets, admissionModelDeniedResponse, assertRouteAllowedByScope, projectAdmissionModelDeniedLog, type AdmissionModelScope } from "../admission-model-scope";
-import { contextPrincipalIdOf } from "../auth-cors";
+import { contextPrincipalIdOf, resolveContextPrincipal } from "../auth-cors";
 import { isThreadSpawnRequest } from "../effort-policy";
 import { parseSyntheticRowId } from "../fast-row";
 import { providerCapabilityRefusal } from "../provider-capability-refusal";
@@ -26,7 +26,8 @@ import { mapCodexAuthContextErrorToResponse } from "./codex-auth-error";
 import { comboTargetRequiresConsent } from "./combo-admission-snapshot";
 import { peekComboTargetForLane, quotaOnlyComboForLane, recallComboForLane } from "./combo-session-recall";
 import { COMBO_TOOL_LOOP_PIN_REASON, comboToolLoopLane, comboToolLoopRouteIdentity, isToolLoopContinuation, toolLoopPinnedPick } from "./combo-tool-loop-pin";
-import { applyCompactionRoutingOverride, compactionRoutingKeepsProviderIdentity } from "./compaction-routing";
+import { applyCompactionRoutingOverride, autoCompactionAbortResponse, compactionRoutingKeepsProviderIdentity } from "./compaction-routing";
+import { hasRemoteCompactionTrigger } from "./gpt-compaction-routing";
 import { mainHardLockFallbackCallerCheck } from "./core-auth";
 import { clientCancelledResponse, ComboMeteredConsentRequiredError, ComboModelChangeRefusedError, ComboRouteRefusal, ComboToolTargetQuotaExhaustedError, ComboToolTargetUnavailableError, comboUnavailable, decodeRequestErrorResponse } from "./core-errors";
 import { previewXaiOauthWireModel } from "./core-normalize";
@@ -112,8 +113,13 @@ async function readIngressBodyAndProvenance(
     ? captureSessionProvenance(req, config, options, body) : undefined;
   rememberSessionInspectorIngress(logCtx, req.headers, () => hardLockProvenance?.metadata ?? requestTurnMetadata(body, req.headers, options.inboundTransport), promotedSessionId);
   recordSessionSelection(hardLockProvenance, config, (body as { model?: unknown } | null)?.model);
-  if (!concreteSelection && !options.compactionRoutingOverride && inboundWire === "responses") {
-    options.compactionRoutingOverride = applyCompactionRoutingOverride(body, req.headers, config, { endpoint: "responses", transport: options.inboundTransport });
+  const translatedAutoCompaction = inboundWire === "chat" && options.agyAcpAutoCompactionHttpTurn;
+  if (!concreteSelection && !options.compactionRoutingOverride && (inboundWire === "responses" || translatedAutoCompaction)) {
+    options.compactionRoutingOverride = applyCompactionRoutingOverride(body, req.headers, config, {
+      endpoint: "responses", transport: options.inboundTransport, autoCompactionHttpTurn: options.agyAcpAutoCompactionHttpTurn,
+      ownerPrincipal: options.replayPrincipal ? options.replayPrincipal.clientPrincipalId ?? "anonymous" : resolveContextPrincipal(req, config, options.admission) ?? "anonymous",
+    });
+    if (options.compactionRoutingOverride?.autoCompactionAbort) return autoCompactionAbortResponse(options.compactionRoutingOverride)!;
   }
   return { body, originalSelector, inboundSelector, promotedSessionId, hardLockProvenance };
 }
@@ -136,9 +142,8 @@ export async function decodeAndApplyIngressOverrides(
     options.onRequestBodyParsed?.(body);
     const bodyObj = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : undefined;
     const comboRows = !concreteSelection && bodyObj ? applySyntheticSelectorToRawBody(bodyObj, config) : { fastRow: null, effortRow: null };
-    const isCompactionTrigger = bodyObj !== undefined && Array.isArray(bodyObj.input)
-      && bodyObj.input.some(item => typeof item === "object" && item !== null && (item as { type?: string }).type === "compaction_trigger");
-    if (hardLockProvenance && !memoryModelApplies) {
+    const isCompactionTrigger = hasRemoteCompactionTrigger(body);
+    if (hardLockProvenance && !memoryModelApplies && !options.compactionRoutingOverride?.autoGptFallback) {
       const refusal = await hardLockSideRerouteForResponses(req, config, options, body, hardLockProvenance);
       if (refusal) return refusal;
     }
@@ -195,7 +200,7 @@ export async function decodeAndApplyIngressOverrides(
   };
   const shadow = await applyShadowAndHardLock();
   if (shadow instanceof Response) return shadow;
-  const comboId = !concreteSelection ? comboIdFromRawBody(body, config) : null;
+  const comboId = concreteSelection || options.compactionRoutingOverride?.autoGptFallback ? null : comboIdFromRawBody(body, config);
   if (options.internalDecisionCall && comboId && config.combos?.[comboId]?.strategy === "jev") {
     return markProxyError(formatErrorResponse(400, "invalid_request_error", "A JEV decision model cannot be a JEV combo"));
   }
@@ -433,7 +438,7 @@ export function createInboundRouteResolver(args: InboundRouteResolverArgs) {
       const routeInbound = (modelId: string) => {
         const liveParsed = getParsed();
         const resolved = routeBoundComboChildModel(config, modelId, options.comboExpectedCodexAccount)
-          ?? (concreteSelection ? routeConcreteModel(config, modelId) : liveParsed._compactionRequest === true
+          ?? (concreteSelection || options.compactionRoutingOverride?.autoGptFallback ? routeConcreteModel(config, modelId) : liveParsed._compactionRequest === true
             ? routeCompactionModel(config, modelId, routeEvidence(options, liveParsed)) : routeSelector(modelId));
         const operatorRedirect = resolved.routeReason === "blocked-model-redirect" && resolved.credentialDomainRewrite === true;
         if (selectorTargetsSecondaryAnthropic(config, modelId) && resolved.providerName !== "anthropic2" && !operatorRedirect) {

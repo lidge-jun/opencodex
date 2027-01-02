@@ -30,7 +30,8 @@ import { restoreLocalFailureState, takeLocalFailureState } from "../request-log-
 import { linkRequestSessionLane } from "../request-log-conversation";
 import { isNativePassthroughSseResponse, markNativePassthroughSseResponse, isEagerRelaySseResponse, markEagerRelaySseResponse } from "../relay";
 import type { HandleResponsesOptions } from "./core-options";
-import { consumeComboFailure, createChildPassthroughCallbackGate } from "./core-combo-failure";
+import { consumeComboFailure } from "./core-combo-failure";
+import { createChildPassthroughCallbackGate } from "./combo-child-callbacks";
 import { failedTerminalReplayVerdict, preflightComboStreamResponse } from "./combo-stream-preflight";
 import { conversationCarriesUploadedFiles } from "./account-change-state";
 import { selfContainedResponsesBody } from "./reset-replay";

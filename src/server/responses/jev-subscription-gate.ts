@@ -4,13 +4,16 @@ import type { ComboCodexAccountBinding } from "../../combos/target-provider";
 import type { CodexAuthContext } from "../../codex/auth-context";
 import { targetKey } from "../../combos";
 import { routeConcreteModel, type RouteResult } from "../../router";
-import { admissionMayUseMeteredComboTargets, routeAllowedByScope, type AdmissionModelScope } from "../admission-model-scope";
+import { admissionMayUseMeteredComboTargets, admissionModelDeniedResponse, AdmissionModelDeniedError, projectAdmissionModelDeniedLog, routeAllowedByScope, type AdmissionModelScope } from "../admission-model-scope";
+import type { RequestLogContext } from "../request-log";
+import type { ClientFacingModelLabel } from "../../lib/error-destination";
 import type { HandleResponsesOptions } from "./core-options";
 import { jevChoiceEfforts } from "./jev-combo-choice";
 import { comboTargetRequiresConsent, liveComboSendRequiresConsent, requestStartComboConfig } from "./combo-admission-snapshot";
-import { admittedBindingSelectionConfig, boundComboTargetRoute } from "./combo-target-binding";
+import { admittedBindingSelectionConfig, boundComboTargetRoute, routeAdmittedComboTarget } from "./combo-target-binding";
 import { paidFallbackHop } from "./combo-hop-check";
-import { comboMeteredConsentRefused } from "./core-errors";
+import { comboMeteredConsentRefused, comboUnavailable } from "./core-errors";
+import { comboStillHasTarget } from "./combo-tool-loop-pin";
 import { comboAccountExhaustionCanAdvance } from "./core-combo-failure";
 import {
   createJevSubscriptionExhaustionReceipt, jevSubscriptionExhaustionReceiptActive,
@@ -138,6 +141,23 @@ export function createJevSubscriptionGate(input: {
     if (!failureInput.confirmedExhaustion || failureInput.childDestinationMoved) paidRetryBlocked = true;
     return receipt !== undefined;
   };
+  const agySendRefusal = (target: NormalizedComboTarget, route: RouteResult, check: {
+    scope: AdmissionModelScope | undefined;
+    keyRemoved: boolean;
+    clientModelLabel: ClientFacingModelLabel;
+    requestedModel: string;
+    logCtx: RequestLogContext;
+  }): Response | undefined => {
+    if (check.keyRemoved || !routeAllowedByScope(check.scope, route)) {
+      return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(check.clientModelLabel, route, check.scope), check.logCtx));
+    }
+    const unavailable = () => comboUnavailable(input.comboId);
+    if (!comboStillHasTarget(input.liveConfig, input.comboId, target)) return unavailable();
+    let live: RouteResult;
+    try { live = routeAdmittedComboTarget(input.liveConfig, input.admittedBindings, target); } catch { return unavailable(); }
+    if (live.staticPolicy.model.adapter !== "agy-acp" || live.providerName !== route.providerName || live.modelId !== route.modelId) return unavailable();
+    return sendRefusal(target, live, check.requestedModel, unavailable) ?? sendConsentRefusal(target, route, live);
+  };
   return {
     admitted,
     subscriptionAllowed,
@@ -148,6 +168,7 @@ export function createJevSubscriptionGate(input: {
     checkFirstPaidHop,
     sendConsentRefusal,
     sendRefusal,
+    agySendRefusal,
     recordFailureOutcome,
     get peerEligible() { return peerEligible; },
     setPeerEligible(value: ((target: OcxComboTarget, route: RouteResult) => boolean) | undefined) { peerEligible = value; },

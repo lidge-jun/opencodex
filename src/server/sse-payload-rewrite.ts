@@ -8,6 +8,7 @@ export type SsePayloadRewrite = (payload: string) => string;
 
 export type SseBlockRewrite = ((block: string) => readonly string[]) & {
   dispose?: () => void;
+  onReadError?: () => string;
 };
 
 /** Adapt a payload rewrite to the block contract (replace only on change). */
@@ -371,7 +372,19 @@ export function relaySseWithBlockRewrite(
         // reached. This also handles block rewrites that intentionally drop an
         // event without parking the client stream.
         for (;;) {
-          const { done, value } = await reader.read();
+          let read: Awaited<ReturnType<typeof reader.read>>;
+          try {
+            read = await reader.read();
+          } catch (error) {
+            if (cancelled) return;
+            if (!rewrite.onReadError) throw error;
+            buffer.clear();
+            enqueueText(controller, rewrite.onReadError());
+            disposeRewrite();
+            controller.close();
+            return;
+          }
+          const { done, value } = read;
           // A cancel raced this pending read: never feed the rewriter again
           // after its disposal (#893 review).
           if (cancelled) return;
