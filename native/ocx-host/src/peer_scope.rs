@@ -37,6 +37,8 @@ const FORWARDING_HEADERS: [&str; 14] = [
 pub struct DashboardTrustedProxy {
     /// Canonical `https://host[:port]` origin.
     pub origin: String,
+    /// Canonical `host[:port]` authority (without default `:443`).
+    pub host: String,
     /// Normalized proxy peer addresses.
     pub addresses: Vec<IpAddr>,
     pub trust_headers: Vec<&'static str>,
@@ -61,10 +63,42 @@ impl ProxyDeclaration {
     }
 }
 
+/// Which listener accepted the request (`src/server/index/serve-contract.ts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RequestIngress {
+    #[default]
+    Public,
+    UnauthenticatedLoopback,
+    HubManagement,
+    LocalControl,
+}
+
 /// Fixed per-request peer fact, stored in the request's extensions by the listener.
+/// `peer_ip` comes exclusively from the kernel socket address, never from HTTP headers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RequestPeerSnapshot {
     pub local: bool,
+    pub peer_ip: Option<IpAddr>,
+    pub ingress: RequestIngress,
+}
+
+impl RequestPeerSnapshot {
+    pub fn from_peer(
+        peer: Option<IpAddr>,
+        ingress: RequestIngress,
+        declared: &ProxyDeclaration,
+        headers: &HeaderMap,
+    ) -> Self {
+        let local = matches!(
+            ingress,
+            RequestIngress::Public | RequestIngress::UnauthenticatedLoopback
+        ) && is_local_client_on_ingress(peer, ingress, declared, headers);
+        Self {
+            local,
+            peer_ip: peer.map(canonical_ip),
+            ingress,
+        }
+    }
 }
 
 /// `normalizeProxyAddress`: an IP literal, with IPv4-mapped IPv6 read as IPv4.
@@ -74,7 +108,7 @@ pub fn normalize_proxy_address(value: &str) -> Option<IpAddr> {
     Some(canonical_ip(ip))
 }
 
-fn canonical_ip(ip: IpAddr) -> IpAddr {
+pub fn canonical_ip(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
         v4 => v4,
@@ -131,8 +165,13 @@ pub fn parse_dashboard_trusted_proxy(value: &Value) -> Result<DashboardTrustedPr
         }
         Some(_) => return Err("trustHeaders must be a list".to_owned()),
     }
+    let host = origin
+        .strip_prefix("https://")
+        .unwrap_or(&origin)
+        .to_owned();
     Ok(DashboardTrustedProxy {
         origin,
+        host,
         addresses: parsed,
         trust_headers,
     })
@@ -299,7 +338,108 @@ fn split_host_port(authority: &str) -> Option<(&str, Option<u16>)> {
     Some((host, port))
 }
 
-fn is_exact_loopback(ip: IpAddr) -> bool {
+/// Canonical `http(s)://host[:port]` origin with no credentials, path, query or fragment.
+pub fn canonical_http_origin(raw: &str) -> Option<String> {
+    if raw != raw.trim() {
+        return None;
+    }
+    let lower = raw.to_ascii_lowercase();
+    let (scheme, default_port, rest) = if let Some(r) = lower.strip_prefix("https://") {
+        ("https", 443u16, r)
+    } else if let Some(r) = lower.strip_prefix("http://") {
+        ("http", 80u16, r)
+    } else {
+        return None;
+    };
+    let authority = rest.strip_suffix('/').unwrap_or(rest);
+    if authority.is_empty()
+        || authority
+            .chars()
+            .any(|c| matches!(c, '/' | '?' | '#' | '@' | '\\') || c.is_whitespace())
+    {
+        return None;
+    }
+    let (host, port) = split_host_port(authority)?;
+    if host.is_empty() {
+        return None;
+    }
+    let host = if host.starts_with('[') {
+        host.to_owned()
+    } else {
+        url_domain_to_ascii(host)?
+    };
+    Some(match port {
+        Some(p) if p != default_port => format!("{scheme}://{host}:{p}"),
+        _ => format!("{scheme}://{host}"),
+    })
+}
+
+/// Canonical `https://host[:port]` origin (no credentials, path, query or fragment).
+pub fn canonical_https_only_origin(raw: &str) -> Option<String> {
+    canonical_http_origin(raw).filter(|origin| origin.starts_with("https://"))
+}
+
+/// Canonical browser origin (`src/lib/gui-pair-capability.ts` `canonicalGuiBrowserOrigin`).
+/// Accepts `http://`, `https://`, or custom app schemes (`tauri://localhost`, etc.)
+/// without credentials, path (beyond optional `/`), query, or fragment.
+pub fn canonical_gui_browser_origin(raw: &str) -> Option<String> {
+    if raw != raw.trim() || raw.is_empty() {
+        return None;
+    }
+    if raw.starts_with("http://")
+        || raw.starts_with("https://")
+        || raw.starts_with("HTTP://")
+        || raw.starts_with("HTTPS://")
+    {
+        return canonical_http_origin(raw);
+    }
+    let sep = raw.find("://")?;
+    let scheme = &raw[..sep];
+    if scheme.is_empty()
+        || !scheme.as_bytes()[0].is_ascii_alphabetic()
+        || !scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    {
+        return None;
+    }
+    let rest = &raw[sep + 3..];
+    let authority = rest.strip_suffix('/').unwrap_or(rest);
+    if authority.is_empty()
+        || authority
+            .chars()
+            .any(|c| matches!(c, '/' | '?' | '#' | '@' | '\\') || c.is_whitespace())
+    {
+        return None;
+    }
+    let (host, port) = split_host_port(authority)?;
+    if host.is_empty() {
+        return None;
+    }
+    let host = if host.starts_with('[') {
+        host.to_ascii_lowercase()
+    } else {
+        url_domain_to_ascii(&host.to_ascii_lowercase())?
+    };
+    let lower_scheme = scheme.to_ascii_lowercase();
+    Some(match port {
+        Some(p) => format!("{lower_scheme}://{host}:{p}"),
+        None => format!("{lower_scheme}://{host}"),
+    })
+}
+
+/// Parse an authority host (`host[:port]`) as `new URL("https://" + value).host`.
+pub fn forwarded_authority_host(value: &str) -> Option<String> {
+    let origin = canonical_https_only_origin(&format!("https://{value}"))?;
+    Some(
+        origin
+            .strip_prefix("https://")
+            .unwrap_or(&origin)
+            .to_owned(),
+    )
+}
+
+pub fn is_exact_loopback(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => v4 == Ipv4Addr::LOCALHOST,
         IpAddr::V6(v6) => {
@@ -308,24 +448,48 @@ fn is_exact_loopback(ip: IpAddr) -> bool {
     }
 }
 
-/// `classifyRequestPeer` for this host's single local listener.
-pub fn is_local_client(
+pub fn has_forwarding_headers(headers: &HeaderMap) -> bool {
+    FORWARDING_HEADERS
+        .iter()
+        .any(|name| headers.contains_key(*name))
+}
+
+pub fn has_desktop_forwarding_headers(headers: &HeaderMap) -> bool {
+    headers.keys().any(|name| {
+        let s = name.as_str();
+        s == "forwarded"
+            || s == "x-real-ip"
+            || s.starts_with("x-forwarded-")
+            || s.starts_with("tailscale-")
+    })
+}
+
+pub fn is_local_client_on_ingress(
     peer: Option<IpAddr>,
+    ingress: RequestIngress,
     declared: &ProxyDeclaration,
     headers: &HeaderMap,
 ) -> bool {
     let Some(peer) = peer else {
         return false;
     };
-    let relayed = FORWARDING_HEADERS
-        .iter()
-        .any(|name| headers.contains_key(*name));
-    let declared_peer = match declared {
-        ProxyDeclaration::None => false,
-        ProxyDeclaration::Declared(proxy) => proxy.addresses.contains(&canonical_ip(peer)),
-        ProxyDeclaration::Invalid => true,
-    };
+    let relayed = has_forwarding_headers(headers);
+    let declared_peer = ingress == RequestIngress::Public
+        && match declared {
+            ProxyDeclaration::None => false,
+            ProxyDeclaration::Declared(proxy) => proxy.addresses.contains(&canonical_ip(peer)),
+            ProxyDeclaration::Invalid => true,
+        };
     is_exact_loopback(peer) && !relayed && !declared_peer
+}
+
+/// `classifyRequestPeer` for this host's single local listener.
+pub fn is_local_client(
+    peer: Option<IpAddr>,
+    declared: &ProxyDeclaration,
+    headers: &HeaderMap,
+) -> bool {
+    is_local_client_on_ingress(peer, RequestIngress::Public, declared, headers)
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@ use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -12,10 +12,12 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use tokio::sync::{Notify, Semaphore};
 
+use crate::auth::ManagementAuthRuntime;
 use crate::combo_cooldown::ComboCooldowns;
 use crate::config::HostConfig;
 use crate::diagnostics;
 use crate::errors::{BindError, HostError};
+use crate::health::PackageReplacementGuard;
 use crate::peer_scope::ProxyDeclaration;
 use crate::secret::{
     REDACTED, SecretString, register_redacted_secret, register_url_userinfo_secret,
@@ -443,6 +445,9 @@ pub struct HostState {
     combo_cooldowns: ComboCooldowns,
     combo_write_fence: Option<String>,
     proxy_declaration: ProxyDeclaration,
+    auth_runtime: ManagementAuthRuntime,
+    package_guard: PackageReplacementGuard,
+    sibling_mode: AtomicBool,
 }
 
 impl fmt::Debug for HostState {
@@ -495,6 +500,9 @@ fn register_host_secrets(
             register_redacted_secret(key);
         }
         register_url_userinfo_secret(&provider.base_url);
+    }
+    for key in &config.api_keys {
+        register_redacted_secret(key);
     }
     if let Some(proxy) = &config.dashboard_trusted_proxy
         && let Some(origin) = proxy.get("origin").and_then(Value::as_str)
@@ -562,7 +570,38 @@ impl HostState {
             combo_cooldowns: ComboCooldowns::default(),
             combo_write_fence,
             proxy_declaration,
+            auth_runtime: ManagementAuthRuntime::default(),
+            package_guard: PackageReplacementGuard::default(),
+            sibling_mode: AtomicBool::new(false),
         })
+    }
+
+    pub fn auth_runtime(&self) -> &ManagementAuthRuntime {
+        &self.auth_runtime
+    }
+
+    pub fn package_guard(&self) -> &PackageReplacementGuard {
+        &self.package_guard
+    }
+
+    pub fn is_sibling(&self) -> bool {
+        self.sibling_mode.load(Ordering::Acquire)
+    }
+
+    pub fn set_sibling_mode(&self, sibling: bool) {
+        self.sibling_mode.store(sibling, Ordering::Release);
+    }
+
+    pub fn in_memory_log_count(&self) -> usize {
+        self.logs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entries
+            .len()
+    }
+
+    pub fn request_body_available_bytes(&self) -> usize {
+        self.request_bytes.available_permits()
     }
 
     pub fn uptime_secs(&self) -> f64 {

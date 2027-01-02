@@ -5,7 +5,8 @@ import { atomicWriteFile, isMissingPathError, type AtomicWriteHooks } from "../c
 import { getConfigDir } from "../config/paths";
 import { assertSpendLedgerOwnerHeld } from "../lib/spend-ledger-owner";
 import { heldHomeId } from "../runtime/home-lease";
-import { STATE_STORE_FORMATS, type StateStoreFormat } from "./formats";
+import { compareStrictSemver, parseStrictSemver } from "../lib/strict-semver";
+import { STATE_ROLLBACK_FLOOR, STATE_STORE_FORMATS, type StateStoreFormat } from "./formats";
 import { isHomeId, STATE_MANIFEST_FILENAME } from "./home-id";
 
 export { STATE_MANIFEST_FILENAME };
@@ -18,6 +19,7 @@ export interface StateManifest {
   /** Random identity of this home, shared with the home lease and kept across rewrites. */
   homeId: string;
   writtenBy: { version: string; engine: string };
+  rollbackFloor?: string;
   /** Rows of stores this build does not know stay exactly as they were read. */
   stores: Record<string, unknown>;
 }
@@ -42,6 +44,7 @@ export interface StateManifestWriteOptions {
   version: string;
   configDir?: string;
   stores?: readonly StateStoreFormat[];
+  rollbackFloor?: string | null;
   allowExportDowngrade?: boolean;
   hooks?: Omit<AtomicWriteHooks, "syncBeforeRename">;
 }
@@ -80,12 +83,30 @@ export function readStateManifest(
   const homeId = isHomeId(raw.homeId) ? raw.homeId : undefined;
   const recorded = isRecord(raw.stores) ? raw.stores : undefined;
   const writer = isRecord(raw.writtenBy) && typeof raw.writtenBy.version === "string" && typeof raw.writtenBy.engine === "string";
+  const floorValid = !Object.hasOwn(raw, "rollbackFloor") || raw.rollbackFloor === null
+    || (typeof raw.rollbackFloor === "string" && parseStrictSemver(raw.rollbackFloor) !== null);
   // Only rows this build is responsible for are checked. The shape of an unknown row is not its business.
   const rowsValid = stores.every(({ id }) => !Object.hasOwn(recorded ?? {}, id) || recordedFormat(recorded, id) !== undefined);
-  if (isFormatNumber(raw.schema) && homeId !== undefined && recorded && writer && rowsValid) {
+  if (isFormatNumber(raw.schema) && homeId !== undefined && recorded && writer && floorValid && rowsValid) {
     return { kind: "ready", manifest: raw as unknown as StateManifest, text };
   }
-  return { kind: "corrupt", readable: { ...raw, homeId, stores: recorded } as Partial<StateManifest> };
+  const readableFloor = typeof raw.rollbackFloor === "string" && parseStrictSemver(raw.rollbackFloor) ? raw.rollbackFloor : undefined;
+  return { kind: "corrupt", readable: { ...raw, homeId, stores: recorded, ...(readableFloor ? { rollbackFloor: readableFloor } : { rollbackFloor: undefined }) } as Partial<StateManifest> };
+}
+
+function defaultRollbackFloorForVersion(version: string): string | null {
+  const parsedVersion = parseStrictSemver(version);
+  const parsedFloor = parseStrictSemver(STATE_ROLLBACK_FLOOR);
+  if (!parsedVersion || !parsedFloor) return null;
+  return compareStrictSemver(parsedVersion, parsedFloor) >= 0 ? STATE_ROLLBACK_FLOOR : null;
+}
+
+function maxValidSemver(left: string | null | undefined, right: string | null | undefined): string | null {
+  const parsedLeft = left ? parseStrictSemver(left) : null;
+  const parsedRight = right ? parseStrictSemver(right) : null;
+  if (!parsedLeft) return parsedRight ? right! : null;
+  if (!parsedRight) return left!;
+  return compareStrictSemver(parsedLeft, parsedRight) >= 0 ? left! : right!;
 }
 
 /** Bring the manifest in line with the store table. Throws when the file cannot be read or written. */
@@ -102,15 +123,22 @@ export function writeStateManifest(options: StateManifestWriteOptions): StateMan
     });
     if (downgrades.length > 0) return { kind: "refused", downgrades };
   }
+  const requestedFloor = options.rollbackFloor !== undefined ? options.rollbackFloor : defaultRollbackFloorForVersion(version);
+  const effectiveFloor = allowExportDowngrade
+    ? (requestedFloor && parseStrictSemver(requestedFloor) ? requestedFloor : null)
+    : maxValidSemver(previous.rollbackFloor, requestedFloor);
   const known = stores.map(({ id, format, minReader, kind, rollback }) =>
     [id, { format, minReader, kind, rollback } satisfies StateManifestStore] as const);
   const knownIds = new Set(stores.map(({ id }) => id));
   const unknown = Object.entries(previous.stores ?? {}).filter(([id]) => !knownIds.has(id));
+  const restPrevious = { ...previous };
+  delete restPrevious.rollbackFloor;
   const manifest: StateManifest = {
-    ...previous,
+    ...restPrevious,
     schema: STATE_MANIFEST_SCHEMA,
     homeId: previous.homeId ?? heldHomeId(configDir) ?? randomUUID(),
     writtenBy: { version, engine: "ts" },
+    ...(effectiveFloor ? { rollbackFloor: effectiveFloor } : {}),
     stores: Object.fromEntries([...known, ...unknown]),
   };
   const text = JSON.stringify(manifest, null, 2) + "\n";

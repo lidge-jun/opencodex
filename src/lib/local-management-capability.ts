@@ -15,6 +15,7 @@ export const LOCAL_MANAGEMENT_READ_PATHS = {
   config: "/api/config",
   systemCapabilities: "/api/system/capabilities",
   systemMemory: "/api/system/memory",
+  systemRuntime: "/api/system/runtime",
   companionSettings: "/api/companion/settings",
   usage: "/api/usage",
   startupHealth: "/api/startup-health",
@@ -50,6 +51,7 @@ function isLocalManagementReadPath(path: string): path is LocalManagementReadPat
     || path === LOCAL_MANAGEMENT_READ_PATHS.config
     || path === LOCAL_MANAGEMENT_READ_PATHS.systemCapabilities
     || path === LOCAL_MANAGEMENT_READ_PATHS.systemMemory
+    || path === LOCAL_MANAGEMENT_READ_PATHS.systemRuntime
     || path === LOCAL_MANAGEMENT_READ_PATHS.companionSettings
     || path === LOCAL_MANAGEMENT_READ_PATHS.usage
     || path === LOCAL_MANAGEMENT_READ_PATHS.startupHealth

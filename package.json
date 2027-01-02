@@ -114,6 +114,7 @@
     "check:vague-modules": "bun scripts/check-vague-modules.ts",
     "check:unused-exports": "bun scripts/check-unused-exports.ts",
     "check:i18n": "bun scripts/check-i18n.ts",
+    "check:rust-layers": "bun scripts/check-rust-layers.ts",
     "check:state-registry": "bun scripts/check-state-registry.ts",
     "ratchet:update": "bun scripts/file-size-ratchet.ts --update",
     "generate:model-metadata": "bun scripts/generate-model-metadata.ts",

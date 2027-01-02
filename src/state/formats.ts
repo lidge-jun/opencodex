@@ -30,6 +30,9 @@
  * salts, keys) are maintained by hand.
  */
 
+/** Minimum safe rollback version containing the update-safety belt. */
+export const STATE_ROLLBACK_FLOOR = "2.97.0";
+
 /** What the data is worth: only copy of a fact, a secret, or something OpenCodex can recreate. */
 export type StateStoreKind = "authoritative" | "credential" | "derived";
 
