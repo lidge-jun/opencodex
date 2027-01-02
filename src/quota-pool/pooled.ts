@@ -32,6 +32,7 @@
  * the oldest blocking observation. An eligible account with no fresh evidence is not known to be
  * blocked, so it keeps the pool open, as routing would still try it.
  */
+import { normalizePooledQuotaWithBrain } from "../lib/ocx-wasm-quota-bridge";
 import { CODEX_CAPACITY_MAX_QUOTA_AGE_MS } from "../providers/codex-capacity";
 import type { QuotaPoolWindow } from "./contract";
 
@@ -141,6 +142,8 @@ function availability(live: readonly LiveAccount[], scope: string | undefined, l
 }
 
 export function pooledWindows(accounts: readonly PooledAccountInput[], now: number): QuotaPoolWindow[] {
+  const fromBrain = normalizePooledQuotaWithBrain(accounts, now);
+  if (fromBrain !== undefined) return fromBrain;
   const live: LiveAccount[] = accounts
     .filter(account => account.eligible && Number.isFinite(account.weight) && account.weight > 0)
     .map(account => ({ weight: account.weight, windows: account.windows.filter(window => current(window, now)) }));

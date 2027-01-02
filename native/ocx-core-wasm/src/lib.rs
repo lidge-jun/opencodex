@@ -22,7 +22,8 @@ pub use abi::{
     ABI_VERSION, AbiError, AbiResponse, calculate_usage_cost_json, circuit_breaker_admit_json,
     circuit_breaker_record_json, classify_usage_failure_json, client_patch_dotenv_json,
     client_patch_jsonc_json, client_patch_toml_json, dispatch_json, fail_over_after_429_json,
-    parse_quota_json, protocol_decode_sse_json, protocol_evaluate_turn_json, select_account_json,
+    normalize_pooled_quota_json, parse_quota_json, parse_vendor_quota_json,
+    protocol_decode_sse_json, protocol_evaluate_turn_json, select_account_json,
     sum_provider_costs_json,
 };
 pub use circuit_breaker::{
@@ -63,6 +64,14 @@ pub use protocol::{
     inspect_body_replay_veto,
 };
 pub use quota::{
-    MAX_SAFE_JS_INTEGER, ModelFamily, QuotaBucket, QuotaGroup, QuotaSource, QuotaStatus,
-    QuotaWindow, UnifiedAccountQuota, UsageParseError, classify_usage_failure, parse_usage_output,
+    CODEX_CAPACITY_MAX_QUOTA_AGE_MS, MAX_JS_DATE_MS, MAX_SAFE_JS_INTEGER, ModelFamily,
+    ParsedCreditsUsd, ParsedCursorPlanMetadata, ParsedQuotaWindow, ParsedUnknownBudgetWindow,
+    ParsedVendorQuota, PooledAccountInput, PooledQuotaError, PooledQuotaRequest,
+    PooledQuotaResponse, PooledWindowInput, PooledWindowOutput, QuotaBucket, QuotaGroup,
+    QuotaPoolSource, QuotaPoolUnit, QuotaPoolWindowKind, QuotaSource, QuotaStatus, QuotaWindow,
+    UnifiedAccountQuota, UsageParseError, VendorQuotaOutcomeKind, VendorQuotaParseError,
+    VendorQuotaRequest, VendorQuotaResponse, VendorQuotaVendor, classify_usage_failure,
+    epoch_millis, normalize_percent, normalize_pooled_quota, normalize_reset_at,
+    normalize_utilization_ratio, parse_usage_output, parse_vendor_quota, percent_to_ratio,
+    to_finite_number,
 };

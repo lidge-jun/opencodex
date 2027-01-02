@@ -25,6 +25,7 @@ import {
   decodeEvaluateTurnRequest, decodeSseChunksFallback, evaluateTurnSequenceImpl, inspectBodyReplayVetoFallback,
 } from "./ocx-wasm-protocol";
 import { dispatchCalculateUsageCostFallback, dispatchSumProviderCostsFallback } from "./ocx-wasm-cost";
+import { dispatchNormalizePooledQuotaFallback, dispatchParseVendorQuotaFallback } from "./ocx-wasm-quota-parsers";
 
 export {
   MAX_SAFE_JS_INTEGER, OCX_CORE_ABI_VERSION, createDefaultCircuitConfig, createDefaultCircuitSnapshot, type AbiResponse,
@@ -136,6 +137,10 @@ function dispatchCoreOp(op: string, payload: unknown): AbiResponse<unknown> {
       return dispatchCalculateUsageCostFallback(payload);
     case "sum_provider_costs":
       return dispatchSumProviderCostsFallback(payload);
+    case "parse_vendor_quota":
+      return dispatchParseVendorQuotaFallback(payload);
+    case "normalize_pooled_quota":
+      return dispatchNormalizePooledQuotaFallback(payload);
     default:
       return errEnvelope("unknown_op", "unsupported ABI operation");
   }
@@ -367,6 +372,8 @@ function buildBridge(backend: OcxCoreBackend, rawDispatch: (rawJson: string) => 
     evaluateTurn: request => callOp("protocol_evaluate_turn", request),
     calculateUsageCost: request => callOp("calculate_usage_cost", request),
     sumProviderCosts: request => callOp("sum_provider_costs", request),
+    parseVendorQuota: request => callOp("parse_vendor_quota", request),
+    normalizePooledQuota: request => callOp("normalize_pooled_quota", request),
   };
 }
 

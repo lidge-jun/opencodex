@@ -25,7 +25,10 @@ use crate::protocol::{
     ProtocolDecodeSseRequest, ProtocolEvaluateTurnRequest, decode_sse_chunks,
     evaluate_turn_sequence, inspect_body_replay_veto,
 };
-use crate::quota::{QuotaSource, classify_usage_failure, parse_usage_output};
+use crate::quota::{
+    PooledQuotaRequest, QuotaSource, VendorQuotaRequest, classify_usage_failure,
+    normalize_pooled_quota, parse_usage_output, parse_vendor_quota,
+};
 
 pub const ABI_VERSION: u32 = 1;
 
@@ -179,6 +182,8 @@ pub fn dispatch_json(input: &str) -> String {
     match envelope.op.as_str() {
         "parse_quota" => parse_quota_json(&payload_str),
         "classify_usage_failure" => classify_usage_failure_json(&payload_str),
+        "parse_vendor_quota" => parse_vendor_quota_json(&payload_str),
+        "normalize_pooled_quota" => normalize_pooled_quota_json(&payload_str),
         "select_account" => select_account_json(&payload_str),
         "fail_over_after_429" => fail_over_after_429_json(&payload_str),
         "circuit_admit" => circuit_breaker_admit_json(&payload_str),
@@ -220,6 +225,40 @@ pub fn classify_usage_failure_json(input: &str) -> String {
     };
     let status = classify_usage_failure(&req.stdout, &req.stderr);
     AbiResponse::success(serde_json::json!({ "status": status }))
+}
+
+pub fn parse_vendor_quota_json(input: &str) -> String {
+    let req: VendorQuotaRequest = match parse_input(input) {
+        Ok(req) => req,
+        Err(message) => return error_json("invalid_json", message),
+    };
+    match parse_vendor_quota(&req) {
+        Ok(response) => AbiResponse::success(response),
+        Err(err) => {
+            let code = serde_json::to_value(err)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_else(|| "vendor_quota_parse_error".to_string());
+            error_json(code, err.to_string())
+        }
+    }
+}
+
+pub fn normalize_pooled_quota_json(input: &str) -> String {
+    let req: PooledQuotaRequest = match parse_input(input) {
+        Ok(req) => req,
+        Err(message) => return error_json("invalid_json", message),
+    };
+    match normalize_pooled_quota(&req) {
+        Ok(response) => AbiResponse::success(response),
+        Err(err) => {
+            let code = serde_json::to_value(err)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_else(|| "pooled_quota_error".to_string());
+            error_json(code, err.to_string())
+        }
+    }
 }
 
 pub fn select_account_json(input: &str) -> String {

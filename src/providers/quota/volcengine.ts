@@ -1,6 +1,7 @@
 /** Volcengine Ark Agent Plan (AFP) & Coding Plan backend quota probe. */
 
 import { createHash, createHmac } from "node:crypto";
+import { parsedVendorQuotaToProviderQuota, parseVendorQuotaWithBrain } from "../../lib/ocx-wasm-quota-bridge";
 import { providerEgressFetchInit, resolveProviderEgress } from "../../lib/provider-egress";
 import { configuredOutboundFetch } from "../../lib/proxy-env";
 import type { OcxProviderConfig } from "../../types";
@@ -136,6 +137,8 @@ function formatAfpAmount(value: number): string {
 
 /** Parse `GetAFPUsage` response Result into a `ProviderQuota`, or undefined if no active windows. */
 export function parseVolcengineAfpQuota(payload: unknown, now = Date.now()): ProviderQuota | undefined {
+  const brain = parseVendorQuotaWithBrain({ vendor: "volcengine_afp", payload, nowMs: now });
+  if (brain !== undefined) return brain?.outcome === "ok" && brain.quota ? parsedVendorQuotaToProviderQuota(brain.quota) : undefined;
   const root = asRecord(payload);
   if (!root) return undefined;
   const result = asRecord(root.Result) ?? root;

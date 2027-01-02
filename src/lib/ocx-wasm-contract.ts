@@ -1,4 +1,7 @@
 import { CORE_WASM_ABI, type NativeSetSource } from "./native-set";
+import type {
+  PooledQuotaRequest, PooledQuotaResponse, VendorQuotaRequest, VendorQuotaResponse,
+} from "./ocx-wasm-quota-contract";
 
 export const OCX_CORE_ABI_VERSION = CORE_WASM_ABI;
 export const MAX_SAFE_JS_INTEGER = Number.MAX_SAFE_INTEGER;
@@ -167,6 +170,8 @@ export interface OcxCoreBridge {
   evaluateTurn(request: ProtocolEvaluateTurnRequest): AbiResponse<ProtocolEvaluateTurnResponse>;
   calculateUsageCost(request: UsageCostRequest): AbiResponse<UsageCostResponse>;
   sumProviderCosts(request: SumProviderCostsRequest): AbiResponse<SumProviderCostsResponse>;
+  parseVendorQuota(request: VendorQuotaRequest): AbiResponse<VendorQuotaResponse>;
+  normalizePooledQuota(request: PooledQuotaRequest): AbiResponse<PooledQuotaResponse>;
 }
 
 export const utf8Encoder = new TextEncoder();
