@@ -14,15 +14,19 @@ use serde_json::json;
 #[test]
 fn cargo_and_source_invariants_hold() {
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let workspace_root = crate_root.parent().expect("workspace root");
     let manifest = fs::read_to_string(crate_root.join("Cargo.toml")).expect("read Cargo.toml");
-    let lockfile = fs::read_to_string(crate_root.join("Cargo.lock")).expect("read Cargo.lock");
+    let workspace_manifest =
+        fs::read_to_string(workspace_root.join("Cargo.toml")).expect("read workspace Cargo.toml");
+    let lockfile =
+        fs::read_to_string(workspace_root.join("Cargo.lock")).expect("read workspace Cargo.lock");
 
     assert!(
-        manifest.contains("debug = false"),
+        workspace_manifest.contains("debug = false"),
         "dev profile must disable debug"
     );
     assert!(
-        manifest.contains("incremental = false"),
+        workspace_manifest.contains("incremental = false"),
         "dev profile must disable incremental"
     );
     assert!(

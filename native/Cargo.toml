@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = [
+  "ocx-protocol",
+  "ocx-core-wasm",
+  "ocx-acp",
+  "ocx-child",
+  "ocx-host",
+  "remote-workspace-helper",
+]
+exclude = [
+  "goat2",
+]
+
+[profile.dev]
+debug = false
+incremental = false
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = "s"
+strip = "symbols"
+
+[profile.release.build-override]
+strip = false

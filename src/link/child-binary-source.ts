@@ -199,7 +199,7 @@ export function resolveChildBinarySource(
   }
 
   if (options.allowLocalRelease !== false && targetTriple === hostTriple) {
-    const localRelease = join(repoRoot, "native", "ocx-child", "target", "release", plainExe);
+    const localRelease = join(repoRoot, "native", "target", "release", plainExe);
     if (existsSync(localRelease)) {
       const relDir = dirname(localRelease);
       const bytes = isSafeDirectory(relDir) ? readSafeRegularFile(localRelease, MAX_CHILD_BINARY_BYTES, hostPlatform) : null;

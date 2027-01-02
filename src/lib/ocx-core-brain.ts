@@ -23,8 +23,8 @@ interface OcxCoreBrainDiagnostics {
 }
 
 const DEFAULT_WASM_CANDIDATE_REL_PATHS = [
-  "native/ocx-core-wasm/target/wasm32-wasip1/release/ocx-core-wasm-wasi.wasm",
-  "native/ocx-core-wasm/target/wasm32-unknown-unknown/release/ocx_core_wasm.wasm",
+  "native/target/wasm32-wasip1/release/ocx-core-wasm-wasi.wasm",
+  "native/target/wasm32-unknown-unknown/release/ocx_core_wasm.wasm",
 ] as const;
 
 let cachedKey: string | null = null;

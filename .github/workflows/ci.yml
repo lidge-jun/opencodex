@@ -226,6 +226,8 @@ jobs:
               - '.github/workflows/ci.yml'
             # The remote-workspace helper, ocx-child, the crates it links and its fixture. rust-crates.yml checks the others.
             remote_helper:
+              - 'native/Cargo.toml'
+              - 'native/Cargo.lock'
               - 'native/remote-workspace-helper/**'
               - 'native/ocx-child/**'
               - 'native/ocx-acp/**'

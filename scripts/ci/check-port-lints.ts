@@ -4,11 +4,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { basename, join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "../..");
-const host = join(root, "native/ocx-host");
-const read = (file: string) => Bun.TOML.parse(readFileSync(join(host, file), "utf8"));
-const lock = read("Cargo.lock") as { package: { name: string; version: string }[] };
+const nativeDir = join(root, "native");
+const host = join(nativeDir, "ocx-host");
+const read = (file: string) => Bun.TOML.parse(readFileSync(file, "utf8"));
+const lock = read(join(nativeDir, "Cargo.lock")) as { package: { name: string; version: string }[] };
 const tokio = lock.package.find(pkg => pkg.name === "tokio")!.version;
-const { lints } = read("Cargo.toml") as { lints: { clippy: { disallowed_methods: string } } };
+const { lints } = read(join(host, "Cargo.toml")) as { lints: { clippy: { disallowed_methods: string } } };
 const cases = {
   spawn: "use tokio::spawn as start; drop(start(async {}));",
   exit: "use std::process::exit as stop; stop(1);",

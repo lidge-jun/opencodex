@@ -321,7 +321,7 @@ export function homeDowngradeNotice(guard: HomeDowngradeGuard, currentVersion: s
     ...(guard.blocking.length > 0 ? ["Downgrade the Children first, then run this command again:"] : []),
     ...(guard.blocking.some(child => child.ocxChild && !child.windows) ? [
       `  ocx-child: put the ${targetVersion} build (ocx-child-<platform>) and its SHA256SUMS in $OPENCODEX_HOME/cache/ocx-child/${currentVersion}/ on this Home, then run ocx link update --link-id <id> --yes.`,
-      "  The Home uses a build of that platform from these places before that cache; replace it there if it has one: the OPENCODEX_CHILD_BIN_DIR directory, native-bin/ in the OpenCodex package, the directory of the executable that runs OpenCodex and native-bin/ in it, and native/ocx-child/target/release/ in a source checkout."] : []),
+      "  The Home uses a build of that platform from these places before that cache; replace it there if it has one: the OPENCODEX_CHILD_BIN_DIR directory, native-bin/ in the OpenCodex package, the directory of the executable that runs OpenCodex and native-bin/ in it, and native/target/release/ in a source checkout."] : []),
     ...(guard.blocking.some(child => !child.ocxChild) ? [
       `  full install: on that machine run ocx update --yes --json --version ${targetVersion} --allow-downgrade, then ocx link check --link-id <id> on this Home.`] : []),
     ...([...guard.blocking, ...guard.unchecked].some(child => child.ocxChild && child.windows) ? [

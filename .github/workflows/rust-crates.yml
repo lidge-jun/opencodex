@@ -353,7 +353,7 @@ jobs:
       # After a failed build this still reports each scenario. The job stays failed.
       - name: Compare the TypeScript and Rust engines
         if: ${{ !cancelled() }}
-        run: bun scripts/ci/native-parity.ts --rust-bin native/ocx-host/target/debug/ocx-host
+        run: bun scripts/ci/native-parity.ts --rust-bin native/target/debug/ocx-host
 
   # The self-hosted pool refuses network namespaces, so there the parity suites skip the cases that need one.
   # This job runs them on a clean hosted machine and fails when one is skipped. The pool keeps its isolation.

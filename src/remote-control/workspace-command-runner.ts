@@ -215,7 +215,7 @@ export function discoverRemoteWorkspaceNativeHelper(options: {
     // Signed release bundles place the helper here.
     `${import.meta.dir}/../../native-bin/${platform}-${architecture}/${executable}`,
     // Source/private-dogfood builds produced by `bun run build:remote-workspace-helper`.
-    `${import.meta.dir}/../../native/remote-workspace-helper/target/release/${executable}`,
+    `${import.meta.dir}/../../native/target/release/${executable}`,
   ];
   for (const candidate of candidates) {
     if (!existsSync(candidate)) continue;
