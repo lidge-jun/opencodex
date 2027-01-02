@@ -1,13 +1,12 @@
-import { existsSync, unlinkSync } from "node:fs";
-import { dirname } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { spawnSync } from "node:child_process";
 import { assertNotRealLaunchAgentsUnderTest } from "../lib/test-home-guard";
 import { sh } from "./guards";
 import { plistPath } from "./state";
-import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { getConfigDir } from "../config";
+import { getConfigDir, readConfigDiagnostics } from "../config";
 import { BUN_RUNTIME_PATH_ENV, BUN_RUNTIME_SOURCE_ENV, durableBunRuntime, type DurableBunRuntime } from "../lib/bun-runtime";
+import { launchdExitTimeoutSeconds } from "../lib/shutdown-budget";
 import { serviceApiTokenFilePath } from "../lib/service-secrets";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { writeServiceApiTokenFile, assertLiveServiceManagerAllowed } from "./guards";
@@ -15,7 +14,7 @@ import { resolveServiceListenPort, buildServiceShellCommand, buildServiceLaunche
 import { SERVICE_MANAGED_ENV, LABEL, cliEntry, filterTransientServicePath, logPath, serviceStatePath, currentCodexSqliteHomeAbsolute, currentCodexHome, currentOpenCodexHome, type ServiceInstallState, writeServiceInstallState, readServiceInstallState } from "./state";
 import { writeServiceDefinitionFile } from "./windows-ops";
 import { readTextOrNull } from "./windows-taskxml";
-import { encodePlistString, plistKeyedString } from "./plist-xml";
+import { encodePlistString, plistKeyedString, stripPlistMigrationPolicies } from "./plist-xml";
 import { publishServiceSelector, serviceSelector, withStartupSelector, type ServiceSelector } from "./startup-selector";
 
 /** Encode a plist value; `field` names it if it holds a character XML cannot carry. */
@@ -37,7 +36,7 @@ function unlinkLaunchdOwnedFile(path: string): void {
  */
 export function buildPlist(
   proxyEnv: { name: string; value: string }[] = resolvedProxyEnv(),
-  deps: { runtime?: DurableBunRuntime; launcher?: string | null; homes?: LaunchdPinnedHomes; selector?: ServiceSelector | null } = {},
+  deps: { runtime?: DurableBunRuntime; launcher?: string | null; homes?: LaunchdPinnedHomes; selector?: ServiceSelector | null; shutdownTimeoutMs?: number } = {},
 ): string {
   const runtime = deps.runtime ?? durableBunRuntime();
   const { bun, bunRuntimeSource, cli } = cliEntry(runtime);
@@ -80,6 +79,7 @@ export function buildPlist(
   </array>
   <key>RunAtLoad</key><true/>
   <key>ProcessType</key><string>Interactive</string>
+  <key>ExitTimeOut</key><integer>${launchdExitTimeoutSeconds(deps.shutdownTimeoutMs ?? readConfigDiagnostics({ passive: true }).config.shutdownTimeoutMs)}</integer>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>EnvironmentVariables</key>
   <dict>
@@ -93,7 +93,6 @@ ${envLines}
 }
 
 const PLIST_PATH_ENTRY = /^(\s*<key>PATH<\/key><string>)([^\n]*)(<\/string>)$/m;
-const PLIST_INTERACTIVE_POLICY = /^[ \t]*<key>ProcessType<\/key><string>Interactive<\/string>\r?\n/m;
 
 function filterPlistPathVariable(plist: string): string {
   return plist.replace(PLIST_PATH_ENTRY, (_match, open: string, value: string, close: string) =>
@@ -135,7 +134,7 @@ export function reusePreviousPlistPathVariable(previous: string, rendered: strin
   // otherwise be re-expanded into the file.
   const adopted = rendered.replace(PLIST_PATH_ENTRY, (_match, open: string, _value: string, close: string) =>
     `${open}${previousPath}${close}`);
-  return adopted.replace(PLIST_INTERACTIVE_POLICY, "") === normalizedPrevious.replace(PLIST_INTERACTIVE_POLICY, "")
+  return stripPlistMigrationPolicies(adopted) === stripPlistMigrationPolicies(normalizedPrevious)
     ? adopted : null;
 }
 

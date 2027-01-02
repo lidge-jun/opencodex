@@ -57,3 +57,12 @@ export function plistKeyedString(body: string, key: string): string | null {
   const match = new RegExp(`<key>\\s*${escaped}\\s*</key>\\s*<string>([^<]*)</string>`).exec(body);
   return match ? decodePlistString(match[1]!) : null;
 }
+
+const PLIST_MIGRATION_ONLY_POLICIES = [
+  /^[ \t]*<key>ProcessType<\/key><string>Interactive<\/string>\r?\n/m,
+  /^[ \t]*<key>ExitTimeOut<\/key><integer>\d+<\/integer>\r?\n/m,
+];
+
+export function stripPlistMigrationPolicies(plist: string): string {
+  return PLIST_MIGRATION_ONLY_POLICIES.reduce((acc, pattern) => acc.replace(pattern, ""), plist);
+}

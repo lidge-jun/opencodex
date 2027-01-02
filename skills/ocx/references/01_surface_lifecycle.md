@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 25.
+Declared capabilities: 26.
 
 ### `ocx skills list`
 
@@ -188,6 +188,23 @@ State-changing: yes. JSON mode: `envelope`.
 - Connected clients verify runtime preservation support before stopping; unavailable or unsupported live targets refuse without stopping the service. Proven-stopped clients remain successful when the manager is inactive.
 - Siblings and connected clients preserve shared integrations. Standalone owners restore native Codex configuration and remove the managed Grok block.
 - JSON uses ocx-stop/1 and retains the same exit codes: 0, 1, 79 (history cleanup incomplete), 80 (teardown deferred).
+
+### `ocx engine report`
+
+Usage: `ocx engine report [--json]`
+
+Emit a redacted diagnostic report of engine, state, lease, service and exit-code health.
+
+State-changing: no. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the redacted ocx.engine.report/1 JSON document. |
+
+- Read-only local inspection; works offline without starting or mutating the proxy or shims.
+- Redacts secrets, tokens, API keys, sensitive headers and raw user home paths before printing.
 
 ### `ocx service install`
 

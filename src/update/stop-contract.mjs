@@ -1,3 +1,15 @@
+export const NORMAL_EXIT_CODE = 0;
+export const RESTART_EXIT_CODE = 1;
+export const SERVICE_STAY_OUT_EXIT_CODE = 0;
+export const WINDOWS_WRAPPER_STAY_OUT_EXIT_CODE = 42;
+export const DESKTOP_RESTART_EXIT_CODE = 75;
+export const STATE_REFUSED_EXIT_CODE = 78;
+
+export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 5_000;
+export const PROXY_STOP_EXIT_GRACE_MS = 3_000;
+export const LAUNCHD_EXIT_TIMEOUT_MIN_SECONDS = 20;
+export const LAUNCHD_EXIT_TIMEOUT_MARGIN_MS = 2_000;
+
 /**
  * The exit code `ocx stop` uses to say "teardown succeeded, history cleanup did not".
  *

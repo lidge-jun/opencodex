@@ -59,6 +59,7 @@ export const orchestratedEntryReview: UpdateReviewTable = {
     ],
     "src/update/orchestrated-plan.ts": [
       "import { compareStrictSemver, parseStrictSemver } from \"../lib/strict-semver\";", // read-only: compare observed versions
+      "import { STATE_ROLLBACK_FLOOR } from \"../state/formats\";", // read-only: canonical minimum safe rollback version
       "import { createUpdatePlanToken } from \"./orchestrated-token.mjs\";", // read-only: bind plan to observed identity
     ],
   },

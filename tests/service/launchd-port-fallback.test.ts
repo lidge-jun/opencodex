@@ -129,3 +129,18 @@ for (const fixture of [
     });
   });
 }
+
+describe("launchd ExitTimeOut shutdown budget", () => {
+  test("rendered plist sets ExitTimeOut at least the shutdown drain budget plus margin", async () => {
+    const { buildPlist } = await import("../../src/service/launchd");
+    const defaultPlist = buildPlist([], { selector: null });
+    const defaultMatch = /<key>ExitTimeOut<\/key><integer>(\d+)<\/integer>/.exec(defaultPlist);
+    expect(defaultMatch).not.toBeNull();
+    expect(Number(defaultMatch![1])).toBeGreaterThanOrEqual(20);
+
+    const longPlist = buildPlist([], { selector: null, shutdownTimeoutMs: 30_000 } as never);
+    const longMatch = /<key>ExitTimeOut<\/key><integer>(\d+)<\/integer>/.exec(longPlist);
+    expect(longMatch).not.toBeNull();
+    expect(Number(longMatch![1])).toBeGreaterThanOrEqual(35);
+  });
+});

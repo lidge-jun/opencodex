@@ -55,3 +55,22 @@ describe("Linux service boot guidance", () => {
     expect(cli).not.toContain('console.log("   For auto-start on boot: loginctl enable-linger $USER")');
   });
 });
+
+describe("systemd StartLimit crash-loop guard", () => {
+  test("rendered unit declares StartLimitIntervalSec and StartLimitBurst in [Unit]", async () => {
+    const { buildUnit } = await import("../../src/service/systemd");
+    const unit = buildUnit([], { launcher: null, selector: null });
+    const unitSection = unit.slice(unit.indexOf("[Unit]"), unit.indexOf("[Service]"));
+    const intervalMatch = /^StartLimitIntervalSec=(\d+)$/m.exec(unitSection);
+    const burstMatch = /^StartLimitBurst=(\d+)$/m.exec(unitSection);
+    const restartSecMatch = /^RestartSec=(\d+)$/m.exec(unit);
+    expect(intervalMatch).not.toBeNull();
+    expect(burstMatch).not.toBeNull();
+    expect(restartSecMatch).not.toBeNull();
+    const interval = Number(intervalMatch![1]);
+    const burst = Number(burstMatch![1]);
+    const restartSec = Number(restartSecMatch![1]);
+    expect(burst).toBeGreaterThanOrEqual(3);
+    expect(interval).toBeGreaterThanOrEqual(restartSec * burst);
+  });
+});

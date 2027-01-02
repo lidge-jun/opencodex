@@ -44,6 +44,8 @@ test("a lower target plans as applicable only with an explicit downgrade", () =>
   // and which an orchestrator can move forward again.
   expect(buildOrchestratedPlan({ ...base, targetVersion: "2.96.0", allowDowngrade: true })).toMatchObject({ canApply: false, reason: "downgrade-refused" });
   expect(buildOrchestratedPlan({ ...base, targetVersion: "2.97.0-preview.1", allowDowngrade: true })).toMatchObject({ canApply: false, reason: "downgrade-refused" });
+  expect(buildOrchestratedPlan({ ...base, targetVersion: "2.97.0", allowDowngrade: true, rollbackFloor: "2.97.5" } as never)).toMatchObject({ canApply: false, reason: "downgrade-refused" });
+  expect(buildOrchestratedPlan({ ...base, targetVersion: "2.97.5", allowDowngrade: true, rollbackFloor: "2.97.5" } as never)).toMatchObject({ canApply: true });
   expect(buildOrchestratedPlan({ ...base, targetVersion: null, allowDowngrade: true })).toMatchObject({ reason: "target-unresolved" });
   expect(buildOrchestratedPlan({ ...base, targetVersion: "2.97.0", allowDowngrade: true, ownershipPermits: false })).toMatchObject({ reason: "runtime-ownership-refused" });
 });
