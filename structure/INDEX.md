@@ -92,7 +92,7 @@ The wire surfaces a client actually talks to.
 | [`remote-workspace.md`](remote-workspace.md) | Opt-in workspace identity, executor grants, runtime adapters, management and dashboard integration. |
 | [`remote-link.md`](remote-link.md) | SSH machine linking, tunnel and link storage, pairing, and connected-client management relay. |
 | [`transports/upload-reduction.md`](transports/upload-reduction.md) | Opt-in lossy historical image/tool slimming and acknowledged native WS input-prefix deltas. |
-| [`ocx-wasm-bridge.md`](ocx-wasm-bridge.md) | Zero-I/O Rust core (ocx-protocol, quota parser, pool selector, circuit breaker, credential generation), JSON ABI, optional WASM/TS parity bridge, and shared answer vectors. |
+| [`ocx-wasm-bridge.md`](ocx-wasm-bridge.md) | Zero-I/O Rust core (ocx-protocol, quota parser, pool selector, circuit breaker, credential generation, client config patchers, client projection/frontmatter/fence, deep-link validator), JSON ABI, hub client capability facts, optional WASM/TS parity bridge, and shared answer vectors. |
 
 ### Tier 4 — Providers and adapters
 
@@ -308,6 +308,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/generated/` | [`runtime.md`](runtime.md) |
 | `src/github/` | [`runtime.md`](runtime.md) |
 | `src/grok/` | [`runtime.md`](runtime.md) |
+| `src/hub/` | [`ocx-wasm-bridge.md`](ocx-wasm-bridge.md) |
 | `src/images/` | [`runtime.md`](runtime.md)<br>[`transports/inventory.md`](transports/inventory.md)<br>[`providers/anthropic-progress.md`](providers/anthropic-progress.md)<br>[`providers/anthropic-cache-lifecycle.md`](providers/anthropic-cache-lifecycle.md) |
 | `src/index.ts` | [`runtime.md`](runtime.md) |
 | `src/integrations/` | [`clients/export-model-names.md`](clients/export-model-names.md)<br>[`clients/integrations.md`](clients/integrations.md)<br>[`clients/integration-writer-lock.md`](clients/integration-writer-lock.md)<br>[`clients/integration-recovery.md`](clients/integration-recovery.md)<br>[`clients/client-contract.md`](clients/client-contract.md)<br>[`clients/connections.md`](clients/connections.md)<br>[`clients/hermes.md`](clients/hermes.md)<br>[`clients/qoder.md`](clients/qoder.md)<br>[`clients/client-support-matrix.md`](clients/client-support-matrix.md)<br>[`clients/t3code.md`](clients/t3code.md)<br>[`clients/github-copilot-app.md`](clients/github-copilot-app.md)<br>[`clients/gemini-cli.md`](clients/gemini-cli.md)<br>[`clients/github-copilot.md`](clients/github-copilot.md) |

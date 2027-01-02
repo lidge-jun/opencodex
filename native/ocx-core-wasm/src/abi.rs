@@ -11,9 +11,14 @@ use crate::circuit_breaker::{
     CircuitBreakerConfig, CircuitBreakerSnapshot, CircuitOutcome, evaluate_admission,
     peek_availability, record_outcome,
 };
+use crate::client_link::parse_import_link;
 use crate::client_patch::{
     DotenvPatchRequest, JsonPatchRequest, TomlPatchRequest, patch_dotenv_request,
     patch_jsonc_request, patch_toml_request,
+};
+use crate::client_project::{
+    FenceRequest, McpClientId, SkillPathEntry, apply_prompt_fence, parse_canonical_mcp_server,
+    parse_client_mcp_entry, parse_skill_frontmatter, project_mcp_server, validate_skill_paths,
 };
 use crate::input::{from_exact_json_value, from_javascript_value};
 use crate::pool::{PoolSelectionRequest, fail_over_after_429, select_account};
@@ -162,6 +167,40 @@ struct BodyVetoInput {
     payload: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProjectMcpInput {
+    client: McpClientId,
+    server_id: String,
+    server: Value,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ParseMcpInput {
+    #[serde(default)]
+    client: Option<McpClientId>,
+    entry: Value,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ParseFrontmatterInput {
+    markdown: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ValidateSkillPathsInput {
+    entries: Vec<SkillPathEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ParseLinkInput {
+    uri: String,
+}
+
 /// Dispatch one versioned JSON command envelope `{"op": "...", "payload": ...}`.
 pub fn dispatch_json(input: &str) -> String {
     let envelope: DispatchEnvelope = match parse_exact_object_input(input) {
@@ -186,6 +225,12 @@ pub fn dispatch_json(input: &str) -> String {
         "client_patch_jsonc" => client_patch_jsonc_json(&payload_str),
         "client_patch_toml" => client_patch_toml_json(&payload_str),
         "client_patch_dotenv" => client_patch_dotenv_json(&payload_str),
+        "client_project_mcp" => client_project_mcp_json(&payload_str),
+        "client_parse_mcp" => client_parse_mcp_json(&payload_str),
+        "client_parse_frontmatter" => client_parse_frontmatter_json(&payload_str),
+        "client_validate_skill_paths" => client_validate_skill_paths_json(&payload_str),
+        "client_fence_prompt" => client_fence_prompt_json(&payload_str),
+        "client_parse_link" => client_parse_link_json(&payload_str),
         _ => error_json("unknown_op", "unsupported ABI operation"),
     }
 }
@@ -372,6 +417,80 @@ pub fn client_patch_dotenv_json(input: &str) -> String {
     };
     match patch_dotenv_request(&req) {
         Ok(result) => AbiResponse::success(result),
+        Err(err) => error_json(err.code_str(), err.message),
+    }
+}
+
+pub fn client_project_mcp_json(input: &str) -> String {
+    let req: ProjectMcpInput = match parse_exact_object_input(input) {
+        Ok(req) => req,
+        Err(message) => return error_json("invalid_json", message),
+    };
+    let canonical = match parse_canonical_mcp_server(&req.server) {
+        Ok(server) => server,
+        Err(err) => return error_json(err.code_str(), err.message),
+    };
+    match project_mcp_server(req.client, &req.server_id, &canonical) {
+        Ok(projection) => AbiResponse::success(projection),
+        Err(err) => error_json(err.code_str(), err.message),
+    }
+}
+
+pub fn client_parse_mcp_json(input: &str) -> String {
+    let req: ParseMcpInput = match parse_exact_object_input(input) {
+        Ok(req) => req,
+        Err(message) => return error_json("invalid_json", message),
+    };
+    let parsed = match req.client {
+        Some(client) => parse_client_mcp_entry(client, &req.entry),
+        None => parse_canonical_mcp_server(&req.entry),
+    };
+    match parsed {
+        Ok(server) => AbiResponse::success(server),
+        Err(err) => error_json(err.code_str(), err.message),
+    }
+}
+
+pub fn client_parse_frontmatter_json(input: &str) -> String {
+    let req: ParseFrontmatterInput = match parse_exact_object_input(input) {
+        Ok(req) => req,
+        Err(message) => return error_json("invalid_json", message),
+    };
+    match parse_skill_frontmatter(&req.markdown) {
+        Ok(fm) => AbiResponse::success(fm),
+        Err(err) => error_json(err.code_str(), err.message),
+    }
+}
+
+pub fn client_validate_skill_paths_json(input: &str) -> String {
+    let req: ValidateSkillPathsInput = match parse_exact_object_input(input) {
+        Ok(req) => req,
+        Err(message) => return error_json("invalid_json", message),
+    };
+    match validate_skill_paths(&req.entries) {
+        Ok(()) => AbiResponse::success(serde_json::json!({ "valid": true })),
+        Err(err) => error_json(err.code_str(), err.message),
+    }
+}
+
+pub fn client_fence_prompt_json(input: &str) -> String {
+    let req: FenceRequest = match parse_exact_object_input(input) {
+        Ok(req) => req,
+        Err(message) => return error_json("invalid_json", message),
+    };
+    match apply_prompt_fence(&req) {
+        Ok(result) => AbiResponse::success(result),
+        Err(err) => error_json(err.code_str(), err.message),
+    }
+}
+
+pub fn client_parse_link_json(input: &str) -> String {
+    let req: ParseLinkInput = match parse_exact_object_input(input) {
+        Ok(req) => req,
+        Err(message) => return error_json("invalid_json", message),
+    };
+    match parse_import_link(&req.uri) {
+        Ok(envelope) => AbiResponse::success(envelope),
         Err(err) => error_json(err.code_str(), err.message),
     }
 }
