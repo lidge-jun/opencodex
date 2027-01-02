@@ -16,6 +16,7 @@ pub mod peer_scope;
 pub mod preflight;
 pub mod relay;
 pub mod relay_settle;
+pub mod route;
 pub mod router;
 pub mod secret;
 pub mod security;
