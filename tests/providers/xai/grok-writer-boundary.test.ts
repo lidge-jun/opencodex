@@ -62,3 +62,8 @@ test("the management routes reach the writer only through syncGrokConfig", () =>
   expect(`${routes}\n${support}`).not.toContain("atomicWriteFile");
   expect(`${routes}\n${support}`).not.toContain("writeFileSync");
 });
+
+test("worker codex-operations delegates grok restore outside direct grok writers", () => {
+  const workerSource = readFileSync(join(SRC, "workers/codex-operations.ts"), "utf8");
+  expect(isGrokConfigWriter(workerSource)).toBe(false);
+});
