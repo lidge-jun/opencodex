@@ -222,4 +222,27 @@ and holds zero secrets.
   aborts with zero migration statements run.
 - All write transactions use `BEGIN IMMEDIATE`. All live stores remain on the `legacy` phase until
   per-store cutover work begins.
-- Covered by `tests/state/ocx-db-foundation.test.ts` and `native/ocx-store/tests/store_foundation.rs`.
+- Routing, affinity, quota, companion, route-intent, and advisor-budget DAOs live under
+  `src/state/db/dao/` with legacy codecs under `src/state/db/legacy/`:
+  - `cooldown.ts` + `legacy/cooldown.ts`: API-key cooldowns store key-generation fingerprints only
+    (zero raw API keys), per-provider/all-epoch clear counters, and `extraJson`; combo cooldowns
+    collapse `\0ocx-exhaustion-only\0` companion rows in `ocx.db` and reconstruct them in the legacy
+    mirror codec, normalizing fractional `Retry-After` deadlines with `Math.ceil` for `STRICT`
+    integer columns.
+  - `affinity.ts` + `anthropic-affinity.ts`: Codex affinity keeps its 32-byte HMAC key strictly
+    outside `ocx.db` in 0600 `codex-affinity.key` (`O_NOFOLLOW` + atomic hard-link publication),
+    enforces clean-close discard on dirty sessions, and refuses legacy SQLite import on HMAC key
+    mismatch; Anthropic session affinity isolates OAuth instances by instance digest and rejects
+    stale login-generation rows.
+  - `quota.ts` + `quota-reset.ts`: Quota account-tag salt lives strictly outside `ocx.db` in 0600
+    `quota-tag.salt` (stripped during legacy `quota-reset-state.json` import); covers Codex quota
+    cache, provider account quota cache, atomic reset-seen deduplication across engine switches,
+    JEV pacing history, and Claude CLI usage state.
+  - `route-intent.ts` + `advisor-budget.ts`: Companion settings and route-intent DAOs preserve
+    unknown forward fields in `state_doc` while legacy mirror serializers emit strictly the closed
+    key sets accepted by legacy readers; advisor budget preserves non-sliding 24h windows and
+    protects consumption high-water marks when reconciling crash gaps.
+- Covered by `tests/state/ocx-db-foundation.test.ts`,
+  `tests/state/ocx-db-cooldown-affinity-daos.test.ts`,
+  `tests/state/ocx-db-quota-route-intent-daos.test.ts`, and
+  `native/ocx-store/tests/store_foundation.rs`.
