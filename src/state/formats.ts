@@ -132,6 +132,8 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   credential("messaging-remote-state", "messaging-remote/state.json", "src/messaging/remote-store.ts"),
   credential("messaging-remote-enrollment", "messaging-remote/enrollment.json", "src/messaging/remote-enrollment.ts"),
   credential("thought-signature-salt", "thought-signature-replay.salt", "src/responses/thought-signature-replay.ts"),
+  credential("codex-affinity-key", "codex-affinity.key", "src/state/db/dao/affinity.ts"),
+  credential("quota-tag-salt", "quota-tag.salt", "src/state/db/dao/quota-reset.ts"),
   credential("claude-intercept-ca-key", "claude-intercept/ca.key", "src/claude/intercept/local-ca-files.ts"),
   credential("claude-intercept-ca-cert", "claude-intercept/ca.pem", "src/claude/intercept/local-ca-files.ts"),
   credential("claude-intercept-proxy-token", "claude-intercept/proxy-token", "src/claude/intercept/proxy-auth.ts"),
