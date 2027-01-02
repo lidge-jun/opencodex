@@ -27,6 +27,7 @@ import { routeModel } from "../../src/router";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { withStubbedProviderFetch } from "../helpers/catalog-provider-fetch";
 import { withRegistryDiscovery } from "../helpers/provider-registry-discovery";
+import { createTempHome } from "../helpers/temp-home";
 import { fixturePath } from "../helpers/repo-root";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -517,6 +518,36 @@ describe("registry-owned provider model discovery", () => {
         warning.mockRestore();
       }
     });
+  });
+
+  test("discovers large custom OpenAI catalogs up to 8 MiB (#10701)", async () => {
+    const home = createTempHome();
+    const fetch = spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected catalog request"));
+    const rows = Array.from({ length: 796 }, (_, i) => ({ id: `model-${i}` }));
+    const body = JSON.stringify({ data: rows });
+    const cap = 8 * 1024 * 1024;
+
+    try {
+      for (const [adapter, bytes] of [["openai-responses", 4_608_558], ["openai-chat", cap], ["openai-chat", cap + 1]] as const) {
+        const name = `custom-${bytes}`;
+
+        const config = withStubbedProviderFetch<OcxConfig>({
+          port: 10100,
+          defaultProvider: name,
+          providers: {
+            [name]: { adapter, baseUrl: "https://custom.example/v1", apiKey: "test" },
+          },
+        });
+
+        fetch.mockResolvedValueOnce(new Response(body.padEnd(bytes)));
+        const models = await gatherRoutedModels(config);
+        expect(models.filter(model => model.provider === name)).toHaveLength(bytes > cap ? 0 : rows.length);
+        clearModelCache(name);
+      }
+    } finally {
+      fetch.mockRestore();
+      await home.removeAfterBackgroundWork();
+    }
   });
 
   test("rejects a missing-or-lying Content-Length body as soon as streamed bytes exceed the cap", async () => {

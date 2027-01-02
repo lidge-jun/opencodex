@@ -23,6 +23,7 @@ import {
   type ProviderModelDiscoverySpec,
 } from "./registry";
 
+const CUSTOM_OPENAI_CATALOG_MAX_BYTES = 8 * 1024 * 1024;
 const MODEL_DISCOVERY_MAX_FILTER_VALUES = 256;
 const MODEL_DISCOVERY_MAX_FILTER_STRING_LENGTH = 1_024;
 const TRAILING_SLASHES = /\/+$/;
@@ -176,11 +177,16 @@ export function resolveProviderModelDiscovery(
     && provider.authMode !== "oauth" && provider.authMode !== "forward"
     && ["openai-chat", "openai-responses", "anthropic"].includes(provider.adapter)
     && /^https?:\/\//i.test(provider.baseUrl.trim());
+
+  const customOpenAI = !entry && !codexCatalog && (provider.authMode ?? "key") === "key"
+    && (provider.adapter === "openai-chat" || provider.adapter === "openai-responses");
   const spec = codexCatalog ? CODEX_CATALOG_SPEC : entry?.modelDiscovery;
   return {
     ...(codexCatalog ? { profile: "codex-catalog" as const } : {}),
     ...(spec ? { spec } : {}),
-    maxResponseBytes: positiveIntegerAtMost(spec?.maxResponseBytes, MODEL_DISCOVERY_MAX_RESPONSE_BYTES),
+    maxResponseBytes: customOpenAI
+      ? CUSTOM_OPENAI_CATALOG_MAX_BYTES
+      : positiveIntegerAtMost(spec?.maxResponseBytes, MODEL_DISCOVERY_MAX_RESPONSE_BYTES),
     maxModels: positiveIntegerAtMost(spec?.maxModels, MODEL_DISCOVERY_MAX_MODELS),
     // Operator configuration, never registry policy: the registry cannot relax row validation.
     ...(providerSkipsInvalidModelRows(provider) ? { skipInvalidRows: true as const } : {}),
@@ -281,7 +287,9 @@ export async function readBoundedDiscoveryJson(
   response: Response,
   maxResponseBytes: number,
 ): Promise<BoundedDiscoveryJsonResult> {
-  const limit = positiveIntegerAtMost(maxResponseBytes, MODEL_DISCOVERY_MAX_RESPONSE_BYTES);
+  const limit = maxResponseBytes === CUSTOM_OPENAI_CATALOG_MAX_BYTES
+    ? CUSTOM_OPENAI_CATALOG_MAX_BYTES
+    : positiveIntegerAtMost(maxResponseBytes, MODEL_DISCOVERY_MAX_RESPONSE_BYTES);
   const declaredLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(declaredLength) && declaredLength > limit) {
     try {
