@@ -51,6 +51,7 @@
     "native/ocx-host/Cargo.toml",
     "native/ocx-host/build.rs",
     "native/ocx-host/src",
+    "native/ocx-store/migrations/usage-index",
     "native/goat2/Cargo.toml",
     "native/goat2/LICENSE",
     "native/goat2/LICENSES",

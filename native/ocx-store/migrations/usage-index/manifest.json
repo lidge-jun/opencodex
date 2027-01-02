@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "store": "usage-index",
+  "normalization": "lf",
+  "migrations": [
+    {
+      "version": 1,
+      "file": "0001_init.sql",
+      "sha256": "dfec2f8f8329754b512c7bedb62380d23edf1802955a45eff0285af4b1f3594d"
+    }
+  ]
+}
