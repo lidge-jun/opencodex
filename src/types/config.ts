@@ -235,6 +235,8 @@ export interface OcxClientConnectionConfig {
 }
 
 export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
+  /** Opt-in macOS Desktop recovery for local title timeouts. */
+  titleRecovery?: { enabled?: boolean };
   /** Exact whole-proxy preference, including engine names from newer builds. */
   engine?: string;
   /** Experimental macOS app-server stdout shim; absent or false disables it. */
@@ -491,16 +493,7 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * Shadow call intercept: redirect Codex's hard-coded helper calls (title generation, commit
    * messages, skill orchestration) to a user-chosen model.
    */
- shadowCallIntercept?: {
-   /** When true, requests for known shadow/helper source models are rewritten to the configured model. */
-   enabled?: boolean;
-   /** Replacement model id (e.g. "gpt-5.5"). */
-   model?: string;
-   /** Optional override of intercepted source-model prefixes (default: gpt-6-luna, gpt-5.6-luna). */
-   sourceModels?: string[];
-   /** Optional map from provider id to helper model. */
-   followConversation?: Record<string, string>;
- };
+  shadowCallIntercept?: import("./shadow-call").ShadowCallIntercept;
   /** Global auto-review (approval reviewer) selector for every catalog row, written by the Models settings panel. */
   autoReviewOverride?: {
     /** When true, the configured model replaces the reviewer on every unowned row. */

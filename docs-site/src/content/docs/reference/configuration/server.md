@@ -1255,6 +1255,28 @@ proxy after editing `config.json` by hand. Dashboard saves apply immediately.
 
 ## Shadow calls
 
+### Recover Desktop titles on macOS
+
+Set `"titleRecovery": { "enabled": true }` and restart the local IPv4 loopback
+proxy to opt in. The default is off. This requires the bundled app server in
+/Applications/ChatGPT.app. Disable any separate title recovery helper first.
+
+After a successful Desktop Responses request with no previous assistant message,
+the proxy waits 45 seconds. It keeps the thread ID, turn ID and up to 160 characters
+of the user message in memory. A short-lived app server checks the current name,
+preview and first recorded turn. Missing or conflicting IDs skip recovery. Only
+recent threads with a name matching the prompt or its truncated form qualify.
+No Desktop logs or session index files are read by the proxy.
+
+One fresh request may send up to 160 characters of that name through
+`gpt-6-luna` with normal shadow routing and costs. The original conversation
+and provider affinity are not replayed. A second app-server connection rechecks
+the name before writing. A manual name identical to the fallback is indistinguishable,
+and the app server has no atomic conditional rename. A last-instant edit can still
+be overwritten. Pending checks are discarded on shutdown.
+
+### Configure helper routing
+
 Codex uses small helper models for tasks such as titles and commit messages. Enable
 `shadowCallIntercept` to redirect recognized source-model prefixes to another configured model. The
 replacement keeps the request's configured reasoning effort. The dashboard lists the sources the

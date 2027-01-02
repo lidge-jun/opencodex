@@ -21,6 +21,16 @@ interface StartupIo {
 /** Core-safe gate: off installs do not load the optional runtime, read credentials or start timers. */
 export function scheduleDesktopCompatibilityStartup(config: OcxConfig, io: StartupIo = {}): { shutdown(): Promise<void> } {
   let stopped = false, module: RuntimeModule | undefined;
+  let recovery: AbortController | undefined;
+  const port = io.boundPort;
+  if (config.titleRecovery?.enabled === true && process.platform === "darwin" && io.boundHostname === "127.0.0.1"
+    && port && config.runtimeRole !== "client" && siblingOfLivePort() === null) {
+    recovery = new AbortController();
+    const signal = recovery.signal;
+    void import("../../codex/title-recovery").then(({ startTitleRecovery }) =>
+      startTitleRecovery(config, port, signal)
+    ).catch(() => console.warn("[title-recovery] unavailable"));
+  }
   let cancelReadiness: (() => void) | undefined;
   const waitForReadiness = () => !io.readiness ? Promise.resolve(true) : new Promise<boolean>(resolve => {
     const deadline = Date.now() + (io.readinessTimeoutMs ?? 120000);
@@ -56,6 +66,7 @@ export function scheduleDesktopCompatibilityStartup(config: OcxConfig, io: Start
     if (refusal) (io.warn ?? console.warn)(`Desktop compatibility is observing, but the routed-provider usage policy did not start (${refusal}).`);
   }).catch(() => { (io.warn ?? console.warn)("Desktop compatibility observation did not start. Inspect Desktop compatibility status; no automatic trust or correction was applied."); }) : Promise.resolve();
   return { async shutdown() {
+    recovery?.abort();
     stopped = true; cancelReadiness?.(); unbind(); await pending;
     if (module) await module.shutdownDesktopCompatibility();
   } };
